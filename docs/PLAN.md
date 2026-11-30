@@ -46,9 +46,15 @@ Mark the step being worked on with **(in progress)**.
      frames are not lost, and recovery after the limit is lifted. Also open: below the
      250 kb/s floor, a lower frame rate or size would be better than the encoder
      overshooting.
-   - b. Real capture: run the `screen_capture` probe (needs the user at the portal picker),
-     then feed captured frames into `Voice::send_video` instead of the test pattern, and
-     repeat the measurement with fine text and a latency clock.
+   - b. **(next)** Real capture into the send path. The capture itself works (see "Already
+     done"). Captured frames are BGRA at the source's size (odd sizes too: 2561x1533), so
+     they need converting to NV12 and scaling to the send size (1920x1080 or the user's
+     choice). Plan: do both on the GPU with VA-API video processing (FFmpeg's
+     `scale_vaapi`: upload the BGRA frame as an RGB surface, scale and convert to NV12, then
+     `h264_vaapi`), keeping the CPU out of the pixel path; libyuv on the CPU as the fallback
+     and for comparison. Add `VideoInput::Screen` to `send_video` (the portal picker opens
+     when sharing starts; GLib's default context has to be pumped, as the probe does), then
+     measure real desktop content at 1080p60 with fine text and a latency clock.
 2. **(accepted for the prototype)** Prototype B, step 3: choose the desktop video display
    path and verify the hard 1080p30 requirement. Checkpoint (2026-11-30):
    - Hardware decode: this Linux build on Ryzen 7 8840U / Radeon 780M has no usable
@@ -160,7 +166,13 @@ Mark the step being worked on with **(in progress)**.
    through the desktop and web apps when convenient. Prototype A is treated as complete
    for moving forward, with this real-client interop check explicitly outstanding.
 
-Already done: Chrome shows the desktop's hardware-encoded stream. `tools/video-sender/viewer.html`
+Already done: native screen capture on Linux (Wayland, KDE Plasma). `cargo run --release
+-p voice-engine --example screen_capture -- 60` opened the portal picker; after the user
+chose a source (2561x1533, a window by its size) frames arrived at a steady 60 per
+second with no errors after the first second (52 in the first, partial). Before the choice,
+the capturer reports temporary errors and no frames. The probe keeps no pixels.
+
+Chrome shows the desktop's hardware-encoded stream. `tools/video-sender/viewer.html`
 (served by the same server, port 8768) receives the first screen share or webcam in the
 channel through the real mediasoup-client into a `<video>` and reports each second what
 the browser decodes and presents (`requestVideoFrameCallback`) to the page and the
@@ -786,6 +798,9 @@ quality if the stream falls back to 1080p30.
 ## Status log
 
 Newest first. One line per meaningful change: date, what changed, why.
+
+- 2026-11-30: Native screen capture works through the portal (60 fps from a 2561x1533
+  source). Next: scale and convert captured frames on the GPU into the hardware encoder.
 
 - 2026-11-30: Added a browser viewer page; Chrome decodes and shows the desktop's
   hardware-encoded 1080p60 H264 at 60 fps with nothing dropped.
