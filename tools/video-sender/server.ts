@@ -1,4 +1,4 @@
-// Serves the video sender page: a browser client that joins voice on the local dev server
+// Serves the video sender page (/) and the video viewer page (/viewer.html): a browser client that joins voice on the local dev server
 // and sends a test video (an animated canvas) through the real mediasoup-client, as the
 // React client sends a webcam. Local only: binds 127.0.0.1.
 //
@@ -21,9 +21,9 @@ const devEnv = Object.fromEntries(
     .map((line) => line.split('=', 2).map((part) => part.trim()))
 );
 
-const build = async () => {
+const build = async (entry: string) => {
   const result = await Bun.build({
-    entrypoints: [join(here, 'page.ts')],
+    entrypoints: [join(here, entry)],
     target: 'browser',
     plugins: [
       {
@@ -40,7 +40,8 @@ const build = async () => {
   return result.outputs[0].text();
 };
 
-const page = await build();
+const page = await build('page.ts');
+const viewer = await build('viewer.ts');
 const port = Number(process.env.PORT ?? 8768);
 
 Bun.serve({
@@ -53,6 +54,12 @@ Bun.serve({
 
     if (url.pathname === '/page.js') {
       return new Response(page, { headers: { 'content-type': 'text/javascript' } });
+    }
+
+    if (url.pathname === '/viewer.html') return new Response(Bun.file(join(here, 'viewer.html')));
+
+    if (url.pathname === '/viewer.js') {
+      return new Response(viewer, { headers: { 'content-type': 'text/javascript' } });
     }
 
     if (url.pathname === '/test-pattern.webm') {

@@ -1,6 +1,6 @@
 // The video sender page (see server.ts): a minimal Accordance client in the browser that
 // joins voice and sends an animated canvas through the real mediasoup-client.
-import { Device } from 'mediasoup-client';
+import { joinVoice } from './client';
 
 const params = new URLSearchParams(location.search);
 const option = (name: string, fallback: string) => params.get(name) ?? fallback;
@@ -17,70 +17,6 @@ const log = (line: string) => {
   console.log(line);
   logElement.textContent += `${line}\n`;
 };
-
-// tRPC v11 over WebSocket, the subset this page needs: queries and mutations
-class Trpc {
-  #socket: WebSocket;
-  #next = 1;
-  #pending = new Map<number, { resolve: (value: any) => void; reject: (error: Error) => void }>();
-
-  private constructor(socket: WebSocket) {
-    this.#socket = socket;
-    socket.onmessage = (event) => {
-      if (event.data === 'PING') return socket.send('PONG');
-
-      const message = JSON.parse(event.data);
-      const pending = this.#pending.get(message.id);
-
-      if (!pending) return;
-
-      this.#pending.delete(message.id);
-
-      if (message.error) pending.reject(new Error(message.error.message));
-      else pending.resolve(message.result?.data);
-    };
-  }
-
-  static async connect(server: string, token: string) {
-    const url = new URL(server);
-
-    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-    // the trailing slash matters: without a path the server answers 400
-    url.pathname = '/';
-    url.search = '?connectionParams=1';
-
-    const socket = new WebSocket(url);
-
-    await new Promise((resolve, reject) => {
-      socket.onopen = resolve;
-      socket.onerror = () => reject(new Error('WebSocket failed'));
-    });
-    socket.send(JSON.stringify({ method: 'connectionParams', data: { token } }));
-
-    return new Trpc(socket);
-  }
-
-  #call(method: 'query' | 'mutation', path: string, input?: unknown): Promise<any> {
-    const id = this.#next++;
-
-    return new Promise((resolve, reject) => {
-      this.#pending.set(id, { resolve, reject });
-      this.#socket.send(JSON.stringify({ id, method, params: { path, input } }));
-    });
-  }
-
-  query(path: string, input?: unknown) {
-    return this.#call('query', path, input);
-  }
-
-  mutation(path: string, input?: unknown) {
-    return this.#call('mutation', path, input);
-  }
-
-  close() {
-    this.#socket.close();
-  }
-}
 
 // an animated test picture: a moving block, the frame number and the time
 const startCanvas = () => {
@@ -248,34 +184,12 @@ const start = async () => {
     picture = startCanvas();
   }
 
-  const config = await (await fetch(`/config.json?account=${option('account', '2')}`)).json();
-  const login = await fetch(`${config.server}/login`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ identity: config.identity, password: config.password })
+  const { trpc, device } = await joinVoice({
+    account: option('account', '2'),
+    channelId: params.get('channel'),
+    clientVersion: 'video-sender',
+    log
   });
-
-  if (!login.ok) throw new Error(`login: ${login.status} ${await login.text()}`);
-
-  const { token } = await login.json();
-  const trpc = await Trpc.connect(config.server, token);
-  const { handshakeHash } = await trpc.query('others.handshake');
-  const joined = await trpc.query('others.joinServer', { handshakeHash, clientVersion: 'video-sender' });
-  const channel = params.has('channel')
-    ? joined.channels.find((c: any) => String(c.id) === params.get('channel'))
-    : joined.channels.find((c: any) => c.type === 'VOICE' && !c.isDm);
-
-  if (!channel) throw new Error('no voice channel');
-
-  log(`signed in as user ${joined.ownUserId}; joining "${channel.name}" (${channel.id})`);
-
-  const { routerRtpCapabilities } = await trpc.mutation('voice.join', {
-    channelId: channel.id,
-    state: { micMuted: true, soundMuted: false }
-  });
-  const device = new Device();
-
-  await device.load({ routerRtpCapabilities });
 
   const transportOptions = await trpc.mutation('voice.createProducerTransport');
   const transport = device.createSendTransport(transportOptions);

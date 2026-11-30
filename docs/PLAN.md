@@ -28,6 +28,16 @@ Mark the step being worked on with **(in progress)**.
 1. **(in progress)** Desktop-to-desktop 1080p60 (Prototype B done criterion 2). Reached
    with a synthetic native sender and software encoding (results under "Already done").
    Next, in order:
+   - 0. **(in progress, 2026-11-30)** Browser viewer page: confirm Chrome can show the
+     desktop's hardware-encoded H264 (app-to-web shares depend on it; levels above 3.1 are
+     sent). Plan: move the sender page's mini tRPC client and sign-in into
+     `tools/video-sender/client.ts` (started, uncommitted; `page.ts` partly edited), add a
+     `viewer.ts` page (built by `server.ts` like `page.ts`) that joins voice as account 2,
+     polls `voice.getProducers`, consumes `video`/`screen` with mediasoup-client into a
+     `<video>`, and reports shown frames (`requestVideoFrameCallback`), decoded and
+     dropped frames and Chrome's decoder from `getStats` to the server's `/report`. Then
+     run `video_send --encoder hardware` (account 1, `--features vaapi`) into it at
+     1080p60 and 720p30. After this: b (real capture).
    - a. **(deferred by the user, 2026-11-30)** Hardware H264 bitrate control: follows
      libwebrtc's target now (see "Already done"). Left: test under a limited link. Needs the user (sudo), for example
      `sudo tc qdisc add dev lo root tbf rate 4mbit burst 32kbit latency 50ms` before a
@@ -150,7 +160,19 @@ Mark the step being worked on with **(in progress)**.
    through the desktop and web apps when convenient. Prototype A is treated as complete
    for moving forward, with this real-client interop check explicitly outstanding.
 
-Already done: the hardware H264 encoder follows libwebrtc's bitrate target. FFmpeg's VA-API
+Already done: Chrome shows the desktop's hardware-encoded stream. `tools/video-sender/viewer.html`
+(served by the same server, port 8768) receives the first screen share or webcam in the
+channel through the real mediasoup-client into a `<video>` and reports each second what
+the browser decodes and presents (`requestVideoFrameCallback`) to the page and the
+server's console. The sender and viewer pages now share `client.ts` (the tRPC client and
+the join steps). Desktop sender (`video_send --encoder hardware`, VA-API H264, 1080p60,
+level 4.2 in a `42e01f` negotiation) to Chromium 156 in the browser pane: 1920x1080
+decoded at 60 fps with none dropped, presented at 59-60 fps while the pane was visible
+(a hidden pane presents almost nothing, though it keeps decoding). Chrome does not report
+its decoder to a page without camera or microphone permission, so which decoder ran is
+unknown. So the app-to-web direction works with the hardware encoder at 1080p60.
+
+The hardware H264 encoder follows libwebrtc's bitrate target. FFmpeg's VA-API
 encoder fixes its rate control when it opens (asking it for a new bitrate mid-stream
 changed nothing), so `vaapi::RateFollower` reopens the encoder at the new target: drops
 of over 15 % at once (at most twice a second), rises of over 25 % or up to the ceiling
@@ -764,6 +786,12 @@ quality if the stream falls back to 1080p30.
 ## Status log
 
 Newest first. One line per meaningful change: date, what changed, why.
+
+- 2026-11-30: Added a browser viewer page; Chrome decodes and shows the desktop's
+  hardware-encoded 1080p60 H264 at 60 fps with nothing dropped.
+
+- 2026-11-30: Started a browser viewer page to check Chrome shows the desktop's
+  hardware-encoded H264 (checkpoint written before a possible cut-off).
 
 - 2026-11-30: The VA-API encoder picks the H264 level from size and frame rate instead of a
   fixed 4.2, so streams up to 720p30 match the negotiated 3.1 exactly.
