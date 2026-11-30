@@ -990,11 +990,14 @@ fn encode_test_pattern(
             }
         });
 
-        if std::env::var_os("ACCORDANCE_DEBUG_ENCODE").is_some() && frame_number % 60 == 0 {
+        if std::env::var_os("ACCORDANCE_DEBUG_ENCODE").is_some() && frame_number.is_multiple_of(60)
+        {
             eprintln!(
                 "encode: frame {frame_number}, {:.1} ms, {} bytes",
                 encode_started.elapsed().as_secs_f64() * 1000.0,
-                encoded.as_ref().map_or(0, |p| p.iter().map(|p| p.data.len()).sum::<usize>())
+                encoded
+                    .as_ref()
+                    .map_or(0, |p| p.iter().map(|p| p.data.len()).sum::<usize>())
             );
         }
 
