@@ -22,25 +22,25 @@ Always current: updated after every completed step, so work can resume from here
 session ends without warning (usage limits, crashes). Each step names what "done" means.
 Mark the step being worked on with **(in progress)**.
 
-1. **(in progress)** Add the first GitHub Actions CI workflow (fmt, clippy, test on Linux; wasm build check),
-   laid out as a matrix. Done when it passes locally with the same commands.
-2. Live test for `trpc-client` against the local Accordance server (`bun dev` in
+1. **(in progress)** Live test for `trpc-client` against the local Accordance server (`bun dev` in
    `accordance/apps/server`): `others.handshake` succeeds. Needs the server running.
-3. Build `accordance-api`: `POST /login`, `others.handshake`, `others.joinServer` and the
+2. Build `accordance-api`: `POST /login`, `others.handshake`, `others.joinServer` and the
    voice routes listed under Prototype A. Done when a Rust test logs in and joins the
    server with a dev test account (two dev accounts still to be created).
-4. Finish `mediasoup-signaling`: port `ortc` (capabilities and RTP parameters),
+3. Finish `mediasoup-signaling`: port `ortc` (capabilities and RTP parameters),
    `commonUtils`/`unifiedPlanUtils`, `RemoteSdp`/`RemoteMediaSection` and the Chrome111
    send/receive steps, audio only. Fixture harness in `tools/fixtures`: router capabilities
    from a real mediasoup worker with Accordance's codec list, browser SDP captured from
    Chromium in the desktop app's browser pane (`tools/sdp-capture`, served by the
    `sdp-capture` entry in `/home/bruce/Projects/.claude/launch.json`). Done when the Rust
    output matches mediasoup-client's on every fixture.
-5. `voice-engine` native (LiveKit `libwebrtc` + `cpal`), then web (`web-sys`), then the
+4. `voice-engine` native (LiveKit `libwebrtc` + `cpal`), then web (`web-sys`), then the
    Dioxus `app`.
 
 Already done: first commit (workspace skeleton, `trpc-client` with protocol tests, the
-sdp-transform port in `mediasoup-signaling/src/sdp.rs`, `NOTICE`). Rust 1.100.1 stable with the wasm32 target, `dioxus-cli` 0.7.11 (Dioxus 0.7.10
+sdp-transform port in `mediasoup-signaling/src/sdp.rs`, `NOTICE`). CI workflow `.github/workflows/ci.yml` (fmt, clippy, test on an
+OS matrix starting with Ubuntu 24.04, plus a wasm32 build check), passing locally; it runs on
+GitHub once the repository is pushed. Rust 1.100.1 stable with the wasm32 target, `dioxus-cli` 0.7.11 (Dioxus 0.7.10
 is the latest stable; 0.8 is still alpha), Cargo workspace with the five crates.
 
 ## Why this approach (decisions so far)
