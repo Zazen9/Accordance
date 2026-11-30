@@ -321,7 +321,7 @@ and leave (`cargo test -p accordance-api -- --ignored`). This also proves `trpc-
 against the real server. First commit (workspace skeleton, `trpc-client` with protocol tests, the
 sdp-transform port in `mediasoup-signaling/src/sdp.rs`, `NOTICE`). CI workflow `.github/workflows/ci.yml` (fmt, clippy, test on an
 OS matrix starting with Ubuntu 24.04, plus a wasm32 build check), passing locally; it runs on
-GitHub once the repository is pushed. Rust 1.100.1 stable with the wasm32 target, `dioxus-cli` 0.7.11 (Dioxus 0.7.10
+GitHub since the repository was pushed to `Zazen9/accordance-rs` (private) on 2026-11-30. Rust 1.100.1 stable with the wasm32 target, `dioxus-cli` 0.7.11 (Dioxus 0.7.10
 is the latest stable; 0.8 is still alpha), Cargo workspace with the five crates.
 
 ## Why this approach (decisions so far)
@@ -745,6 +745,9 @@ quality if the stream falls back to 1080p30.
 ## Status log
 
 Newest first. One line per meaningful change: date, what changed, why.
+
+- 2026-11-30: Pushed to GitHub as `Zazen9/accordance-rs` (private); CI's first run there
+  is to be checked. Pushes go from the user's terminal (the agent's shell has no SSH key).
 
 - 2026-11-30: Hardware H264 encoding works through our own FFmpeg VA-API encoder: 1080p60
   desktop to desktop with the sender at 0.14 cores instead of about 1. Next: make it follow
