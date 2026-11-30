@@ -5,13 +5,13 @@ use accordance_api::types::{UserLeftVoice, UserVoiceState, VoiceUserState};
 use dioxus::prelude::*;
 use futures::{StreamExt, future::ready};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashSet},
     rc::Rc,
     time::Duration,
 };
 use voice_engine::{AudioInput, AudioOutput, Voice, VoiceOptions};
 
-/// RMS above which a remote user shows as speaking
+/// level above which a user shows as speaking
 const SPEAKING_LEVEL: f32 = 0.02;
 const LEVEL_POLL: Duration = Duration::from_millis(100);
 
@@ -45,7 +45,7 @@ pub fn ServerView(connection: Connection, on_disconnected: EventHandler<String>)
     let mut presence = use_signal(|| initial_presence(&connection));
     let mut voice = use_signal(|| None::<Rc<Voice>>);
     let mut current_channel = use_signal(|| None::<i64>);
-    let mut levels = use_signal(HashMap::<i64, f32>::new);
+    let mut speaking = use_signal(HashSet::<i64>::new);
     let mut busy = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
     let mut test_tone = use_signal(|| false);
@@ -133,19 +133,30 @@ pub fn ServerView(connection: Connection, on_disconnected: EventHandler<String>)
         }
     });
 
-    // the speaking indicator
+    let own_id = connection.server.own_user_id;
+
+    // the speaking indicator: who is above the threshold, yourself included. only a change
+    // in that set re-renders, not every level reading
     use_future(move || async move {
         loop {
             sleep(LEVEL_POLL).await;
 
-            let current = voice
-                .peek()
-                .as_ref()
-                .map(|voice| voice.levels())
-                .unwrap_or_default();
+            let current: HashSet<i64> = match voice.peek().as_ref() {
+                Some(voice) => {
+                    let mut heard = voice.levels();
 
-            if *levels.peek() != current {
-                levels.set(current);
+                    heard.insert(own_id, voice.mic_level());
+                    heard
+                        .into_iter()
+                        .filter(|(_, level)| *level > SPEAKING_LEVEL)
+                        .map(|(user_id, _)| user_id)
+                        .collect()
+                }
+                None => HashSet::new(),
+            };
+
+            if *speaking.peek() != current {
+                speaking.set(current);
             }
         }
     });
@@ -212,7 +223,6 @@ pub fn ServerView(connection: Connection, on_disconnected: EventHandler<String>)
         }
     };
 
-    let own_id = connection.server.own_user_id;
     let own_state = current_channel().and_then(|channel| {
         presence
             .read()
@@ -276,7 +286,7 @@ pub fn ServerView(connection: Connection, on_disconnected: EventHandler<String>)
                                 for (user_id, state) in presence.read().get(&channel.id).cloned().unwrap_or_default() {
                                     li {
                                         key: "{user_id}",
-                                        class: if levels.read().get(&user_id).is_some_and(|level| *level > SPEAKING_LEVEL) { "participant speaking" } else { "participant" },
+                                        class: if speaking.read().contains(&user_id) { "participant speaking" } else { "participant" },
                                         span { class: "dot" }
                                         "{name_of(user_id)}"
                                         if state.mic_muted {

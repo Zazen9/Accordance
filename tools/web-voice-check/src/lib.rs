@@ -124,13 +124,42 @@ async fn check() -> Result<(), String> {
     log(&format!("listener hears the speaker at RMS {heard:.3}"));
     log(&format!("listener: {}", listener.diagnostics().await));
 
+    // the speaker measures its own tone, sampled every 50 ms
+    let deadline = js_sys::Date::now() + 5_000.0;
+
+    while speaker.mic_level() < 0.05 {
+        if js_sys::Date::now() > deadline {
+            return Err(format!(
+                "the speaker's own level is {} after 5 s",
+                speaker.mic_level()
+            ));
+        }
+
+        gloo_timers::future::sleep(Duration::from_millis(50)).await;
+    }
+
+    log(&format!("speaker's own level {:.3}", speaker.mic_level()));
+
     speaker
         .set_mic_muted(true)
         .await
         .map_err(|e| e.to_string())?;
     let muted = wait_for_level(&listener, speaker_id, |level| level < 0.01, "muted").await?;
 
-    log(&format!("after muting, RMS {muted:.4}"));
+    // a disabled track gives the analyser silence, measured a moment later
+    gloo_timers::future::sleep(Duration::from_millis(200)).await;
+
+    if speaker.mic_level() > 0.01 {
+        return Err(format!(
+            "muted, the speaker's own level is still {}",
+            speaker.mic_level()
+        ));
+    }
+
+    log(&format!(
+        "after muting, RMS {muted:.4}, own level {:.4}",
+        speaker.mic_level()
+    ));
 
     speaker
         .set_mic_muted(false)

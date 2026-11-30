@@ -106,9 +106,25 @@ async fn a_listener_hears_a_speaker_through_mediasoup() {
     println!("listener hears the speaker at RMS {heard:.3}");
     println!("listener: {}", listener.diagnostics().await);
 
+    // the speaker measures its own tone; the level is read every 100 ms, so it may lag
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+
+    while speaker.mic_level() < 0.05 {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the speaker's own level is {} after 5 s",
+            speaker.mic_level()
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    println!("speaker's own level {:.3}", speaker.mic_level());
+
     speaker.set_mic_muted(true).await.expect("mute");
 
     let muted = wait_for_level(&listener, speaker_id, |level| level < 0.01, "muted").await;
+
+    assert_eq!(speaker.mic_level(), 0.0, "muted speakers report no level");
 
     println!("after muting, RMS {muted:.4}");
 

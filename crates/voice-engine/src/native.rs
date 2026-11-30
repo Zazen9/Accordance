@@ -41,6 +41,8 @@ use tokio::task::JoinHandle;
 const SAMPLE_RATE: u32 = 48_000;
 const FRAME_MS: u32 = 10;
 const SAMPLES_PER_FRAME: u32 = SAMPLE_RATE / 1000 * FRAME_MS;
+/// how often the level of what is sent is read
+const MIC_LEVEL_INTERVAL: Duration = Duration::from_millis(100);
 
 /// one factory per process: it owns WebRTC's threads and the audio device module
 fn factory() -> &'static PeerConnectionFactory {
@@ -150,6 +152,8 @@ struct Inner {
     receiving: tokio::sync::Mutex<Receiving>,
     /// the latest audio level (RMS, 0 to 1) heard from each remote user
     levels: Arc<Mutex<HashMap<i64, f32>>>,
+    /// the latest level of what is sent, before muting
+    mic_level: Mutex<f32>,
 }
 
 /// a joined voice channel; dropping it without [`Voice::leave`] stops the media but does
@@ -203,7 +207,10 @@ impl Voice {
             send_track,
             receiving: tokio::sync::Mutex::new(receiving),
             levels: Arc::new(Mutex::new(HashMap::new())),
+            mic_level: Mutex::new(0.0),
         });
+
+        tasks.push(tokio::spawn(measure_mic(Arc::clone(&inner))));
 
         // channel scoped, so opened after voice.join, and before reading who already
         // produces so nothing slips between the two
@@ -266,6 +273,17 @@ impl Voice {
     /// the latest audio level (RMS, 0 to 1) heard from each remote user in the channel
     pub fn levels(&self) -> HashMap<i64, f32> {
         self.inner.levels.lock().unwrap().clone()
+    }
+
+    /// the latest level (0 to 1) of what this client sends; 0 while muted. This is
+    /// WebRTC's own audio level, which follows the peaks, so it reads a little above the
+    /// RMS of [`Voice::levels`] (0.30 against 0.21 for a 0.3 sine)
+    pub fn mic_level(&self) -> f32 {
+        if self.inner.send_track.enabled() {
+            *self.inner.mic_level.lock().unwrap()
+        } else {
+            0.0
+        }
     }
 
     /// connection states of the sending and receiving PeerConnections and the remote users
@@ -611,5 +629,24 @@ async fn measure(track: RtcAudioTrack, remote_id: i64, levels: Arc<Mutex<HashMap
 
     while let Some(frame) = stream.next().await {
         levels.lock().unwrap().insert(remote_id, rms(&frame.data));
+    }
+}
+
+/// keeps the level of the send track: WebRTC's own `media-source` audio level, which it
+/// measures on what the microphone (or tone) captures, so it works for the device module
+/// track as well, which has no sink of its own
+async fn measure_mic(inner: Arc<Inner>) {
+    let mut interval = tokio::time::interval(MIC_LEVEL_INTERVAL);
+
+    loop {
+        interval.tick().await;
+
+        for stats in inner.send_pc.get_stats().await.unwrap_or_default() {
+            if let RtcStats::MediaSource(source) = stats
+                && source.source.kind == "audio"
+            {
+                *inner.mic_level.lock().unwrap() = source.audio.audio_level as f32;
+            }
+        }
     }
 }

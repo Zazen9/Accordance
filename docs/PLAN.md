@@ -30,15 +30,20 @@ Mark the step being worked on with **(in progress)**.
    client shows mute (`--muted`). Needs a person with a microphone; not automated.
 2. Manual check of the app with people on the React client (criteria 1, 2 and 4 through
    the app rather than the examples): desktop and web app with the microphone, someone in
-   the React client, both hear each other, mute shows there.
-3. Own speaking indicator: the engines only measure remote levels, so your own name never
-   lights up. Add a local level to `Voice::levels` (native: the send track's audio level
-   from stats or a sink on the device track; web: an analyser on the send track).
+   the React client, both hear each other, mute shows there. This finishes Prototype A;
+   then write up its results and start Prototype B.
 
 The manual check in step 1 can also cover the web engine (criterion 2) once the app
 exists, since the check page sends a tone rather than a microphone.
 
-Already done: the desktop `app` works too. It runs with `GDK_BACKEND=x11 cargo run -p app`
+Already done: your own speaking indicator. `Voice::mic_level()` gives the level of what
+this client sends (0 while muted): on desktop WebRTC's `media-source` audio level read
+from stats every 100 ms (peak based, 0.30 for a 0.3 sine), on the web an analyser on the
+send track (RMS, 0.21). Both tone tests check it while sending and muted, and the app's
+green dot now covers your own name. Checked in the web app (dot on while sending, off
+when muted); the desktop app shares the code, restart it to pick it up.
+
+The desktop `app` works too. It runs with `GDK_BACKEND=x11 cargo run -p app`
 (`dx run`/`dx serve` refuse to start: dx 0.7.11 will not run against Dioxus 0.7.10 and
 there is no Dioxus 0.7.11 crate; plain cargo loads the stylesheet fine). Clicked through
 by hand against `cargo run -p voice-engine --example cross_check -- --account 1 --wait 600`:
@@ -384,6 +389,9 @@ server. Standalone server binaries are also published for people who don't use D
 
 Newest first. One line per meaningful change: date, what changed, why.
 
+- 2026-11-30: Own speaking indicator: `Voice::mic_level()` on both engines, tested, shown
+  in the app. Only the manual check with people on the React client is left for
+  Prototype A.
 - 2026-11-30: Desktop `app` checked by hand against the desktop engine: heard, mute,
   leave all work (`PASS`). Prototype A's automated checks are done; what remains is the
   manual check with people on the React client and the own speaking indicator.

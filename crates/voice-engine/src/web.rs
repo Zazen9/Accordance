@@ -20,7 +20,12 @@ use futures::{
 };
 use js_sys::{Array, Reflect};
 use mediasoup_signaling::{Device, RecvHandler, SendHandler, TransportParameters};
-use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+    time::Duration,
+};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{
@@ -203,6 +208,10 @@ struct Inner {
     send_track: MediaStreamTrack,
     /// keeps a tone input running; `None` for the microphone
     tone: Option<OscillatorNode>,
+    /// feeds the send track into the analyser behind `mic_level`
+    mic_source: MediaStreamAudioSourceNode,
+    /// the latest level of what is sent; a muted (disabled) track measures silence
+    mic_level: Rc<Cell<f32>>,
     receiving: AsyncMutex<Receiving>,
     /// the latest audio level (RMS, 0 to 1) heard from each remote user
     levels: Rc<RefCell<HashMap<i64, f32>>>,
@@ -253,6 +262,11 @@ impl Voice {
         let device = Device::load(&joined.router_rtp_capabilities, &recv_probe, &send_probe)?;
         let send_pc = start_sending(session, &device, &send_track).await?;
 
+        let (mic_source, mic_analyser) = analyse(&context, &send_track)?;
+        let mic_level = Rc::new(Cell::new(0.0));
+        let level = Rc::clone(&mic_level);
+        let mic_meter = spawn(measure(mic_analyser, move |value| level.set(value)));
+
         let consumer_transport = session.create_consumer_transport().await?;
         let receiving = Receiving {
             pc: new_peer_connection()?,
@@ -268,6 +282,8 @@ impl Voice {
             send_pc,
             send_track,
             tone,
+            mic_source,
+            mic_level,
             receiving: AsyncMutex::new(receiving),
             levels: Rc::new(RefCell::new(HashMap::new())),
         });
@@ -329,13 +345,18 @@ impl Voice {
 
         Ok(Self {
             inner,
-            tasks: vec![task],
+            tasks: vec![task, mic_meter],
         })
     }
 
     /// the latest audio level (RMS, 0 to 1) heard from each remote user in the channel
     pub fn levels(&self) -> HashMap<i64, f32> {
         self.inner.levels.borrow().clone()
+    }
+
+    /// the latest level (RMS, 0 to 1) of what this client sends; 0 while muted
+    pub fn mic_level(&self) -> f32 {
+        self.inner.mic_level.get()
     }
 
     /// connection states of the sending and receiving PeerConnections and the remote users
@@ -422,6 +443,8 @@ impl Voice {
         }
 
         self.inner.levels.borrow_mut().clear();
+
+        let _ = self.inner.mic_source.disconnect();
 
         if let Some(tone) = &self.inner.tone {
             let _ = tone.stop();
@@ -626,16 +649,11 @@ async fn consume_audio(inner: &Rc<Inner>, remote_id: i64) -> Result<()> {
         });
     }
 
-    let source = inner
-        .context
-        .create_media_stream_source(&stream)
-        .map_err(webrtc)?;
-    let analyser = inner.context.create_analyser().map_err(webrtc)?;
-
-    analyser.set_fft_size(1024);
-    source.connect_with_audio_node(&analyser).map_err(webrtc)?;
-
-    let meter = spawn(measure(analyser, remote_id, Rc::clone(&inner.levels)));
+    let (source, analyser) = analyse(&inner.context, &track)?;
+    let levels = Rc::clone(&inner.levels);
+    let meter = spawn(measure(analyser, move |level| {
+        levels.borrow_mut().insert(remote_id, level);
+    }));
 
     receiving.consumers.insert(
         remote_id,
@@ -670,14 +688,31 @@ async fn stop_consuming(inner: &Rc<Inner>, remote_id: i64) -> Result<()> {
     Ok(())
 }
 
-/// samples the analyser and keeps the remote user's latest level
-async fn measure(analyser: AnalyserNode, remote_id: i64, levels: Rc<RefCell<HashMap<i64, f32>>>) {
+/// a Web Audio analyser fed by `track`
+fn analyse(
+    context: &AudioContext,
+    track: &MediaStreamTrack,
+) -> Result<(MediaStreamAudioSourceNode, AnalyserNode)> {
+    let stream = MediaStream::new_with_tracks(&Array::of1(track)).map_err(webrtc)?;
+    let source = context
+        .create_media_stream_source(&stream)
+        .map_err(webrtc)?;
+    let analyser = context.create_analyser().map_err(webrtc)?;
+
+    analyser.set_fft_size(1024);
+    source.connect_with_audio_node(&analyser).map_err(webrtc)?;
+
+    Ok((source, analyser))
+}
+
+/// samples the analyser and hands each level (RMS) to `store`
+async fn measure(analyser: AnalyserNode, store: impl Fn(f32)) {
     let mut samples = vec![0.0f32; analyser.fft_size() as usize];
 
     loop {
         gloo_timers::future::sleep(METER_INTERVAL).await;
         analyser.get_float_time_domain_data(&mut samples);
-        levels.borrow_mut().insert(remote_id, rms(&samples));
+        store(rms(&samples));
     }
 }
 
