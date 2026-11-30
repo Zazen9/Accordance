@@ -25,8 +25,8 @@ Always current: updated after every completed step, so work can resume from here
 session ends without warning (usage limits, crashes). Each step names what "done" means.
 Mark the step being worked on with **(in progress)**.
 
-1. **(in progress)** Prototype B, step 3: choose the desktop video display path and verify
-   the hard 1080p30 requirement. Checkpoint (2026-11-30):
+1. **(accepted for the prototype)** Prototype B, step 3: choose the desktop video display
+   path and verify the hard 1080p30 requirement. Checkpoint (2026-11-30):
    - Hardware decode: this Linux build on Ryzen 7 8840U / Radeon 780M has no usable
      libwebrtc hardware decoder. In `webrtc-sys` 0.3.55, Linux VA-API adds H264 encoding,
      not decoding; NVIDIA NVDEC is optional and only compiled when CUDA headers exist.
@@ -50,10 +50,80 @@ Mark the step being worked on with **(in progress)**.
      the equal-source comparison favors Blitz on CPU and memory. Do not mark this phase
      done yet: this run did not deliver 30 fps, and readable-text quality and end-to-end
      display latency have not been measured.
-   - Next action: make the test sender deliver a steady 1080p30 while its tab is backgrounded,
-     rerun both viewers under the same conditions, and verify readable text plus display
-     latency from the test clock. Then lock in the display path or resume option c if Blitz
-     misses the requirement.
+   - Added an opt-in `source=worker` sender path that draws on `OffscreenCanvas` and emits
+     `VideoFrame`s through a generated media track, alongside the existing canvas-capture
+     control. Live trial confirmed neither generated-track API is available in the current
+     browser worker. The sender now falls back to canvas capture and does that capability
+     selection before joining voice. This experimental API is not a product-path decision.
+   - The canvas fallback delivered about 16-18 fps at 1280x720 in one live run. Added a
+     deterministic `source=file` path with a moving testsrc2 pattern and frame counter;
+     bundled VP8 sources are verified at 1920x1080@30 (30 seconds) and @60 (15 seconds).
+     The first 30fps fixture had a stationary box and did not make motion obvious; it has
+     been replaced with the visibly changing pattern. The 60fps fixture is ready but not
+     yet run live.
+   - Sender WebRTC stats reported 1920x1080@30 with no quality limitation while focused.
+     A 10-second headless receiver run decoded 154 frames (roughly 15-16 fps) at 1080p,
+     but several sender pages were open, so that run is not a valid comparison. The user's
+     earlier impression that the 17fps reading looked faster was reasonable: that run's
+     source identity was ambiguous.
+   - 60fps trial: with `fps=60`, sender stats showed 59-61 encoded and sent fps, with the
+     encoded and sent frame totals aligned and no quality limitation. The 10-second
+     headless receiver decoded 599 frames at 1280x720 (58-61 fps). This confirms 60fps
+     delivery at 720p. A follow-up on port 8772 logged 1920x1080 from the producer track's
+     settings and 1280x720 at 59–61 fps from outbound RTP in the same samples. This places
+     the downscale in the browser's WebRTC send path. The track did not report frameRate,
+     and the outbound stats reported no quality limitation, so the exact cause is open.
+   - At 60fps, option b displayed 49-61 fps (mostly 57-60) at 1280x720; frame fetch was
+     4.8-10.1 ms and draw 0.2-0.4 ms. With `WGPU_BACKEND=vulkan`, Blitz displayed 59-61 fps
+     at 1280x720 and reported 0.09-0.11 ms upload-plus-submit CPU time. Its process was
+     using about 0.59 CPU cores and 152 MB RSS after 78 seconds. Vulkan avoided the GLES/
+     Mesa Wayland path during this live run; clean window-close behavior is not yet checked.
+   - The current 30fps pattern is visibly changing on the sender page, per the user. Motion
+     and readable text on the desktop viewer still need a clean receiver-side check.
+   - Two release Blitz runs exited with SIGSEGV (139). The latest coredump's main thread
+     was dropping wgpu's GLES/EGL instance through Mesa's Wayland client (`wl_proxy`); this
+     points to graphics teardown, but the exact trigger is unresolved. The WebGL viewer
+     run saw no stream and is not a valid comparison. Do not accept Blitz until it can run
+     and close repeatedly without this crash.
+   - Isolated benchmark: use a temporary dev backend on 4997 and sender on 8775;
+     `ACCORDANCE_TEST_URL=http://127.0.0.1:4997` selects it in both viewers and the
+     headless receiver. Build the viewers separately to avoid Dioxus feature unification
+     selecting the wrong renderer in the WebGL example. An untuned single VP8 sender
+     settled at 960×540 with bandwidth limitation (450 frames decoded in 15 seconds).
+     With `hint=detail&bitrateKbps=6000`, it initially sent 1920×1080 at 30 fps and the
+     headless receiver matched it. One longer sender run later reported CPU limitation
+     and about 20 fps, so sample outbound stats during each renderer run.
+   - A true 3840×2160 VP8 file at 30 fps with `hint=detail&bitrateKbps=16000`
+     retained 4K resolution. Headless receive counted 259 frames in 12.1 seconds
+     (about 21 fps average; 18–30 fps per report). Sustained 4K30 remains open.
+   - The isolated mediasoup worker exited once, leaving HTTP up but transport creation
+     reporting a closed channel. Restarting the isolated backend restored media;
+     the worker exit cause is unresolved.
+   - Same-source 1080p comparison on XWayland, with one receiver at a time: WebGL displayed
+     23–31 fps and used 1.78 CPU cores and 584 MiB peak sampled process-tree RSS. Vulkan
+     Blitz displayed 29–31 fps after startup and used 0.89 cores and 173 MiB. The moving
+     pattern and large counter were visible in both. A normal window close returned 0 for
+     both, and two additional Vulkan Blitz windows also closed cleanly without a stream.
+     This does not validate native Wayland shutdown, fine desktop text, or end-to-end latency.
+   - Deferred React share validation setup: the built reference client on 5176 proxies
+     HTTP and WebSocket traffic to the isolated backend on 4997. Vulkan Blitz receives
+     there, and the synthetic sender is stopped. The Vite dev page on 5175 hardcodes
+     port 4991 for login and signaling.
+     Open `/tmp/accordance-screen-share-clock.html` for the UTC clock and 10/13/16 px
+     text. Join General Voice with test account 2 and select only the sample in the
+     browser's share picker at 1080p30.
+   - The user accepted the local 1080p30 and 720p60 results and ended this test round.
+     Keep Vulkan Blitz as the leading display path and WebGL as the fallback. Fine text
+     and end-to-end latency on a real React screen share, native Wayland shutdown, and
+     sustained 4K30 remain deferred validation.
+   - User explicitly deferred the React screen share check. Continue with 4K30
+     feasibility. On the Radeon 780M, VA-API reports H.264 and AV1 encoding support.
+     FFmpeg `h264_vaapi` (High, level 5.1, 16 Mb/s target) produced all 150 frames of a
+     synthetic 3840×2160 at 30 fps clip in 1.41 seconds, about 106 fps offline. The
+     verified clip is at `/tmp/accordance-4k30-vaapi.mp4`. This establishes encoder
+     throughput for the sample. Next, verify that the live WebRTC sender selects
+     hardware encoding and negotiates compatible H.264 parameters, then measure
+     sent, decoded, and displayed rates. Actual native screen capture is Prototype C.
    - Later: measure audio/video sync with a flash and beep in `tools/video-sender`; check
      that `screen` and `screen_audio` share a sync group, and adjust playout only if the
      measurement shows drift.
@@ -216,6 +286,8 @@ is the latest stable; 0.8 is still alpha), Cargo workspace with the five crates.
 | Native WebRTC through LiveKit's `libwebrtc` crate (desktop) | Wraps Google's WebRTC (Chrome's engine): echo cancellation, noise suppression and every codec Accordance uses. webrtc-rs was the alternative but lacks audio processing and codecs. Confirm in Prototype A. |
 | Browser WebRTC through `web-sys` (web) | The only option in a browser. |
 | Screen sharing is a must have, both viewing and sending | User requirement. Any video display approach that cannot handle 1080p screen shares is rejected. |
+| Camera and screen share quality targets | Target 1920×1080 at 30 fps for cameras. Let users select screen share resolution and frame rate, with 1920×1080 at 30 fps as the default and fallback. Target selectable 1920×1080 at 60 fps and 3840×2160 at 30 fps on supported systems. |
+| Outgoing video has a hardware-encoding preference setting | Default to automatic hardware preference when a compatible encoder is available; the setting can force software encoding. Surface the selected backend accurately, because hardware support varies by device, OS, build and codec. |
 | Releases are built only by GitHub Actions, from this one repository | One shared codebase packaged per platform on each platform's runner; reproducible, with signing secrets kept out of the repository. |
 | Windows and macOS are supported targets | Platform code stays in small modules behind shared interfaces; see "Platforms". |
 | Audio-only probing in the mediasoup port for Prototype A | The native capability probe adds only an audio transceiver, so H264 profile matching (`h264-profile-level-id`) is not needed yet. It is ported with video in Prototype B. |
@@ -234,7 +306,7 @@ is the latest stable; 0.8 is still alpha), Cargo workspace with the five crates.
 | Prototype C | Send screen shares from Linux desktop (PipeWire portal, optional system audio) | Not started |
 | Server rewrite | axum server reusing the existing SQLite schema and the 45 migrations, route by route | Not started |
 | Client rewrite | Chat UI, settings, etc. in Dioxus | Not started |
-| Video and screen share | Webcam sending, simulcast and quality switching, screen capture on Windows and macOS | Not started |
+| Video and screen share | Webcam sending, simulcast, quality switching, hardware-encoding preference, screen capture on Windows and macOS | Not started |
 | Windows and macOS | Desktop builds, screen capture, permissions, signing and notarisation | Not started |
 | Plugins | New plugin system (likely WebAssembly); existing JavaScript plugins will not carry over | Not started |
 
@@ -443,8 +515,14 @@ the system webview, so frames decoded by native WebRTC must get into that page s
 1. A remote **screen share** (the `screen` stream kind) from the current React client shows
    in the Dioxus desktop app at **1920x1080@30fps**, readable text, less than about 100 ms
    added latency, at reasonable CPU use. Also measure 1080p@60fps and 1440p@30fps, since
-   the React client lets users pick higher quality.
-2. A remote webcam shows at 640x360@30fps under the same conditions.
+   the React client lets users pick higher quality. The 1080p30 bar is for shares between
+   the web and the desktop app, in either direction (accepted locally on 2026-11-30).
+2. **Desktop app to desktop app: at least 1920x1080@60fps** (user requirement,
+   2026-11-30). A screen share sent by the native app (Prototype C) and shown in another
+   native app must reach 1080p60 with readable text and the same latency and CPU limits.
+   This needs native sending (Prototype C) and a receive path that holds 60 fps at 1080p;
+   so far Vulkan Blitz has shown 720p60 and 1080p30, not 1080p60.
+3. A remote webcam shows at 640x360@30fps under the same conditions.
 
 Because screen sharing must work, an approach that only manages webcam sizes **fails**.
 Options a and b (frames copied into the page) are unlikely to reach 1080p; expect c (a
@@ -460,7 +538,16 @@ rewrite starts.
 
 ## Prototype C: sending a screen share (must have)
 
-Starts after Prototype B. Screen sharing must work in both directions on desktop.
+Native capture work has started. Prototype B's real React fine-text and latency
+check remains deferred. Screen sharing must work in both directions on desktop.
+
+Capture checkpoint: the pinned Linux WebRTC archive contains PipeWire and portal
+capture support. `cargo build --release --locked -p voice-engine --example screen_capture`
+builds the local probe with explicit GIO/GLib linkage. Run
+`target/release/examples/screen_capture 30` in the Wayland session and select a test
+source in the system picker. The probe reports dimensions and callback cadence for
+six active seconds and keeps no pixels. After capture is verified, feed frames into
+a native WebRTC video source and extend the send negotiation for a `screen` producer.
 
 1. Capture the screen on Linux through the **xdg-desktop-portal ScreenCast API with
    PipeWire** (the only way that works on Wayland; also covers X11 sessions). Candidate
@@ -468,7 +555,14 @@ Starts after Prototype B. Screen sharing must work in both directions on desktop
 2. Optional system audio with the share (the current client has a `screen_audio` stream
    kind), captured from PipeWire.
 3. Encode and send through native WebRTC as a `screen` producer (plus `screen_audio`),
-   honouring the bitrate the user picks, as the React client does.
+   honouring the bitrate the user picks, as the React client does. Default to the
+   automatic encoder backend (which prefers hardware where available); expose a setting to
+   force software encoding. Show the backend actually selected or fallback state, and
+   verify this on supported platforms and codecs. Receiving decode remains automatic for
+   now; do not expose a hardware-decode toggle until platform support and frame paths are
+   validated.
+   Target for native-to-native shares: **1920x1080@60fps minimum** (Prototype B done
+   criterion 2); shares to and from the web client keep the 1080p30 minimum.
 4. Check that the current React client and the Prototype B viewer both show it at
    1080p@30fps with readable text.
 5. The web build uses the browser's `getDisplayMedia`; confirm it works there too.
@@ -576,9 +670,62 @@ server. Standalone server binaries are also published for people who don't use D
   Dioxus server functions with generated types from the start?
 - Plugin system design (WebAssembly? embedded JS engine?).
 
+### Quality target validation
+
+- Live 1080p60 H.264 probe on isolated backend 4997 and sender 8776: the
+  60 fps file verified with ffprobe, but headless Chromium exposed a 30 fps
+  capture track. H.264 Baseline sent 1080p30 and native receive reached about
+  30 fps after waiting for the first decodable frame. A separate H.264 High
+  trial logged VA-API hardware encoder initialization for 1920×1080 at 60 fps,
+  but still sent about 30 fps from file capture. Outbound stats did not expose
+  the encoder implementation. The desktop browser could not negotiate H.264
+  High. Its VP8 fallback ran at 720p60 in Vulkan Blitz. Next isolate the source
+  rate with a true 60 fps capture track before comparing hardware encode throughput.
+
+Validate 1080p60 screen sharing with a true 1920×1080 at 60 fps source. Confirm
+the sender retains full resolution and measure the decoded and displayed cadence.
+The earlier browser VP8 run sent 720p60 from a 1080p60 track. Include 1080p60 in
+the live hardware encoding comparison alongside 4K30.
+
+After the 1080p30 screen share baseline is verified, use Prototype B's receive harness
+to test a single 3840×2160 source at 30 fps with fine text and motion. Record capture,
+outbound RTP, decoded, and displayed resolution and frame rate, along with text
+legibility, latency, and resource use. Prototype C validates native screen capture
+and encode at the same target. Verify that the screen share controls default to 1080p30,
+let users select supported resolution and frame rate combinations, and show the active
+quality if the stream falls back to 1080p30.
+
 ## Status log
 
 Newest first. One line per meaningful change: date, what changed, why.
+
+- 2026-11-30: Committed the video test tooling and plan notes from the Prototype B runs.
+  The sender's test videos are no longer kept in git: run
+  `tools/video-sender/make-test-patterns.sh` (FFmpeg testsrc2, VP8, 1080p30 and 1080p60).
+
+- 2026-11-30: Requirement from the user: the accepted 1080p30 covers web to app and app to
+  web; desktop app to desktop app must reach at least 1080p60. Added as Prototype B done
+  criterion 2 and as Prototype C's native-to-native target.
+
+- 2026-11-30: User accepted the local 1080p30 and 720p60 prototype results and ended
+  this test round. Kept Vulkan Blitz as the leading path and recorded remaining validation.
+
+- 2026-11-30: Added an experimental worker-generated sender source to investigate the
+  backgrounded 1080p30 rate. The live browser does not expose either generated-track API in
+  its worker; added a clean fallback to canvas capture and moved source selection before
+  voice join. Canvas fallback delivered 16-18 fps at 1280x720. Added deterministic VP8
+  video-file sources at 1920x1080@30 and @60 with moving test patterns. At 60fps, sender
+  and headless receiver agree on about 60fps, but at 1280x720. A 30fps headless run decoded
+  about 16fps while the sender reported 30fps; duplicate sender pages made that inconclusive.
+  Option b displayed mostly 57-60fps at 720p; Blitz with `WGPU_BACKEND=vulkan` displayed
+  59-61fps there. Vulkan Blitz used about 0.59 CPU cores / 152 MB RSS. The default GLES
+  backend has repeated exit-139 crashes with the same Mesa Wayland EGL teardown stack;
+  Vulkan close behavior and the 1080p30 comparison remain open.
+
+- 2026-11-30: Agreed to add an outgoing video encoding preference: automatic hardware
+  preference by default, with a settings toggle to force software encoding. Surface actual
+  backend/fallback status; keep decode selection automatic for now because hardware decode
+  support and zero-copy paths vary by platform.
 
 - 2026-11-30: Checkpoint before a usage limit: no hardware video decode on Linux except
   NVIDIA in this libwebrtc build; Blitz viewer (`tools/blitz-video`) written, not yet
