@@ -25,7 +25,7 @@ use libwebrtc::{
     audio_track::RtcAudioTrack,
     media_stream_track::MediaStreamTrack,
     native::yuv_helper,
-    peer_connection::{AnswerOptions, OfferOptions, PeerConnection},
+    peer_connection::{AnswerOptions, BitrateSettings, OfferOptions, PeerConnection},
     peer_connection_factory::{
         PeerConnectionFactory, RtcConfiguration, native::PeerConnectionFactoryExt,
     },
@@ -54,6 +54,9 @@ use tokio::task::JoinHandle;
 const SAMPLE_RATE: u32 = 48_000;
 const FRAME_MS: u32 = 10;
 const SAMPLES_PER_FRAME: u32 = SAMPLE_RATE / 1000 * FRAME_MS;
+/// where congestion control starts for a sent video stream, and its floor
+const START_VIDEO_BITRATE_BPS: u64 = 2_000_000;
+const MIN_VIDEO_BITRATE_BPS: u64 = 300_000;
 /// how often the level of what is sent is read
 const MIC_LEVEL_INTERVAL: Duration = Duration::from_millis(100);
 
@@ -864,15 +867,28 @@ async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
         .await
         .map_err(webrtc)?;
 
+    // where congestion control starts and its floor: without a start it begins near
+    // 100 kb/s and climbs slowly, since it only rises with the traffic it sees; 2 Mb/s is
+    // what the server's codecs ask for (`x-google-start-bitrate`)
+    let ceiling = options.max_bitrate_bps.unwrap_or(8_000_000);
+
+    inner
+        .send_pc
+        .set_bitrate(BitrateSettings {
+            min_bitrate_bps: Some(MIN_VIDEO_BITRATE_BPS.min(ceiling)),
+            start_bitrate_bps: Some(START_VIDEO_BITRATE_BPS.min(ceiling)),
+            max_bitrate_bps: None,
+        })
+        .map_err(webrtc)?;
+
     let stop = Arc::new(AtomicBool::new(false));
     #[cfg(all(target_os = "linux", feature = "vaapi"))]
     let task = match (hardware, options.input) {
         (Some(encoder), VideoInput::TestPattern) => {
             let stop = Arc::clone(&stop);
             let fps = options.fps;
-
             tokio::task::spawn_blocking(move || {
-                encode_test_pattern(encoder, source, resolution, fps, &stop);
+                encode_test_pattern(encoder, ceiling, source, resolution, fps, &stop);
             })
         }
         (None, VideoInput::TestPattern) => tokio::spawn(play_test_pattern(
@@ -944,6 +960,7 @@ fn pattern_row(width: u32) -> Vec<u8> {
 #[cfg(all(target_os = "linux", feature = "vaapi"))]
 fn encode_test_pattern(
     mut encoder: crate::vaapi::H264Encoder,
+    ceiling_bps: u64,
     source: NativeVideoSource,
     resolution: VideoResolution,
     fps: u32,
@@ -957,6 +974,8 @@ fn encode_test_pattern(
     let started = Instant::now();
     let mut next = started;
     let mut frame_number = 0u32;
+    let mut rate = crate::vaapi::RateFollower::new(ceiling_bps);
+    let mut reopened = false;
 
     while !stop.load(Ordering::Relaxed) {
         next += frame_time;
@@ -972,10 +991,22 @@ fn encode_test_pattern(
 
         frame_number += 1;
 
-        // libwebrtc's rate control target is not applied yet: the encoder runs at the
-        // fixed ceiling (see the plan); taking the request clears it
-        let _ = source.take_rate_control_request();
-        let keyframe = frame_number == 1 || source.take_keyframe_request();
+        // follow libwebrtc's bitrate target by opening a new encoder when it moves enough;
+        // the new encoder has to start with a keyframe
+        if let Some(request) = source.take_rate_control_request()
+            && let Some(bitrate) = rate.consider(request.target_bitrate_bps, Instant::now())
+        {
+            match crate::vaapi::H264Encoder::new(width, height, fps, bitrate) {
+                Ok(new) => {
+                    encoder = new;
+                    reopened = true;
+                }
+                Err(error) => tracing::warn!(%error, bitrate, "could not change the bitrate"),
+            }
+        }
+
+        let keyframe =
+            frame_number == 1 || std::mem::take(&mut reopened) || source.take_keyframe_request();
         let timestamp_us = started.elapsed().as_micros() as i64;
         let hue = (frame_number % 256) as u8;
         let encode_started = Instant::now();
@@ -993,11 +1024,12 @@ fn encode_test_pattern(
         if std::env::var_os("ACCORDANCE_DEBUG_ENCODE").is_some() && frame_number.is_multiple_of(60)
         {
             eprintln!(
-                "encode: frame {frame_number}, {:.1} ms, {} bytes",
+                "encode: frame {frame_number}, {:.1} ms, {} bytes, at {} kb/s",
                 encode_started.elapsed().as_secs_f64() * 1000.0,
                 encoded
                     .as_ref()
-                    .map_or(0, |p| p.iter().map(|p| p.data.len()).sum::<usize>())
+                    .map_or(0, |p| p.iter().map(|p| p.data.len()).sum::<usize>()),
+                rate.current() / 1000
             );
         }
 

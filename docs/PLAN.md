@@ -28,15 +28,14 @@ Mark the step being worked on with **(in progress)**.
 1. **(in progress)** Desktop-to-desktop 1080p60 (Prototype B done criterion 2). Reached
    with a synthetic native sender and software encoding (results under "Already done").
    Next, in order:
-   - a. **(in progress)** Hardware H264 encoding: working, see "Already done". Left: honour
-     libwebrtc's bitrate target. Our encoder runs constant bitrate at the ceiling and
-     ignores `take_rate_control_request`; in the runs libwebrtc's target first rose to the
-     8 Mb/s ceiling and later sank to about 1.3-1.8 Mb/s while we kept sending 8 Mb/s, so
-     on a real network this would congest and drop frames. FFmpeg's VA-API encoder sets rate
-     control when it opens, so options are: reopen the encoder when the target moves a lot
-     (rate limited; costs a keyframe), drive VA-API's rate control per frame through libva
-     directly, or switch to a quality-based mode with a cap. Measure each under a limited
-     link. Also open: H264 level (we send 4.2 in a 3.1 SDP; decoders accept it here).
+   - a. **(in progress)** Hardware H264 bitrate control: follows libwebrtc's target now (see
+     "Already done"). Left: test under a limited link. Needs the user (sudo), for example
+     `sudo tc qdisc add dev lo root tbf rate 4mbit burst 32kbit latency 50ms` before a
+     sender/receiver run and `sudo tc qdisc del dev lo root` after; that limits all
+     loopback traffic (both legs share it). Check that the encoder drops with the target,
+     frames are not lost, and recovery after the limit is lifted. Also open: H264 level (we
+     send 4.2 in a 3.1 SDP; decoders accept it here); below the 250 kb/s floor, a lower
+     frame rate or size would be better than the encoder overshooting.
    - b. Real capture: run the `screen_capture` probe (needs the user at the portal picker),
      then feed captured frames into `Voice::send_video` instead of the test pattern, and
      repeat the measurement with fine text and a latency clock.
@@ -151,7 +150,23 @@ Mark the step being worked on with **(in progress)**.
    through the desktop and web apps when convenient. Prototype A is treated as complete
    for moving forward, with this real-client interop check explicitly outstanding.
 
-Already done: hardware H264 encoding for native sending (`vaapi` feature of `voice-engine`,
+Already done: the hardware H264 encoder follows libwebrtc's bitrate target. FFmpeg's VA-API
+encoder fixes its rate control when it opens (asking it for a new bitrate mid-stream
+changed nothing), so `vaapi::RateFollower` reopens the encoder at the new target: drops
+of over 15 % at once (at most twice a second), rises of over 25 % or up to the ceiling
+after two seconds, never above the ceiling or below 250 kb/s. A reopen takes about 4 ms
+and starts with a keyframe (about 20 KB at 1080p). Measured with the ignored test
+`vaapi::tests::reopening_changes_bitrate` (`cargo test --release -p voice-engine
+--features vaapi --lib -- --ignored`): 16.2 KB a frame at 8 Mb/s (target 16.7), 4.9 KB
+after reopening at 2 Mb/s (target 4.2). Congestion control also needed a start: without
+one it began near 100 kb/s and climbed slowly (it rises with the traffic it sees), so
+`send_video` sets the send connection's start to 2 Mb/s (the server's
+`x-google-start-bitrate`) and its floor to 300 kb/s (`PeerConnection::set_bitrate`).
+Live, sender to headless receiver: the target went 3.0, 5.3, 7.6 and then 8 Mb/s in 11 s;
+the encoder followed (3.2, 5.6, 7.0 Mb/s; reaching the ceiling is now allowed too), and
+1920x1080 stayed at 59-61 fps both ends.
+
+Hardware H264 encoding for native sending (`vaapi` feature of `voice-engine`,
 Linux). `src/vaapi.rs` drives FFmpeg 9.1's `h264_vaapi` through `ffmpeg-sys-next` 9.1
 (Constrained Baseline, no B-frames, one frame in flight, CBR, level 4.2, a keyframe on
 request); `Voice::send_video` with `VideoEncoder::Hardware` and H264 uses it on its own
@@ -745,6 +760,10 @@ quality if the stream falls back to 1080p30.
 ## Status log
 
 Newest first. One line per meaningful change: date, what changed, why.
+
+- 2026-11-30: Hardware H264 now follows libwebrtc's bitrate target by reopening the encoder
+  (FFmpeg's VA-API encoder cannot change bitrate mid-stream); sent video starts congestion
+  control at 2 Mb/s. Next: a test under a limited link (needs sudo).
 
 - 2026-11-30: Pushed to GitHub as `Zazen9/accordance-rs` (private); CI's first run there
   is to be checked. Pushes go from the user's terminal (the agent's shell has no SSH key).

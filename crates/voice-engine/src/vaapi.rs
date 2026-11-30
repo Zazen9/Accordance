@@ -273,3 +273,161 @@ impl Drop for H264Encoder {
         }
     }
 }
+
+/// decides when to follow libwebrtc's bitrate target by opening a new encoder (FFmpeg's
+/// VA-API encoder cannot change its bitrate mid-stream; a reopen costs about 4 ms and a
+/// keyframe). Drops are followed quickly, since they mean congestion; rises slowly, so a
+/// climbing estimate does not cost a keyframe every few frames
+pub(crate) struct RateFollower {
+    ceiling: u64,
+    current: u64,
+    last_change: Option<std::time::Instant>,
+}
+
+impl RateFollower {
+    /// never below this, whatever the target: below it 1080p turns to mush and a lower
+    /// frame rate or size is the better answer (not done yet)
+    pub const FLOOR_BPS: u64 = 250_000;
+    const DROP: f64 = 0.85;
+    const RISE: f64 = 1.25;
+    const DROP_INTERVAL: std::time::Duration = std::time::Duration::from_millis(500);
+    const RISE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
+
+    /// starts at the ceiling, as the encoder opens
+    pub fn new(ceiling_bps: u64) -> Self {
+        Self {
+            ceiling: ceiling_bps.max(Self::FLOOR_BPS),
+            current: ceiling_bps.max(Self::FLOOR_BPS),
+            last_change: None,
+        }
+    }
+
+    pub fn current(&self) -> u64 {
+        self.current
+    }
+
+    /// the bitrate to reopen the encoder at for this target, if it is worth a reopen now
+    pub fn consider(&mut self, target_bps: u64, now: std::time::Instant) -> Option<u64> {
+        let wanted = target_bps.clamp(Self::FLOOR_BPS, self.ceiling);
+        let since = self.last_change.map(|at| now.duration_since(at));
+        let ratio = wanted as f64 / self.current as f64;
+        let change = if ratio < Self::DROP {
+            since.is_none_or(|since| since >= Self::DROP_INTERVAL)
+        } else if ratio > Self::RISE || (wanted == self.ceiling && self.current < self.ceiling) {
+            // a rise to the ceiling counts even when small, or the encoder would stay just
+            // under it
+            since.is_none_or(|since| since >= Self::RISE_INTERVAL)
+        } else {
+            false
+        };
+
+        if !change {
+            return None;
+        }
+
+        self.current = wanted;
+        self.last_change = Some(now);
+
+        Some(wanted)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn follows_drops_quickly_and_rises_slowly() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut rate = RateFollower::new(8_000_000);
+
+        // small moves are ignored
+        assert_eq!(rate.consider(7_500_000, at(0)), None);
+        // a drop is followed at once
+        assert_eq!(rate.consider(4_000_000, at(100)), Some(4_000_000));
+        // but not again within half a second
+        assert_eq!(rate.consider(2_000_000, at(300)), None);
+        assert_eq!(rate.consider(2_000_000, at(700)), Some(2_000_000));
+        // a rise waits two seconds after the last change
+        assert_eq!(rate.consider(6_000_000, at(1_000)), None);
+        assert_eq!(rate.consider(6_000_000, at(2_800)), Some(6_000_000));
+        // a small rise that reaches the ceiling still counts
+        assert_eq!(rate.consider(7_000_000, at(3_000)), None);
+        assert_eq!(rate.consider(8_000_000, at(4_900)), Some(8_000_000));
+        // never above the ceiling or below the floor
+        assert_eq!(rate.consider(20_000_000, at(5_000)), None);
+        assert_eq!(
+            rate.consider(10_000, at(6_000)),
+            Some(RateFollower::FLOOR_BPS)
+        );
+        assert_eq!(rate.current(), RateFollower::FLOOR_BPS);
+    }
+
+    /// moving bars, a gradient and a little texture: ordinary, compressible content
+    fn picture(frame: u32) -> impl FnOnce(&mut [u8], usize, &mut [u8], usize) {
+        move |y, y_stride, uv, _| {
+            for (row, line) in y.chunks_mut(y_stride).enumerate() {
+                for (column, pixel) in line.iter_mut().enumerate() {
+                    let bars = ((column as u32 + frame * 6) / 24 % 2) * 120;
+                    let grain = (column as u32 ^ row as u32 ^ frame) & 15;
+
+                    *pixel = (bars + row as u32 / 8 + grain).min(255) as u8;
+                }
+            }
+
+            uv.fill(128);
+        }
+    }
+
+    /// average bytes a frame over `frames`, and the first frame's size
+    fn encode(
+        encoder: &mut H264Encoder,
+        frames: std::ops::Range<u32>,
+        key_first: bool,
+    ) -> (usize, usize) {
+        let count = frames.len();
+        let mut total = 0;
+        let mut first = None;
+
+        for frame in frames {
+            let key = key_first && first.is_none();
+            let bytes: usize = encoder
+                .encode(i64::from(frame) * 16_667, key, picture(frame))
+                .unwrap()
+                .iter()
+                .map(|packet| packet.data.len())
+                .sum();
+
+            first.get_or_insert(bytes);
+            total += bytes;
+        }
+
+        (total / count, first.unwrap_or(0))
+    }
+
+    /// FFmpeg's VA-API encoder fixes its rate control when it opens (asking it for a new
+    /// bitrate mid-stream changed nothing), so following libwebrtc's target means opening
+    /// a new encoder: this measures what that costs
+    #[test]
+    #[ignore = "needs a VA-API GPU"]
+    fn reopening_changes_bitrate() {
+        let mut encoder = H264Encoder::new(1920, 1080, 60, 8_000_000).unwrap();
+
+        encode(&mut encoder, 0..60, true);
+        let (high, _) = encode(&mut encoder, 60..180, false);
+
+        let started = Instant::now();
+        let mut encoder = H264Encoder::new(1920, 1080, 60, 2_000_000).unwrap();
+        let reopen = started.elapsed();
+        let (low, keyframe) = encode(&mut encoder, 180..300, true);
+
+        println!(
+            "8 Mb/s: {high} bytes a frame (target 16667); reopened at 2 Mb/s in {:.1} ms: \
+             {low} bytes a frame (target 4167), first keyframe {keyframe} bytes",
+            reopen.as_secs_f64() * 1000.0
+        );
+        assert!((low as f64) < high as f64 * 0.5);
+    }
+}
