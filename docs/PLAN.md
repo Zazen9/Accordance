@@ -22,22 +22,21 @@ Always current: updated after every completed step, so work can resume from here
 session ends without warning (usage limits, crashes). Each step names what "done" means.
 Mark the step being worked on with **(in progress)**.
 
-1. **(in progress)** Live test for `trpc-client` against the local Accordance server (`bun dev` in
-   `accordance/apps/server`): `others.handshake` succeeds. Needs the server running.
-2. Build `accordance-api`: `POST /login`, `others.handshake`, `others.joinServer` and the
-   voice routes listed under Prototype A. Done when a Rust test logs in and joins the
-   server with a dev test account (two dev accounts still to be created).
-3. Finish `mediasoup-signaling`: port `ortc` (capabilities and RTP parameters),
+1. **(in progress)** Finish `mediasoup-signaling`: port `ortc` (capabilities and RTP parameters),
    `commonUtils`/`unifiedPlanUtils`, `RemoteSdp`/`RemoteMediaSection` and the Chrome111
    send/receive steps, audio only. Fixture harness in `tools/fixtures`: router capabilities
    from a real mediasoup worker with Accordance's codec list, browser SDP captured from
    Chromium in the desktop app's browser pane (`tools/sdp-capture`, served by the
    `sdp-capture` entry in `/home/bruce/Projects/.claude/launch.json`). Done when the Rust
    output matches mediasoup-client's on every fixture.
-4. `voice-engine` native (LiveKit `libwebrtc` + `cpal`), then web (`web-sys`), then the
+2. `voice-engine` native (LiveKit `libwebrtc` + `cpal`), then web (`web-sys`), then the
    Dioxus `app`.
 
-Already done: first commit (workspace skeleton, `trpc-client` with protocol tests, the
+Already done: `accordance-api` (login over HTTP, typed server and voice procedures, native
+and wasm32) with live tests that pass against the local dev server: login, handshake,
+`joinServer`, `voice.join`, the `onJoin` event reaching a second account, transport creation
+and leave (`cargo test -p accordance-api -- --ignored`). This also proves `trpc-client`
+against the real server. First commit (workspace skeleton, `trpc-client` with protocol tests, the
 sdp-transform port in `mediasoup-signaling/src/sdp.rs`, `NOTICE`). CI workflow `.github/workflows/ci.yml` (fmt, clippy, test on an
 OS matrix starting with Ubuntu 24.04, plus a wasm32 build check), passing locally; it runs on
 GitHub once the repository is pushed. Rust 1.100.1 stable with the wasm32 target, `dioxus-cli` 0.7.11 (Dioxus 0.7.10
@@ -129,6 +128,20 @@ custom noise suppression.
   from LiveKit's GitHub releases.
 - Test against the local Accordance server (`bun dev` in `accordance/apps/server`) with two
   test accounts in the dev database only.
+
+### Local dev server
+
+- Started from the desktop app's browser pane with the `accordance-server` entry in
+  `/home/bruce/Projects/.claude/launch.json`: `bun src/index.ts` in
+  `accordance/apps/server` with `ACCORDANCE_PORT=4995` and `ACCORDANCE_WEBRTC_PORT=40200`.
+  Dev data is in `accordance/apps/server/data` (created on first start).
+- Port 4991 was already held by leftover test servers from earlier Tauri test runs
+  (`bun src/index.ts` with `/tmp/accordance-tauri-test-*/e2e-data`), hence 4995.
+- Test accounts `rs-test-1` and `rs-test-2` with generated passwords live in
+  `tools/dev-server.env.example`; they are registered on first login and exist only in
+  that dev database.
+- The WebSocket URL needs a trailing `/` (`ws://host:port/?connectionParams=1`); without
+  it the server answers the upgrade with 400.
 
 ### Risks
 
@@ -276,6 +289,9 @@ builds a release by hand on their own machine.
 
 Newest first. One line per meaningful change: date, what changed, why.
 
+- 2026-11-29: `accordance-api` done; live tests pass against the local dev server (login,
+  handshake, joinServer, voice join, subscription events, transports). Dev server moved to
+  port 4995 because leftover Tauri test servers hold 4991.
 - 2026-11-29: Toolchain done. `trpc-client` written (native and wasm32) with protocol
   tests; sdp-transform ported for `mediasoup-signaling`. Decided on audio-only probing for
   Prototype A (H264 matching moves to Prototype B).

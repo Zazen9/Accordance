@@ -1,0 +1,114 @@
+//! Live tests against a local Accordance dev server, see `tools/dev-server.env.example`.
+//! Run with `cargo test -p accordance-api -- --ignored` while the server is up.
+
+use accordance_api::{
+    ServerUrl, Session,
+    types::{JoinVoiceState, UserVoiceState},
+};
+use std::{collections::HashMap, time::Duration};
+
+fn dev_env() -> HashMap<String, String> {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tools/dev-server.env.example"
+    );
+    let mut values: HashMap<String, String> = std::fs::read_to_string(path)
+        .expect("tools/dev-server.env.example")
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .filter_map(|line| line.split_once('='))
+        .map(|(key, value)| (key.trim().to_owned(), value.trim().to_owned()))
+        .collect();
+
+    // the environment wins, so CI or another machine can point elsewhere
+    for (key, value) in std::env::vars() {
+        if key.starts_with("ACCORDANCE_TEST_") {
+            values.insert(key, value);
+        }
+    }
+
+    values
+}
+
+async fn signed_in(account: u8) -> (Session, accordance_api::types::JoinedServer) {
+    let env = dev_env();
+    let server = ServerUrl::parse(&env["ACCORDANCE_TEST_URL"]).unwrap();
+    let identity = &env[&format!("ACCORDANCE_TEST_IDENTITY_{account}")];
+    let password = &env[&format!("ACCORDANCE_TEST_PASSWORD_{account}")];
+
+    let token = accordance_api::login(&server, identity, password)
+        .await
+        .expect("login");
+    let session = Session::connect(&server, &token).await.expect("connect");
+    let handshake = session.handshake().await.expect("handshake");
+
+    assert!(!handshake.handshake_hash.is_empty());
+
+    let joined = session
+        .join_server(&handshake.handshake_hash, None)
+        .await
+        .expect("joinServer");
+
+    (session, joined)
+}
+
+#[tokio::test]
+#[ignore = "needs the local Accordance dev server"]
+async fn logs_in_and_joins_the_server() {
+    let (_session, joined) = signed_in(1).await;
+
+    assert!(joined.own_user_id > 0);
+    assert!(joined.user_name(joined.own_user_id).is_some());
+    assert!(
+        joined.voice_channels().next().is_some(),
+        "the default server has a voice channel"
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs the local Accordance dev server"]
+async fn joins_voice_and_others_are_told() {
+    let (watcher, _) = signed_in(2).await;
+    let (speaker, joined) = signed_in(1).await;
+    let channel = joined.voice_channels().next().expect("a voice channel").id;
+
+    let mut joins = watcher.on_user_join_voice().expect("subscribe");
+
+    // subscriptions start asynchronously on the server
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let voice = speaker
+        .join_voice(channel, JoinVoiceState::default())
+        .await
+        .expect("voice.join");
+
+    assert!(
+        voice.router_rtp_capabilities["codecs"]
+            .as_array()
+            .is_some_and(|c| !c.is_empty())
+    );
+
+    let event: UserVoiceState = tokio::time::timeout(Duration::from_secs(5), joins.next_as())
+        .await
+        .expect("join event in time")
+        .expect("subscription open")
+        .expect("decodes");
+
+    assert_eq!(event.channel_id, channel);
+    assert_eq!(event.user_id, joined.own_user_id);
+
+    let transport = speaker
+        .create_producer_transport()
+        .await
+        .expect("createProducerTransport");
+
+    assert!(!transport.id.is_empty());
+    assert!(
+        transport
+            .ice_candidates
+            .as_array()
+            .is_some_and(|c| !c.is_empty())
+    );
+
+    speaker.leave_voice().await.expect("voice.leave");
+}
