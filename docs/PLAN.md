@@ -46,7 +46,8 @@ whole sequence records and sends (own level 0.3 to 0.9, packets flowing after th
 rejoin). The app's first-join failure was this too: the earlier run had joined and left
 before. Confirmed in the desktop app with the real mic: a session, then a rejoin, both
 recording and sending (695 packets in the second one; recording pauses while muted and
-resumes on unmute). Mic input set to 65% (it clipped at 100%).
+resumes on unmute), and your own speaking dot lit while talking. Mic input set to 65%
+(it clipped at 100%).
 
 Your own speaking indicator. `Voice::mic_level()` gives the level of what
 this client sends (0 while muted): on desktop WebRTC's `media-source` audio level read
