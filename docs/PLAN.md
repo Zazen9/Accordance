@@ -28,13 +28,32 @@ Mark the step being worked on with **(in progress)**.
    voice channel in the browser (dev client: `bun dev` in `accordance/apps/client`, pointed
    at the dev server on port 4995), and confirm both sides hear each other and the React
    client shows mute (`--muted`). Needs a person with a microphone; not automated.
-2. The Dioxus `app` for web and desktop (server URL, login, voice channel list, join and
-   leave, mute, participants with a speaking indicator from `Voice::levels`).
+2. **(waiting on the user)** Desktop build of the `app`: it compiles and passes clippy,
+   but linking needs `libxdo` (Dioxus desktop's menu crate `muda` requires it on Linux and
+   cannot be switched off), which is not installed: `sudo pacman -S xdotool`. Then
+   `dx serve --platform desktop` in `crates/app`, sign in, join with the test tone and
+   check the same things as the web build (below).
+3. Manual check of the app with people on the React client (criteria 1, 2 and 4 through
+   the app rather than the examples): desktop and web app with the microphone, someone in
+   the React client, both hear each other, mute shows there.
+4. Own speaking indicator: the engines only measure remote levels, so your own name never
+   lights up. Add a local level to `Voice::levels` (native: the send track's audio level
+   from stats or a sink on the device track; web: an analyser on the send track).
 
 The manual check in step 1 can also cover the web engine (criterion 2) once the app
 exists, since the check page sends a tone rather than a microphone.
 
-Already done: desktop and web engines hear each other (done criterion 3), automated:
+Already done: the Dioxus `app` (`crates/app`: `login.rs`, `server.rs`) works on the web
+against the dev server: sign in, voice channels with who is in each (live from
+`voice.onJoin`/`onUpdateState`/`onLeave`), join, mute with the muted badge, unmute, leave,
+and a green speaking dot from `Voice::levels`, with an option to send a test tone instead
+of the microphone. Checked in the browser pane against the desktop engine
+(`examples/cross_check.rs`): it heard the app at RMS 0.21 and saw it leave. Build with
+`dx build --platform web` in `crates/app` and serve
+`target/dx/app/debug/web/public` (the `app-web` entry in
+`/home/bruce/Projects/.claude/launch.json`, port 8767).
+
+Desktop and web engines hear each other (done criterion 3), automated:
 start `cargo run -p voice-engine --example cross_check` (desktop, account 1, 440 Hz tone),
 then press Cross check on the `tools/web-voice-check` page (browser, account 2, 660 Hz);
 each side waits to hear the other, the browser leaves and the desktop must see it go.
@@ -150,7 +169,9 @@ custom noise suppression.
 
 ### Setup
 
-- System packages (CachyOS): `rustup clang alsa-lib pkgconf webkit2gtk-4.1`. `cpal` is not
+- System packages (CachyOS): `rustup clang alsa-lib pkgconf webkit2gtk-4.1 xdotool`
+  (`xdotool` gives `libxdo`, which Dioxus desktop links on Linux; CI installs
+  `libxdo-dev`). `cpal` is not
   used after all (WebRTC's own audio device module handles devices).
 - `rustup default stable`, `rustup target add wasm32-unknown-unknown`, `dioxus-cli`.
 - The first native build downloads Google's prebuilt WebRTC library (a few hundred MB)
@@ -361,6 +382,9 @@ server. Standalone server binaries are also published for people who don't use D
 
 Newest first. One line per meaningful change: date, what changed, why.
 
+- 2026-11-30: Dioxus `app` written; the web build works end to end against the dev server
+  and the desktop engine. The desktop build needs `libxdo` (xdotool), added to setup and
+  CI. CI's wasm job lints the web app. Next: desktop app once xdotool is installed.
 - 2026-11-30: Desktop/web cross check passes (criterion 3): `examples/cross_check.rs` plus
   the page's Cross check button. Fixed both engines keeping people who left (the server
   sends no producer closed on leave; now handled from `voice.onLeave`, like the React

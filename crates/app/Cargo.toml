@@ -1,6 +1,26 @@
 [package]
 name = "app"
 version = "0.1.0"
-edition = "2024"
+description = "Accordance client in Dioxus, for the web and desktop"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
 
 [dependencies]
+accordance-api.workspace = true
+dioxus = "0.7.10"
+futures.workspace = true
+serde_json.workspace = true
+voice-engine.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tokio = { workspace = true, features = ["time"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+gloo-timers.workspace = true
+
+[features]
+# `dx serve --platform web|desktop` picks one; plain cargo builds the desktop app
+default = ["desktop"]
+web = ["dioxus/web"]
+desktop = ["dioxus/desktop"]
