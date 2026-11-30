@@ -28,8 +28,8 @@ Mark the step being worked on with **(in progress)**.
 1. **(in progress)** Desktop-to-desktop 1080p60 (Prototype B done criterion 2). Reached
    with a synthetic native sender and software encoding (results under "Already done").
    Next, in order:
-   - a. **(in progress)** Hardware H264 bitrate control: follows libwebrtc's target now (see
-     "Already done"). Left: test under a limited link. Needs the user (sudo), for example
+   - a. **(deferred by the user, 2026-11-30)** Hardware H264 bitrate control: follows
+     libwebrtc's target now (see "Already done"). Left: test under a limited link. Needs the user (sudo), for example
      `sudo tc qdisc add dev lo root tbf rate 4mbit burst 32kbit latency 50ms` before a
      sender/receiver run and `sudo tc qdisc del dev lo root` after; that limits all
      loopback traffic (both legs share it). Check that the encoder drops with the target,
