@@ -22,26 +22,12 @@ Always current: updated after every completed step, so work can resume from here
 session ends without warning (usage limits, crashes). Each step names what "done" means.
 Mark the step being worked on with **(in progress)**.
 
-1. **(in progress)** Prototype B, step 1: receive video in `mediasoup-signaling`, checked
-   against mediasoup-client on fixtures. Findings so far: mediasoup-client 3.26's probe
-   (`Chrome111.getNativeRtpCapabilities`) adds an audio transceiver and a video one with
-   `sendEncodings: [{ scalabilityMode: 'L3T3' }]` (for the Dependency Descriptor
-   extension); our probes are audio only. The server offers VP9, VP8, H264 (42e01f,
-   640032, 4d0032) and AV1; mediasoup-client matches H264 with the
-   `h264-profile-level-id` library, which is not ported (our `ortc` treats H264 as no
-   match). libwebrtc 0.4.2 has `RtpEncodingParameters::scalability_mode`. Sub-steps:
-   - a. Done: the shared mediasoup-client replay is in `tools/fixtures/replay.ts`; both
-     audio fixtures regenerate byte for byte unchanged.
-   - b. Done: `tools/fixtures/generate-video.ts` (one producer per server video codec on a
-     real worker, a consumer of each, all received in order on one transport).
-   - c. Done: `tools/fixtures/chromium-video.json` (Chromium 156 in the browser pane, all
-     six codecs) and `libwebrtc-video.json` (`capture_fixture -- video-probes` and
-     `-- video-answers`). Finding: libwebrtc 0.4.2 offers H264 Baseline and Main only
-     (42001f, 42e01f, 4d001f), so it cannot consume the server's H264 High (640032); a
-     sender using H264 High could not be shown on the desktop. Chromium can.
-   - d. Port `h264-profile-level-id` (isSameProfile, the answer's profile-level-id).
-   - e. Probes with video in `mediasoup-signaling`/`voice-engine`, then the Rust test
-     comparing every step with the video fixtures.
+1. Prototype B, step 2: receive and decode one remote webcam stream with libwebrtc in
+   `voice-engine` (receive only): consume `video` producers next to audio, get frames from
+   the remote video track (`NativeVideoStream`), and measure frames per second decoded.
+   Needs a video producer on the dev server: a browser page that sends a camera or a
+   canvas stream (the React client, or a small test page like `tools/web-voice-check`).
+   Remember libwebrtc has no H264 High (step 1 findings).
 2. **(deferred validation)** Manual check of the desktop engine with people on the React web
    client (done criterion 1): run
    `cargo run -p voice-engine --example join -- --account 1` while someone is in the same
@@ -51,7 +37,21 @@ Mark the step being worked on with **(in progress)**.
    through the desktop and web apps when convenient. Prototype A is treated as complete
    for moving forward, with this real-client interop check explicitly outstanding.
 
-Already done: playout to the speakers. `cargo run -p voice-engine --example playout_check`
+Already done: Prototype B step 1, video receive in `mediasoup-signaling`. Both engines
+probe as mediasoup-client does (an audio and a video transceiver, the video one with an
+`L3T3` scalability mode). `h264-profile-level-id` is ported (`src/h264.rs`, with its own
+unit tests), and strict H264 matching rewrites the matched codecs' `profile-level-id` in
+place as `matchCodecs({ modify: true })` does, including the router copy the send pass
+sees (the fixtures show the server's 640032/4d0032 become 64001f/4d001f). New fixtures
+`tools/fixtures/chromium-video.json` and `libwebrtc-video.json` (from
+`tools/fixtures/generate-video.ts`: one consumer per server video codec, all received in
+order on one transport) match exactly: `cargo test -p mediasoup-signaling` compares the
+device capabilities, each consumer's parameters, offer, answer and the DTLS parameters.
+Findings: libwebrtc 0.4.2 has no H264 High (it offers 42001f, 42e01f, 4d001f), so it
+cannot consume the server's H264 High codec; Chromium can. Sending video still keeps the
+router unchanged per send (only matters once video is sent).
+
+Playout to the speakers. `cargo run -p voice-engine --example playout_check`
 (two clients in one process, tones only, no microphone; plays a 440 Hz tone for about
 4 s) has the listener hear the speaker at RMS 0.214 with no concealed samples, WebRTC's
 playout initialised, and PipeWire showing the process playing on the speakers. Hearing a
@@ -498,6 +498,10 @@ server. Standalone server binaries are also published for people who don't use D
 
 Newest first. One line per meaningful change: date, what changed, why.
 
+- 2026-11-30: Prototype B step 1 done: video receive in `mediasoup-signaling` matches
+  mediasoup-client on Chromium and libwebrtc fixtures for every server video codec;
+  `h264-profile-level-id` ported; probes now include video. Found libwebrtc lacks H264
+  High. Next: decode a remote webcam stream.
 - 2026-11-30: Noted that the dead audio module may come from our old engine (receiving in
   the microphone's factory), not libwebrtc; untested.
 - 2026-11-30: Started Prototype B after reconciling the latest real-microphone and speaker

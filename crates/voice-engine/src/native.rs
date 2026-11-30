@@ -25,6 +25,7 @@ use libwebrtc::{
     peer_connection_factory::{
         PeerConnectionFactory, RtcConfiguration, native::PeerConnectionFactoryExt,
     },
+    rtp_parameters::RtpEncodingParameters,
     rtp_transceiver::{RtpTransceiverDirection, RtpTransceiverInit},
     session_description::{SdpType, SessionDescription},
     stats::RtcStats,
@@ -70,8 +71,8 @@ fn transport_parameters(options: &TransportOptions) -> Result<TransportParameter
     Ok(TransportParameters::from_json(&value))
 }
 
-/// an offer from a throwaway PeerConnection with one audio transceiver, which is how
-/// mediasoup-client learns what the engine supports
+/// an offer from a throwaway PeerConnection with an audio and a video transceiver, which is
+/// how mediasoup-client learns what the engine supports (`Chrome111`)
 async fn probe(
     factory: &PeerConnectionFactory,
     direction: RtpTransceiverDirection,
@@ -86,6 +87,20 @@ async fn probe(
             direction,
             stream_ids: Vec::new(),
             send_encodings: Vec::new(),
+        },
+    )
+    .map_err(webrtc)?;
+    // a scalability mode, as mediasoup-client sets, brings in the Dependency Descriptor
+    // header extension
+    pc.add_transceiver_for_media(
+        MediaType::Video,
+        RtpTransceiverInit {
+            direction,
+            stream_ids: Vec::new(),
+            send_encodings: vec![RtpEncodingParameters {
+                scalability_mode: Some("L3T3".into()),
+                ..RtpEncodingParameters::default()
+            }],
         },
     )
     .map_err(webrtc)?;

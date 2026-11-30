@@ -132,12 +132,22 @@ fn transceiver_init(
     init
 }
 
-/// an offer from a throwaway PeerConnection with one audio transceiver, which is how
-/// mediasoup-client learns what the browser supports
+/// an offer from a throwaway PeerConnection with an audio and a video transceiver, which is
+/// how mediasoup-client learns what the browser supports (`Chrome111`)
 async fn probe(direction: RtcRtpTransceiverDirection) -> Result<String> {
     let pc = new_peer_connection()?;
 
     pc.add_transceiver_with_str_and_init("audio", &transceiver_init(direction, &[]));
+
+    // a scalability mode, as mediasoup-client sets, brings in the Dependency Descriptor
+    // header extension
+    let video = transceiver_init(direction, &[]);
+    let encoding = js_sys::Object::new();
+
+    // a plain object: web-sys only has `scalabilityMode` behind its unstable APIs flag
+    Reflect::set(&encoding, &"scalabilityMode".into(), &"L3T3".into()).map_err(webrtc)?;
+    video.set_send_encodings(&Array::of1(&encoding));
+    pc.add_transceiver_with_str_and_init("video", &video);
 
     let offer = create(&pc, true).await;
 

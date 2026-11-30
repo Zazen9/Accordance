@@ -1,10 +1,12 @@
-//! Rust port of the audio signaling part of mediasoup-client 3.26 (see `NOTICE`).
+//! Rust port of the signaling part of mediasoup-client 3.26 (see `NOTICE`): audio send
+//! and receive, and video receive.
 //!
 //! The port turns the mediasoup server's parameters into SDP for a WebRTC engine and back,
 //! without touching the engine itself: see [`handler`] for the send and receive steps.
 //! Values are `serde_json::Value`s shaped exactly like mediasoup-client's objects, so
 //! results compare directly with fixtures captured from the JavaScript.
 
+pub mod h264;
 pub mod handler;
 mod js;
 pub mod ortc;

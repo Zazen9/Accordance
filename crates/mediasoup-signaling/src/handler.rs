@@ -49,8 +49,8 @@ pub struct Device {
 
 impl Device {
     /// `recv_probe_sdp` and `send_probe_sdp` are offers from a throwaway PeerConnection with
-    /// one audio transceiver, `recvonly` and `sendonly` respectively (the prototype probes
-    /// audio only; mediasoup-client also adds a video transceiver)
+    /// an audio and a video transceiver (the video one with an `L3T3` scalability mode),
+    /// `recvonly` and `sendonly` respectively, as `Chrome111.getNativeRtpCapabilities` makes
     pub fn load(
         router_rtp_capabilities: &Value,
         recv_probe_sdp: &str,
@@ -70,12 +70,14 @@ impl Device {
 
         ortc::validate_and_normalize_rtp_capabilities(&mut native_send)?;
 
-        let recv_extended = ortc::get_extended_rtp_capabilities(&native_recv, &router, false);
+        let recv_extended =
+            ortc::get_extended_rtp_capabilities(&mut native_recv, &mut router, false);
         let mut recv_rtp_capabilities = ortc::get_recv_rtp_capabilities(&recv_extended);
 
         ortc::validate_and_normalize_rtp_capabilities(&mut recv_rtp_capabilities)?;
 
-        let send_extended = ortc::get_extended_rtp_capabilities(&native_send, &router, false);
+        let send_extended =
+            ortc::get_extended_rtp_capabilities(&mut native_send, &mut router, false);
         let mut send_rtp_capabilities = ortc::get_send_rtp_capabilities(&send_extended);
 
         ortc::validate_and_normalize_rtp_capabilities(&mut send_rtp_capabilities)?;
@@ -116,8 +118,13 @@ impl Device {
         ortc::can_send(kind, &self.send_rtp_capabilities)
     }
 
+    /// mediasoup-client changes its router capabilities here too (H264 levels); kept
+    /// unchanged here, which only matters once video is sent
     fn send_extended_rtp_capabilities(&self, native: &Value) -> Value {
-        ortc::get_extended_rtp_capabilities(native, &self.router_rtp_capabilities, false)
+        let mut native = native.clone();
+        let mut router = self.router_rtp_capabilities.clone();
+
+        ortc::get_extended_rtp_capabilities(&mut native, &mut router, false)
     }
 }
 

@@ -5,11 +5,12 @@
 //! `rtcp.reducedSize` is always forced to `true`, and an RTCP feedback `parameter` that is
 //! missing differs from an empty one until normalisation adds `""`.
 //!
-//! Not ported yet: strict H264 matching (profile and level negotiation). The prototype only
-//! probes audio, so the router's H264 codecs never meet a local one. A strict H264 match
-//! returns false rather than guessing.
+//! Strict H264 matching uses the port of h264-profile-level-id in [`crate::h264`]. Where
+//! mediasoup-client matches with `modify: true` (building extended capabilities), the
+//! chosen `profile-level-id` is written into both codecs in place, as in JavaScript: the
+//! router's capabilities change for every later match, which the fixtures record.
 
-use crate::{Error, Result, js};
+use crate::{Error, Result, h264, js};
 use regex::Regex;
 use serde_json::{Map, Value, json};
 use std::sync::LazyLock;
@@ -362,27 +363,92 @@ fn parameter_or_zero(codec: &Value, key: &str) -> Value {
     }
 }
 
-fn match_codecs(a: &Value, b: &Value, strict: bool) -> bool {
+/// what `matchCodecs` with `modify` does to both codecs' `profile-level-id` on a match
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ProfileLevelChange {
+    /// not a strict H264 match: nothing changes
+    Keep,
+    Set(String),
+    Delete,
+}
+
+/// `matchCodecs`: `None` when the codecs do not match
+fn codec_match(a: &Value, b: &Value, strict: bool) -> Option<ProfileLevelChange> {
     let a_mime = lower_mime_type(a);
 
     if a_mime != lower_mime_type(b) {
-        return false;
+        return None;
     }
 
-    if js::get(a, "clockRate") != js::get(b, "clockRate")
-        || js::get(a, "channels") != js::get(b, "channels")
+    if !js::strict_equal(js::get(a, "clockRate"), js::get(b, "clockRate"))
+        || !js::strict_equal(js::get(a, "channels"), js::get(b, "channels"))
     {
-        return false;
+        return None;
     }
+
+    let params = |codec: &Value| codec.get("parameters").cloned().unwrap_or(json!({}));
 
     match a_mime.as_str() {
-        // profile negotiation (h264-profile-level-id) is not ported; see the module notes
-        "video/h264" if strict => false,
-        "video/vp9" if strict => {
-            parameter_or_zero(a, "profile-id") == parameter_or_zero(b, "profile-id")
+        "video/h264" if strict => {
+            let (a_params, b_params) = (params(a), params(b));
+
+            if !js::strict_equal(
+                Some(&parameter_or_zero(a, "packetization-mode")),
+                Some(&parameter_or_zero(b, "packetization-mode")),
+            ) || !h264::is_same_profile(&a_params, &b_params)
+            {
+                return None;
+            }
+
+            match h264::generate_profile_level_id_string_for_answer(&a_params, &b_params) {
+                Err(_) => None,
+                Ok(Some(selected)) => Some(ProfileLevelChange::Set(selected)),
+                Ok(None) => Some(ProfileLevelChange::Delete),
+            }
         }
-        _ => true,
+        "video/vp9" if strict => js::strict_equal(
+            Some(&parameter_or_zero(a, "profile-id")),
+            Some(&parameter_or_zero(b, "profile-id")),
+        )
+        .then_some(ProfileLevelChange::Keep),
+        _ => Some(ProfileLevelChange::Keep),
     }
+}
+
+fn match_codecs(a: &Value, b: &Value, strict: bool) -> bool {
+    codec_match(a, b, strict).is_some()
+}
+
+/// the `modify` part of `matchCodecs`, applied to one codec
+fn apply_profile_level_change(codec: &mut Value, change: &ProfileLevelChange) {
+    let Some(parameters) = codec.get_mut("parameters").and_then(Value::as_object_mut) else {
+        return;
+    };
+
+    match change {
+        ProfileLevelChange::Keep => {}
+        ProfileLevelChange::Set(selected) => {
+            parameters.insert("profile-level-id".into(), json!(selected));
+        }
+        ProfileLevelChange::Delete => {
+            parameters.remove("profile-level-id");
+        }
+    }
+}
+
+/// the first codec in `candidates` matching `codec` strictly (`candidate` first, as the
+/// JavaScript calls it), with both changed as `modify` does; its index
+fn find_match_and_modify(candidates: &mut Value, codec: &mut Value) -> Option<usize> {
+    let list = candidates.get_mut("codecs").and_then(Value::as_array_mut)?;
+
+    list.iter_mut().enumerate().find_map(|(index, candidate)| {
+        let change = codec_match(candidate, codec, true)?;
+
+        apply_profile_level_change(candidate, &change);
+        apply_profile_level_change(codec, &change);
+
+        Some(index)
+    })
 }
 
 fn match_header_extensions(a: &Value, b: &Value) -> bool {
@@ -469,38 +535,39 @@ fn extended_codec(local: &Value, remote: &Value) -> Value {
     Value::Object(codec)
 }
 
-/// `ortc.getExtendedRtpCapabilities`
+/// `ortc.getExtendedRtpCapabilities`. Like the JavaScript it changes the matched H264
+/// codecs of both `local_caps` and `remote_caps` in place (see the module notes)
 pub fn get_extended_rtp_capabilities(
-    local_caps: &Value,
-    remote_caps: &Value,
+    local_caps: &mut Value,
+    remote_caps: &mut Value,
     prefer_local_codecs_order: bool,
 ) -> Value {
     let mut codecs = Vec::new();
 
     if prefer_local_codecs_order {
-        for local in codecs_of(local_caps) {
-            if is_rtx_codec(Some(local)) {
+        for index in 0..codecs_of(local_caps).len() {
+            if is_rtx_codec(codecs_of(local_caps).get(index)) {
                 continue;
             }
 
-            if let Some(remote) = codecs_of(remote_caps)
-                .iter()
-                .find(|remote| match_codecs(remote, local, true))
-            {
-                codecs.push(extended_codec(local, remote));
+            let mut local = codecs_of(local_caps)[index].clone();
+
+            if let Some(found) = find_match_and_modify(remote_caps, &mut local) {
+                local_caps["codecs"][index] = local.clone();
+                codecs.push(extended_codec(&local, &codecs_of(remote_caps)[found]));
             }
         }
     } else {
-        for remote in codecs_of(remote_caps) {
-            if is_rtx_codec(Some(remote)) {
+        for index in 0..codecs_of(remote_caps).len() {
+            if is_rtx_codec(codecs_of(remote_caps).get(index)) {
                 continue;
             }
 
-            if let Some(local) = codecs_of(local_caps)
-                .iter()
-                .find(|local| match_codecs(local, remote, true))
-            {
-                codecs.push(extended_codec(local, remote));
+            let mut remote = codecs_of(remote_caps)[index].clone();
+
+            if let Some(found) = find_match_and_modify(local_caps, &mut remote) {
+                remote_caps["codecs"][index] = remote.clone();
+                codecs.push(extended_codec(&codecs_of(local_caps)[found], &remote));
             }
         }
     }

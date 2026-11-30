@@ -1,5 +1,7 @@
-//! Compares the port with mediasoup-client 3.26 on every fixture in `tools/fixtures`
-//! (made by `tools/fixtures/generate.ts` from SDP captured from a real WebRTC engine).
+//! Compares the port with mediasoup-client 3.26 on every fixture in `tools/fixtures`, made
+//! from SDP captured from a real WebRTC engine: `<engine>.json` by
+//! `tools/fixtures/generate.ts` (audio send and receive), `<engine>-video.json` by
+//! `tools/fixtures/generate-video.ts` (one consumer per server video codec).
 
 use mediasoup_signaling::{CodecOptions, Device, RecvHandler, SendHandler, TransportParameters};
 use serde_json::Value;
@@ -65,6 +67,22 @@ fn accordance_mic_options() -> CodecOptions {
     }
 }
 
+/// the audio send and receive fixtures
+fn audio_fixtures() -> Vec<(String, Value)> {
+    fixtures()
+        .into_iter()
+        .filter(|(_, fixture)| fixture["expected"].get("send").is_some())
+        .collect()
+}
+
+/// the video receive fixtures
+fn video_fixtures() -> Vec<(String, Value)> {
+    fixtures()
+        .into_iter()
+        .filter(|(_, fixture)| fixture["expected"].get("receives").is_some())
+        .collect()
+}
+
 fn load(fixture: &Value) -> Device {
     let inputs = &fixture["inputs"];
 
@@ -117,12 +135,20 @@ fn device_load_matches() {
             expected["canProduceAudio"],
             "{name}: can produce audio"
         );
+
+        if let Some(can_produce_video) = expected.get("canProduceVideo") {
+            assert_eq!(
+                &Value::Bool(device.can_produce("video")),
+                can_produce_video,
+                "{name}: can produce video"
+            );
+        }
     }
 }
 
 #[test]
 fn send_matches() {
-    for (name, fixture) in fixtures() {
+    for (name, fixture) in audio_fixtures() {
         let device = load(&fixture);
         let inputs = &fixture["inputs"];
         let expected = &fixture["expected"]["send"];
@@ -177,7 +203,7 @@ fn send_matches() {
 
 #[test]
 fn receive_matches() {
-    for (name, fixture) in fixtures() {
+    for (name, fixture) in audio_fixtures() {
         let device = load(&fixture);
         let inputs = &fixture["inputs"];
         let expected = &fixture["expected"]["receive"];
@@ -226,5 +252,87 @@ fn receive_matches() {
                 .expect("first receive connects"),
             &expected["dtlsParameters"],
         );
+    }
+}
+
+/// every consumer in order on one receiving transport, as the React client receives
+/// several webcams and screen shares
+#[test]
+fn video_receive_matches() {
+    let fixtures = video_fixtures();
+
+    assert!(!fixtures.is_empty(), "no video fixtures");
+
+    for (name, fixture) in fixtures {
+        let device = load(&fixture);
+        let inputs = &fixture["inputs"];
+        let consumers: Vec<&Value> = inputs["consumers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|entry| entry["canConsume"] == Value::Bool(true))
+            .map(|entry| &entry["consumer"])
+            .collect();
+        let expected = fixture["expected"]["receives"].as_array().unwrap();
+        let answers = inputs["answers"].as_array().unwrap();
+        let mut handler =
+            RecvHandler::new(TransportParameters::from_json(&inputs["consumerTransport"]));
+
+        assert_eq!(consumers.len(), expected.len(), "{name}: consumers");
+
+        for (index, consumer) in consumers.into_iter().enumerate() {
+            let expected = &expected[index];
+            let mime_type = consumer["rtpParameters"]["codecs"][0]["mimeType"]
+                .as_str()
+                .unwrap_or_default();
+            let step = format!("{name} #{index} ({mime_type})");
+            let prepared = handler
+                .prepare_receive(
+                    &device,
+                    consumer["kind"].as_str().unwrap(),
+                    consumer["id"].as_str().unwrap(),
+                    &consumer["rtpParameters"],
+                )
+                .expect("prepare_receive");
+
+            assert_eq!(
+                Value::String(prepared.local_id.clone()),
+                expected["localId"],
+                "{step}: local id"
+            );
+            same(
+                &step,
+                "normalized consumer rtp parameters",
+                prepared.rtp_parameters(),
+                &expected["normalizedRtpParameters"],
+            );
+            same_text(
+                &step,
+                "receive offer sdp",
+                &prepared.offer_sdp,
+                expected["offerSdp"].as_str().unwrap(),
+            );
+
+            let completed = handler
+                .complete_receive(prepared, answers[index].as_str().unwrap())
+                .expect("complete_receive");
+
+            same_text(
+                &step,
+                "receive answer sdp",
+                &completed.answer_sdp,
+                expected["answerSdp"].as_str().unwrap(),
+            );
+
+            // only the first receive connects the transport
+            match (index, completed.dtls_parameters) {
+                (0, Some(dtls)) => {
+                    same(&step, "dtls parameters", &dtls, &expected["dtlsParameters"])
+                }
+                (0, None) => panic!("{step}: the first receive did not connect"),
+                (_, Some(_)) => panic!("{step}: a later receive connected again"),
+                (_, None) => {}
+            }
+        }
     }
 }
