@@ -22,15 +22,21 @@ Always current: updated after every completed step, so work can resume from here
 session ends without warning (usage limits, crashes). Each step names what "done" means.
 Mark the step being worked on with **(in progress)**.
 
-1. **(in progress)** Finish `mediasoup-signaling`: port `ortc` (capabilities and RTP
-   parameters), `commonUtils`/`unifiedPlanUtils`, `RemoteSdp`/`RemoteMediaSection` and the
-   Chrome111 send/receive steps, audio only, onto `serde_json::Value`. Done when the Rust
-   output matches `tools/fixtures/chromium.json` exactly. The fixture already exists (see
-   "Fixtures" below); what remains is the Rust code and its tests.
-2. `voice-engine` native (LiveKit `libwebrtc` + `cpal`), then web (`web-sys`), then the
-   Dioxus `app`.
+1. **(in progress)** `voice-engine` native: LiveKit `libwebrtc` 0.4.2 PeerConnection driven
+   by `mediasoup-signaling`, microphone and speakers through `cpal`. First milestone: a
+   test binary that logs in as `rs-test-1`, joins voice on the dev server, sends the
+   microphone and plays everyone else. Then capture a `libwebrtc` fixture with
+   `tools/fixtures/generate.ts` (the probe and send offers come from the engine instead of
+   the capture page) and check the port against it. The first build downloads Google's
+   prebuilt WebRTC library.
+2. `voice-engine` web (`web-sys` RTCPeerConnection and getUserMedia).
+3. The Dioxus `app` for web and desktop.
 
-Already done: `accordance-api` (login over HTTP, typed server and voice procedures, native
+Already done: `mediasoup-signaling` ports sdp-transform, `ortc`, `commonUtils`,
+`unifiedPlanUtils`, `RemoteSdp`/`RemoteMediaSection` and the Device/send/receive steps
+(audio, WebRTC transports), and matches mediasoup-client exactly on the Chromium fixture:
+capabilities, DTLS parameters, produce parameters and the SDP text both ways
+(`cargo test -p mediasoup-signaling`). `accordance-api` (login over HTTP, typed server and voice procedures, native
 and wasm32) with live tests that pass against the local dev server: login, handshake,
 `joinServer`, `voice.join`, the `onJoin` event reaching a second account, transport creation
 and leave (`cargo test -p accordance-api -- --ignored`). This also proves `trpc-client`
@@ -158,7 +164,8 @@ custom noise suppression.
 
 ### Risks
 
-- Porting the SDP logic correctly (mitigated by fixture tests against mediasoup-client).
+- Porting the SDP logic correctly. Retired for audio on Chromium: the port matches
+  mediasoup-client exactly; a `libwebrtc` fixture follows with the native engine.
 - LiveKit's `libwebrtc` crate working cleanly outside LiveKit's own system.
 
 ## Prototype B: next steps
@@ -291,6 +298,32 @@ builds a release by hand on their own machine.
   jobs are added when those platforms are first built, but the workflow is laid out as a
   matrix from the start.
 
+## Server deployment (Docker)
+
+The server's primary distribution is a **Docker image**, as with the current Accordance
+server. Standalone server binaries are also published for people who don't use Docker.
+
+- **Multi-arch image:** `linux/amd64` and `linux/arm64`, built and pushed by the release
+  workflow (Buildx), tagged with the version and `latest`. A development tag is built from
+  the main development branch, as `develop-image.yml` does today.
+- **Small image:** the Rust server is one static-ish binary, so use a slim base (for
+  example Debian slim or distroless). The web client bundle is embedded in, or shipped
+  alongside, the binary so the one container serves everything. mediasoup's Rust crate
+  builds its worker at compile time, so the image needs no separate worker binary.
+- **Same behaviour as today**, so existing deployments can move over:
+  - one data volume for the database, uploaded files and config;
+  - `PUID`/`PGID` to remap the user, dropping root before the server starts, plus support
+    for running as non-root directly (Kubernetes, rootless Podman);
+  - configuration through environment variables (the `ACCORDANCE_*` names) and a config
+    file in the data volume;
+  - ports: HTTP (4991 by default) and the WebRTC port, UDP and TCP (40000 by default);
+  - a `/healthz` endpoint for the container health check.
+- **Unraid:** keep a Community Applications template, as `templates/accordance.xml` does
+  in the current repository.
+- **Data compatibility:** the server rewrite reuses the existing SQLite schema and
+  migrations, so a current Accordance data volume should start under the Rust server
+  unchanged. This gets a migration test before the first release.
+
 ## Open questions
 
 - Support password-protected servers in Prototype A?
@@ -302,6 +335,12 @@ builds a release by hand on their own machine.
 
 Newest first. One line per meaningful change: date, what changed, why.
 
+- 2026-11-29: Added "Server deployment (Docker)": multi-arch image as the primary server
+  distribution, same volume, PUID/PGID, env vars, ports and Unraid template as today.
+- 2026-11-29: `mediasoup-signaling` done; matches mediasoup-client 3.26 exactly on the
+  Chromium fixture. The generator now snapshots the send extended capabilities before the
+  codec options are applied, since in JavaScript they share objects with the produce
+  parameters and change afterwards.
 - 2026-11-29: Fixture harness added (`tools/fixtures`, `tools/sdp-capture`); first fixture
   `chromium.json` from Chromium 156 and a real mediasoup 3.32.2 worker.
 - 2026-11-29: `accordance-api` done; live tests pass against the local dev server (login,

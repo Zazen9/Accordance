@@ -1312,9 +1312,7 @@
             "remotePayloadType": 112,
             "localParameters": {
               "minptime": 10,
-              "useinbandfec": 1,
-              "sprop-stereo": 0,
-              "usedtx": 0
+              "useinbandfec": 1
             },
             "remoteParameters": {
               "useinbandfec": 1,

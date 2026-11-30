@@ -138,6 +138,9 @@ const send = (device: ReturnType<typeof loadDevice>, transport: TTransport, capt
 
   const nativeRtpCapabilities = getLocalRtpCapabilities(localSdpObject);
   const extended = device.getSendExtendedRtpCapabilities(nativeRtpCapabilities);
+  // the sending parameters share their codec `parameters` objects with these, so the codec
+  // options applied below would show up here too; snapshot them as they are at this step
+  const extendedSnapshot = clone(extended);
   const sendingRtpParameters = ortc.getSendingRtpParameters('audio', extended);
 
   sendingRtpParameters.codecs = ortc.reduceCodecs(sendingRtpParameters.codecs, undefined);
@@ -180,7 +183,7 @@ const send = (device: ReturnType<typeof loadDevice>, transport: TTransport, capt
   ortc.validateAndNormalizeRtpParameters(sendingRtpParameters);
 
   return {
-    extendedRtpCapabilities: extended,
+    extendedRtpCapabilities: extendedSnapshot,
     dtlsParameters,
     rtpParameters: sendingRtpParameters,
     answerSdp
