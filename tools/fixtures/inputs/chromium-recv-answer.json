@@ -1,0 +1,5 @@
+{
+  "engine": "chromium",
+  "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Claude/6.28899.6 Chrome/156.0.8078.100 Safari/537.36",
+  "answerSdp": "v=0\r\no=- 4243232530809454221 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0\r\na=extmap-allow-mixed\r\na=msid-semantic: WMS\r\nm=audio 9 UDP/TLS/RTP/SAVPF 112\r\nc=IN IP4 0.0.0.0\r\na=rtcp:9 IN IP4 0.0.0.0\r\na=ice-ufrag:jtm4\r\na=ice-pwd:wB2Cuh/Xr0N39OT3zn8z5C+N\r\na=ice-options:trickle\r\na=fingerprint:sha-256 E3:90:FB:0F:38:A1:3E:14:3E:87:68:56:6F:74:EA:EA:96:4D:BF:57:60:B5:F3:04:64:7D:37:77:FC:23:11:A9\r\na=setup:active\r\na=mid:0\r\na=extmap:6 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\na=extmap:5 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01\r\na=extmap:1 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=recvonly\r\na=rtcp-mux\r\na=rtcp-rsize\r\na=rtpmap:112 opus/48000/2\r\na=rtcp-fb:112 transport-cc\r\na=fmtp:112 minptime=10;useinbandfec=1\r\n"
+}

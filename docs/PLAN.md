@@ -22,13 +22,11 @@ Always current: updated after every completed step, so work can resume from here
 session ends without warning (usage limits, crashes). Each step names what "done" means.
 Mark the step being worked on with **(in progress)**.
 
-1. **(in progress)** Finish `mediasoup-signaling`: port `ortc` (capabilities and RTP parameters),
-   `commonUtils`/`unifiedPlanUtils`, `RemoteSdp`/`RemoteMediaSection` and the Chrome111
-   send/receive steps, audio only. Fixture harness in `tools/fixtures`: router capabilities
-   from a real mediasoup worker with Accordance's codec list, browser SDP captured from
-   Chromium in the desktop app's browser pane (`tools/sdp-capture`, served by the
-   `sdp-capture` entry in `/home/bruce/Projects/.claude/launch.json`). Done when the Rust
-   output matches mediasoup-client's on every fixture.
+1. **(in progress)** Finish `mediasoup-signaling`: port `ortc` (capabilities and RTP
+   parameters), `commonUtils`/`unifiedPlanUtils`, `RemoteSdp`/`RemoteMediaSection` and the
+   Chrome111 send/receive steps, audio only, onto `serde_json::Value`. Done when the Rust
+   output matches `tools/fixtures/chromium.json` exactly. The fixture already exists (see
+   "Fixtures" below); what remains is the Rust code and its tests.
 2. `voice-engine` native (LiveKit `libwebrtc` + `cpal`), then web (`web-sys`), then the
    Dioxus `app`.
 
@@ -55,6 +53,7 @@ is the latest stable; 0.8 is still alpha), Cargo workspace with the five crates.
 | Windows and macOS are supported targets | Platform code stays in small modules behind shared interfaces; see "Platforms". |
 | Audio-only probing in the mediasoup port for Prototype A | The native capability probe adds only an audio transceiver, so H264 profile matching (`h264-profile-level-id`) is not needed yet. It is ported with video in Prototype B. |
 | Port sdp-transform onto `serde_json::Value` (key order preserved) | Same object model as mediasoup-client, so its logic ports line for line and results can be compared with JavaScript fixtures directly. |
+| The mediasoup port works on `serde_json::Value`, not typed structs | mediasoup-client mutates loosely typed objects (parameters are numbers or strings, a missing key differs from an empty one); mirroring that keeps the port faithful and directly comparable with the JSON fixtures. Typed wrappers can sit at the API edge. |
 | Prove the risky parts first with prototypes | The mediasoup client port and desktop video display are the two things most likely to fail. |
 
 ## Roadmap
@@ -128,6 +127,20 @@ custom noise suppression.
   from LiveKit's GitHub releases.
 - Test against the local Accordance server (`bun dev` in `accordance/apps/server`) with two
   test accounts in the dev database only.
+
+### Fixtures
+
+- `tools/fixtures/generate.ts <engine>` (run with `bun`) replays mediasoup-client 3.26's own
+  `Device.load()`, `Chrome111.send()` and `Chrome111.receive()` steps on captured SDP, with
+  a real mediasoup worker for the server side, and writes `tools/fixtures/<engine>.json`.
+- Inputs live in `tools/fixtures/inputs/`: `<engine>-send.json` (capability probes and a
+  send offer), `<engine>-server.json` (router capabilities, transports and a consumer, made
+  once and reused so output is stable), `<engine>-recv-offer.json` and
+  `<engine>-recv-answer.json` (the engine's answer to the generated receive offer).
+- Browser inputs are captured on `tools/sdp-capture` (`bun` server on 127.0.0.1:8765,
+  `sdp-capture` launch entry), whose page POSTs to `/save/<name>` and reads `/inputs/<name>`.
+- `chromium` is captured from Chromium 156 (the desktop app's browser pane). A `libwebrtc`
+  fixture follows once the native engine can produce SDP.
 
 ### Local dev server
 
@@ -289,6 +302,8 @@ builds a release by hand on their own machine.
 
 Newest first. One line per meaningful change: date, what changed, why.
 
+- 2026-11-29: Fixture harness added (`tools/fixtures`, `tools/sdp-capture`); first fixture
+  `chromium.json` from Chromium 156 and a real mediasoup 3.32.2 worker.
 - 2026-11-29: `accordance-api` done; live tests pass against the local dev server (login,
   handshake, joinServer, voice join, subscription events, transports). Dev server moved to
   port 4995 because leftover Tauri test servers hold 4991.
