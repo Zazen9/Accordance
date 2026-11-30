@@ -354,6 +354,20 @@ impl Gpu {
                 occlusion_query_set: None,
             });
 
+            // letterbox: the largest area with the frame's aspect ratio, centred, the rest
+            // left black, so a window of any shape shows the picture unstretched
+            let scale = (output.width as f32 / planes.width as f32)
+                .min(output.height as f32 / planes.height as f32);
+            let (w, h) = (planes.width as f32 * scale, planes.height as f32 * scale);
+
+            pass.set_viewport(
+                (output.width as f32 - w) / 2.0,
+                (output.height as f32 - h) / 2.0,
+                w,
+                h,
+                0.0,
+                1.0,
+            );
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &planes.bind_group, &[]);
             pass.draw(0..3, 0..1);
@@ -515,7 +529,7 @@ fn App() -> Element {
             canvas {
                 "src": "{source}",
                 "data-frame": "{sequence}",
-                style: "width: 960px; height: 540px; display: block;",
+                style: "width: calc(100vw - 16px); height: calc(100vh - 70px); display: block;",
             }
         }
     }

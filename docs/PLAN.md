@@ -39,8 +39,10 @@ Mark the step being worked on with **(in progress)**.
      250 kb/s floor, a lower frame rate or size would be better than the encoder
      overshooting.
    - b. **(in progress)** Real screen sharing works end to end (see "Already done"). Left:
-     - the sender's CPU with real capture (not measured: the sampling picked the wrong
-       process);
+     - lowering the sender's 0.42 cores with real capture: each 2560x1533 frame comes
+       through CPU memory (about 15.7 MB at 60 fps) before the GPU upload; PipeWire can
+       hand over GPU buffers (DMA-BUF) for a zero-copy path, which WebRTC's capturer does
+       not expose to us;
      - fine text at 10-16 px with the viewer at full size, and a latency clock (a page
        with a millisecond clock shared from one desktop, compared in the other);
      - why the first live run captured nothing for 2 minutes after the user picked a
@@ -173,6 +175,12 @@ Needs H264 and the `vaapi` feature for now. Measured:
   1202x1080 at 60 fps; Vulkan Blitz on the other account showed 1202x1080 at 57-61 fps at
   0.70 cores. Headings and large text were clear in an 800x600 viewer window (the stream
   shrunk to fit); small text was soft there, which is not yet a fair fine-text test.
+- Live, the user's full-sized 2560x1533 window: captured 60-61 fps, every frame encoded,
+  sent 1804x1080 at 60 fps; Blitz showed 60-61 fps. 10 s samples: sender **0.42 cores**
+  and 173 MB (capture's memory copies and the upload; the test pattern took 0.14), viewer
+  0.69 cores and 167 MB. `tools/blitz-video` now fills its window with the video,
+  letterboxed to the stream's aspect ratio (it was a fixed 960x540 area, which shrank the
+  picture whatever the window size).
 - The first live run captured nothing for its whole 2 minutes although the user picked a
   source; the run after it, with diagnostics, worked at once. Cause unknown.
 
