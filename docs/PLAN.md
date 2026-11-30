@@ -22,23 +22,22 @@ Always current: updated after every completed step, so work can resume from here
 session ends without warning (usage limits, crashes). Each step names what "done" means.
 Mark the step being worked on with **(in progress)**.
 
-1. **(waiting on the user)** Post the libwebrtc issue drafted in
-   `docs/upstream/libwebrtc-closed-probe-breaks-decoding.md` to livekit/rust-sdks (with
-   `crates/voice-engine/examples/loopback.rs` attached), if wanted. The second libwebrtc
-   bug has no standalone reproduction yet (see "Prototype A: results").
-2. **(waiting on the user)** Manual check of the desktop engine with people on the React web
+1. **(in progress)** Prototype B, step 1: extend the video capability probe and
+   `mediasoup-signaling` receive path, starting with VP8 fixtures. Current checkpoint:
+   inspection confirms `Device::load` and the checked-in engine probe fixtures are audio
+   only; generic SDP helpers accept audio/video in places, but no end-to-end video receive
+   path or video fixtures exist. Next: capture browser/libwebrtc probe SDP with audio and
+   video transceivers, add reference fixtures, then port and compare the video receive
+   negotiation. Keep the capability probe in its own short-lived factory (see Prototype A
+   findings).
+2. **(deferred validation)** Manual check of the desktop engine with people on the React web
    client (done criterion 1): run
    `cargo run -p voice-engine --example join -- --account 1` while someone is in the same
    voice channel in the browser (dev client: `bun dev` in `accordance/apps/client`, pointed
    at the dev server on port 4995), and confirm both sides hear each other and the React
-   client shows mute (`--muted`). Needs a person with a microphone; not automated.
-3. Manual check of the app with people on the React client (criteria 1, 2 and 4 through
-   the app rather than the examples): desktop and web app with the microphone, someone in
-   the React client, both hear each other, mute shows there. This finishes Prototype A;
-   then write up its results and start Prototype B.
-
-The manual check in step 1 can also cover the web engine (criterion 2) once the app
-exists, since the check page sends a tone rather than a microphone.
+   client shows mute (`--muted`). Needs a person with a microphone; not automated. Repeat
+   through the desktop and web apps when convenient. Prototype A is treated as complete
+   for moving forward, with this real-client interop check explicitly outstanding.
 
 Already done: playout to the speakers. `cargo run -p voice-engine --example playout_check`
 (two clients in one process, tones only, no microphone; plays a 440 Hz tone for about
@@ -140,8 +139,8 @@ is the latest stable; 0.8 is still alpha), Cargo workspace with the five crates.
 
 | Phase | What | Status |
 |---|---|---|
-| Prototype A | Voice (audio only) on web and Linux desktop against the **existing** Accordance server | In progress |
-| Prototype B | Display remote screen shares (1080p@30fps minimum) and webcams in Dioxus desktop | Not started |
+| Prototype A | Voice (audio only) on web and Linux desktop against the **existing** Accordance server | Complete; manual React-client interop deferred |
+| Prototype B | Display remote screen shares (1080p@30fps minimum) and webcams in Dioxus desktop | In progress |
 | Prototype C | Send screen shares from Linux desktop (PipeWire portal, optional system audio) | Not started |
 | Server rewrite | axum server reusing the existing SQLite schema and the 45 migrations, route by route | Not started |
 | Client rewrite | Chat UI, settings, etc. in Dioxus | Not started |
@@ -277,6 +276,10 @@ under a second); `tools/web-voice-check` (the same in a browser, plus the deskto
 cross check with `examples/cross_check.rs`); `examples/playout_check.rs` (speakers);
 `examples/mic_sequence.rs` (real mic through join, mute, unmute, leave, rejoin).
 
+Manual mutual-audio and mute-state confirmation with the React client has not been done;
+it is deferred rather than counted as passed. Tone checks, real microphone capture, speaker
+playout, mute/rejoin, and desktop/web interoperability are checked by other means above.
+
 **Findings:**
 
 - The approach holds: Rust all round works for voice, with Google's WebRTC on the desktop
@@ -293,7 +296,13 @@ cross check with `examples/cross_check.rs`); `examples/playout_check.rs` (speake
      rejoin sends no microphone audio. Workaround: a factory per join. Not reproduced
      without mediasoup: `examples/adm_after_session.rs` tries local sessions with mute,
      playout, an unused PeerConnection, the probe, stats polling and double close, and
-     all of them keep working. So no upstream report yet.
+     all of them keep working. So no upstream report yet, and the cause may be in our
+     old engine rather than libwebrtc. Untested lead: during the failing runs someone else
+     was in the channel, so the old engine also received their audio in the microphone's
+     factory (a consumer with a `NativeAudioStream` sink, and speaker playout), which the
+     standalone example never does. To settle it, add a receiving stream with a sink to
+     `adm_after_session` in the sender's factory. Either way the factory-per-join fix
+     holds, so this only matters for an upstream report.
 - The server closes a leaver's consumers without a producer closed event; clients must
   also handle `voice.onLeave` (the React client does).
 - Dioxus desktop on Linux needs `libxdo` (xdotool). dx 0.7.11 refuses to run with Dioxus
@@ -310,7 +319,9 @@ way to drive the desktop UI in tests (WebDriver for WebKitGTK, or a test hook).
 
 ## Prototype B: next steps
 
-Starts once Prototype A is done, and reuses its crates (`trpc-client`, `accordance-api`,
+Started 2026-11-30 after the automated and local real-device Prototype A checks. One
+manual React-client interop check remains deferred (see "Immediate next steps" and
+"Prototype A: results"). Prototype B reuses its crates (`trpc-client`, `accordance-api`,
 `mediasoup-signaling`, the native `voice-engine`).
 
 **Question it answers:** can Dioxus desktop show remote video smoothly? The UI is drawn in
@@ -474,6 +485,14 @@ server. Standalone server binaries are also published for people who don't use D
 ## Status log
 
 Newest first. One line per meaningful change: date, what changed, why.
+
+- 2026-11-30: Noted that the dead audio module may come from our old engine (receiving in
+  the microphone's factory), not libwebrtc; untested.
+- 2026-11-30: Started Prototype B after reconciling the latest real-microphone and speaker
+  checks. Prototype A is marked complete for forward progress, with React-client manual
+  interop explicitly deferred. Prototype B step 1 is in progress; inspection found the
+  signaling device probes and fixtures are still audio-only, so video negotiation is the
+  first implementation task.
 
 - 2026-11-30: Wrote "Prototype A: results". Drafted the upstream issue for the probe bug;
   the audio module bug could not be reduced to a standalone reproduction
