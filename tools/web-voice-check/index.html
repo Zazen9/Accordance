@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Web voice check</title>
+<style>
+  body { font: 14px/1.5 system-ui, sans-serif; margin: 2rem; background: #fff; color: #111; }
+  pre { white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<h1>Web voice check</h1>
+<p>Two clients join the first voice channel of the dev server; one sends a tone, the other
+must hear it, then mute and unmute are checked. Same as
+<code>cargo test -p voice-engine -- --ignored</code>, with the browser's WebRTC.</p>
+<button id="run" disabled>Run</button>
+<pre id="log"></pre>
+<script type="module">
+  import init, { run } from './pkg/web_voice_check.js';
+  await init();
+  const button = document.getElementById('run');
+  button.disabled = false;
+  // a click is the user gesture that lets the AudioContext start
+  button.onclick = () => { button.disabled = true; run(); };
+</script>
+</body>
+</html>

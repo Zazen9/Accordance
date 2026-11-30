@@ -3,7 +3,7 @@
 Living document. Update it whenever a decision, scope item, status or risk changes
 (see "Keeping this plan current" at the end).
 
-Last updated: 2026-11-29
+Last updated: 2026-11-30
 
 ## Goal
 
@@ -22,18 +22,27 @@ Always current: updated after every completed step, so work can resume from here
 session ends without warning (usage limits, crashes). Each step names what "done" means.
 Mark the step being worked on with **(in progress)**.
 
-1. **(in progress)** Manual check of the desktop engine with people on the React web
+1. **(waiting on the user)** Manual check of the desktop engine with people on the React web
    client (done criterion 1): run
    `cargo run -p voice-engine --example join -- --account 1` while someone is in the same
    voice channel in the browser (dev client: `bun dev` in `accordance/apps/client`, pointed
    at the dev server on port 4995), and confirm both sides hear each other and the React
    client shows mute (`--muted`). Needs a person with a microphone; not automated.
-2. `voice-engine` web (`web-sys` RTCPeerConnection and getUserMedia), with a browser
-   fixture check against the dev server like the native live test.
+2. Desktop and web engines hearing each other (done criterion 3), automated: a native
+   tone speaker (`cargo test` or an example) with the browser check page listening, and
+   the reverse. Each engine has only been checked against itself so far.
 3. The Dioxus `app` for web and desktop (server URL, login, voice channel list, join and
    leave, mute, participants with a speaking indicator from `Voice::levels`).
 
-Already done: the native `voice-engine` joins voice through the real dev server and its
+The manual check in step 1 can also cover the web engine (criterion 2) once the app
+exists, since the check page sends a tone rather than a microphone.
+
+Already done: the web `voice-engine` (`src/web.rs`: the browser's RTCPeerConnection,
+`getUserMedia` or a Web Audio oscillator, an `<audio>` element per remote user and an
+`AnalyserNode` for levels) passes the same tone test in a browser:
+`tools/web-voice-check/build.sh`, serve that folder (the `web-voice-check` entry in
+`/home/bruce/Projects/.claude/launch.json`, port 8766), open it and press Run; it prints `PASS` (RMS 0.211,
+mute to 0, unmute, leave, 1.1 s). Same public API as the native engine. The native `voice-engine` joins voice through the real dev server and its
 mediasoup worker. `cargo test -p voice-engine -- --ignored` has one client send a tone and
 another hear it (RMS 0.21 for a 0.3 sine), then checks mute and unmute, both directions,
 in under a second. `tools/fixtures/libwebrtc.json` is captured from the engine
@@ -115,7 +124,8 @@ Reference code: `accordance/apps/client/src/components/voice-provider/`,
 | `trpc-client` | Minimal tRPC v11 WebSocket client: connection params, query, mutation, subscription, keep-alive. `tokio-tungstenite` on desktop, browser WebSocket on web. |
 | `accordance-api` | Typed request/response structs for the routes above, plus `POST /login`. |
 | `mediasoup-signaling` | Rust port of the audio part of mediasoup-client 3.26 (ISC licence, attribution kept): server parameters to SDP and back. Pure logic, tested against fixtures captured from the real mediasoup-client. |
-| `voice-engine` | One interface, two implementations: native (LiveKit `libwebrtc` + `cpal`) and web (`web-sys`). |
+| `voice-engine` | One interface, two implementations: native (LiveKit `libwebrtc` with its own audio device module) and web (`web-sys`). |
+| `tools/web-voice-check` | Browser page (wasm) that runs the live tone test with the web engine against the dev server. |
 | `app` | Dioxus app for web and desktop: server URL, login, voice channel list, join/leave, mute, participants with speaking indicator. |
 
 ### Done means
@@ -346,6 +356,10 @@ server. Standalone server binaries are also published for people who don't use D
 
 Newest first. One line per meaningful change: date, what changed, why.
 
+- 2026-11-30: Web `voice-engine` done and checked in a browser against the dev server
+  (`tools/web-voice-check`, same tone test as native, passes first time). Shared the mic
+  codec options between engines. CI's wasm job now runs clippy and covers the check
+  crate. Next: desktop and web engines hearing each other, then the Dioxus app.
 - 2026-11-29: Added "Server deployment (Docker)": multi-arch image as the primary server
   distribution, same volume, PUID/PGID, env vars, ports and Unraid template as today.
 - 2026-11-29: Native `voice-engine` works end to end through the dev server's mediasoup

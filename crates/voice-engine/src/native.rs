@@ -5,7 +5,7 @@
 //! Negotiation on the receiving PeerConnection is serialised behind a lock, since two
 //! consumers arriving together must not interleave their offer/answer steps.
 
-use crate::{AudioInput, AudioOutput, Error, Result, VoiceOptions};
+use crate::{AudioInput, AudioOutput, Error, Result, VoiceOptions, mic_codec_options};
 use accordance_api::{
     Session,
     types::{
@@ -28,7 +28,7 @@ use libwebrtc::{
     session_description::{SdpType, SessionDescription},
     stats::RtcStats,
 };
-use mediasoup_signaling::{CodecOptions, Device, RecvHandler, SendHandler, TransportParameters};
+use mediasoup_signaling::{Device, RecvHandler, SendHandler, TransportParameters};
 use std::{
     collections::HashMap,
     f32::consts::TAU,
@@ -50,18 +50,6 @@ fn factory() -> &'static PeerConnectionFactory {
 
 fn webrtc(error: impl std::fmt::Display) -> Error {
     Error::WebRtc(error.to_string())
-}
-
-/// accordance/apps/client/src/components/voice-provider/index.tsx, the microphone producer
-fn mic_codec_options() -> CodecOptions {
-    CodecOptions {
-        opus_stereo: Some(false),
-        opus_fec: Some(true),
-        opus_dtx: Some(false),
-        opus_max_playback_rate: Some(48_000),
-        opus_max_average_bitrate: Some(128_000),
-        ..CodecOptions::default()
-    }
 }
 
 fn new_peer_connection() -> Result<PeerConnection> {

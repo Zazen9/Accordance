@@ -4,13 +4,21 @@
 //! Desktop builds use LiveKit's `libwebrtc` (Google's WebRTC, the engine inside Chrome),
 //! including its own audio device module for the microphone and speakers, so capture,
 //! echo cancellation, noise suppression and playout behave as in the browser. The web
-//! build will use the browser's WebRTC.
+//! build uses the browser's WebRTC through `web-sys`, with the same signaling port.
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::Voice;
+
+#[cfg(target_arch = "wasm32")]
+mod web;
+
+#[cfg(target_arch = "wasm32")]
+pub use web::Voice;
+
+use mediasoup_signaling::CodecOptions;
 
 /// what is sent
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -58,3 +66,15 @@ pub enum Error {
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+/// accordance/apps/client/src/components/voice-provider/index.tsx, the microphone producer
+pub(crate) fn mic_codec_options() -> CodecOptions {
+    CodecOptions {
+        opus_stereo: Some(false),
+        opus_fec: Some(true),
+        opus_dtx: Some(false),
+        opus_max_playback_rate: Some(48_000),
+        opus_max_average_bitrate: Some(128_000),
+        ..CodecOptions::default()
+    }
+}

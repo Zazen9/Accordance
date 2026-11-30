@@ -64,9 +64,12 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
+          components: clippy
 
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
 
-      - name: Build crates used by the web app
-        run: cargo build --locked --target wasm32-unknown-unknown -p trpc-client -p mediasoup-signaling -p accordance-api -p voice-engine
+      - name: Lint crates used by the web app
+        run: cargo clippy --locked --target wasm32-unknown-unknown -p trpc-client -p mediasoup-signaling -p accordance-api -p voice-engine -p web-voice-check
+        env:
+          RUSTFLAGS: -D warnings
