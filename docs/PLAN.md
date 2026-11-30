@@ -28,7 +28,17 @@ Mark the step being worked on with **(in progress)**.
 1. **(in progress)** Desktop-to-desktop 1080p60 (Prototype B done criterion 2). Reached
    with a synthetic native sender and software encoding (results under "Already done").
    Next, in order:
-   - a. Hardware H264 encoding, to take the sender's ~1 core off the CPU (the user wants
+   - a. **(in progress)** Hardware H264 encoding, decided 2026-11-30: encode it ourselves.
+     FFmpeg 9.1's `h264_vaapi` through `ffmpeg-sys-next` 9.1, in a `voice-engine` module
+     behind an optional `vaapi` feature (Linux only, so the web build, CI and other
+     platforms do not need FFmpeg), on its own thread with a one-frame queue. Constrained
+     Baseline, no B-frames, keyframes on request (`take_keyframe_request`) and bitrate from
+     `take_rate_control_request`; the frames go to libwebrtc through
+     `NativeVideoSource::new_encoded` and `capture_encoded_frame` with the sender's backend
+     set to `PreEncoded` (LiveKit's pass-through encoder: H264 packetization mode 1,
+     Annex B access units). VA-API here also offers H264 decoding (VLD), a later option for
+     the receive side. Background:
+     Hardware H264 encoding, to take the sender's ~1 core off the CPU (the user wants
      GPU help that leaves games alone; the GPU's encoder block is separate from its 3D
      cores). LiveKit's VA-API H264 encoder crashes inside Mesa's radeonsi driver on this
      machine (glibc `buffer overflow detected` in `vaRenderPicture`, called from
@@ -731,6 +741,9 @@ quality if the stream falls back to 1080p30.
 ## Status log
 
 Newest first. One line per meaningful change: date, what changed, why.
+
+- 2026-11-30: Decided to encode hardware H264 ourselves (FFmpeg VA-API, fed to libwebrtc's
+  pass-through encoder) instead of waiting on LiveKit's crashing VA-API encoder.
 
 - 2026-11-30: Desktop-to-desktop 1080p60 reached with a synthetic native sender (VP8 and
   OpenH264, about 1 core to send and 0.7 to show in Vulkan Blitz). LiveKit's VA-API H264
