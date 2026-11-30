@@ -4,8 +4,9 @@
 //! pass-through encoder.
 //!
 //! Settings for real-time sending: Constrained Baseline (what browsers and libwebrtc both
-//! decode), no B-frames, one frame in flight, constant bitrate, level 4.2 (enough for
-//! 1080p60), keyframes only when asked for (or every ten seconds). Output is Annex B, with
+//! decode), no B-frames, one frame in flight, constant bitrate, the H264 level chosen by
+//! the encoder from the size and frame rate (3.1 for 720p30, 4.2 for 1080p60), keyframes
+//! only when asked for (or every ten seconds). Output is Annex B, with
 //! the parameter sets in band before each keyframe.
 
 use ffmpeg_sys_next as ff;
@@ -121,7 +122,6 @@ impl H264Encoder {
                 (c"profile", c"constrained_baseline"),
                 (c"rc_mode", c"CBR"),
                 (c"async_depth", c"1"),
-                (c"level", c"4.2"),
             ] {
                 check(
                     ff::av_opt_set(context.priv_data, key.as_ptr(), value.as_ptr(), 0),
@@ -405,6 +405,37 @@ mod tests {
         }
 
         (total / count, first.unwrap_or(0))
+    }
+
+    /// the `level_idc` in the first SPS of the stream (Annex B), as a level number (31 is
+    /// 3.1)
+    fn sps_level(packet: &[u8]) -> Option<u8> {
+        packet.windows(4).enumerate().find_map(|(at, w)| {
+            // a start code, then an SPS NAL unit (type 7): profile_idc, constraint flags,
+            // level_idc follow the one byte header
+            (w[..3] == [0, 0, 1] && w[3] & 0x1f == 7).then(|| packet.get(at + 6).copied())?
+        })
+    }
+
+    /// the encoder picks the level from the size and frame rate: the stream's level matches
+    /// its content, so streams up to 720p30 match the `42e01f` (level 3.1) that browsers and
+    /// libwebrtc negotiate exactly, and larger ones carry the level they need
+    #[test]
+    #[ignore = "needs a VA-API GPU"]
+    fn level_follows_size_and_rate() {
+        for (width, height, fps, expected) in [
+            (1280, 720, 30, 31),
+            (1280, 720, 60, 32),
+            (1920, 1080, 30, 40),
+            (1920, 1080, 60, 42),
+        ] {
+            let mut encoder = H264Encoder::new(width, height, fps, 4_000_000).unwrap();
+            let packets = encoder.encode(0, true, picture(0)).unwrap();
+            let level = packets.iter().find_map(|packet| sps_level(&packet.data));
+
+            println!("{width}x{height}@{fps}: level {level:?}");
+            assert_eq!(level, Some(expected), "{width}x{height}@{fps}");
+        }
     }
 
     /// FFmpeg's VA-API encoder fixes its rate control when it opens (asking it for a new

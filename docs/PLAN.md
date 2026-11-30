@@ -33,9 +33,9 @@ Mark the step being worked on with **(in progress)**.
      `sudo tc qdisc add dev lo root tbf rate 4mbit burst 32kbit latency 50ms` before a
      sender/receiver run and `sudo tc qdisc del dev lo root` after; that limits all
      loopback traffic (both legs share it). Check that the encoder drops with the target,
-     frames are not lost, and recovery after the limit is lifted. Also open: H264 level (we
-     send 4.2 in a 3.1 SDP; decoders accept it here); below the 250 kb/s floor, a lower
-     frame rate or size would be better than the encoder overshooting.
+     frames are not lost, and recovery after the limit is lifted. Also open: below the
+     250 kb/s floor, a lower frame rate or size would be better than the encoder
+     overshooting.
    - b. Real capture: run the `screen_capture` probe (needs the user at the portal picker),
      then feed captured frames into `Voice::send_video` instead of the test pattern, and
      repeat the measurement with fine text and a latency clock.
@@ -168,8 +168,12 @@ the encoder followed (3.2, 5.6, 7.0 Mb/s; reaching the ceiling is now allowed to
 
 Hardware H264 encoding for native sending (`vaapi` feature of `voice-engine`,
 Linux). `src/vaapi.rs` drives FFmpeg 9.1's `h264_vaapi` through `ffmpeg-sys-next` 9.1
-(Constrained Baseline, no B-frames, one frame in flight, CBR, level 4.2, a keyframe on
-request); `Voice::send_video` with `VideoEncoder::Hardware` and H264 uses it on its own
+(Constrained Baseline, no B-frames, one frame in flight, CBR, a keyframe on request; the
+H264 level is the encoder's choice from size and frame rate: 3.1 for 720p30, 3.2 for
+720p60, 4.0 for 1080p30, 4.2 for 1080p60, checked by the ignored test
+`vaapi::tests::level_follows_size_and_rate`. The SDP says 3.1 (`42e01f`, what browsers
+and libwebrtc negotiate, Chrome included when it sends 1080p); with
+`level-asymmetry-allowed=1` decoders take the higher levels, as libwebrtc did at 1080p60); `Voice::send_video` with `VideoEncoder::Hardware` and H264 uses it on its own
 thread, drawing straight into the NV12 upload frame, and hands each access unit to
 libwebrtc's pass-through encoder (`NativeVideoSource::new_encoded`, backend `PreEncoded`).
 Run with `cargo run --release -p voice-engine --features vaapi --example video_send --
@@ -760,6 +764,9 @@ quality if the stream falls back to 1080p30.
 ## Status log
 
 Newest first. One line per meaningful change: date, what changed, why.
+
+- 2026-11-30: The VA-API encoder picks the H264 level from size and frame rate instead of a
+  fixed 4.2, so streams up to 720p30 match the negotiated 3.1 exactly.
 
 - 2026-11-30: Hardware H264 now follows libwebrtc's bitrate target by reopening the encoder
   (FFmpeg's VA-API encoder cannot change bitrate mid-stream); sent video starts congestion
