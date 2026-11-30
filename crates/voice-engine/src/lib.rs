@@ -59,6 +59,58 @@ impl Default for VoiceOptions {
     }
 }
 
+/// where sent video comes from
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VideoInput {
+    /// a generated moving pattern (bars and a block), for measurements without capture
+    TestPattern,
+}
+
+/// which encoder sends video
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum VideoEncoder {
+    /// hardware where libwebrtc has one for the codec, else software
+    #[default]
+    Auto,
+    Software,
+    Hardware,
+}
+
+/// a video producer to send from this client (desktop only so far)
+#[derive(Debug, Clone, PartialEq)]
+pub struct VideoSendOptions {
+    /// `Video` (webcam) or `Screen`
+    pub kind: accordance_api::types::StreamKind,
+    pub input: VideoInput,
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    /// the codec to send, by MIME type (`video/H264`, `video/VP8`, ...), as the React
+    /// client's codec setting picks one; `None` takes the server's first
+    pub codec: Option<String>,
+    /// the encoder's bitrate ceiling
+    pub max_bitrate_bps: Option<u64>,
+    /// libwebrtc falls back to another encoder when the requested one is unavailable;
+    /// [`SentVideo::encoder`] says which one runs
+    pub encoder: VideoEncoder,
+}
+
+/// what the encoder of a sent video stream is doing, from WebRTC's outbound statistics
+#[derive(Debug, Clone, PartialEq)]
+pub struct SentVideo {
+    pub width: u32,
+    pub height: u32,
+    pub fps: f64,
+    pub frames_encoded: u32,
+    pub frames_sent: u32,
+    /// for example `libvpx` or a hardware encoder's name
+    pub encoder: String,
+    pub power_efficient: bool,
+    /// why WebRTC holds the stream back, if it does (`none`, `cpu`, `bandwidth`)
+    pub quality_limitation: String,
+    pub target_bitrate: f64,
+}
+
 /// one decoded video frame as packed I420: the Y plane (`width` x `height`), then U and V
 /// (each `(width + 1) / 2` x `(height + 1) / 2`), rows without padding
 #[derive(Debug, Clone, PartialEq, Eq)]

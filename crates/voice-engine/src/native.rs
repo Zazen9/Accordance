@@ -6,8 +6,8 @@
 //! consumers arriving together must not interleave their offer/answer steps.
 
 use crate::{
-    AudioInput, AudioOutput, Error, RemoteVideo, Result, VideoFrame, VoiceOptions,
-    mic_codec_options,
+    AudioInput, AudioOutput, Error, RemoteVideo, Result, SentVideo, VideoEncoder, VideoFrame,
+    VideoInput, VideoSendOptions, VoiceOptions, mic_codec_options,
 };
 use accordance_api::{
     Session,
@@ -30,10 +30,12 @@ use libwebrtc::{
         PeerConnectionFactory, RtcConfiguration, native::PeerConnectionFactoryExt,
     },
     rtp_parameters::RtpEncodingParameters,
+    rtp_sender::VideoEncoderBackend,
     rtp_transceiver::{RtpTransceiverDirection, RtpTransceiverInit},
     session_description::{SdpType, SessionDescription},
     stats::RtcStats,
-    video_frame::VideoBuffer,
+    video_frame::{I420Buffer, VideoBuffer, VideoFrame as LibVideoFrame, VideoRotation},
+    video_source::{VideoResolution, native::NativeVideoSource},
     video_stream::native::NativeVideoStream,
     video_track::RtcVideoTrack,
 };
@@ -259,11 +261,20 @@ fn media_kind(kind: StreamKind) -> &'static str {
     }
 }
 
+/// the sending transport, kept for the session so more producers can join it
+struct Sending {
+    handler: SendHandler,
+    transport_id: String,
+    /// the video tracks being sent, kept alive with their source tasks
+    video: Vec<(RtcVideoTrack, JoinHandle<()>)>,
+}
+
 struct Inner {
     session: Session,
     device: Device,
     send_pc: PeerConnection,
     send_track: RtcAudioTrack,
+    sending: tokio::sync::Mutex<Sending>,
     receiving: tokio::sync::Mutex<Receiving>,
     /// the latest audio level (RMS, 0 to 1) heard from each remote user
     levels: Arc<Mutex<HashMap<i64, f32>>>,
@@ -311,7 +322,7 @@ impl Voice {
         let device = Device::load(&joined.router_rtp_capabilities, recv_probe, send_probe)?;
 
         let mut tasks = Vec::new();
-        let (send_pc, send_track) =
+        let (send_pc, send_track, sending) =
             start_sending(&factory, session, &device, options, &mut tasks).await?;
 
         let consumer_transport = session.create_consumer_transport().await?;
@@ -326,6 +337,7 @@ impl Voice {
             device,
             send_pc,
             send_track,
+            sending: tokio::sync::Mutex::new(sending),
             receiving: tokio::sync::Mutex::new(receiving),
             levels: Arc::new(Mutex::new(HashMap::new())),
             video: Arc::new(Mutex::new(HashMap::new())),
@@ -429,6 +441,38 @@ impl Voice {
 
         list.sort_by_key(|video| (video.user_id, video.kind as u8));
         list
+    }
+
+    /// starts sending a video producer (a webcam or screen share) on this session's sending
+    /// transport; it runs until the session ends
+    pub async fn send_video(&self, options: VideoSendOptions) -> Result<()> {
+        send_video(&self.inner, &options).await
+    }
+
+    /// what the encoders of the sent video streams are doing
+    pub async fn video_sent(&self) -> Vec<SentVideo> {
+        self.inner
+            .send_pc
+            .get_stats()
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|stats| match stats {
+                RtcStats::OutboundRtp(out) if out.stream.kind == "video" => Some(SentVideo {
+                    width: out.outbound.frame_width,
+                    height: out.outbound.frame_height,
+                    fps: out.outbound.frames_per_second,
+                    frames_encoded: out.outbound.frames_encoded,
+                    frames_sent: out.outbound.frames_sent,
+                    encoder: out.outbound.encoder_implementation.clone(),
+                    power_efficient: out.outbound.power_efficient_encoder,
+                    quality_limitation: format!("{:?}", out.outbound.quality_limitation_reason)
+                        .to_lowercase(),
+                    target_bitrate: out.outbound.target_bitrate,
+                }),
+                _ => None,
+            })
+            .collect()
     }
 
     /// the latest decoded frame of `user_id`'s stream of `kind`; cheap to call per display
@@ -569,6 +613,12 @@ impl Voice {
             task.abort();
         }
 
+        if let Ok(mut sending) = self.inner.sending.try_lock() {
+            for (_, task) in sending.video.drain(..) {
+                task.abort();
+            }
+        }
+
         if let Ok(mut receiving) = self.inner.receiving.try_lock() {
             for (_, consumer) in receiving.consumers.drain() {
                 consumer.meter.abort();
@@ -594,7 +644,7 @@ async fn start_sending(
     device: &Device,
     options: VoiceOptions,
     tasks: &mut Vec<JoinHandle<()>>,
-) -> Result<(PeerConnection, RtcAudioTrack)> {
+) -> Result<(PeerConnection, RtcAudioTrack, Sending)> {
     let transport = session.create_producer_transport().await?;
     let mut handler = SendHandler::new(transport_parameters(&transport)?);
     let pc = new_peer_connection(factory)?;
@@ -662,7 +712,188 @@ async fn start_sending(
         .produce(&transport.id, StreamKind::Audio, completed.rtp_parameters)
         .await?;
 
-    Ok((pc, track))
+    let sending = Sending {
+        handler,
+        transport_id: transport.id,
+        video: Vec::new(),
+    };
+
+    Ok((pc, track, sending))
+}
+
+/// the codec in the device's send capabilities with this MIME type
+fn send_codec(device: &Device, mime_type: &str) -> Result<serde_json::Value> {
+    device.send_rtp_capabilities()["codecs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|codec| {
+            codec["mimeType"]
+                .as_str()
+                .is_some_and(|m| m.eq_ignore_ascii_case(mime_type))
+        })
+        .cloned()
+        .ok_or_else(|| Error::WebRtc(format!("the server takes no {mime_type}")))
+}
+
+/// `produce()` of a video track on the existing sending transport: a new `sendonly`
+/// transceiver, renegotiated as `Chrome111.send()` does for a second producer
+async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
+    let codec = match &options.codec {
+        Some(mime_type) => Some(send_codec(&inner.device, mime_type)?),
+        None => None,
+    };
+    let mut sending = inner.sending.lock().await;
+    let source = NativeVideoSource::new(
+        VideoResolution {
+            width: options.width,
+            height: options.height,
+        },
+        options.kind == StreamKind::Screen,
+    );
+    let track = inner
+        .factory
+        .create_video_track(&format!("{:?}", options.kind), source.clone());
+    let stream_id = format!("accordance-{:?}-{}", options.kind, sending.transport_id);
+    let transceiver = inner
+        .send_pc
+        .add_transceiver(
+            MediaStreamTrack::Video(track.clone()),
+            RtpTransceiverInit {
+                direction: RtpTransceiverDirection::SendOnly,
+                stream_ids: vec![stream_id.clone()],
+                send_encodings: vec![RtpEncodingParameters {
+                    max_bitrate: options.max_bitrate_bps,
+                    max_framerate: Some(f64::from(options.fps)),
+                    ..RtpEncodingParameters::default()
+                }],
+            },
+        )
+        .map_err(webrtc)?;
+
+    transceiver
+        .sender()
+        .set_video_encoder_backend(match options.encoder {
+            VideoEncoder::Auto => VideoEncoderBackend::Auto,
+            VideoEncoder::Software => VideoEncoderBackend::Software,
+            VideoEncoder::Hardware => VideoEncoderBackend::Hardware,
+        });
+
+    let offer = inner
+        .send_pc
+        .create_offer(OfferOptions::default())
+        .await
+        .map_err(webrtc)?;
+    let offer_sdp = offer.to_string();
+    let prepared = sending.handler.prepare_send_with_codec(
+        &inner.device,
+        "video",
+        &offer_sdp,
+        codec.as_ref(),
+    )?;
+
+    if let Some(dtls) = &prepared.dtls_parameters {
+        inner
+            .session
+            .connect_producer_transport(dtls.clone())
+            .await?;
+    }
+
+    inner
+        .send_pc
+        .set_local_description(offer)
+        .await
+        .map_err(webrtc)?;
+
+    let mid = transceiver
+        .mid()
+        .ok_or_else(|| Error::WebRtc("the video transceiver has no mid".into()))?;
+    let completed =
+        sending
+            .handler
+            .complete_send(prepared, &offer_sdp, &mid, &stream_id, &track.id(), None)?;
+
+    inner
+        .send_pc
+        .set_remote_description(parse(&completed.answer_sdp, SdpType::Answer)?)
+        .await
+        .map_err(webrtc)?;
+
+    let task = match options.input {
+        VideoInput::TestPattern => tokio::spawn(play_test_pattern(
+            source,
+            options.width,
+            options.height,
+            options.fps,
+        )),
+    };
+    let transport_id = sending.transport_id.clone();
+
+    sending.video.push((track, task));
+    inner
+        .session
+        .produce(&transport_id, options.kind, completed.rtp_parameters)
+        .await?;
+
+    Ok(())
+}
+
+/// a moving pattern: vertical bars sliding sideways and a bright block crossing the frame,
+/// paced by the clock; rows are copied from one precomputed row, so it costs little
+async fn play_test_pattern(source: NativeVideoSource, width: u32, height: u32, fps: u32) {
+    let mut interval = tokio::time::interval(Duration::from_secs_f64(1.0 / f64::from(fps)));
+    let row: Vec<u8> = (0..width * 2)
+        .map(|x| ((x / 8) % 2 * 160 + 40) as u8)
+        .collect();
+    let started = Instant::now();
+    let mut frame_number = 0u32;
+
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
+    loop {
+        interval.tick().await;
+        frame_number += 1;
+
+        let mut buffer = I420Buffer::new(width, height);
+        let (stride_y, stride_u, stride_v) = buffer.strides();
+        let shift = (frame_number * 4 % width) as usize;
+        let block = (height / 6) as usize;
+        let block_x = (frame_number * 12 % width) as usize;
+        let block_y = (height / 3) as usize;
+        let hue = (frame_number % 256) as u8;
+        let (y, u, v) = buffer.data_mut();
+
+        for (index, line) in y
+            .chunks_mut(stride_y as usize)
+            .take(height as usize)
+            .enumerate()
+        {
+            line[..width as usize].copy_from_slice(&row[shift..shift + width as usize]);
+
+            if (block_y..block_y + block).contains(&index) {
+                let end = (block_x + block).min(width as usize);
+
+                line[block_x..end].fill(235);
+            }
+        }
+
+        for line in u.chunks_mut(stride_u as usize) {
+            line.fill(hue);
+        }
+
+        for line in v.chunks_mut(stride_v as usize) {
+            line.fill(255 - hue);
+        }
+
+        let frame = LibVideoFrame {
+            rotation: VideoRotation::VideoRotation0,
+            timestamp_us: started.elapsed().as_micros() as i64,
+            frame_metadata: None,
+            buffer,
+        };
+
+        source.capture_frame(&frame);
+    }
 }
 
 /// a sine tone pushed in 10 ms frames, paced by the clock

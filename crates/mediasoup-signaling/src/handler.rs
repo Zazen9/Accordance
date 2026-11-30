@@ -199,6 +199,19 @@ impl SendHandler {
         kind: &str,
         offer_sdp: &str,
     ) -> Result<PreparedSend> {
+        self.prepare_send_with_codec(device, kind, offer_sdp, None)
+    }
+
+    /// [`Self::prepare_send`] with the codec to send, one of
+    /// [`Device::send_rtp_capabilities`]' codecs, as `produce({ codec })` chooses it
+    /// (`reduceCodecs` keeps that codec and its RTX); `None` takes the first, as without
+    pub fn prepare_send_with_codec(
+        &mut self,
+        device: &Device,
+        kind: &str,
+        offer_sdp: &str,
+        codec: Option<&Value>,
+    ) -> Result<PreparedSend> {
         let media_section = self.remote_sdp.get_next_media_section_idx();
         let local_sdp_object = sdp::parse(offer_sdp);
 
@@ -214,7 +227,7 @@ impl SendHandler {
                 .as_array()
                 .map(Vec::as_slice)
                 .unwrap_or(&[]),
-            None,
+            codec,
         )?;
 
         sending["codecs"] = Value::Array(codecs);
@@ -225,7 +238,7 @@ impl SendHandler {
                 .as_array()
                 .map(Vec::as_slice)
                 .unwrap_or(&[]),
-            None,
+            codec,
         )?;
 
         sending_remote["codecs"] = Value::Array(codecs);

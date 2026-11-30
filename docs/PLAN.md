@@ -25,20 +25,22 @@ Always current: updated after every completed step, so work can resume from here
 session ends without warning (usage limits, crashes). Each step names what "done" means.
 Mark the step being worked on with **(in progress)**.
 
-1. **(in progress)** Desktop-to-desktop 1080p60 (Prototype B done criterion 2), without
-   screen capture first: a synthetic native sender. Sub-steps:
-   - a. `mediasoup-signaling`: let a send pick its codec, as `produce({ codec })` does
-     (`reduceCodecs` with the chosen capability), and keep supporting several sends on one
-     transport.
-   - b. `voice-engine` native: keep the send handler for the whole session and add sending
-     a video producer (`video` or `screen`) from a `NativeVideoSource` (screencast mode),
-     with a codec choice (H264 first: LiveKit's build can encode H264 with VA-API on this
-     Radeon), a bitrate ceiling and a frame rate.
-   - c. An example that sends a generated 1920x1080@60 moving pattern as `screen`, and
-     Vulkan Blitz (`tools/blitz-video`, another account) receiving it. Measure sent,
-     decoded and displayed rates, CPU on both ends, and which encoder ran.
-   - Then: real capture through the `screen_capture` probe (needs the user at the portal
-     picker) feeding the same send path.
+1. **(in progress)** Desktop-to-desktop 1080p60 (Prototype B done criterion 2). Reached
+   with a synthetic native sender and software encoding (results under "Already done").
+   Next, in order:
+   - a. Hardware H264 encoding, to take the sender's ~1 core off the CPU (the user wants
+     GPU help that leaves games alone; the GPU's encoder block is separate from its 3D
+     cores). LiveKit's VA-API H264 encoder crashes inside Mesa's radeonsi driver on this
+     machine (glibc `buffer overflow detected` in `vaRenderPicture`, called from
+     `VaapiH264EncoderWrapper::Encode`) at every size tried (1280x720, 1920x1080,
+     1920x1088), while FFmpeg's `h264_vaapi` works here. Options: reduce it to a small
+     reproduction and report it to livekit/rust-sdks; or encode with FFmpeg's VA-API
+     ourselves and hand libwebrtc encoded frames (its `PreEncoded` backend,
+     `NativeVideoSource::new_encoded`). Note `set_video_encoder_backend(Software)` did
+     not stop VA-API from being used; hiding VA-API (`LIBVA_DRIVER_NAME=none`) did.
+   - b. Real capture: run the `screen_capture` probe (needs the user at the portal picker),
+     then feed captured frames into `Voice::send_video` instead of the test pattern, and
+     repeat the measurement with fine text and a latency clock.
 2. **(accepted for the prototype)** Prototype B, step 3: choose the desktop video display
    path and verify the hard 1080p30 requirement. Checkpoint (2026-11-30):
    - Hardware decode: this Linux build on Ryzen 7 8840U / Radeon 780M has no usable
@@ -150,7 +152,24 @@ Mark the step being worked on with **(in progress)**.
    through the desktop and web apps when convenient. Prototype A is treated as complete
    for moving forward, with this real-client interop check explicitly outstanding.
 
-Already done: Prototype B step 3, option b measured. `cargo run -p app --example
+Already done: desktop-to-desktop 1080p60 with a synthetic native sender. The native engine
+can send video: `Voice::send_video` adds a `video` or `screen` producer on the session's
+sending transport (the send handler is kept for the session now), with a codec choice
+(`SendHandler::prepare_send_with_codec`, as `produce({ codec })`), a bitrate ceiling, a
+frame rate and an encoder choice (auto, software or hardware); `Voice::video_sent`
+reports the encoder's size, rate, implementation and limitation. The input so far is a
+generated moving pattern. `cargo run --release -p voice-engine --example video_send` (account 1)
+to `tools/blitz-video` with `WGPU_BACKEND=vulkan` (account 2), 15 s CPU samples of each
+process tree on this machine (Ryzen 7 8840U, Radeon 780M, Wayland, 165 Hz screen):
+- VP8 (libvpx, software), 1920x1080@60, 8 Mb/s ceiling: sent 60-61 fps, nothing limiting,
+  about 5.2-5.5 Mb/s; Blitz showed 1920x1080 at 60-61 fps. Sender 1.02 cores and 168 MB,
+  viewer 0.68 cores and 166 MB.
+- H264 (OpenH264, software; VA-API hidden with `LIBVA_DRIVER_NAME=none`): sent 59 fps;
+  Blitz showed 58-61 fps. Sender 1.05 cores and 103 MB, viewer 0.67 cores and 161 MB.
+- So native to native meets 1080p60 on frame rate and size. Not yet measured: latency,
+  fine text, and real screen content (the pattern is synthetic and easy to encode).
+
+Prototype B step 3, option b measured. `cargo run -p app --example
 video_view` (run with `GDK_BACKEND=x11`) serves the latest decoded frame as packed I420
 from the app's own origin through Dioxus's asset handler (`/frame/latest`, an empty 204 when
 the page already has that frame) and draws it on a WebGL canvas, converting to RGB in a
@@ -712,6 +731,10 @@ quality if the stream falls back to 1080p30.
 ## Status log
 
 Newest first. One line per meaningful change: date, what changed, why.
+
+- 2026-11-30: Desktop-to-desktop 1080p60 reached with a synthetic native sender (VP8 and
+  OpenH264, about 1 core to send and 0.7 to show in Vulkan Blitz). LiveKit's VA-API H264
+  encoder crashes Mesa radeonsi here, so hardware encoding is the next step.
 
 - 2026-11-30: Started desktop-to-desktop 1080p60 with a synthetic native sender (codec
   choice in the send path, video producers from the native engine), before real capture.
