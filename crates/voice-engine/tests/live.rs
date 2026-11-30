@@ -116,5 +116,18 @@ async fn a_listener_hears_a_speaker_through_mediasoup() {
     wait_for_level(&listener, speaker_id, |level| level > 0.05, "unmuted").await;
 
     speaker.leave().await.expect("speaker leaves");
+
+    // the server reports the speaker's producer closed, and the listener drops it
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+
+    while listener.levels().contains_key(&speaker_id) {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the listener still receives the speaker 5 s after they left; {}",
+            listener.diagnostics().await
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
     listener.leave().await.expect("listener leaves");
 }

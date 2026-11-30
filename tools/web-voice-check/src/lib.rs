@@ -2,7 +2,8 @@
 //! a tone, the other must hear it, then mute and unmute. Uses the accounts in
 //! `tools/dev-server.env.example` (test accounts on the local dev server only). Build with
 //! `tools/web-voice-check/build.sh`; results go to the page and the console, ending in a
-//! line starting `PASS` or `FAIL`.
+//! line starting `PASS` or `FAIL`. The Cross check button is the web half of the
+//! desktop/web check in `voice-engine/examples/cross_check.rs`.
 
 #![cfg(target_arch = "wasm32")]
 
@@ -140,6 +141,22 @@ async fn check() -> Result<(), String> {
     log("unmuted, heard again");
 
     speaker.leave().await.map_err(|e| e.to_string())?;
+
+    // the server reports the speaker left, and the listener drops them
+    let deadline = js_sys::Date::now() + 5_000.0;
+
+    while listener.levels().contains_key(&speaker_id) {
+        if js_sys::Date::now() > deadline {
+            return Err(format!(
+                "the listener still receives the speaker 5 s after they left; {}",
+                listener.diagnostics().await
+            ));
+        }
+
+        gloo_timers::future::sleep(Duration::from_millis(100)).await;
+    }
+
+    log("the listener dropped the speaker after they left");
     listener.leave().await.map_err(|e| e.to_string())?;
 
     log(&format!(
@@ -148,6 +165,73 @@ async fn check() -> Result<(), String> {
     ));
 
     Ok(())
+}
+
+/// the web half of the desktop/web cross check (`examples/cross_check.rs` in
+/// voice-engine is the desktop half, already in the channel): sends a tone, waits to hear
+/// the desktop client, then stays a moment so it hears us too, and leaves
+async fn cross_check(account: u8) -> Result<(), String> {
+    let (session, server) = signed_in(account).await?;
+    let channel = server.voice_channels().next().ok_or("no voice channel")?.id;
+    let voice = Voice::join(
+        &session,
+        channel,
+        VoiceOptions {
+            input: AudioInput::Tone {
+                frequency_hz: 660.0,
+            },
+            output: AudioOutput::Silent,
+            mic_muted: false,
+        },
+    )
+    .await
+    .map_err(|e| format!("join: {e}"))?;
+
+    log(&format!("joined channel {channel} as account {account}"));
+
+    let deadline = js_sys::Date::now() + 15_000.0;
+    let (remote_id, level) = loop {
+        let loudest = voice
+            .levels()
+            .into_iter()
+            .filter(|(_, level)| *level > 0.05)
+            .max_by(|a, b| a.1.total_cmp(&b.1));
+
+        if let Some(found) = loudest {
+            break found;
+        }
+
+        if js_sys::Date::now() > deadline {
+            let diagnostics = voice.diagnostics().await;
+            let _ = voice.leave().await;
+
+            return Err(format!("heard nothing; {diagnostics}"));
+        }
+
+        gloo_timers::future::sleep(Duration::from_millis(100)).await;
+    };
+
+    log(&format!("hears user {remote_id} at RMS {level:.3}"));
+
+    // long enough for the desktop client to hear us, which it checks on its side
+    gloo_timers::future::sleep(Duration::from_secs(3)).await;
+    log(&voice.diagnostics().await);
+
+    voice.leave().await.map_err(|e| e.to_string())?;
+    log("left");
+
+    Ok(())
+}
+
+/// runs the cross check as `account` (the desktop half uses the other one)
+#[wasm_bindgen]
+pub fn run_cross(account: u8) {
+    wasm_bindgen_futures::spawn_local(async move {
+        match cross_check(account).await {
+            Ok(()) => log("PASS"),
+            Err(error) => log(&format!("FAIL {error}")),
+        }
+    });
 }
 
 #[wasm_bindgen]

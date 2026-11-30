@@ -9,7 +9,8 @@ use crate::{AudioInput, AudioOutput, Error, Result, VoiceOptions, mic_codec_opti
 use accordance_api::{
     Session,
     types::{
-        JoinVoiceState, NewProducer, ProducerClosed, StreamKind, TransportOptions, VoiceStateUpdate,
+        JoinVoiceState, NewProducer, ProducerClosed, StreamKind, TransportOptions, UserLeftVoice,
+        VoiceStateUpdate,
     },
 };
 use futures::{
@@ -275,6 +276,10 @@ impl Voice {
         // produces so nothing slips between the two
         let new_producers = session.on_new_producer()?;
         let closed_producers = session.on_producer_closed()?;
+        // leaving closes the leaver's consumers on the server without a producer closed
+        // event, so the React client also drops everyone a leave event names; not channel
+        // scoped, hence the channel check
+        let leaves = session.on_user_leave_voice()?;
 
         let existing = session.get_producers().await?;
 
@@ -285,13 +290,16 @@ impl Voice {
         enum Event {
             New(Option<NewProducer>),
             Closed(Option<ProducerClosed>),
+            Left(Option<UserLeftVoice>),
         }
 
         let new = new_producers
             .map(|reply| Event::New(reply.ok().and_then(|v| serde_json::from_value(v).ok())));
         let closed = closed_producers
             .map(|reply| Event::Closed(reply.ok().and_then(|v| serde_json::from_value(v).ok())));
-        let mut events = futures::stream::select(new, closed);
+        let left = leaves
+            .map(|reply| Event::Left(reply.ok().and_then(|v| serde_json::from_value(v).ok())));
+        let mut events = futures::stream::select(futures::stream::select(new, closed), left);
         let weak = Rc::downgrade(&inner);
 
         let task = spawn(async move {
@@ -307,6 +315,11 @@ impl Voice {
                     Event::Closed(Some(event)) if event.kind == StreamKind::Audio => {
                         if let Err(error) = stop_consuming(&inner, event.remote_id).await {
                             tracing::warn!(%error, remote_id = event.remote_id, "could not stop consuming");
+                        }
+                    }
+                    Event::Left(Some(event)) if event.channel_id == channel_id => {
+                        if let Err(error) = stop_consuming(&inner, event.user_id).await {
+                            tracing::warn!(%error, remote_id = event.user_id, "could not stop consuming");
                         }
                     }
                     _ => {}

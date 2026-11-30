@@ -28,16 +28,21 @@ Mark the step being worked on with **(in progress)**.
    voice channel in the browser (dev client: `bun dev` in `accordance/apps/client`, pointed
    at the dev server on port 4995), and confirm both sides hear each other and the React
    client shows mute (`--muted`). Needs a person with a microphone; not automated.
-2. Desktop and web engines hearing each other (done criterion 3), automated: a native
-   tone speaker (`cargo test` or an example) with the browser check page listening, and
-   the reverse. Each engine has only been checked against itself so far.
-3. The Dioxus `app` for web and desktop (server URL, login, voice channel list, join and
+2. The Dioxus `app` for web and desktop (server URL, login, voice channel list, join and
    leave, mute, participants with a speaking indicator from `Voice::levels`).
 
 The manual check in step 1 can also cover the web engine (criterion 2) once the app
 exists, since the check page sends a tone rather than a microphone.
 
-Already done: the web `voice-engine` (`src/web.rs`: the browser's RTCPeerConnection,
+Already done: desktop and web engines hear each other (done criterion 3), automated:
+start `cargo run -p voice-engine --example cross_check` (desktop, account 1, 440 Hz tone),
+then press Cross check on the `tools/web-voice-check` page (browser, account 2, 660 Hz);
+each side waits to hear the other, the browser leaves and the desktop must see it go.
+Both print `PASS` (heard at RMS 0.14 to 0.20). This found a real bug in both engines: the
+server closes a leaver's consumers without a producer closed event, so the engines kept
+receiving people who had left. They now also drop anyone `voice.onLeave` names in their
+channel, as the React client does, and both tone tests check that a leaver is dropped.
+The web `voice-engine` (`src/web.rs`: the browser's RTCPeerConnection,
 `getUserMedia` or a Web Audio oscillator, an `<audio>` element per remote user and an
 `AnalyserNode` for levels) passes the same tone test in a browser:
 `tools/web-voice-check/build.sh`, serve that folder (the `web-voice-check` entry in
@@ -356,6 +361,10 @@ server. Standalone server binaries are also published for people who don't use D
 
 Newest first. One line per meaningful change: date, what changed, why.
 
+- 2026-11-30: Desktop/web cross check passes (criterion 3): `examples/cross_check.rs` plus
+  the page's Cross check button. Fixed both engines keeping people who left (the server
+  sends no producer closed on leave; now handled from `voice.onLeave`, like the React
+  client). Next: the Dioxus app.
 - 2026-11-30: Web `voice-engine` done and checked in a browser against the dev server
   (`tools/web-voice-check`, same tone test as native, passes first time). Shared the mic
   codec options between engines. CI's wasm job now runs clippy and covers the check
