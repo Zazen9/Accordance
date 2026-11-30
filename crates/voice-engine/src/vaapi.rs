@@ -3,15 +3,20 @@
 //! (see the plan), so the engine encodes here and hands the access units to libwebrtc's
 //! pass-through encoder.
 //!
+//! Two inputs: [`H264Encoder`] takes pictures written straight into an NV12 frame (the
+//! generated test pattern); [`ScreenEncoder`] takes captured BGRA frames of any size,
+//! uploads them to the GPU and converts and scales them there with VA-API video processing
+//! (`scale_vaapi`), so the CPU never touches the pixels beyond the upload.
+//!
 //! Settings for real-time sending: Constrained Baseline (what browsers and libwebrtc both
 //! decode), no B-frames, one frame in flight, constant bitrate, the H264 level chosen by
 //! the encoder from the size and frame rate (3.1 for 720p30, 4.2 for 1080p60), keyframes
-//! only when asked for (or every ten seconds). Output is Annex B, with
-//! the parameter sets in band before each keyframe.
+//! only when asked for (or every ten seconds). Output is Annex B, with the parameter sets
+//! in band before each keyframe.
 
 use ffmpeg_sys_next as ff;
 use std::{
-    ffi::{CStr, c_int},
+    ffi::{CStr, CString, c_int},
     ptr,
 };
 
@@ -23,20 +28,6 @@ pub(crate) struct Packet {
     pub data: Vec<u8>,
     pub key: bool,
 }
-
-pub(crate) struct H264Encoder {
-    device: *mut ff::AVBufferRef,
-    frames: *mut ff::AVBufferRef,
-    context: *mut ff::AVCodecContext,
-    /// the CPU-side NV12 frame each picture is written into before upload
-    staging: *mut ff::AVFrame,
-    packet: *mut ff::AVPacket,
-    height: u32,
-}
-
-// the FFmpeg objects belong to this encoder alone and are only used from one thread at a
-// time (the encoder thread)
-unsafe impl Send for H264Encoder {}
 
 fn error_text(code: c_int) -> String {
     let mut buffer = [0 as std::ffi::c_char; 128];
@@ -58,6 +49,230 @@ fn check(code: c_int, what: &str) -> Result<c_int, String> {
     }
 }
 
+/// the default VA-API device (the first render node)
+///
+/// # Safety
+/// the returned reference must be released with `av_buffer_unref`
+unsafe fn open_device() -> Result<*mut ff::AVBufferRef, String> {
+    let mut device = ptr::null_mut();
+
+    // SAFETY: av_hwdevice_ctx_create fills `device` on success
+    unsafe {
+        check(
+            ff::av_hwdevice_ctx_create(
+                &mut device,
+                ff::AVHWDeviceType::AV_HWDEVICE_TYPE_VAAPI,
+                ptr::null(),
+                ptr::null_mut(),
+                0,
+            ),
+            "opening the VA-API device",
+        )?;
+    }
+
+    Ok(device)
+}
+
+/// a pool of VA-API surfaces of `format` (as uploaded from the CPU)
+///
+/// # Safety
+/// `device` must be a VA-API device reference; the result must be released with
+/// `av_buffer_unref`
+unsafe fn surface_pool(
+    device: *mut ff::AVBufferRef,
+    format: ff::AVPixelFormat,
+    width: u32,
+    height: u32,
+) -> Result<*mut ff::AVBufferRef, String> {
+    // SAFETY: the frames context is allocated for `device` and set up before init
+    unsafe {
+        let mut pool = ff::av_hwframe_ctx_alloc(device);
+
+        if pool.is_null() {
+            return Err("could not allocate VA-API frames".into());
+        }
+
+        let frames = &mut *((*pool).data as *mut ff::AVHWFramesContext);
+
+        frames.format = ff::AVPixelFormat::AV_PIX_FMT_VAAPI;
+        frames.sw_format = format;
+        frames.width = width as c_int;
+        frames.height = height as c_int;
+        frames.initial_pool_size = 4;
+
+        if let Err(error) = check(ff::av_hwframe_ctx_init(pool), "setting up VA-API frames") {
+            ff::av_buffer_unref(&mut pool);
+            return Err(error);
+        }
+
+        Ok(pool)
+    }
+}
+
+/// `h264_vaapi` for frames from `frames` (a VA-API frames context), with the real-time
+/// settings in the module notes
+///
+/// # Safety
+/// `frames` must be a valid VA-API frames context reference; the result must be freed with
+/// `avcodec_free_context`
+unsafe fn open_h264(
+    frames: *mut ff::AVBufferRef,
+    width: u32,
+    height: u32,
+    fps: u32,
+    bitrate_bps: u64,
+) -> Result<*mut ff::AVCodecContext, String> {
+    // SAFETY: plain FFmpeg setup on a context this function owns until it returns it
+    unsafe {
+        let codec = ff::avcodec_find_encoder_by_name(c"h264_vaapi".as_ptr());
+
+        if codec.is_null() {
+            return Err("FFmpeg has no h264_vaapi encoder".into());
+        }
+
+        let mut context = ff::avcodec_alloc_context3(codec);
+
+        if context.is_null() {
+            return Err("could not allocate the encoder".into());
+        }
+
+        let setup = (|| {
+            let c = &mut *context;
+            let bitrate = bitrate_bps.min(i64::MAX as u64) as i64;
+
+            c.width = width as c_int;
+            c.height = height as c_int;
+            // timestamps are capture times in microseconds
+            c.time_base = ff::AVRational {
+                num: 1,
+                den: 1_000_000,
+            };
+            c.framerate = ff::AVRational {
+                num: fps as c_int,
+                den: 1,
+            };
+            c.pix_fmt = ff::AVPixelFormat::AV_PIX_FMT_VAAPI;
+            c.bit_rate = bitrate;
+            c.rc_max_rate = bitrate;
+            // about half a second of buffer: steady enough for CBR, short enough for calls
+            c.rc_buffer_size = (bitrate / 2).min(c_int::MAX as i64) as c_int;
+            c.gop_size = (fps * 10) as c_int;
+            c.max_b_frames = 0;
+
+            for (key, value) in [
+                (c"profile", c"constrained_baseline"),
+                (c"rc_mode", c"CBR"),
+                (c"async_depth", c"1"),
+            ] {
+                check(
+                    ff::av_opt_set(c.priv_data, key.as_ptr(), value.as_ptr(), 0),
+                    &format!("setting {}", key.to_string_lossy()),
+                )?;
+            }
+
+            c.hw_frames_ctx = ff::av_buffer_ref(frames);
+            check(
+                ff::avcodec_open2(context, codec, ptr::null_mut()),
+                "opening h264_vaapi",
+            )?;
+
+            Ok::<(), String>(())
+        })();
+
+        match setup {
+            Ok(()) => Ok(context),
+            Err(error) => {
+                ff::avcodec_free_context(&mut context);
+                Err(error)
+            }
+        }
+    }
+}
+
+/// sends `picture` (a VA-API frame) to the encoder and collects what comes out
+///
+/// # Safety
+/// `context` must be an open encoder and `packet` an allocated packet
+unsafe fn encode_surface(
+    context: *mut ff::AVCodecContext,
+    packet: *mut ff::AVPacket,
+    picture: *mut ff::AVFrame,
+    timestamp_us: i64,
+    keyframe: bool,
+) -> Result<Vec<Packet>, String> {
+    // SAFETY: as documented above
+    unsafe {
+        (*picture).pts = timestamp_us;
+
+        if keyframe {
+            (*picture).pict_type = ff::AVPictureType::AV_PICTURE_TYPE_I;
+            (*picture).flags |= ff::AV_FRAME_FLAG_KEY;
+        }
+
+        check(ff::avcodec_send_frame(context, picture), "encoding")?;
+
+        let mut packets = Vec::new();
+
+        loop {
+            let received = ff::avcodec_receive_packet(context, packet);
+
+            if received == ff::AVERROR(EAGAIN) || received == ff::AVERROR_EOF {
+                break;
+            }
+
+            check(received, "reading an encoded frame")?;
+
+            let p = &*packet;
+
+            packets.push(Packet {
+                data: std::slice::from_raw_parts(p.data, p.size as usize).to_vec(),
+                key: p.flags & ff::AV_PKT_FLAG_KEY != 0,
+            });
+            ff::av_packet_unref(packet);
+        }
+
+        Ok(packets)
+    }
+}
+
+/// an `AVFrame` freed on drop
+struct Frame(*mut ff::AVFrame);
+
+impl Frame {
+    fn new() -> Result<Self, String> {
+        // SAFETY: av_frame_alloc returns an empty frame or null
+        let frame = unsafe { ff::av_frame_alloc() };
+
+        if frame.is_null() {
+            Err("could not allocate a frame".into())
+        } else {
+            Ok(Self(frame))
+        }
+    }
+}
+
+impl Drop for Frame {
+    fn drop(&mut self) {
+        // SAFETY: the frame is owned here; av_frame_free accepts any allocated frame
+        unsafe { ff::av_frame_free(&mut self.0) }
+    }
+}
+
+/// encodes pictures written into an NV12 frame on the CPU (the test pattern)
+pub(crate) struct H264Encoder {
+    device: *mut ff::AVBufferRef,
+    frames: *mut ff::AVBufferRef,
+    context: *mut ff::AVCodecContext,
+    /// the CPU-side NV12 frame each picture is written into before upload
+    staging: *mut ff::AVFrame,
+    packet: *mut ff::AVPacket,
+    height: u32,
+}
+
+// the FFmpeg objects belong to this encoder alone and are only used from one thread at a
+// time (the encoder thread)
+unsafe impl Send for H264Encoder {}
+
 impl H264Encoder {
     /// opens the VA-API device and the encoder for `width` x `height` at `fps`
     pub fn new(width: u32, height: u32, fps: u32, bitrate_bps: u64) -> Result<Self, String> {
@@ -73,85 +288,14 @@ impl H264Encoder {
         // SAFETY: plain FFmpeg setup; every pointer is checked before use, and `Drop`
         // frees whatever was made if a step fails
         unsafe {
-            check(
-                ff::av_hwdevice_ctx_create(
-                    &mut encoder.device,
-                    ff::AVHWDeviceType::AV_HWDEVICE_TYPE_VAAPI,
-                    ptr::null(),
-                    ptr::null_mut(),
-                    0,
-                ),
-                "opening the VA-API device",
+            encoder.device = open_device()?;
+            encoder.frames = surface_pool(
+                encoder.device,
+                ff::AVPixelFormat::AV_PIX_FMT_NV12,
+                width,
+                height,
             )?;
-
-            let codec = ff::avcodec_find_encoder_by_name(c"h264_vaapi".as_ptr());
-
-            if codec.is_null() {
-                return Err("FFmpeg has no h264_vaapi encoder".into());
-            }
-
-            encoder.context = ff::avcodec_alloc_context3(codec);
-
-            if encoder.context.is_null() {
-                return Err("could not allocate the encoder".into());
-            }
-
-            let context = &mut *encoder.context;
-            let bitrate = bitrate_bps.min(i64::MAX as u64) as i64;
-
-            context.width = width as c_int;
-            context.height = height as c_int;
-            // timestamps are capture times in microseconds
-            context.time_base = ff::AVRational {
-                num: 1,
-                den: 1_000_000,
-            };
-            context.framerate = ff::AVRational {
-                num: fps as c_int,
-                den: 1,
-            };
-            context.pix_fmt = ff::AVPixelFormat::AV_PIX_FMT_VAAPI;
-            context.bit_rate = bitrate;
-            context.rc_max_rate = bitrate;
-            // about half a second of buffer: steady enough for CBR, short enough for calls
-            context.rc_buffer_size = (bitrate / 2).min(c_int::MAX as i64) as c_int;
-            context.gop_size = (fps * 10) as c_int;
-            context.max_b_frames = 0;
-
-            for (key, value) in [
-                (c"profile", c"constrained_baseline"),
-                (c"rc_mode", c"CBR"),
-                (c"async_depth", c"1"),
-            ] {
-                check(
-                    ff::av_opt_set(context.priv_data, key.as_ptr(), value.as_ptr(), 0),
-                    &format!("setting {}", key.to_string_lossy()),
-                )?;
-            }
-
-            encoder.frames = ff::av_hwframe_ctx_alloc(encoder.device);
-
-            if encoder.frames.is_null() {
-                return Err("could not allocate VA-API frames".into());
-            }
-
-            let frames = &mut *((*encoder.frames).data as *mut ff::AVHWFramesContext);
-
-            frames.format = ff::AVPixelFormat::AV_PIX_FMT_VAAPI;
-            frames.sw_format = ff::AVPixelFormat::AV_PIX_FMT_NV12;
-            frames.width = width as c_int;
-            frames.height = height as c_int;
-            frames.initial_pool_size = 4;
-            check(
-                ff::av_hwframe_ctx_init(encoder.frames),
-                "setting up VA-API frames",
-            )?;
-            context.hw_frames_ctx = ff::av_buffer_ref(encoder.frames);
-            check(
-                ff::avcodec_open2(encoder.context, codec, ptr::null_mut()),
-                "opening h264_vaapi",
-            )?;
-
+            encoder.context = open_h264(encoder.frames, width, height, fps, bitrate_bps)?;
             encoder.staging = ff::av_frame_alloc();
             encoder.packet = ff::av_packet_alloc();
 
@@ -202,61 +346,18 @@ impl H264Encoder {
 
             fill(y, y_stride, uv, uv_stride);
 
-            let mut picture = ff::av_frame_alloc();
+            let picture = Frame::new()?;
 
-            if picture.is_null() {
-                return Err("could not allocate a frame".into());
-            }
-
-            let uploaded = check(
-                ff::av_hwframe_get_buffer(self.frames, picture, 0),
+            check(
+                ff::av_hwframe_get_buffer(self.frames, picture.0, 0),
                 "getting a VA-API surface",
-            )
-            .and_then(|_| {
-                check(
-                    ff::av_hwframe_transfer_data(picture, self.staging, 0),
-                    "uploading the picture",
-                )
-            });
+            )?;
+            check(
+                ff::av_hwframe_transfer_data(picture.0, self.staging, 0),
+                "uploading the picture",
+            )?;
 
-            if let Err(error) = uploaded {
-                ff::av_frame_free(&mut picture);
-                return Err(error);
-            }
-
-            (*picture).pts = timestamp_us;
-
-            if keyframe {
-                (*picture).pict_type = ff::AVPictureType::AV_PICTURE_TYPE_I;
-                (*picture).flags |= ff::AV_FRAME_FLAG_KEY;
-            }
-
-            let sent = ff::avcodec_send_frame(self.context, picture);
-
-            ff::av_frame_free(&mut picture);
-            check(sent, "encoding")?;
-
-            let mut packets = Vec::new();
-
-            loop {
-                let received = ff::avcodec_receive_packet(self.context, self.packet);
-
-                if received == ff::AVERROR(EAGAIN) || received == ff::AVERROR_EOF {
-                    break;
-                }
-
-                check(received, "reading an encoded frame")?;
-
-                let packet = &*self.packet;
-
-                packets.push(Packet {
-                    data: std::slice::from_raw_parts(packet.data, packet.size as usize).to_vec(),
-                    key: packet.flags & ff::AV_PKT_FLAG_KEY != 0,
-                });
-                ff::av_packet_unref(self.packet);
-            }
-
-            Ok(packets)
+            encode_surface(self.context, self.packet, picture.0, timestamp_us, keyframe)
         }
     }
 }
@@ -269,6 +370,252 @@ impl Drop for H264Encoder {
             ff::av_frame_free(&mut self.staging);
             ff::avcodec_free_context(&mut self.context);
             ff::av_buffer_unref(&mut self.frames);
+            ff::av_buffer_unref(&mut self.device);
+        }
+    }
+}
+
+/// encodes captured BGRA frames: each is uploaded as a VA-API surface of the source's size,
+/// converted to NV12 and scaled to the send size by VA-API video processing (`scale_vaapi`)
+/// and encoded, all on the GPU
+pub(crate) struct ScreenEncoder {
+    device: *mut ff::AVBufferRef,
+    /// BGRA surfaces of the source's size, the upload target
+    sources: *mut ff::AVBufferRef,
+    graph: *mut ff::AVFilterGraph,
+    input: *mut ff::AVFilterContext,
+    output: *mut ff::AVFilterContext,
+    context: *mut ff::AVCodecContext,
+    packet: *mut ff::AVPacket,
+    source_width: u32,
+    source_height: u32,
+}
+
+// as for H264Encoder: owned FFmpeg objects, used from one thread at a time
+unsafe impl Send for ScreenEncoder {}
+
+impl ScreenEncoder {
+    /// for `source_width` x `source_height` BGRA frames, sent as `width` x `height` at `fps`
+    pub fn new(
+        source_width: u32,
+        source_height: u32,
+        width: u32,
+        height: u32,
+        fps: u32,
+        bitrate_bps: u64,
+    ) -> Result<Self, String> {
+        let mut encoder = Self {
+            device: ptr::null_mut(),
+            sources: ptr::null_mut(),
+            graph: ptr::null_mut(),
+            input: ptr::null_mut(),
+            output: ptr::null_mut(),
+            context: ptr::null_mut(),
+            packet: ptr::null_mut(),
+            source_width,
+            source_height,
+        };
+
+        // SAFETY: FFmpeg setup as documented; `Drop` frees whatever was made if a step fails
+        unsafe {
+            encoder.device = open_device()?;
+            encoder.sources = surface_pool(
+                encoder.device,
+                ff::AVPixelFormat::AV_PIX_FMT_BGRA,
+                source_width,
+                source_height,
+            )?;
+            encoder.graph = ff::avfilter_graph_alloc();
+
+            if encoder.graph.is_null() {
+                return Err("could not allocate a filter graph".into());
+            }
+
+            // the source: VA-API frames from the BGRA pool
+            encoder.input = ff::avfilter_graph_alloc_filter(
+                encoder.graph,
+                ff::avfilter_get_by_name(c"buffer".as_ptr()),
+                c"in".as_ptr(),
+            );
+
+            if encoder.input.is_null() {
+                return Err("could not create the filter input".into());
+            }
+
+            let parameters = ff::av_buffersrc_parameters_alloc();
+
+            if parameters.is_null() {
+                return Err("could not allocate the filter input parameters".into());
+            }
+
+            (*parameters).format = ff::AVPixelFormat::AV_PIX_FMT_VAAPI as c_int;
+            (*parameters).width = source_width as c_int;
+            (*parameters).height = source_height as c_int;
+            (*parameters).time_base = ff::AVRational {
+                num: 1,
+                den: 1_000_000,
+            };
+            (*parameters).hw_frames_ctx = encoder.sources;
+
+            let set = ff::av_buffersrc_parameters_set(encoder.input, parameters);
+
+            ff::av_free(parameters.cast());
+            check(set, "describing the filter input")?;
+            check(
+                ff::avfilter_init_str(encoder.input, ptr::null()),
+                "setting up the filter input",
+            )?;
+
+            // VA-API video processing: convert to NV12 and scale to the send size
+            let mut scale = ptr::null_mut();
+            let options = CString::new(format!("w={width}:h={height}:format=nv12"))
+                .expect("no NUL in numbers");
+
+            check(
+                ff::avfilter_graph_create_filter(
+                    &mut scale,
+                    ff::avfilter_get_by_name(c"scale_vaapi".as_ptr()),
+                    c"scale".as_ptr(),
+                    options.as_ptr(),
+                    ptr::null_mut(),
+                    encoder.graph,
+                ),
+                "creating scale_vaapi",
+            )?;
+            check(
+                ff::avfilter_graph_create_filter(
+                    &mut encoder.output,
+                    ff::avfilter_get_by_name(c"buffersink".as_ptr()),
+                    c"out".as_ptr(),
+                    ptr::null(),
+                    ptr::null_mut(),
+                    encoder.graph,
+                ),
+                "creating the filter output",
+            )?;
+            check(
+                ff::avfilter_link(encoder.input, 0, scale, 0),
+                "linking the filters",
+            )?;
+            check(
+                ff::avfilter_link(scale, 0, encoder.output, 0),
+                "linking the filters",
+            )?;
+            check(
+                ff::avfilter_graph_config(encoder.graph, ptr::null_mut()),
+                "configuring the filters",
+            )?;
+
+            // the encoder takes the scaler's output frames
+            let scaled = ff::av_buffersink_get_hw_frames_ctx(encoder.output);
+
+            if scaled.is_null() {
+                return Err("scale_vaapi gave no VA-API frames".into());
+            }
+
+            encoder.context = open_h264(scaled, width, height, fps, bitrate_bps)?;
+            encoder.packet = ff::av_packet_alloc();
+
+            if encoder.packet.is_null() {
+                return Err("could not allocate a packet".into());
+            }
+        }
+
+        Ok(encoder)
+    }
+
+    /// the size of the frames this encoder was set up for
+    pub fn source_size(&self) -> (u32, u32) {
+        (self.source_width, self.source_height)
+    }
+
+    /// uploads one BGRA frame (`stride` bytes per row, the source's size), converts,
+    /// scales and encodes it
+    pub fn encode(
+        &mut self,
+        timestamp_us: i64,
+        keyframe: bool,
+        bgra: &[u8],
+        stride: usize,
+    ) -> Result<Vec<Packet>, String> {
+        let needed = stride * (self.source_height as usize - 1) + self.source_width as usize * 4;
+
+        if bgra.len() < needed || stride < self.source_width as usize * 4 {
+            return Err(format!(
+                "a {}x{} frame needs {needed} bytes, got {} with stride {stride}",
+                self.source_width,
+                self.source_height,
+                bgra.len()
+            ));
+        }
+
+        // SAFETY: the CPU frame only borrows `bgra` (checked above to cover the image) for
+        // the upload; FFmpeg objects are used as documented
+        unsafe {
+            let cpu = Frame::new()?;
+
+            (*cpu.0).format = ff::AVPixelFormat::AV_PIX_FMT_BGRA as c_int;
+            (*cpu.0).width = self.source_width as c_int;
+            (*cpu.0).height = self.source_height as c_int;
+            (*cpu.0).data[0] = bgra.as_ptr().cast_mut();
+            (*cpu.0).linesize[0] = stride as c_int;
+
+            let surface = Frame::new()?;
+
+            check(
+                ff::av_hwframe_get_buffer(self.sources, surface.0, 0),
+                "getting a VA-API surface",
+            )?;
+            check(
+                ff::av_hwframe_transfer_data(surface.0, cpu.0, 0),
+                "uploading the frame",
+            )?;
+            // the CPU frame borrowed `bgra`; detach it before it is freed
+            (*cpu.0).data[0] = ptr::null_mut();
+            (*surface.0).pts = timestamp_us;
+            check(
+                ff::av_buffersrc_add_frame_flags(self.input, surface.0, 0),
+                "scaling",
+            )?;
+
+            let scaled = Frame::new()?;
+            let mut packets = Vec::new();
+
+            loop {
+                let got = ff::av_buffersink_get_frame(self.output, scaled.0);
+
+                if got == ff::AVERROR(EAGAIN) || got == ff::AVERROR_EOF {
+                    break;
+                }
+
+                check(got, "reading a scaled frame")?;
+
+                let timestamp = (*scaled.0).pts;
+
+                packets.extend(encode_surface(
+                    self.context,
+                    self.packet,
+                    scaled.0,
+                    timestamp,
+                    keyframe,
+                )?);
+                ff::av_frame_unref(scaled.0);
+            }
+
+            Ok(packets)
+        }
+    }
+}
+
+impl Drop for ScreenEncoder {
+    fn drop(&mut self) {
+        // SAFETY: each free function accepts a null pointer, and each pointer is owned here;
+        // the filter contexts belong to the graph
+        unsafe {
+            ff::av_packet_free(&mut self.packet);
+            ff::avcodec_free_context(&mut self.context);
+            ff::avfilter_graph_free(&mut self.graph);
+            ff::av_buffer_unref(&mut self.sources);
             ff::av_buffer_unref(&mut self.device);
         }
     }
@@ -436,6 +783,59 @@ mod tests {
             println!("{width}x{height}@{fps}: level {level:?}");
             assert_eq!(level, Some(expected), "{width}x{height}@{fps}");
         }
+    }
+
+    /// captured frames of an odd size with padded rows, as the portal delivers them, are
+    /// converted and scaled on the GPU and encoded at the send size
+    #[test]
+    #[ignore = "needs a VA-API GPU"]
+    fn screen_frames_are_scaled_and_encoded() {
+        let (source_width, source_height) = (2561u32, 1533u32);
+        let stride = source_width as usize * 4 + 60;
+        let mut encoder =
+            ScreenEncoder::new(source_width, source_height, 1920, 1080, 60, 8_000_000).unwrap();
+        let mut bgra = vec![0u8; stride * source_height as usize];
+        let mut bytes = 0;
+        let mut frames = 0;
+        let started = Instant::now();
+
+        for frame in 0..120u32 {
+            for (row, line) in bgra.chunks_mut(stride).enumerate() {
+                for (column, pixel) in line[..source_width as usize * 4]
+                    .as_chunks_mut::<4>()
+                    .0
+                    .iter_mut()
+                    .enumerate()
+                {
+                    let bar = ((column as u32 + frame * 8) / 32 % 2) as u8 * 200;
+
+                    *pixel = [bar, (row / 6) as u8, 255 - bar, 255];
+                }
+            }
+
+            let packets = encoder
+                .encode(i64::from(frame) * 16_667, frame == 0, &bgra, stride)
+                .unwrap();
+
+            frames += packets.len();
+            bytes += packets.iter().map(|p| p.data.len()).sum::<usize>();
+
+            if frame == 0 {
+                let level = packets.iter().find_map(|packet| sps_level(&packet.data));
+
+                assert_eq!(level, Some(42), "a 1080p60 stream");
+            }
+        }
+
+        let elapsed = started.elapsed();
+
+        println!(
+            "{frames} frames out of 120, {} bytes a frame, {:.1} ms a frame including the \
+             CPU drawing",
+            bytes / frames.max(1),
+            elapsed.as_secs_f64() * 1000.0 / 120.0
+        );
+        assert!(frames >= 118);
     }
 
     /// FFmpeg's VA-API encoder fixes its rate control when it opens (asking it for a new

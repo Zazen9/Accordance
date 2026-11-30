@@ -5,7 +5,11 @@
 //!
 //! `cargo run --release -p voice-engine --example video_send -- [--account 1|2]
 //!     [--width 1920] [--height 1080] [--fps 60] [--codec video/H264] [--kbps 8000]
-//!     [--kind screen|video] [--encoder auto|software|hardware] [--seconds 30]`
+//!     [--kind screen|video] [--encoder auto|software|hardware] [--input pattern|screen]
+//!     [--seconds 30]`
+//!
+//! `--input screen` shares the desktop or a window chosen in the system's share picker,
+//! scaled to fit inside the size (needs `--features vaapi` and H264).
 //!
 //! `LIVEKIT_PREFERRED_HW_ENCODER=vaapi` asks for VA-API encoding (H264 only).
 
@@ -79,7 +83,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             Some("video") => StreamKind::Video,
             _ => StreamKind::Screen,
         },
-        input: VideoInput::TestPattern,
+        input: match argument("--input").as_deref() {
+            Some("screen") => VideoInput::Screen,
+            _ => VideoInput::TestPattern,
+        },
         width: number("--width", 1920),
         height: number("--height", 1080),
         fps: number("--fps", 60),
@@ -111,6 +118,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     for second in 1..=number("--seconds", 30) {
         tokio::time::sleep(Duration::from_secs(1)).await;
+
+        for error in voice.video_errors() {
+            println!("{second:>2} s: error: {error}");
+        }
 
         for sent in voice.video_sent().await {
             println!(

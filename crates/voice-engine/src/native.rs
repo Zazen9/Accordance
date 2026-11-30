@@ -302,6 +302,8 @@ struct Inner {
     /// the remote video streams being decoded
     video: Arc<Mutex<HashMap<StreamKey, VideoMeter>>>,
     receive_video: bool,
+    /// why sent video streams stopped, for [`Voice::video_errors`]
+    video_errors: Arc<Mutex<Vec<String>>>,
     /// the latest level of what is sent, before muting
     mic_level: Mutex<f32>,
     /// last, so the PeerConnections and tracks above are dropped before it
@@ -363,6 +365,7 @@ impl Voice {
             levels: Arc::new(Mutex::new(HashMap::new())),
             video: Arc::new(Mutex::new(HashMap::new())),
             receive_video: options.receive_video,
+            video_errors: Arc::new(Mutex::new(Vec::new())),
             mic_level: Mutex::new(0.0),
             factory: Arc::clone(&factory),
         });
@@ -468,6 +471,11 @@ impl Voice {
     /// transport; it runs until the session ends
     pub async fn send_video(&self, options: VideoSendOptions) -> Result<()> {
         send_video(&self.inner, &options).await
+    }
+
+    /// why sent video streams stopped (a failed capture or encoder), oldest first
+    pub fn video_errors(&self) -> Vec<String> {
+        self.inner.video_errors.lock().unwrap().clone()
     }
 
     /// what the encoders of the sent video streams are doing
@@ -768,28 +776,44 @@ async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
         width: options.width,
         height: options.height,
     };
-    // H264 on the GPU through our own VA-API encoder; libwebrtc only packetises it
+    let h264 = options
+        .codec
+        .as_deref()
+        .is_some_and(|codec| codec.eq_ignore_ascii_case("video/h264"));
+
+    // the screen is captured and encoded on the GPU (ours), so it needs that path for now
+    if options.input == VideoInput::Screen
+        && !(cfg!(all(target_os = "linux", feature = "vaapi")) && h264)
+    {
+        return Err(Error::WebRtc(
+            "screen sharing needs H264 and the `vaapi` feature on Linux for now".into(),
+        ));
+    }
+
+    // H264 on the GPU through our own VA-API encoder; libwebrtc only packetises it. The
+    // test pattern's encoder opens here; the screen's opens when the first frame arrives
     #[cfg(all(target_os = "linux", feature = "vaapi"))]
     let hardware = (options.encoder == VideoEncoder::Hardware
-        && options
-            .codec
-            .as_deref()
-            .is_some_and(|codec| codec.eq_ignore_ascii_case("video/h264")))
-    .then(|| {
-        crate::vaapi::H264Encoder::new(
-            options.width,
-            options.height,
-            options.fps,
-            options.max_bitrate_bps.unwrap_or(8_000_000),
-        )
-    })
-    .transpose()
-    .map_err(Error::WebRtc)?;
+        && h264
+        && options.input == VideoInput::TestPattern)
+        .then(|| {
+            crate::vaapi::H264Encoder::new(
+                options.width,
+                options.height,
+                options.fps,
+                options.max_bitrate_bps.unwrap_or(8_000_000),
+            )
+        })
+        .transpose()
+        .map_err(Error::WebRtc)?;
     let mut sending = inner.sending.lock().await;
     #[cfg(all(target_os = "linux", feature = "vaapi"))]
-    let source = match hardware {
-        Some(_) => NativeVideoSource::new_encoded(resolution.clone()),
-        None => NativeVideoSource::new(resolution.clone(), options.kind == StreamKind::Screen),
+    let encoded = hardware.is_some() || options.input == VideoInput::Screen;
+    #[cfg(all(target_os = "linux", feature = "vaapi"))]
+    let source = if encoded {
+        NativeVideoSource::new_encoded(resolution.clone())
+    } else {
+        NativeVideoSource::new(resolution.clone(), options.kind == StreamKind::Screen)
     };
     #[cfg(not(all(target_os = "linux", feature = "vaapi")))]
     let source = NativeVideoSource::new(resolution.clone(), options.kind == StreamKind::Screen);
@@ -819,7 +843,7 @@ async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
         VideoEncoder::Hardware => VideoEncoderBackend::Hardware,
     };
     #[cfg(all(target_os = "linux", feature = "vaapi"))]
-    let backend = if hardware.is_some() {
+    let backend = if encoded {
         VideoEncoderBackend::PreEncoded
     } else {
         backend
@@ -897,6 +921,23 @@ async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
             options.height,
             options.fps,
         )),
+        (_, VideoInput::Screen) => {
+            let stop = Arc::clone(&stop);
+            let fps = options.fps;
+            let errors = Arc::clone(&inner.video_errors);
+
+            tokio::task::spawn_blocking(move || {
+                if let Err(error) =
+                    crate::screen::capture_and_encode(source, resolution, fps, ceiling, &stop)
+                {
+                    tracing::error!(%error, "screen sharing stopped");
+                    errors
+                        .lock()
+                        .unwrap()
+                        .push(format!("screen sharing stopped: {error}"));
+                }
+            })
+        }
     };
     #[cfg(not(all(target_os = "linux", feature = "vaapi")))]
     let task = match options.input {
@@ -906,6 +947,7 @@ async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
             options.height,
             options.fps,
         )),
+        VideoInput::Screen => unreachable!("refused above without the vaapi feature"),
     };
     let transport_id = sending.transport_id.clone();
 

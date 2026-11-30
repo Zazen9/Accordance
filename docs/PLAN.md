@@ -28,16 +28,8 @@ Mark the step being worked on with **(in progress)**.
 1. **(in progress)** Desktop-to-desktop 1080p60 (Prototype B done criterion 2). Reached
    with a synthetic native sender and software encoding (results under "Already done").
    Next, in order:
-   - 0. **(in progress, 2026-11-30)** Browser viewer page: confirm Chrome can show the
-     desktop's hardware-encoded H264 (app-to-web shares depend on it; levels above 3.1 are
-     sent). Plan: move the sender page's mini tRPC client and sign-in into
-     `tools/video-sender/client.ts` (started, uncommitted; `page.ts` partly edited), add a
-     `viewer.ts` page (built by `server.ts` like `page.ts`) that joins voice as account 2,
-     polls `voice.getProducers`, consumes `video`/`screen` with mediasoup-client into a
-     `<video>`, and reports shown frames (`requestVideoFrameCallback`), decoded and
-     dropped frames and Chrome's decoder from `getStats` to the server's `/report`. Then
-     run `video_send --encoder hardware` (account 1, `--features vaapi`) into it at
-     1080p60 and 720p30. After this: b (real capture).
+   - 0. Done: browser viewer page (`tools/video-sender/viewer.html`); Chrome shows the
+     desktop's hardware H264 at 1080p60 (commit 6c0a472, results under "Already done").
    - a. **(deferred by the user, 2026-11-30)** Hardware H264 bitrate control: follows
      libwebrtc's target now (see "Already done"). Left: test under a limited link. Needs the user (sudo), for example
      `sudo tc qdisc add dev lo root tbf rate 4mbit burst 32kbit latency 50ms` before a
@@ -46,15 +38,14 @@ Mark the step being worked on with **(in progress)**.
      frames are not lost, and recovery after the limit is lifted. Also open: below the
      250 kb/s floor, a lower frame rate or size would be better than the encoder
      overshooting.
-   - b. **(next)** Real capture into the send path. The capture itself works (see "Already
-     done"). Captured frames are BGRA at the source's size (odd sizes too: 2561x1533), so
-     they need converting to NV12 and scaling to the send size (1920x1080 or the user's
-     choice). Plan: do both on the GPU with VA-API video processing (FFmpeg's
-     `scale_vaapi`: upload the BGRA frame as an RGB surface, scale and convert to NV12, then
-     `h264_vaapi`), keeping the CPU out of the pixel path; libyuv on the CPU as the fallback
-     and for comparison. Add `VideoInput::Screen` to `send_video` (the portal picker opens
-     when sharing starts; GLib's default context has to be pumped, as the probe does), then
-     measure real desktop content at 1080p60 with fine text and a latency clock.
+   - b. **(in progress)** Real screen sharing works end to end (see "Already done"). Left:
+     - the sender's CPU with real capture (not measured: the sampling picked the wrong
+       process);
+     - fine text at 10-16 px with the viewer at full size, and a latency clock (a page
+       with a millisecond clock shared from one desktop, compared in the other);
+     - why the first live run captured nothing for 2 minutes after the user picked a
+       source (the second, with diagnostics, worked at once); repeat a few times;
+     - a CPU fallback (libyuv) for machines without VA-API, and other platforms.
 2. **(accepted for the prototype)** Prototype B, step 3: choose the desktop video display
    path and verify the hard 1080p30 requirement. Checkpoint (2026-11-30):
    - Hardware decode: this Linux build on Ryzen 7 8840U / Radeon 780M has no usable
@@ -166,7 +157,26 @@ Mark the step being worked on with **(in progress)**.
    through the desktop and web apps when convenient. Prototype A is treated as complete
    for moving forward, with this real-client interop check explicitly outstanding.
 
-Already done: native screen capture on Linux (Wayland, KDE Plasma). `cargo run --release
+Already done: real screen sharing from the desktop app. `VideoInput::Screen` (`src/screen.rs`)
+runs WebRTC's portal capturer on its own thread (GLib's default context pumped, cursor
+included) and hands each BGRA frame to `vaapi::ScreenEncoder`, which uploads it as a
+VA-API surface straight from the capture buffer, converts and scales it with
+`scale_vaapi` and encodes it with `h264_vaapi`, all on the GPU; the encoder is rebuilt when
+the source is resized or the bitrate target moves. The send size keeps the source's aspect
+ratio inside the requested size, never upscaled, always even (`screen::fit`). Errors reach
+`Voice::video_errors`; `ACCORDANCE_DEBUG_ENCODE=1` prints capture counts each second.
+Needs H264 and the `vaapi` feature for now. Measured:
+- GPU test (`vaapi::tests::screen_frames_are_scaled_and_encoded`): 120 of 120 synthetic
+  2561x1533 BGRA frames with padded rows encoded as 1920x1080 (level 4.2), 5.8 ms a frame
+  including drawing them on the CPU.
+- Live, the user sharing a 1707x1533 window: captured 59-61 fps, every frame encoded, sent
+  1202x1080 at 60 fps; Vulkan Blitz on the other account showed 1202x1080 at 57-61 fps at
+  0.70 cores. Headings and large text were clear in an 800x600 viewer window (the stream
+  shrunk to fit); small text was soft there, which is not yet a fair fine-text test.
+- The first live run captured nothing for its whole 2 minutes although the user picked a
+  source; the run after it, with diagnostics, worked at once. Cause unknown.
+
+Native screen capture on Linux (Wayland, KDE Plasma). `cargo run --release
 -p voice-engine --example screen_capture -- 60` opened the portal picker; after the user
 chose a source (2561x1533, a window by its size) frames arrived at a steady 60 per
 second with no errors after the first second (52 in the first, partial). Before the choice,
@@ -798,6 +808,13 @@ quality if the stream falls back to 1080p30.
 ## Status log
 
 Newest first. One line per meaningful change: date, what changed, why.
+
+- 2026-11-30: Real screen sharing desktop to desktop: portal capture, GPU scaling and H264
+  encoding, 60 fps captured, sent and shown. Fine text, latency and sender CPU still to
+  measure.
+
+- 2026-11-30: Checkpoint: `ScreenEncoder` (GPU BGRA convert, scale, encode) written in
+  `vaapi.rs`, not wired in yet. Next steps listed under "Immediate next steps".
 
 - 2026-11-30: Native screen capture works through the portal (60 fps from a 2561x1533
   source). Next: scale and convert captured frames on the GPU into the hardware encoder.

@@ -15,6 +15,9 @@ pub use native::Voice;
 #[cfg(all(target_os = "linux", feature = "vaapi"))]
 mod vaapi;
 
+#[cfg(all(target_os = "linux", feature = "vaapi"))]
+mod screen;
+
 #[cfg(target_arch = "wasm32")]
 mod web;
 
@@ -67,6 +70,10 @@ impl Default for VoiceOptions {
 pub enum VideoInput {
     /// a generated moving pattern (bars and a block), for measurements without capture
     TestPattern,
+    /// the desktop or a window, chosen in the system's share picker (on Linux the
+    /// xdg-desktop-portal dialog, which opens when sending starts), scaled to fit inside
+    /// the requested size; needs H264 and the `vaapi` feature on Linux for now
+    Screen,
 }
 
 /// which encoder sends video
