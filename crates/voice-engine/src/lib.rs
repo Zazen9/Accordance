@@ -12,6 +12,9 @@ mod native;
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::Voice;
 
+#[cfg(all(target_os = "linux", feature = "vaapi"))]
+mod vaapi;
+
 #[cfg(target_arch = "wasm32")]
 mod web;
 
@@ -91,7 +94,9 @@ pub struct VideoSendOptions {
     /// the encoder's bitrate ceiling
     pub max_bitrate_bps: Option<u64>,
     /// libwebrtc falls back to another encoder when the requested one is unavailable;
-    /// [`SentVideo::encoder`] says which one runs
+    /// [`SentVideo::encoder`] says which one runs. With the `vaapi` feature on Linux,
+    /// `Hardware` with H264 encodes with FFmpeg's VA-API encoder in this crate instead
+    /// (LiveKit's VA-API encoder crashes Mesa's radeonsi driver)
     pub encoder: VideoEncoder,
 }
 

@@ -43,7 +43,10 @@ use mediasoup_signaling::{Device, RecvHandler, SendHandler, TransportParameters}
 use std::{
     collections::{HashMap, VecDeque},
     f32::consts::TAU,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 use tokio::task::JoinHandle;
@@ -266,7 +269,22 @@ struct Sending {
     handler: SendHandler,
     transport_id: String,
     /// the video tracks being sent, kept alive with their source tasks
-    video: Vec<(RtcVideoTrack, JoinHandle<()>)>,
+    video: Vec<SentTrack>,
+}
+
+/// a video track being sent and what feeds it
+struct SentTrack {
+    _track: RtcVideoTrack,
+    task: JoinHandle<()>,
+    /// tells a source thread (the hardware encoder's) to finish
+    stop: Arc<AtomicBool>,
+}
+
+impl SentTrack {
+    fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+        self.task.abort();
+    }
 }
 
 struct Inner {
@@ -614,8 +632,8 @@ impl Voice {
         }
 
         if let Ok(mut sending) = self.inner.sending.try_lock() {
-            for (_, task) in sending.video.drain(..) {
-                task.abort();
+            for sent in sending.video.drain(..) {
+                sent.stop();
             }
         }
 
@@ -743,14 +761,35 @@ async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
         Some(mime_type) => Some(send_codec(&inner.device, mime_type)?),
         None => None,
     };
+    let resolution = VideoResolution {
+        width: options.width,
+        height: options.height,
+    };
+    // H264 on the GPU through our own VA-API encoder; libwebrtc only packetises it
+    #[cfg(all(target_os = "linux", feature = "vaapi"))]
+    let hardware = (options.encoder == VideoEncoder::Hardware
+        && options
+            .codec
+            .as_deref()
+            .is_some_and(|codec| codec.eq_ignore_ascii_case("video/h264")))
+    .then(|| {
+        crate::vaapi::H264Encoder::new(
+            options.width,
+            options.height,
+            options.fps,
+            options.max_bitrate_bps.unwrap_or(8_000_000),
+        )
+    })
+    .transpose()
+    .map_err(Error::WebRtc)?;
     let mut sending = inner.sending.lock().await;
-    let source = NativeVideoSource::new(
-        VideoResolution {
-            width: options.width,
-            height: options.height,
-        },
-        options.kind == StreamKind::Screen,
-    );
+    #[cfg(all(target_os = "linux", feature = "vaapi"))]
+    let source = match hardware {
+        Some(_) => NativeVideoSource::new_encoded(resolution.clone()),
+        None => NativeVideoSource::new(resolution.clone(), options.kind == StreamKind::Screen),
+    };
+    #[cfg(not(all(target_os = "linux", feature = "vaapi")))]
+    let source = NativeVideoSource::new(resolution.clone(), options.kind == StreamKind::Screen);
     let track = inner
         .factory
         .create_video_track(&format!("{:?}", options.kind), source.clone());
@@ -771,13 +810,19 @@ async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
         )
         .map_err(webrtc)?;
 
-    transceiver
-        .sender()
-        .set_video_encoder_backend(match options.encoder {
-            VideoEncoder::Auto => VideoEncoderBackend::Auto,
-            VideoEncoder::Software => VideoEncoderBackend::Software,
-            VideoEncoder::Hardware => VideoEncoderBackend::Hardware,
-        });
+    let backend = match options.encoder {
+        VideoEncoder::Auto => VideoEncoderBackend::Auto,
+        VideoEncoder::Software => VideoEncoderBackend::Software,
+        VideoEncoder::Hardware => VideoEncoderBackend::Hardware,
+    };
+    #[cfg(all(target_os = "linux", feature = "vaapi"))]
+    let backend = if hardware.is_some() {
+        VideoEncoderBackend::PreEncoded
+    } else {
+        backend
+    };
+
+    transceiver.sender().set_video_encoder_backend(backend);
 
     let offer = inner
         .send_pc
@@ -819,6 +864,25 @@ async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
         .await
         .map_err(webrtc)?;
 
+    let stop = Arc::new(AtomicBool::new(false));
+    #[cfg(all(target_os = "linux", feature = "vaapi"))]
+    let task = match (hardware, options.input) {
+        (Some(encoder), VideoInput::TestPattern) => {
+            let stop = Arc::clone(&stop);
+            let fps = options.fps;
+
+            tokio::task::spawn_blocking(move || {
+                encode_test_pattern(encoder, source, resolution, fps, &stop);
+            })
+        }
+        (None, VideoInput::TestPattern) => tokio::spawn(play_test_pattern(
+            source,
+            options.width,
+            options.height,
+            options.fps,
+        )),
+    };
+    #[cfg(not(all(target_os = "linux", feature = "vaapi")))]
     let task = match options.input {
         VideoInput::TestPattern => tokio::spawn(play_test_pattern(
             source,
@@ -829,7 +893,11 @@ async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
     };
     let transport_id = sending.transport_id.clone();
 
-    sending.video.push((track, task));
+    sending.video.push(SentTrack {
+        _track: track,
+        task,
+        stop,
+    });
     inner
         .session
         .produce(&transport_id, options.kind, completed.rtp_parameters)
@@ -838,13 +906,127 @@ async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
     Ok(())
 }
 
-/// a moving pattern: vertical bars sliding sideways and a bright block crossing the frame,
-/// paced by the clock; rows are copied from one precomputed row, so it costs little
+/// the test pattern's luma: vertical bars sliding sideways and a bright block crossing the
+/// frame; rows are copied from `row` (two widths of bars), so it costs little
+fn pattern_luma(
+    frame_number: u32,
+    width: u32,
+    height: u32,
+    row: &[u8],
+    y: &mut [u8],
+    stride: usize,
+) {
+    let shift = (frame_number * 4 % width) as usize;
+    let block = (height / 6) as usize;
+    let block_x = (frame_number * 12 % width) as usize;
+    let block_y = (height / 3) as usize;
+
+    for (index, line) in y.chunks_mut(stride).take(height as usize).enumerate() {
+        line[..width as usize].copy_from_slice(&row[shift..shift + width as usize]);
+
+        if (block_y..block_y + block).contains(&index) {
+            let end = (block_x + block).min(width as usize);
+
+            line[block_x..end].fill(235);
+        }
+    }
+}
+
+fn pattern_row(width: u32) -> Vec<u8> {
+    (0..width * 2)
+        .map(|x| ((x / 8) % 2 * 160 + 40) as u8)
+        .collect()
+}
+
+/// the test pattern through the VA-API encoder, on its own thread: paces frames by the
+/// clock, encodes each one on the GPU and hands the access units to libwebrtc, with a
+/// keyframe whenever the receiving side asks for one
+#[cfg(all(target_os = "linux", feature = "vaapi"))]
+fn encode_test_pattern(
+    mut encoder: crate::vaapi::H264Encoder,
+    source: NativeVideoSource,
+    resolution: VideoResolution,
+    fps: u32,
+    stop: &AtomicBool,
+) {
+    use libwebrtc::video_frame::{EncodedFrameType, EncodedVideoCodec, EncodedVideoFrame};
+
+    let (width, height) = (resolution.width, resolution.height);
+    let row = pattern_row(width);
+    let frame_time = Duration::from_secs_f64(1.0 / f64::from(fps));
+    let started = Instant::now();
+    let mut next = started;
+    let mut frame_number = 0u32;
+
+    while !stop.load(Ordering::Relaxed) {
+        next += frame_time;
+
+        let now = Instant::now();
+
+        if next > now {
+            std::thread::sleep(next - now);
+        } else if now - next > frame_time {
+            // fell behind: drop the missed frames rather than bursting to catch up
+            next = now;
+        }
+
+        frame_number += 1;
+
+        // libwebrtc's rate control target is not applied yet: the encoder runs at the
+        // fixed ceiling (see the plan); taking the request clears it
+        let _ = source.take_rate_control_request();
+        let keyframe = frame_number == 1 || source.take_keyframe_request();
+        let timestamp_us = started.elapsed().as_micros() as i64;
+        let hue = (frame_number % 256) as u8;
+        let encode_started = Instant::now();
+        let encoded = encoder.encode(timestamp_us, keyframe, |y, y_stride, uv, uv_stride| {
+            pattern_luma(frame_number, width, height, &row, y, y_stride);
+
+            for line in uv.chunks_mut(uv_stride) {
+                for pair in line.as_chunks_mut::<2>().0 {
+                    pair[0] = hue;
+                    pair[1] = 255 - hue;
+                }
+            }
+        });
+
+        if std::env::var_os("ACCORDANCE_DEBUG_ENCODE").is_some() && frame_number % 60 == 0 {
+            eprintln!(
+                "encode: frame {frame_number}, {:.1} ms, {} bytes",
+                encode_started.elapsed().as_secs_f64() * 1000.0,
+                encoded.as_ref().map_or(0, |p| p.iter().map(|p| p.data.len()).sum::<usize>())
+            );
+        }
+
+        match encoded {
+            Ok(packets) => {
+                for packet in packets {
+                    source.capture_encoded_frame(&EncodedVideoFrame {
+                        codec: EncodedVideoCodec::H264,
+                        payload: &packet.data,
+                        timestamp_us,
+                        frame_type: if packet.key {
+                            EncodedFrameType::Key
+                        } else {
+                            EncodedFrameType::Delta
+                        },
+                        resolution: resolution.clone(),
+                        frame_metadata: None,
+                    });
+                }
+            }
+            Err(error) => {
+                tracing::error!(%error, "hardware encoding stopped");
+                break;
+            }
+        }
+    }
+}
+
+/// the test pattern into a raw source, encoded by libwebrtc; paced by the clock
 async fn play_test_pattern(source: NativeVideoSource, width: u32, height: u32, fps: u32) {
     let mut interval = tokio::time::interval(Duration::from_secs_f64(1.0 / f64::from(fps)));
-    let row: Vec<u8> = (0..width * 2)
-        .map(|x| ((x / 8) % 2 * 160 + 40) as u8)
-        .collect();
+    let row = pattern_row(width);
     let started = Instant::now();
     let mut frame_number = 0u32;
 
@@ -856,26 +1038,10 @@ async fn play_test_pattern(source: NativeVideoSource, width: u32, height: u32, f
 
         let mut buffer = I420Buffer::new(width, height);
         let (stride_y, stride_u, stride_v) = buffer.strides();
-        let shift = (frame_number * 4 % width) as usize;
-        let block = (height / 6) as usize;
-        let block_x = (frame_number * 12 % width) as usize;
-        let block_y = (height / 3) as usize;
         let hue = (frame_number % 256) as u8;
         let (y, u, v) = buffer.data_mut();
 
-        for (index, line) in y
-            .chunks_mut(stride_y as usize)
-            .take(height as usize)
-            .enumerate()
-        {
-            line[..width as usize].copy_from_slice(&row[shift..shift + width as usize]);
-
-            if (block_y..block_y + block).contains(&index) {
-                let end = (block_x + block).min(width as usize);
-
-                line[block_x..end].fill(235);
-            }
-        }
+        pattern_luma(frame_number, width, height, &row, y, stride_y as usize);
 
         for line in u.chunks_mut(stride_u as usize) {
             line.fill(hue);

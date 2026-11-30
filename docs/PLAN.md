@@ -28,26 +28,15 @@ Mark the step being worked on with **(in progress)**.
 1. **(in progress)** Desktop-to-desktop 1080p60 (Prototype B done criterion 2). Reached
    with a synthetic native sender and software encoding (results under "Already done").
    Next, in order:
-   - a. **(in progress)** Hardware H264 encoding, decided 2026-11-30: encode it ourselves.
-     FFmpeg 9.1's `h264_vaapi` through `ffmpeg-sys-next` 9.1, in a `voice-engine` module
-     behind an optional `vaapi` feature (Linux only, so the web build, CI and other
-     platforms do not need FFmpeg), on its own thread with a one-frame queue. Constrained
-     Baseline, no B-frames, keyframes on request (`take_keyframe_request`) and bitrate from
-     `take_rate_control_request`; the frames go to libwebrtc through
-     `NativeVideoSource::new_encoded` and `capture_encoded_frame` with the sender's backend
-     set to `PreEncoded` (LiveKit's pass-through encoder: H264 packetization mode 1,
-     Annex B access units). VA-API here also offers H264 decoding (VLD), a later option for
-     the receive side. Background:
-     Hardware H264 encoding, to take the sender's ~1 core off the CPU (the user wants
-     GPU help that leaves games alone; the GPU's encoder block is separate from its 3D
-     cores). LiveKit's VA-API H264 encoder crashes inside Mesa's radeonsi driver on this
-     machine (glibc `buffer overflow detected` in `vaRenderPicture`, called from
-     `VaapiH264EncoderWrapper::Encode`) at every size tried (1280x720, 1920x1080,
-     1920x1088), while FFmpeg's `h264_vaapi` works here. Options: reduce it to a small
-     reproduction and report it to livekit/rust-sdks; or encode with FFmpeg's VA-API
-     ourselves and hand libwebrtc encoded frames (its `PreEncoded` backend,
-     `NativeVideoSource::new_encoded`). Note `set_video_encoder_backend(Software)` did
-     not stop VA-API from being used; hiding VA-API (`LIBVA_DRIVER_NAME=none`) did.
+   - a. **(in progress)** Hardware H264 encoding: working, see "Already done". Left: honour
+     libwebrtc's bitrate target. Our encoder runs constant bitrate at the ceiling and
+     ignores `take_rate_control_request`; in the runs libwebrtc's target first rose to the
+     8 Mb/s ceiling and later sank to about 1.3-1.8 Mb/s while we kept sending 8 Mb/s, so
+     on a real network this would congest and drop frames. FFmpeg's VA-API encoder sets rate
+     control when it opens, so options are: reopen the encoder when the target moves a lot
+     (rate limited; costs a keyframe), drive VA-API's rate control per frame through libva
+     directly, or switch to a quality-based mode with a cap. Measure each under a limited
+     link. Also open: H264 level (we send 4.2 in a 3.1 SDP; decoders accept it here).
    - b. Real capture: run the `screen_capture` probe (needs the user at the portal picker),
      then feed captured frames into `Voice::send_video` instead of the test pattern, and
      repeat the measurement with fine text and a latency clock.
@@ -162,7 +151,22 @@ Mark the step being worked on with **(in progress)**.
    through the desktop and web apps when convenient. Prototype A is treated as complete
    for moving forward, with this real-client interop check explicitly outstanding.
 
-Already done: desktop-to-desktop 1080p60 with a synthetic native sender. The native engine
+Already done: hardware H264 encoding for native sending (`vaapi` feature of `voice-engine`,
+Linux). `src/vaapi.rs` drives FFmpeg 9.1's `h264_vaapi` through `ffmpeg-sys-next` 9.1
+(Constrained Baseline, no B-frames, one frame in flight, CBR, level 4.2, a keyframe on
+request); `Voice::send_video` with `VideoEncoder::Hardware` and H264 uses it on its own
+thread, drawing straight into the NV12 upload frame, and hands each access unit to
+libwebrtc's pass-through encoder (`NativeVideoSource::new_encoded`, backend `PreEncoded`).
+Run with `cargo run --release -p voice-engine --features vaapi --example video_send --
+--encoder hardware`; `ACCORDANCE_DEBUG_ENCODE=1` prints encode timing every 60 frames.
+Measured (same machine, Vulkan Blitz receiving, 15 s samples):
+- Encode on the GPU: about 4.7 ms per 1080p frame including the upload.
+- 1920x1080 at 60-61 fps sent and 60 fps shown in Blitz. Sender **0.14 cores** and
+  106 MB (software encoding took about 1.05 cores), viewer 0.62 cores and 161 MB.
+- With nobody receiving, libwebrtc dropped to about 45 fps (no feedback raises its bitrate
+  target while we overshoot it); with a receiver it reached 60.
+
+Desktop-to-desktop 1080p60 with a synthetic native sender. The native engine
 can send video: `Voice::send_video` adds a `video` or `screen` producer on the session's
 sending transport (the send handler is kept for the session now), with a codec choice
 (`SendHandler::prepare_send_with_codec`, as `produce({ codec })`), a bitrate ceiling, a
@@ -741,6 +745,10 @@ quality if the stream falls back to 1080p30.
 ## Status log
 
 Newest first. One line per meaningful change: date, what changed, why.
+
+- 2026-11-30: Hardware H264 encoding works through our own FFmpeg VA-API encoder: 1080p60
+  desktop to desktop with the sender at 0.14 cores instead of about 1. Next: make it follow
+  libwebrtc's bitrate target.
 
 - 2026-11-30: Decided to encode hardware H264 ourselves (FFmpeg VA-API, fed to libwebrtc's
   pass-through encoder) instead of waiting on LiveKit's crashing VA-API encoder.
