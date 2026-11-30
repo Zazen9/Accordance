@@ -43,8 +43,9 @@ Mark the step being worked on with **(in progress)**.
        through CPU memory (about 15.7 MB at 60 fps) before the GPU upload; PipeWire can
        hand over GPU buffers (DMA-BUF) for a zero-copy path, which WebRTC's capturer does
        not expose to us;
-     - fine text at 10-16 px with the viewer at full size, and a latency clock (a page
-       with a millisecond clock shared from one desktop, compared in the other);
+     - a latency clock (a page with a millisecond clock shared from one desktop, compared
+       in the other) and a known 10-16 px text sample (the user judged real small text
+       readable, below);
      - why the first live run captured nothing for 2 minutes after the user picked a
        source (the second, with diagnostics, worked at once); repeat a few times;
      - a CPU fallback (libyuv) for machines without VA-API, and other platforms.
@@ -180,7 +181,9 @@ Needs H264 and the `vaapi` feature for now. Measured:
   and 173 MB (capture's memory copies and the upload; the test pattern took 0.14), viewer
   0.69 cores and 167 MB. `tools/blitz-video` now fills its window with the video,
   letterboxed to the stream's aspect ratio (it was a fixed 960x540 area, which shrank the
-  picture whatever the window size).
+  picture whatever the window size). With the viewer maximised, the user judged the
+  shared window's small text readable (2026-11-30), with the stream at 1804x1080 scaled
+  from the 2560-wide source.
 - The first live run captured nothing for its whole 2 minutes although the user picked a
   source; the run after it, with diagnostics, worked at once. Cause unknown.
 
@@ -816,6 +819,9 @@ quality if the stream falls back to 1080p30.
 ## Status log
 
 Newest first. One line per meaningful change: date, what changed, why.
+
+- 2026-11-30: The user judged small text readable in a desktop-to-desktop screen share at
+  60 fps (1804x1080 from a 2560x1533 window, viewer maximised). Latency still to measure.
 
 - 2026-11-30: Real screen sharing desktop to desktop: portal capture, GPU scaling and H264
   encoding, 60 fps captured, sent and shown. Fine text, latency and sender CPU still to
