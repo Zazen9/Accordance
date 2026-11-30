@@ -25,13 +25,41 @@ Always current: updated after every completed step, so work can resume from here
 session ends without warning (usage limits, crashes). Each step names what "done" means.
 Mark the step being worked on with **(in progress)**.
 
-1. **(in progress)** Prototype B, step 3: frames into the Dioxus desktop UI. Option b
-   (raw frames into the page) is measured and works at 1080p30 but costs about 1.3 cores
-   (below). Next: (i) check whether libwebrtc 0.4.2 can decode in hardware on Linux
-   (VA-API; its DMA-BUF and NV12 buffer types suggest it may) and what that saves; (ii)
-   try option d, Dioxus's native renderer (Blitz), with the video as a GPU texture, at the
-   same 1080p30 source; option c (a native surface over the webview) if d is not usable.
-   Compare all against the option b numbers with the same `tools/video-sender` source.
+1. **(in progress)** Prototype B, step 3: frames into the Dioxus desktop UI. Checkpoint
+   (2026-11-30, session ended on a usage limit):
+   - Option b (raw I420 frames into a WebGL canvas in the webview) is measured: 1080p30
+     works but costs about 1.3 cores (see "Already done"). Kept as the fallback.
+   - (i) Hardware decode, answered from the webrtc-sys 0.3.55 source: on Linux, decoding
+     is software only (libvpx VP8/VP9, dav1d AV1, FFmpeg H264), except NVIDIA NVDEC, which
+     is compiled in only when CUDA headers exist at build time. VA-API is in the build
+     for H264 encoding only, so AMD and Intel get no hardware decode. macOS uses
+     VideoToolbox; Windows has only the NVIDIA path. Software decode costs about 0.25 of
+     a core at 1080p30, so the display path (about 1 core in option b) matters more.
+   - (ii) Option d, Blitz: `tools/blitz-video` (new crate, added to the workspace members,
+     uncommitted together with the Cargo.toml/Cargo.lock changes) is written but **its
+     first build never finished**: the session ended during
+     `cargo build --release -p blitz-video`. It uses `dioxus` 0.7.10 with the `native`
+     feature, `dioxus-native` 0.7.10 (`use_wgpu`, `CustomPaintSource`) and `wgpu` 26 (the
+     version anyrender_vello 0.6 uses). The paint source uploads the three I420 planes to
+     R8 textures, converts to RGB in a WGSL shader into an Rgba8Unorm texture the size of
+     the `<canvas>` (Vello needs Rgba8Unorm with COPY_SRC), and registers it with
+     `CustomPaintCtx::register_texture`. A 4 ms poll bumps a signal on new frames so
+     Blitz repaints. It prints `display:` lines once a second.
+   - Next action: run that build, fix compile errors, then with `tools/video-sender`
+     sending 1920x1080@30 (`?width=1920&height=1080&mode=single&codec=VP8&kind=screen&autostart=1`
+     on port 8768) run `cargo run --release -p blitz-video`, read the `display:` lines and
+     measure CPU and memory of the process (the Python /proc sampler used for option b:
+     sum utime+stime over 10 s). Compare with option b; then decide on d, c (native
+     surface over the webview), or b. Commit only after it builds and clippy is clean
+     (`AGENTS.md` and the `CLAUDE.md` change come from another session; leave them unless
+     the user says otherwise).
+   - Later, in step 4: audio/video sync. libwebrtc and browsers keep a user's audio and
+     video in sync (RTCP sender reports, same `msid` stream id or CNAME, one receive
+     PeerConnection), and `NativeVideoStream` delivers frames at their synced render time;
+     our display path then adds its own delay (option b about 10 to 30 ms, Blitz about one
+     frame). Measure with a flash plus beep added to `tools/video-sender`; if needed,
+     delay audio playout to match. Check that `screen` and `screen_audio` share a sync
+     group.
 2. **(deferred validation)** Manual check of the desktop engine with people on the React web
    client (done criterion 1): run
    `cargo run -p voice-engine --example join -- --account 1` while someone is in the same
@@ -554,6 +582,9 @@ server. Standalone server binaries are also published for people who don't use D
 
 Newest first. One line per meaningful change: date, what changed, why.
 
+- 2026-11-30: Checkpoint before a usage limit: no hardware video decode on Linux except
+  NVIDIA in this libwebrtc build; Blitz viewer (`tools/blitz-video`) written, not yet
+  built; audio/video sync approach noted for step 4.
 - 2026-11-30: Prototype B step 3, option b (I420 frames into a WebGL canvas) measured: 1080p
   at 30 fps but about 1.3 cores. Kept as fallback; next are hardware decoding (keeps load
   off the 3D cores games use) and a GPU texture path (Blitz, or a native surface).
