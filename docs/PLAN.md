@@ -22,14 +22,24 @@ Always current: updated after every completed step, so work can resume from here
 session ends without warning (usage limits, crashes). Each step names what "done" means.
 Mark the step being worked on with **(in progress)**.
 
-1. **(in progress)** Prototype B, step 1: extend the video capability probe and
-   `mediasoup-signaling` receive path, starting with VP8 fixtures. Current checkpoint:
-   inspection confirms `Device::load` and the checked-in engine probe fixtures are audio
-   only; generic SDP helpers accept audio/video in places, but no end-to-end video receive
-   path or video fixtures exist. Next: capture browser/libwebrtc probe SDP with audio and
-   video transceivers, add reference fixtures, then port and compare the video receive
-   negotiation. Keep the capability probe in its own short-lived factory (see Prototype A
-   findings).
+1. **(in progress)** Prototype B, step 1: receive video in `mediasoup-signaling`, checked
+   against mediasoup-client on fixtures. Findings so far: mediasoup-client 3.26's probe
+   (`Chrome111.getNativeRtpCapabilities`) adds an audio transceiver and a video one with
+   `sendEncodings: [{ scalabilityMode: 'L3T3' }]` (for the Dependency Descriptor
+   extension); our probes are audio only. The server offers VP9, VP8, H264 (42e01f,
+   640032, 4d0032) and AV1; mediasoup-client matches H264 with the
+   `h264-profile-level-id` library, which is not ported (our `ortc` treats H264 as no
+   match). libwebrtc 0.4.2 has `RtpEncodingParameters::scalability_mode`. Sub-steps:
+   - a. Move the shared mediasoup-client replay out of `tools/fixtures/generate.ts` into a
+     module (audio fixtures must regenerate unchanged).
+   - b. `tools/fixtures/generate-video.ts`: probes with audio and video, a real worker
+     making one video producer per server codec and a consumer of each, the receive
+     offers for all of them in one transport, the engine's answer to the last one.
+   - c. Capture the inputs: Chromium in the browser pane (JavaScript posting to the
+     `sdp-capture` server, as for audio), libwebrtc with `capture_fixture`.
+   - d. Port `h264-profile-level-id` (isSameProfile, the answer's profile-level-id).
+   - e. Probes with video in `mediasoup-signaling`/`voice-engine`, then the Rust test
+     comparing every step with the video fixtures.
 2. **(deferred validation)** Manual check of the desktop engine with people on the React web
    client (done criterion 1): run
    `cargo run -p voice-engine --example join -- --account 1` while someone is in the same
