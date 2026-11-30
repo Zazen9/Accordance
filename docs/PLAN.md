@@ -32,11 +32,13 @@ Mark the step being worked on with **(in progress)**.
    match). libwebrtc 0.4.2 has `RtpEncodingParameters::scalability_mode`. Sub-steps:
    - a. Done: the shared mediasoup-client replay is in `tools/fixtures/replay.ts`; both
      audio fixtures regenerate byte for byte unchanged.
-   - b. `tools/fixtures/generate-video.ts`: probes with audio and video, a real worker
-     making one video producer per server codec and a consumer of each, the receive
-     offers for all of them in one transport, the engine's answer to the last one.
-   - c. Capture the inputs: Chromium in the browser pane (JavaScript posting to the
-     `sdp-capture` server, as for audio), libwebrtc with `capture_fixture`.
+   - b. Done: `tools/fixtures/generate-video.ts` (one producer per server video codec on a
+     real worker, a consumer of each, all received in order on one transport).
+   - c. Done: `tools/fixtures/chromium-video.json` (Chromium 156 in the browser pane, all
+     six codecs) and `libwebrtc-video.json` (`capture_fixture -- video-probes` and
+     `-- video-answers`). Finding: libwebrtc 0.4.2 offers H264 Baseline and Main only
+     (42001f, 42e01f, 4d001f), so it cannot consume the server's H264 High (640032); a
+     sender using H264 High could not be shown on the desktop. Chromium can.
    - d. Port `h264-profile-level-id` (isSameProfile, the answer's profile-level-id).
    - e. Probes with video in `mediasoup-signaling`/`voice-engine`, then the Rust test
      comparing every step with the video fixtures.
