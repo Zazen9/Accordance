@@ -98,7 +98,11 @@ fn serve(request: dioxus::desktop::AssetRequest) -> Response<Vec<u8>> {
     let Some(voice) = VOICE.get() else {
         return empty();
     };
-    let Some(video) = voice.video().into_iter().next() else {
+    let Some(video) = voice
+        .video()
+        .into_iter()
+        .max_by_key(|video| u64::from(video.width) * u64::from(video.height))
+    else {
         return empty();
     };
     let Some(frame) = voice.latest_frame(video.user_id, video.kind) else {

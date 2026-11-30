@@ -25,41 +25,38 @@ Always current: updated after every completed step, so work can resume from here
 session ends without warning (usage limits, crashes). Each step names what "done" means.
 Mark the step being worked on with **(in progress)**.
 
-1. **(in progress)** Prototype B, step 3: frames into the Dioxus desktop UI. Checkpoint
-   (2026-11-30, session ended on a usage limit):
-   - Option b (raw I420 frames into a WebGL canvas in the webview) is measured: 1080p30
-     works but costs about 1.3 cores (see "Already done"). Kept as the fallback.
-   - (i) Hardware decode, answered from the webrtc-sys 0.3.55 source: on Linux, decoding
-     is software only (libvpx VP8/VP9, dav1d AV1, FFmpeg H264), except NVIDIA NVDEC, which
-     is compiled in only when CUDA headers exist at build time. VA-API is in the build
-     for H264 encoding only, so AMD and Intel get no hardware decode. macOS uses
-     VideoToolbox; Windows has only the NVIDIA path. Software decode costs about 0.25 of
-     a core at 1080p30, so the display path (about 1 core in option b) matters more.
-   - (ii) Option d, Blitz: `tools/blitz-video` (new crate, added to the workspace members,
-     uncommitted together with the Cargo.toml/Cargo.lock changes) is written but **its
-     first build never finished**: the session ended during
-     `cargo build --release -p blitz-video`. It uses `dioxus` 0.7.10 with the `native`
-     feature, `dioxus-native` 0.7.10 (`use_wgpu`, `CustomPaintSource`) and `wgpu` 26 (the
-     version anyrender_vello 0.6 uses). The paint source uploads the three I420 planes to
-     R8 textures, converts to RGB in a WGSL shader into an Rgba8Unorm texture the size of
-     the `<canvas>` (Vello needs Rgba8Unorm with COPY_SRC), and registers it with
-     `CustomPaintCtx::register_texture`. A 4 ms poll bumps a signal on new frames so
-     Blitz repaints. It prints `display:` lines once a second.
-   - Next action: run that build, fix compile errors, then with `tools/video-sender`
-     sending 1920x1080@30 (`?width=1920&height=1080&mode=single&codec=VP8&kind=screen&autostart=1`
-     on port 8768) run `cargo run --release -p blitz-video`, read the `display:` lines and
-     measure CPU and memory of the process (the Python /proc sampler used for option b:
-     sum utime+stime over 10 s). Compare with option b; then decide on d, c (native
-     surface over the webview), or b. Commit only after it builds and clippy is clean
-     (`AGENTS.md` and the `CLAUDE.md` change come from another session; leave them unless
-     the user says otherwise).
-   - Later, in step 4: audio/video sync. libwebrtc and browsers keep a user's audio and
-     video in sync (RTCP sender reports, same `msid` stream id or CNAME, one receive
-     PeerConnection), and `NativeVideoStream` delivers frames at their synced render time;
-     our display path then adds its own delay (option b about 10 to 30 ms, Blitz about one
-     frame). Measure with a flash plus beep added to `tools/video-sender`; if needed,
-     delay audio playout to match. Check that `screen` and `screen_audio` share a sync
-     group.
+1. **(in progress)** Prototype B, step 3: choose the desktop video display path and verify
+   the hard 1080p30 requirement. Checkpoint (2026-11-30):
+   - Hardware decode: this Linux build on Ryzen 7 8840U / Radeon 780M has no usable
+     libwebrtc hardware decoder. In `webrtc-sys` 0.3.55, Linux VA-API adds H264 encoding,
+     not decoding; NVIDIA NVDEC is optional and only compiled when CUDA headers exist.
+     This machine has no CUDA headers/NVIDIA path. Therefore hardware decode saves nothing
+     on this target, and no hardware-vs-software decode comparison is possible here. The
+     measured software decode baseline from step 2 is about 0.25 core at 1080p30.
+   - Option d, Blitz, now builds in release mode. It uploads I420 planes to three R8 GPU
+     textures, converts them with a WGSL shader, and registers the output texture with
+     `dioxus-native`/Vello. The canvas needs a literal `src` attribute for Blitz's paint
+     hook. Both viewers select the highest-resolution incoming stream to avoid picking a
+     concurrent lower-resolution test sender.
+   - Same-source comparison at 1920x1080 VP8, on this machine: the sender delivered only
+     15-17 fps, and both viewers displayed 15-17 fps. Option b (WebGL canvas) used 0.70
+     CPU cores and 563 MB peak resident memory for the app process tree; Blitz used 0.51
+     cores and 177 MB. Blitz was about 27% lower in CPU and 69% lower in memory at this
+     source-limited rate. Option b reported 10.1 ms average frame fetch and 0.4 ms draw;
+     Blitz's upload-plus-submit CPU time was 0.03 ms per paint (GPU execution time was not
+     measured). These numbers are from 15-second samples and include the app's process
+     tree.
+   - Current direction: keep Blitz as the leading option d and option b as the fallback;
+     the equal-source comparison favors Blitz on CPU and memory. Do not mark this phase
+     done yet: this run did not deliver 30 fps, and readable-text quality and end-to-end
+     display latency have not been measured.
+   - Next action: make the test sender deliver a steady 1080p30 while its tab is backgrounded,
+     rerun both viewers under the same conditions, and verify readable text plus display
+     latency from the test clock. Then lock in the display path or resume option c if Blitz
+     misses the requirement.
+   - Later: measure audio/video sync with a flash and beep in `tools/video-sender`; check
+     that `screen` and `screen_audio` share a sync group, and adjust playout only if the
+     measurement shows drift.
 2. **(deferred validation)** Manual check of the desktop engine with people on the React web
    client (done criterion 1): run
    `cargo run -p voice-engine --example join -- --account 1` while someone is in the same
@@ -87,10 +84,11 @@ under XWayland, Chromium 156 sending from the browser pane, VP8):
   about 560 MB resident across the processes. The debug build costs the same, so the
   cost is the frame path itself (decode about 0.25 of a core in step 2, the rest copies
   through WebKit), not unoptimised Rust.
-- Verdict: option b reaches the required 1080p30 frame rate, but at a CPU cost that would
-  hurt alongside games, and 1080p60 or 1440p would double it. Keep it as the fallback;
-  look for hardware decode and a GPU texture path (c or d) to cut it. Latency is not
-  measured yet (the test picture carries a millisecond clock for that).
+- Verdict: option b reaches the required 1080p30 frame rate but costs about 1.3 CPU cores
+  at that rate. A same-source comparison at 15-17 fps shows Blitz lowers CPU and memory
+  use, so it is the leading path; repeat at 30 fps before accepting it. Latency and
+  readable-text quality are not measured yet (the test picture carries a millisecond
+  clock).
 - `tools/video-sender` now draws from a Web Worker ticker: with the browser pane hidden,
   Chromium slows a page's own timers to once a second, which had cut the source to 1 fps.
 
@@ -585,6 +583,12 @@ Newest first. One line per meaningful change: date, what changed, why.
 - 2026-11-30: Checkpoint before a usage limit: no hardware video decode on Linux except
   NVIDIA in this libwebrtc build; Blitz viewer (`tools/blitz-video`) written, not yet
   built; audio/video sync approach noted for step 4.
+- 2026-11-30: Built and benchmarked Blitz against option b on the same 1080p VP8 source.
+  Both displayed the source-limited 15-17 fps; Blitz used 0.51 CPU cores / 177 MB peak
+  RSS versus option b's 0.70 cores / 563 MB process tree. Linux VA-API decode is not
+  available in this libwebrtc build and CUDA/NVIDIA decode is absent on the test machine.
+  Blitz is the leading display path, pending a stable 1080p30 sender run, readable-text
+  check, and latency measurement.
 - 2026-11-30: Prototype B step 3, option b (I420 frames into a WebGL canvas) measured: 1080p
   at 30 fps but about 1.3 cores. Kept as fallback; next are hardware decoding (keeps load
   off the 3D cores games use) and a GPU texture path (Blitz, or a native surface).

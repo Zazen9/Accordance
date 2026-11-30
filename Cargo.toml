@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "tools/web-voice-check"]
+members = ["crates/*", "tools/web-voice-check", "tools/blitz-video"]
 
 [workspace.package]
 edition = "2024"
