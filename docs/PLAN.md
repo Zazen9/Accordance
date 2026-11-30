@@ -25,7 +25,21 @@ Always current: updated after every completed step, so work can resume from here
 session ends without warning (usage limits, crashes). Each step names what "done" means.
 Mark the step being worked on with **(in progress)**.
 
-1. **(accepted for the prototype)** Prototype B, step 3: choose the desktop video display
+1. **(in progress)** Desktop-to-desktop 1080p60 (Prototype B done criterion 2), without
+   screen capture first: a synthetic native sender. Sub-steps:
+   - a. `mediasoup-signaling`: let a send pick its codec, as `produce({ codec })` does
+     (`reduceCodecs` with the chosen capability), and keep supporting several sends on one
+     transport.
+   - b. `voice-engine` native: keep the send handler for the whole session and add sending
+     a video producer (`video` or `screen`) from a `NativeVideoSource` (screencast mode),
+     with a codec choice (H264 first: LiveKit's build can encode H264 with VA-API on this
+     Radeon), a bitrate ceiling and a frame rate.
+   - c. An example that sends a generated 1920x1080@60 moving pattern as `screen`, and
+     Vulkan Blitz (`tools/blitz-video`, another account) receiving it. Measure sent,
+     decoded and displayed rates, CPU on both ends, and which encoder ran.
+   - Then: real capture through the `screen_capture` probe (needs the user at the portal
+     picker) feeding the same send path.
+2. **(accepted for the prototype)** Prototype B, step 3: choose the desktop video display
    path and verify the hard 1080p30 requirement. Checkpoint (2026-11-30):
    - Hardware decode: this Linux build on Ryzen 7 8840U / Radeon 780M has no usable
      libwebrtc hardware decoder. In `webrtc-sys` 0.3.55, Linux VA-API adds H264 encoding,
@@ -127,7 +141,7 @@ Mark the step being worked on with **(in progress)**.
    - Later: measure audio/video sync with a flash and beep in `tools/video-sender`; check
      that `screen` and `screen_audio` share a sync group, and adjust playout only if the
      measurement shows drift.
-2. **(deferred validation)** Manual check of the desktop engine with people on the React web
+3. **(deferred validation)** Manual check of the desktop engine with people on the React web
    client (done criterion 1): run
    `cargo run -p voice-engine --example join -- --account 1` while someone is in the same
    voice channel in the browser (dev client: `bun dev` in `accordance/apps/client`, pointed
@@ -698,6 +712,9 @@ quality if the stream falls back to 1080p30.
 ## Status log
 
 Newest first. One line per meaningful change: date, what changed, why.
+
+- 2026-11-30: Started desktop-to-desktop 1080p60 with a synthetic native sender (codec
+  choice in the send path, video producers from the native engine), before real capture.
 
 - 2026-11-30: Committed the video test tooling and plan notes from the Prototype B runs.
   The sender's test videos are no longer kept in git: run
