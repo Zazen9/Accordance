@@ -350,8 +350,16 @@ impl Voice {
             receiving.pc.signaling_state()
         ));
 
+        let factory = factory();
+
         format!(
-            "send {:?}/{:?}, receive {:?}/{:?}, consumers [{}], {}",
+            "platform device module {}, recording {} (initialised {}), playout {} \
+             (initialised {}), send {:?}/{:?}, receive {:?}/{:?}, consumers [{}], {}",
+            self.uses_device_module,
+            factory.adm_recording_enabled(),
+            factory.recording_is_initialized(),
+            factory.adm_playout_enabled(),
+            factory.playout_is_initialized(),
             self.inner.send_pc.connection_state(),
             self.inner.send_pc.ice_connection_state(),
             receiving.pc.connection_state(),

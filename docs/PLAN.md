@@ -22,13 +22,33 @@ Always current: updated after every completed step, so work can resume from here
 session ends without warning (usage limits, crashes). Each step names what "done" means.
 Mark the step being worked on with **(in progress)**.
 
-1. **(waiting on the user)** Manual check of the desktop engine with people on the React web
+1. **(in progress)** The desktop `app` sends no microphone audio. Found 2026-11-30:
+   - From a plain command the engine records fine: `cargo run -p voice-engine --example
+     mic_check -- --account 1 [--speakers]` opens the mic for 5 s, PipeWire shows it
+     recording, levels -3 to -12 dBFS, diagnostics say recording initialised true.
+   - Inside the app (it prints `voice:` diagnostics to stderr every 5 s while in a channel)
+     the platform device module is acquired and recording is enabled, but recording and
+     playout are **initialised false**, 0 packets are sent and PipeWire shows no recording
+     or playback stream. The first line of that run, from an earlier test tone join in
+     the same process, sent 591 packets.
+   - Likely cause to test first: a tone join calls `set_adm_recording_enabled(false)`, so
+     WebRTC's InitRecording/StartRecording become no-ops, and a later microphone join in
+     the same process never gets recording started again. Reproduce with an example that
+     joins with the tone, leaves, then joins with the mic (opens the mic: run it with the
+     user). Fix candidates: after `start_sending` with the microphone, call
+     `init_recording()` and `start_recording()` when `recording_is_initialized()` is false
+     (same for playout); or keep recording enabled and never disable it for the tone.
+   - Also worth checking: whether a microphone-only join in a fresh app process works (the
+     user's first try may also have followed a tone join).
+   - Uncommitted when found: nothing; the diagnostics, `mic_check` and this note are
+     committed together.
+2. **(waiting on the user)** Manual check of the desktop engine with people on the React web
    client (done criterion 1): run
    `cargo run -p voice-engine --example join -- --account 1` while someone is in the same
    voice channel in the browser (dev client: `bun dev` in `accordance/apps/client`, pointed
    at the dev server on port 4995), and confirm both sides hear each other and the React
    client shows mute (`--muted`). Needs a person with a microphone; not automated.
-2. Manual check of the app with people on the React client (criteria 1, 2 and 4 through
+3. Manual check of the app with people on the React client (criteria 1, 2 and 4 through
    the app rather than the examples): desktop and web app with the microphone, someone in
    the React client, both hear each other, mute shows there. This finishes Prototype A;
    then write up its results and start Prototype B.
@@ -392,6 +412,9 @@ server. Standalone server binaries are also published for people who don't use D
 
 Newest first. One line per meaningful change: date, what changed, why.
 
+- 2026-11-30: Found the desktop app sends no microphone audio (recording never initialised
+  inside the app, while the engine records fine from `mic_check`). Diagnostics now show
+  the device module state; the app prints them every 5 s. Fix is the next step.
 - 2026-11-30: Speaking threshold lowered to -50 dBFS with a 300 ms hold: a real microphone
   at low input volume never lit the dot at -34 dBFS (the test tone did).
 - 2026-11-30: Own speaking indicator: `Voice::mic_level()` on both engines, tested, shown

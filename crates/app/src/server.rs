@@ -18,6 +18,8 @@ const SPEAKING_LEVEL: f32 = 0.003;
 /// readings a user stays lit after dropping below the level, so the dot does not flicker
 /// between syllables
 const SPEAKING_HOLD: u8 = 3;
+/// level readings between diagnostics lines on the console (5 s)
+const DIAGNOSTICS_EVERY: u32 = 50;
 const LEVEL_POLL: Duration = Duration::from_millis(100);
 
 /// who is in each voice channel, keyed by channel id then user id
@@ -145,9 +147,25 @@ pub fn ServerView(connection: Connection, on_disconnected: EventHandler<String>)
     use_future(move || async move {
         // readings left before each user's dot goes out
         let mut hold: HashMap<i64, u8> = HashMap::new();
+        let mut ticks: u32 = 0;
 
         loop {
             sleep(LEVEL_POLL).await;
+            ticks = ticks.wrapping_add(1);
+
+            // the engine's state on the console every 5 s while in voice, for debugging
+            // devices and connections
+            if ticks.is_multiple_of(DIAGNOSTICS_EVERY) {
+                let joined = voice.peek().clone();
+
+                if let Some(joined) = joined {
+                    eprintln!(
+                        "voice: own level {:.4}; {}",
+                        joined.mic_level(),
+                        joined.diagnostics().await
+                    );
+                }
+            }
 
             let heard = match voice.peek().as_ref() {
                 Some(voice) => {
