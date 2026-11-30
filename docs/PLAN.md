@@ -22,18 +22,13 @@ Always current: updated after every completed step, so work can resume from here
 session ends without warning (usage limits, crashes). Each step names what "done" means.
 Mark the step being worked on with **(in progress)**.
 
-1. **(waiting on the user)** Confirm the microphone in the desktop app: restart it
-   (`GDK_BACKEND=x11 cargo run -p app` in `accordance-rs`), join with the mic, mute,
-   unmute, leave and join again; your dot should light while you talk each time, and the
-   `voice:` lines on the console should show recording initialised true. The engine side
-   is fixed and checked (below).
-2. **(waiting on the user)** Manual check of the desktop engine with people on the React web
+1. **(waiting on the user)** Manual check of the desktop engine with people on the React web
    client (done criterion 1): run
    `cargo run -p voice-engine --example join -- --account 1` while someone is in the same
    voice channel in the browser (dev client: `bun dev` in `accordance/apps/client`, pointed
    at the dev server on port 4995), and confirm both sides hear each other and the React
    client shows mute (`--muted`). Needs a person with a microphone; not automated.
-3. Manual check of the app with people on the React client (criteria 1, 2 and 4 through
+2. Manual check of the app with people on the React client (criteria 1, 2 and 4 through
    the app rather than the examples): desktop and web app with the microphone, someone in
    the React client, both hear each other, mute shows there. This finishes Prototype A;
    then write up its results and start Prototype B.
@@ -49,7 +44,9 @@ initialised again (keeping the module acquired, or calling init/start recording 
 did not help). Each join now creates its own factory, dropped with the session, and the
 whole sequence records and sends (own level 0.3 to 0.9, packets flowing after the
 rejoin). The app's first-join failure was this too: the earlier run had joined and left
-before.
+before. Confirmed in the desktop app with the real mic: a session, then a rejoin, both
+recording and sending (695 packets in the second one; recording pauses while muted and
+resumes on unmute). Mic input set to 65% (it clipped at 100%).
 
 Your own speaking indicator. `Voice::mic_level()` gives the level of what
 this client sends (0 while muted): on desktop WebRTC's `media-source` audio level read
@@ -407,6 +404,7 @@ server. Standalone server binaries are also published for people who don't use D
 
 Newest first. One line per meaningful change: date, what changed, why.
 
+- 2026-11-30: Desktop app confirmed with the real microphone across a leave and rejoin.
 - 2026-11-30: Fixed the desktop microphone going silent after a leave and rejoin: libwebrtc
   0.4.2's platform audio module dies after a session in its factory ends, so each join
   now has its own `PeerConnectionFactory`. Found with `examples/mic_sequence.rs`.
