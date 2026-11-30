@@ -5,7 +5,10 @@
 //! Negotiation on the receiving PeerConnection is serialised behind a lock, since two
 //! consumers arriving together must not interleave their offer/answer steps.
 
-use crate::{AudioInput, AudioOutput, Error, RemoteVideo, Result, VoiceOptions, mic_codec_options};
+use crate::{
+    AudioInput, AudioOutput, Error, RemoteVideo, Result, VideoFrame, VoiceOptions,
+    mic_codec_options,
+};
 use accordance_api::{
     Session,
     types::{
@@ -21,6 +24,7 @@ use libwebrtc::{
     audio_stream::native::NativeAudioStream,
     audio_track::RtcAudioTrack,
     media_stream_track::MediaStreamTrack,
+    native::yuv_helper,
     peer_connection::{AnswerOptions, OfferOptions, PeerConnection},
     peer_connection_factory::{
         PeerConnectionFactory, RtcConfiguration, native::PeerConnectionFactoryExt,
@@ -29,6 +33,7 @@ use libwebrtc::{
     rtp_transceiver::{RtpTransceiverDirection, RtpTransceiverInit},
     session_description::{SdpType, SessionDescription},
     stats::RtcStats,
+    video_frame::VideoBuffer,
     video_stream::native::NativeVideoStream,
     video_track::RtcVideoTrack,
 };
@@ -174,6 +179,67 @@ struct VideoMeter {
     frames: u64,
     /// when the frames of the last second arrived
     recent: VecDeque<Instant>,
+    /// the latest frame, replaced by each new one (a viewer only ever wants the newest)
+    latest: Option<Arc<VideoFrame>>,
+    /// frames in a format this build cannot copy out (neither I420 nor NV12)
+    unsupported: u64,
+}
+
+/// the frame as packed I420, or `None` for buffer types other than I420 and NV12
+fn pack_i420(buffer: &dyn VideoBuffer, sequence: u64) -> Option<VideoFrame> {
+    let (width, height) = (buffer.width(), buffer.height());
+    let (chroma_width, chroma_height) = (width.div_ceil(2), height.div_ceil(2));
+    let mut data = vec![0u8; (width * height + 2 * chroma_width * chroma_height) as usize];
+    let (y, uv) = data.split_at_mut((width * height) as usize);
+    let (u, v) = uv.split_at_mut((chroma_width * chroma_height) as usize);
+
+    if let Some(i420) = buffer.as_i420() {
+        let (src_y, src_u, src_v) = i420.data();
+        let (stride_y, stride_u, stride_v) = i420.strides();
+
+        copy_plane(src_y, stride_y, y, width, height);
+        copy_plane(src_u, stride_u, u, chroma_width, chroma_height);
+        copy_plane(src_v, stride_v, v, chroma_width, chroma_height);
+    } else {
+        let nv12 = buffer.as_nv12()?;
+        let (src_y, src_uv) = nv12.data();
+        let (stride_y, stride_uv) = nv12.strides();
+
+        yuv_helper::nv12_to_i420(
+            src_y,
+            stride_y,
+            src_uv,
+            stride_uv,
+            y,
+            width,
+            u,
+            chroma_width,
+            v,
+            chroma_width,
+            width as i32,
+            height as i32,
+        );
+    }
+
+    Some(VideoFrame {
+        width,
+        height,
+        sequence,
+        data,
+    })
+}
+
+/// copies `height` rows of `width` bytes from a plane with `stride` bytes per row
+fn copy_plane(src: &[u8], stride: u32, dst: &mut [u8], width: u32, height: u32) {
+    let (stride, width) = (stride as usize, width as usize);
+
+    for (row, out) in dst
+        .chunks_exact_mut(width)
+        .take(height as usize)
+        .enumerate()
+    {
+        out.copy_from_slice(&src[row * stride..row * stride + width]);
+    }
 }
 
 /// the stream kinds this client consumes
@@ -363,6 +429,17 @@ impl Voice {
 
         list.sort_by_key(|video| (video.user_id, video.kind as u8));
         list
+    }
+
+    /// the latest decoded frame of `user_id`'s stream of `kind`; cheap to call per display
+    /// frame (a shared pointer, no copy)
+    pub fn latest_frame(&self, user_id: i64, kind: StreamKind) -> Option<Arc<VideoFrame>> {
+        self.inner
+            .video
+            .lock()
+            .unwrap()
+            .get(&(user_id, kind))
+            .and_then(|meter| meter.latest.clone())
     }
 
     /// the latest level (0 to 1) of what this client sends; 0 while muted. This is
@@ -758,8 +835,15 @@ async fn measure_video(
 ) {
     let mut stream = NativeVideoStream::new(track);
 
+    let mut sequence = 0;
+
     while let Some(frame) = stream.next().await {
         let now = Instant::now();
+
+        sequence += 1;
+
+        // copied before taking the lock, so the lock is only held to swap it in
+        let packed = pack_i420(frame.buffer.as_ref(), sequence).map(Arc::new);
         let mut video = video.lock().unwrap();
         let meter = video.entry(key).or_default();
 
@@ -767,6 +851,11 @@ async fn measure_video(
         meter.height = frame.buffer.height();
         meter.frames += 1;
         meter.recent.push_back(now);
+
+        match packed {
+            Some(packed) => meter.latest = Some(packed),
+            None => meter.unsupported += 1,
+        }
 
         while meter
             .recent

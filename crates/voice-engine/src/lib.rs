@@ -59,6 +59,17 @@ impl Default for VoiceOptions {
     }
 }
 
+/// one decoded video frame as packed I420: the Y plane (`width` x `height`), then U and V
+/// (each `(width + 1) / 2` x `(height + 1) / 2`), rows without padding
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VideoFrame {
+    pub width: u32,
+    pub height: u32,
+    /// counts the stream's frames, so a viewer can tell a new frame from one it has drawn
+    pub sequence: u64,
+    pub data: Vec<u8>,
+}
+
 /// a remote webcam or screen share being received and decoded
 #[derive(Debug, Clone, PartialEq)]
 pub struct RemoteVideo {

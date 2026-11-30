@@ -102,11 +102,18 @@ const startCanvas = () => {
     context.fillText(new Date().toISOString().slice(11, 23), 20, height - 20);
   };
 
-  const timer = setInterval(draw, 1000 / fps);
+  // ticks from a worker: a hidden page's own timers drop to once a second, a worker's do
+  // not, so the picture keeps its frame rate when the browser window is in the background
+  const ticker = new Worker(
+    URL.createObjectURL(
+      new Blob([`setInterval(() => postMessage(0), ${1000 / fps});`], { type: 'text/javascript' })
+    )
+  );
 
+  ticker.onmessage = draw;
   draw();
 
-  return { track: canvas.captureStream(fps).getVideoTracks()[0], stop: () => clearInterval(timer) };
+  return { track: canvas.captureStream(fps).getVideoTracks()[0], stop: () => ticker.terminate() };
 };
 
 let stopAll: (() => Promise<void>) | undefined;

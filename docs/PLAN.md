@@ -25,12 +25,13 @@ Always current: updated after every completed step, so work can resume from here
 session ends without warning (usage limits, crashes). Each step names what "done" means.
 Mark the step being worked on with **(in progress)**.
 
-1. Prototype B, step 3: get decoded frames into the Dioxus desktop UI, trying the options
-   listed under "Prototype B: next steps" (a: encoded images to an `<img>`/`<canvas>`, b:
-   raw RGBA to a `<canvas>`, c: a native surface over the video area, d: Blitz), starting
-   with the cheapest to rule in or out. Measure each per the Prototype B step 4 list, at
-   1280x720@30 (webcam) and 1920x1080@30 (screen), using `tools/video-sender` as the
-   source and `examples/video_receive.rs` as the decode baseline below.
+1. **(in progress)** Prototype B, step 3: frames into the Dioxus desktop UI. Option b
+   (raw frames into the page) is measured and works at 1080p30 but costs about 1.3 cores
+   (below). Next: (i) check whether libwebrtc 0.4.2 can decode in hardware on Linux
+   (VA-API; its DMA-BUF and NV12 buffer types suggest it may) and what that saves; (ii)
+   try option d, Dioxus's native renderer (Blitz), with the video as a GPU texture, at the
+   same 1080p30 source; option c (a native surface over the webview) if d is not usable.
+   Compare all against the option b numbers with the same `tools/video-sender` source.
 2. **(deferred validation)** Manual check of the desktop engine with people on the React web
    client (done criterion 1): run
    `cargo run -p voice-engine --example join -- --account 1` while someone is in the same
@@ -40,7 +41,32 @@ Mark the step being worked on with **(in progress)**.
    through the desktop and web apps when convenient. Prototype A is treated as complete
    for moving forward, with this real-client interop check explicitly outstanding.
 
-Already done: Prototype B step 2, decoding remote video on the desktop. `voice-engine`
+Already done: Prototype B step 3, option b measured. `cargo run -p app --example
+video_view` (run with `GDK_BACKEND=x11`) serves the latest decoded frame as packed I420
+from the app's own origin through Dioxus's asset handler (`/frame/latest`, an empty 204 when
+the page already has that frame) and draws it on a WebGL canvas, converting to RGB in a
+shader (BT.601 limited range). `Voice::latest_frame` keeps only the newest frame
+(`VideoFrame`, packed I420; NV12 converted with libyuv; other buffer types counted, not
+copied). The page prints its numbers each second to the console of the example.
+Measured on this machine (Ryzen 7 8840U, Radeon 780M, KDE Plasma on Wayland with the app
+under XWayland, Chromium 156 sending from the browser pane, VP8):
+- 1280x720@30 simulcast: 30 frames shown per second, fetch 5.3 ms and draw 0.3 ms per
+  frame, about 0.36 of a core for the app process (decode included; WebKit's processes
+  not counted in this one).
+- 1920x1080@30 screen share, release build: 28 to 31 shown per second (the sender itself
+  ran slightly under 30), fetch 11 to 13 ms and draw 0.2 to 0.5 ms per frame; about
+  0.66 of a core in the app process and 0.68 in WebKitWebProcess, 1.3 cores in all, and
+  about 560 MB resident across the processes. The debug build costs the same, so the
+  cost is the frame path itself (decode about 0.25 of a core in step 2, the rest copies
+  through WebKit), not unoptimised Rust.
+- Verdict: option b reaches the required 1080p30 frame rate, but at a CPU cost that would
+  hurt alongside games, and 1080p60 or 1440p would double it. Keep it as the fallback;
+  look for hardware decode and a GPU texture path (c or d) to cut it. Latency is not
+  measured yet (the test picture carries a millisecond clock for that).
+- `tools/video-sender` now draws from a Web Worker ticker: with the browser pane hidden,
+  Chromium slows a page's own timers to once a second, which had cut the source to 1 fps.
+
+Prototype B step 2, decoding remote video on the desktop. `voice-engine`
 has `VoiceOptions::receive_video` (desktop only so far): it consumes webcam (`video`) and
 `screen` producers next to audio, decodes each through a `NativeVideoStream` (libwebrtc's
 default queue of one frame, so the latest frame wins) and reports size, total frames and
@@ -516,6 +542,10 @@ server. Standalone server binaries are also published for people who don't use D
 ## Open questions
 
 - Support password-protected servers in Prototype A?
+- Is transport encryption with a trusted SFU sufficient, or is end-to-end encryption for
+  voice/video required? mediasoup's DTLS-SRTP protects each client-to-server media leg,
+  while the SFU can access media to forward it. Decide before production voice/video; E2EE
+  would also require a key distribution and device lifecycle design.
 - Server rewrite: keep tRPC-compatible endpoints during the transition, or switch to
   Dioxus server functions with generated types from the start?
 - Plugin system design (WebAssembly? embedded JS engine?).
@@ -523,6 +553,13 @@ server. Standalone server binaries are also published for people who don't use D
 ## Status log
 
 Newest first. One line per meaningful change: date, what changed, why.
+
+- 2026-11-30: Prototype B step 3, option b (I420 frames into a WebGL canvas) measured: 1080p
+  at 30 fps but about 1.3 cores. Kept as fallback; next are hardware decoding (keeps load
+  off the 3D cores games use) and a GPU texture path (Blitz, or a native surface).
+- 2026-11-30: Added security and privacy guidance: protect transport, credentials and media;
+  minimize collection and retention; authorize at the server boundary; and explicitly
+  decide whether production voice/video needs E2EE, since the planned SFU can access media.
 
 - 2026-11-30: Prototype B step 2 done: the desktop engine receives and decodes webcams and
   screen shares from the real mediasoup-client (all four codecs, simulcast, 1080p@30 at
