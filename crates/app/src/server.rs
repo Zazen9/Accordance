@@ -5,14 +5,19 @@ use accordance_api::types::{UserLeftVoice, UserVoiceState, VoiceUserState};
 use dioxus::prelude::*;
 use futures::{StreamExt, future::ready};
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     rc::Rc,
     time::Duration,
 };
 use voice_engine::{AudioInput, AudioOutput, Voice, VoiceOptions};
 
-/// level above which a user shows as speaking
-const SPEAKING_LEVEL: f32 = 0.02;
+/// level above which a user shows as speaking: -50 dBFS. 0.02 (-34 dBFS) missed normal
+/// speech from a laptop microphone at a low input volume; the React client is more
+/// sensitive still. WebRTC's noise suppression keeps the floor of a quiet room below this
+const SPEAKING_LEVEL: f32 = 0.003;
+/// readings a user stays lit after dropping below the level, so the dot does not flicker
+/// between syllables
+const SPEAKING_HOLD: u8 = 3;
 const LEVEL_POLL: Duration = Duration::from_millis(100);
 
 /// who is in each voice channel, keyed by channel id then user id
@@ -138,22 +143,34 @@ pub fn ServerView(connection: Connection, on_disconnected: EventHandler<String>)
     // the speaking indicator: who is above the threshold, yourself included. only a change
     // in that set re-renders, not every level reading
     use_future(move || async move {
+        // readings left before each user's dot goes out
+        let mut hold: HashMap<i64, u8> = HashMap::new();
+
         loop {
             sleep(LEVEL_POLL).await;
 
-            let current: HashSet<i64> = match voice.peek().as_ref() {
+            let heard = match voice.peek().as_ref() {
                 Some(voice) => {
                     let mut heard = voice.levels();
 
                     heard.insert(own_id, voice.mic_level());
                     heard
-                        .into_iter()
-                        .filter(|(_, level)| *level > SPEAKING_LEVEL)
-                        .map(|(user_id, _)| user_id)
-                        .collect()
                 }
-                None => HashSet::new(),
+                None => HashMap::new(),
             };
+
+            for (user_id, level) in heard {
+                if level > SPEAKING_LEVEL {
+                    hold.insert(user_id, SPEAKING_HOLD);
+                }
+            }
+
+            hold.retain(|_, left| {
+                *left = left.saturating_sub(1);
+                *left > 0
+            });
+
+            let current: HashSet<i64> = hold.keys().copied().collect();
 
             if *speaking.peek() != current {
                 speaking.set(current);

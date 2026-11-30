@@ -105,11 +105,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
                 heard.sort();
 
-                if heard.is_empty() {
-                    println!("nobody else is talking in the channel");
+                let own = voice.mic_level();
+                let own_db = if own > 0.0 { 20.0 * own.log10() } else { f32::NEG_INFINITY };
+                let others = if heard.is_empty() {
+                    "nobody else is talking".to_owned()
                 } else {
-                    println!("{}", heard.join("   "));
-                }
+                    heard.join("   ")
+                };
+
+                println!("you {own:.4} ({own_db:.1} dBFS)   {others}");
             }
         }
     }

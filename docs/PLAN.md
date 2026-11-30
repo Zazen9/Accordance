@@ -40,7 +40,10 @@ Already done: your own speaking indicator. `Voice::mic_level()` gives the level 
 this client sends (0 while muted): on desktop WebRTC's `media-source` audio level read
 from stats every 100 ms (peak based, 0.30 for a 0.3 sine), on the web an analyser on the
 send track (RMS, 0.21). Both tone tests check it while sending and muted, and the app's
-green dot now covers your own name. Checked in the web app (dot on while sending, off
+green dot now covers your own name. The app's speaking threshold is -50 dBFS (0.003) with
+a 300 ms hold: 0.02 (-34 dBFS) missed normal speech from the laptop's internal mic, whose
+input volume was at 27%. `examples/devices.rs` lists the devices WebRTC sees, and the
+join example prints your own level in dBFS. Checked in the web app (dot on while sending, off
 when muted); the desktop app shares the code, restart it to pick it up.
 
 The desktop `app` works too. It runs with `GDK_BACKEND=x11 cargo run -p app`
@@ -389,6 +392,8 @@ server. Standalone server binaries are also published for people who don't use D
 
 Newest first. One line per meaningful change: date, what changed, why.
 
+- 2026-11-30: Speaking threshold lowered to -50 dBFS with a 300 ms hold: a real microphone
+  at low input volume never lit the dot at -34 dBFS (the test tone did).
 - 2026-11-30: Own speaking indicator: `Voice::mic_level()` on both engines, tested, shown
   in the app. Only the manual check with people on the React client is left for
   Prototype A.
