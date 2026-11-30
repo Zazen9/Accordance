@@ -22,32 +22,11 @@ Always current: updated after every completed step, so work can resume from here
 session ends without warning (usage limits, crashes). Each step names what "done" means.
 Mark the step being worked on with **(in progress)**.
 
-1. **(in progress)** The desktop `app` sends no microphone audio. Found 2026-11-30:
-   - From a plain command the engine records fine: `cargo run -p voice-engine --example
-     mic_check -- --account 1 [--speakers]` opens the mic for 5 s, PipeWire shows it
-     recording, levels -3 to -12 dBFS, diagnostics say recording initialised true.
-   - Inside the app (it prints `voice:` diagnostics to stderr every 5 s while in a channel)
-     the platform device module is acquired and recording is enabled, but recording and
-     playout are **initialised false**, 0 packets are sent and PipeWire shows no recording
-     or playback stream. The first line of that run, from an earlier test tone join in
-     the same process, sent 591 packets.
-   - The full log of that run (a fresh app process, no test tone) changes the picture:
-     the first lines show recording **initialised true**, own level 0.84 and 0.31 and
-     packets flowing, alternating with lines where recording is initialised false; after
-     that (likely a leave and rejoin) every line shows initialised false and 0 packets.
-     So the microphone did work at first; recording stops mid-session and never restarts
-     on a later join. Suspects: muting (`set_enabled(false)` on the device track may stop
-     the device module's recording in LiveKit's build), and leaving (releasing the
-     platform module in `stop()`), after which a rejoin does not start recording again.
-     Also check why the dot did not light while own level was 0.84.
-   - Next: reproduce with an example that joins with the mic, mutes, unmutes, leaves and
-     rejoins, printing diagnostics after each step (opens the mic: run it with the user).
-     Fix candidates: call `init_recording()`/`start_recording()` (and the playout pair)
-     when `recording_is_initialized()` is false after joining or unmuting; mute by
-     sending silence another way instead of disabling the device track; keep the platform
-     module acquired for the life of the process.
-   - Uncommitted when found: nothing; the diagnostics, `mic_check` and this note are
-     committed together.
+1. **(waiting on the user)** Confirm the microphone in the desktop app: restart it
+   (`GDK_BACKEND=x11 cargo run -p app` in `accordance-rs`), join with the mic, mute,
+   unmute, leave and join again; your dot should light while you talk each time, and the
+   `voice:` lines on the console should show recording initialised true. The engine side
+   is fixed and checked (below).
 2. **(waiting on the user)** Manual check of the desktop engine with people on the React web
    client (done criterion 1): run
    `cargo run -p voice-engine --example join -- --account 1` while someone is in the same
@@ -62,7 +41,17 @@ Mark the step being worked on with **(in progress)**.
 The manual check in step 1 can also cover the web engine (criterion 2) once the app
 exists, since the check page sends a tone rather than a microphone.
 
-Already done: your own speaking indicator. `Voice::mic_level()` gives the level of what
+Already done: the desktop microphone after a rejoin. `examples/mic_sequence.rs` (join,
+mute, unmute, leave, join again, with the real mic) showed that a second join in the same
+`PeerConnectionFactory` records nothing: after the first session ends, that factory's
+platform audio device module reads -1 recording devices and recording can never be
+initialised again (keeping the module acquired, or calling init/start recording by hand,
+did not help). Each join now creates its own factory, dropped with the session, and the
+whole sequence records and sends (own level 0.3 to 0.9, packets flowing after the
+rejoin). The app's first-join failure was this too: the earlier run had joined and left
+before.
+
+Your own speaking indicator. `Voice::mic_level()` gives the level of what
 this client sends (0 while muted): on desktop WebRTC's `media-source` audio level read
 from stats every 100 ms (peak based, 0.30 for a 0.3 sine), on the web an analyser on the
 send track (RMS, 0.21). Both tone tests check it while sending and muted, and the app's
@@ -418,6 +407,9 @@ server. Standalone server binaries are also published for people who don't use D
 
 Newest first. One line per meaningful change: date, what changed, why.
 
+- 2026-11-30: Fixed the desktop microphone going silent after a leave and rejoin: libwebrtc
+  0.4.2's platform audio module dies after a session in its factory ends, so each join
+  now has its own `PeerConnectionFactory`. Found with `examples/mic_sequence.rs`.
 - 2026-11-30: Found the desktop app sends no microphone audio (recording never initialised
   inside the app, while the engine records fine from `mic_check`). Diagnostics now show
   the device module state; the app prints them every 5 s. Fix is the next step.

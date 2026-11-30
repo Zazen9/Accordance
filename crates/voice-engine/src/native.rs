@@ -33,7 +33,7 @@ use mediasoup_signaling::{Device, RecvHandler, SendHandler, TransportParameters}
 use std::{
     collections::HashMap,
     f32::consts::TAU,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 use tokio::task::JoinHandle;
@@ -44,19 +44,22 @@ const SAMPLES_PER_FRAME: u32 = SAMPLE_RATE / 1000 * FRAME_MS;
 /// how often the level of what is sent is read
 const MIC_LEVEL_INTERVAL: Duration = Duration::from_millis(100);
 
-/// one factory per process: it owns WebRTC's threads and the audio device module
-fn factory() -> &'static PeerConnectionFactory {
-    static FACTORY: OnceLock<PeerConnectionFactory> = OnceLock::new();
-
-    FACTORY.get_or_init(PeerConnectionFactory::default)
+/// a factory per joined channel: it owns WebRTC's threads and the audio device module.
+///
+/// Not one per process: in libwebrtc 0.4.2 the platform audio device module of a factory
+/// stops working after a session in it ends (its device list reads -1 and recording can
+/// never be initialised again), so a second join in the same factory sends no microphone
+/// audio (`examples/mic_sequence.rs`). A fresh factory per join gets a fresh module
+fn new_factory() -> Arc<PeerConnectionFactory> {
+    Arc::new(PeerConnectionFactory::default())
 }
 
 fn webrtc(error: impl std::fmt::Display) -> Error {
     Error::WebRtc(error.to_string())
 }
 
-fn new_peer_connection() -> Result<PeerConnection> {
-    factory()
+fn new_peer_connection(factory: &PeerConnectionFactory) -> Result<PeerConnection> {
+    factory
         .create_peer_connection(RtcConfiguration::default())
         .map_err(webrtc)
 }
@@ -154,6 +157,8 @@ struct Inner {
     levels: Arc<Mutex<HashMap<i64, f32>>>,
     /// the latest level of what is sent, before muting
     mic_level: Mutex<f32>,
+    /// last, so the PeerConnections and tracks above are dropped before it
+    factory: Arc<PeerConnectionFactory>,
 }
 
 /// a joined voice channel; dropping it without [`Voice::leave`] stops the media but does
@@ -167,11 +172,11 @@ pub struct Voice {
 impl Voice {
     /// joins `channel_id`, starts sending and starts receiving everyone already there
     pub async fn join(session: &Session, channel_id: i64, options: VoiceOptions) -> Result<Self> {
-        let factory = factory();
+        let factory = new_factory();
 
         // the platform audio device module gives the microphone and speakers; with playout
         // off it falls back to a synthetic device that still decodes for the sinks, which
-        // is what Silent relies on
+        // is what Silent relies on. the factory is dropped with the session, which ends it
         let uses_device_module = factory.acquire_platform_adm();
 
         factory.set_adm_recording_enabled(options.input == AudioInput::Microphone);
@@ -191,11 +196,12 @@ impl Voice {
         let device = Device::load(&joined.router_rtp_capabilities, recv_probe, send_probe)?;
 
         let mut tasks = Vec::new();
-        let (send_pc, send_track) = start_sending(session, &device, options, &mut tasks).await?;
+        let (send_pc, send_track) =
+            start_sending(&factory, session, &device, options, &mut tasks).await?;
 
         let consumer_transport = session.create_consumer_transport().await?;
         let receiving = Receiving {
-            pc: new_peer_connection()?,
+            pc: new_peer_connection(&factory)?,
             handler: RecvHandler::new(transport_parameters(&consumer_transport)?),
             consumers: HashMap::new(),
         };
@@ -208,6 +214,7 @@ impl Voice {
             receiving: tokio::sync::Mutex::new(receiving),
             levels: Arc::new(Mutex::new(HashMap::new())),
             mic_level: Mutex::new(0.0),
+            factory: Arc::clone(&factory),
         });
 
         tasks.push(tokio::spawn(measure_mic(Arc::clone(&inner))));
@@ -350,12 +357,16 @@ impl Voice {
             receiving.pc.signaling_state()
         ));
 
-        let factory = factory();
+        let factory = &self.inner.factory;
 
         format!(
-            "platform device module {}, recording {} (initialised {}), playout {} \
-             (initialised {}), send {:?}/{:?}, receive {:?}/{:?}, consumers [{}], {}",
+            "platform device module {} (active {}, references {}, {} recording devices), \
+             recording {} (initialised {}), playout {} (initialised {}), send {:?}/{:?}, \
+             receive {:?}/{:?}, consumers [{}], {}",
             self.uses_device_module,
+            factory.is_platform_adm_active(),
+            factory.platform_adm_ref_count(),
+            factory.recording_devices(),
             factory.adm_recording_enabled(),
             factory.recording_is_initialized(),
             factory.adm_playout_enabled(),
@@ -407,11 +418,6 @@ impl Voice {
         }
 
         self.inner.send_pc.close();
-
-        if self.uses_device_module {
-            factory().release_platform_adm();
-            self.uses_device_module = false;
-        }
     }
 }
 
@@ -423,6 +429,7 @@ impl Drop for Voice {
 
 /// the send side of `Chrome111.send()` for one audio track, then `produce`
 async fn start_sending(
+    factory: &PeerConnectionFactory,
     session: &Session,
     device: &Device,
     options: VoiceOptions,
@@ -430,13 +437,13 @@ async fn start_sending(
 ) -> Result<(PeerConnection, RtcAudioTrack)> {
     let transport = session.create_producer_transport().await?;
     let mut handler = SendHandler::new(transport_parameters(&transport)?);
-    let pc = new_peer_connection()?;
+    let pc = new_peer_connection(factory)?;
 
     let track = match options.input {
-        AudioInput::Microphone => factory().create_device_audio_track("microphone"),
+        AudioInput::Microphone => factory.create_device_audio_track("microphone"),
         AudioInput::Tone { frequency_hz } => {
             let source = NativeAudioSource::new(AudioSourceOptions::default(), SAMPLE_RATE, 1, 100);
-            let track = factory().create_audio_track("tone", source.clone());
+            let track = factory.create_audio_track("tone", source.clone());
 
             tasks.push(tokio::spawn(play_tone(source, frequency_hz)));
 
