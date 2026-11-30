@@ -22,13 +22,17 @@ Always current: updated after every completed step, so work can resume from here
 session ends without warning (usage limits, crashes). Each step names what "done" means.
 Mark the step being worked on with **(in progress)**.
 
-1. **(waiting on the user)** Manual check of the desktop engine with people on the React web
+1. **(waiting on the user)** Post the libwebrtc issue drafted in
+   `docs/upstream/libwebrtc-closed-probe-breaks-decoding.md` to livekit/rust-sdks (with
+   `crates/voice-engine/examples/loopback.rs` attached), if wanted. The second libwebrtc
+   bug has no standalone reproduction yet (see "Prototype A: results").
+2. **(waiting on the user)** Manual check of the desktop engine with people on the React web
    client (done criterion 1): run
    `cargo run -p voice-engine --example join -- --account 1` while someone is in the same
    voice channel in the browser (dev client: `bun dev` in `accordance/apps/client`, pointed
    at the dev server on port 4995), and confirm both sides hear each other and the React
    client shows mute (`--muted`). Needs a person with a microphone; not automated.
-2. Manual check of the app with people on the React client (criteria 1, 2 and 4 through
+3. Manual check of the app with people on the React client (criteria 1, 2 and 4 through
    the app rather than the examples): desktop and web app with the microphone, someone in
    the React client, both hear each other, mute shows there. This finishes Prototype A;
    then write up its results and start Prototype B.
@@ -241,8 +245,68 @@ custom noise suppression.
 - Porting the SDP logic correctly. Retired for audio on Chromium: the port matches
   mediasoup-client exactly; a `libwebrtc` fixture follows with the native engine.
 - LiveKit's `libwebrtc` crate working outside LiveKit's own system. Retired: it works
-  with mediasoup, apart from the probe bug above, which has a workaround. Worth reporting
-  upstream (livekit/rust-sdks) with `examples/loopback.rs`.
+  with mediasoup, apart from two bugs with workarounds (see "Prototype A: results").
+
+## Prototype A: results
+
+Written 2026-11-30, with everything but the check with people on the React client done.
+
+**Done criteria:**
+
+| # | Criterion | State |
+|---|---|---|
+| 1 | Desktop build joins voice, hears and is heard by the React client | Desktop app works with the real mic and speakers; not yet tried with a person on the React client |
+| 2 | Web build does the same | Web app works against the desktop engine; not yet tried with the React client |
+| 3 | Desktop and web hear each other | Done, automated (`cross_check` plus the check page) and by hand in both apps |
+| 4 | Mute works and the React client shows it | Mute works and the server state shows it in our app; React client display not yet seen |
+| 5 | Leaving is clean and the server shows the user left | Done: leave events reach the others, who stop receiving (a bug found and fixed) |
+| 6 | Unit tests for the mediasoup port against real mediasoup-client output | Done: exact match on the Chromium and libwebrtc fixtures |
+
+**What exists:** `trpc-client` (tRPC v11 over WebSocket, native and wasm), `accordance-api`
+(login and the voice procedures), `mediasoup-signaling` (the audio part of
+mediasoup-client 3.26 and sdp-transform, ported), `voice-engine` (desktop: LiveKit's
+`libwebrtc` with WebRTC's own audio device module; web: the browser's WebRTC through
+`web-sys`; one API: join, levels, own mic level, mute, leave, diagnostics) and `app`
+(Dioxus 0.7, one codebase: sign in, voice channels with live presence, join, mute,
+leave, speaking dots).
+
+**How it is checked** (all against the local dev server, see "Local dev server"):
+`cargo test --workspace` (protocol, SDP port and fixtures);
+`cargo test -p voice-engine -- --ignored` (two clients, tone, mute, own level, leave, in
+under a second); `tools/web-voice-check` (the same in a browser, plus the desktop/web
+cross check with `examples/cross_check.rs`); `examples/playout_check.rs` (speakers);
+`examples/mic_sequence.rs` (real mic through join, mute, unmute, leave, rejoin).
+
+**Findings:**
+
+- The approach holds: Rust all round works for voice, with Google's WebRTC on the desktop
+  and the browser's on the web, driven by one port of mediasoup-client's signaling. The
+  port matching mediasoup-client byte for byte on captured fixtures made the engines
+  work against the real server first time.
+- libwebrtc 0.4.2 has two bugs we work around:
+  1. Closing a PeerConnection that was never negotiated stops later receivers in the
+     same factory from decoding. Workaround: capability probes in a factory of their
+     own. Reproduced standalone (`examples/loopback.rs`); draft issue in
+     `docs/upstream/libwebrtc-closed-probe-breaks-decoding.md`, not posted.
+  2. After a voice session through mediasoup ends, the factory's platform audio device
+     module is dead (-1 recording devices, recording never initialised again), so a
+     rejoin sends no microphone audio. Workaround: a factory per join. Not reproduced
+     without mediasoup: `examples/adm_after_session.rs` tries local sessions with mute,
+     playout, an unused PeerConnection, the probe, stats polling and double close, and
+     all of them keep working. So no upstream report yet.
+- The server closes a leaver's consumers without a producer closed event; clients must
+  also handle `voice.onLeave` (the React client does).
+- Dioxus desktop on Linux needs `libxdo` (xdotool). dx 0.7.11 refuses to run with Dioxus
+  0.7.10 (there is no Dioxus 0.7.11), so the desktop app runs with plain cargo; `dx build`
+  for the web only warns.
+- WebKitGTK ignores synthetic (xdotool) input, so desktop UI checks need a person or a
+  WebDriver setup; the web app can be driven in the browser pane.
+- Speaking thresholds need to be in dB terms: -34 dBFS missed a real laptop microphone;
+  -50 dBFS with a 300 ms hold works.
+
+**For Prototype B:** keep a factory per session and probes in their own factory; expect
+more libwebrtc surprises around video and test each in a small example first; plan a
+way to drive the desktop UI in tests (WebDriver for WebKitGTK, or a test hook).
 
 ## Prototype B: next steps
 
@@ -411,6 +475,9 @@ server. Standalone server binaries are also published for people who don't use D
 
 Newest first. One line per meaningful change: date, what changed, why.
 
+- 2026-11-30: Wrote "Prototype A: results". Drafted the upstream issue for the probe bug;
+  the audio module bug could not be reduced to a standalone reproduction
+  (`examples/adm_after_session.rs`), so it is documented, not reported.
 - 2026-11-30: Speaker playout checked (`examples/playout_check.rs`): received audio reaches
   the speakers through the platform audio module.
 - 2026-11-30: Desktop app confirmed with the real microphone across a leave and rejoin.
