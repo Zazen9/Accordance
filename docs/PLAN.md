@@ -30,8 +30,8 @@ Mark the step being worked on with **(in progress)**.
    640032, 4d0032) and AV1; mediasoup-client matches H264 with the
    `h264-profile-level-id` library, which is not ported (our `ortc` treats H264 as no
    match). libwebrtc 0.4.2 has `RtpEncodingParameters::scalability_mode`. Sub-steps:
-   - a. Move the shared mediasoup-client replay out of `tools/fixtures/generate.ts` into a
-     module (audio fixtures must regenerate unchanged).
+   - a. Done: the shared mediasoup-client replay is in `tools/fixtures/replay.ts`; both
+     audio fixtures regenerate byte for byte unchanged.
    - b. `tools/fixtures/generate-video.ts`: probes with audio and video, a real worker
      making one video producer per server codec and a consumer of each, the receive
      offers for all of them in one transport, the engine's answer to the last one.

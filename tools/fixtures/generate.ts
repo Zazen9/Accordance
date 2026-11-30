@@ -13,8 +13,27 @@
 //
 // The steps below mirror Device.load(), Chrome111.send() and Chrome111.receive() line for
 // line; the reference paths are noted at each step.
-import { createRequire } from 'module';
-import { dirname, join, resolve } from 'path';
+import { join } from 'path';
+import {
+  RemoteSdp,
+  type TDevice,
+  type TTransport,
+  clone,
+  commonUtils,
+  getLocalRtpCapabilities,
+  loadDevice,
+  mediaCodecs,
+  mediasoup,
+  mediasoupClientVersion,
+  ortc,
+  readInput as readNamedInput,
+  receiveAnswer,
+  receiveOne,
+  sdpTransform,
+  toTransportParams,
+  unifiedPlanUtils,
+  writeInput as writeNamedInput
+} from './replay';
 
 const engine = process.argv[2];
 
@@ -24,45 +43,8 @@ if (!engine || !/^[a-z0-9-]+$/.test(engine)) {
 }
 
 const here = import.meta.dir;
-const inputs = join(here, 'inputs');
-const accordance = resolve(here, '../../../accordance');
-
-const serverRequire = createRequire(join(accordance, 'apps/server/package.json'));
-const clientRequire = createRequire(join(accordance, 'apps/client/package.json'));
-const mediasoupClientLib = dirname(clientRequire.resolve('mediasoup-client'));
-const libRequire = createRequire(join(mediasoupClientLib, 'index.js'));
-
-const mediasoup = serverRequire('mediasoup');
-const ortc = libRequire('./ortc.js');
-const ortcUtils = libRequire('./handlers/ortc/utils.js');
-const commonUtils = libRequire('./handlers/sdp/commonUtils.js');
-const unifiedPlanUtils = libRequire('./handlers/sdp/unifiedPlanUtils.js');
-const { RemoteSdp } = libRequire('./handlers/sdp/RemoteSdp.js');
-const sdpTransform = libRequire('sdp-transform');
-const mediasoupClientVersion = libRequire('../package.json').version;
-
-const clone = <T>(value: T): T => (value === undefined ? value : structuredClone(value));
-
-const readInput = async (name: string) => {
-  const file = Bun.file(join(inputs, `${engine}-${name}.json`));
-
-  return (await file.exists()) ? file.json() : undefined;
-};
-
-const writeInput = (name: string, value: unknown) =>
-  Bun.write(join(inputs, `${engine}-${name}.json`), JSON.stringify(value, null, 2) + '\n');
-
-// accordance/apps/server/src/runtimes/voice.ts, defaultRouterOptions. Kept in step by hand;
-// the fixture records the capabilities it produced, so a drift shows up as a diff
-const mediaCodecs = [
-  { kind: 'video', mimeType: 'video/VP9', clockRate: 90000, parameters: { 'profile-id': 0, 'x-google-start-bitrate': 2000 } },
-  { kind: 'video', mimeType: 'video/VP8', clockRate: 90000, parameters: { 'x-google-start-bitrate': 2000 } },
-  { kind: 'video', mimeType: 'video/H264', clockRate: 90000, parameters: { 'packetization-mode': 1, 'profile-level-id': '42e01f', 'level-asymmetry-allowed': 1, 'x-google-start-bitrate': 2000 } },
-  { kind: 'video', mimeType: 'video/H264', clockRate: 90000, parameters: { 'packetization-mode': 1, 'profile-level-id': '640032', 'level-asymmetry-allowed': 1, 'x-google-start-bitrate': 2000 } },
-  { kind: 'video', mimeType: 'video/H264', clockRate: 90000, parameters: { 'packetization-mode': 1, 'profile-level-id': '4d0032', 'level-asymmetry-allowed': 1, 'x-google-start-bitrate': 2000 } },
-  { kind: 'video', mimeType: 'video/AV1', clockRate: 90000, parameters: { 'x-google-start-bitrate': 2000 } },
-  { kind: 'audio', mimeType: 'audio/opus', clockRate: 48000, channels: 2, parameters: { useinbandfec: 1, usedtx: 1, stereo: 1, 'sprop-stereo': 1, maxplaybackrate: 48000, maxaveragebitrate: 128000 } }
-];
+const readInput = (name: string) => readNamedInput(`${engine}-${name}`);
+const writeInput = (name: string, value: unknown) => writeNamedInput(`${engine}-${name}`, value);
 
 // accordance/apps/client/src/components/voice-provider/index.tsx, the microphone producer
 const codecOptions = {
@@ -73,59 +55,9 @@ const codecOptions = {
   opusMaxAverageBitrate: 128000
 };
 
-// handlers/Chrome111.js, getLocalRtpCapabilities()
-const getLocalRtpCapabilities = (sdpObject: unknown) => {
-  const caps = commonUtils.extractRtpCapabilities({ sdpObject });
-
-  ortc.validateAndNormalizeRtpCapabilities(caps);
-  ortcUtils.addNackSupportForOpus(caps);
-
-  return caps;
-};
-
-// Device.js, load()
-const loadDevice = (routerRtpCapabilities: unknown, recvProbe: string, sendProbe: string) => {
-  const router = clone(routerRtpCapabilities);
-
-  ortc.validateAndNormalizeRtpCapabilities(router);
-
-  const nativeRecv = clone(getLocalRtpCapabilities(sdpTransform.parse(recvProbe)));
-  const nativeRecvSnapshot = clone(nativeRecv);
-
-  ortc.validateAndNormalizeRtpCapabilities(nativeRecv);
-
-  const nativeSend = clone(getLocalRtpCapabilities(sdpTransform.parse(sendProbe)));
-  const nativeSendSnapshot = clone(nativeSend);
-
-  ortc.validateAndNormalizeRtpCapabilities(nativeSend);
-
-  const recvExtended = ortc.getExtendedRtpCapabilities(nativeRecv, router, false);
-  const recvRtpCapabilities = ortc.getRecvRtpCapabilities(recvExtended);
-
-  ortc.validateAndNormalizeRtpCapabilities(recvRtpCapabilities);
-
-  const sendExtended = ortc.getExtendedRtpCapabilities(nativeSend, router, false);
-  const sendRtpCapabilities = ortc.getSendRtpCapabilities(sendExtended);
-
-  ortc.validateAndNormalizeRtpCapabilities(sendRtpCapabilities);
-
-  return {
-    router,
-    nativeRecvRtpCapabilities: nativeRecvSnapshot,
-    nativeSendRtpCapabilities: nativeSendSnapshot,
-    recvRtpCapabilities,
-    sendRtpCapabilities,
-    canProduceAudio: ortc.canSend('audio', sendRtpCapabilities),
-    getSendExtendedRtpCapabilities: (native: unknown) =>
-      clone(ortc.getExtendedRtpCapabilities(native, router, false))
-  };
-};
-
-type TTransport = { id: string; iceParameters: unknown; iceCandidates: unknown; dtlsParameters: any };
-
 // handlers/Chrome111.js, send(), for one audio track with no encodings and Accordance's
 // codec options; then Transport.produce() normalizes the parameters before sending them
-const send = (device: ReturnType<typeof loadDevice>, transport: TTransport, captured: any) => {
+const send = (device: TDevice, transport: TTransport, captured: any) => {
   const remoteSdp = new RemoteSdp(clone(transport));
   const forcedLocalDtlsRole =
     transport.dtlsParameters.role && transport.dtlsParameters.role !== 'auto'
@@ -190,50 +122,9 @@ const send = (device: ReturnType<typeof loadDevice>, transport: TTransport, capt
   };
 };
 
-// handlers/Chrome111.js, receive(), for one audio consumer; Transport.consume() first
-// normalizes the parameters through ortc.canReceive()
-const receiveOffer = (device: ReturnType<typeof loadDevice>, transport: TTransport, consumer: any) => {
-  const remoteSdp = new RemoteSdp(clone(transport));
-  const rtpParameters = clone(consumer.rtpParameters);
-  const canReceive = ortc.canReceive(rtpParameters, device.recvRtpCapabilities);
-  const localId = rtpParameters.mid ?? '0';
-  const { msidStreamId } = ortcUtils.getMsidStreamIdAndTrackId(rtpParameters.msid);
-
-  remoteSdp.receive({
-    mid: localId,
-    kind: 'audio',
-    offerRtpParameters: rtpParameters,
-    streamId: msidStreamId ?? rtpParameters.rtcp?.cname ?? '-',
-    trackId: consumer.id
-  });
-
-  return { remoteSdp, rtpParameters, localId, canReceive, offerSdp: remoteSdp.getSdp() };
-};
-
-const receiveAnswer = (
-  transport: TTransport,
-  received: ReturnType<typeof receiveOffer>,
-  answer: string
-) => {
-  const localSdpObject = sdpTransform.parse(answer);
-  const answerMediaObject = localSdpObject.media.find((m: any) => String(m.mid) === received.localId);
-
-  commonUtils.applyCodecParameters({
-    offerRtpParameters: received.rtpParameters,
-    answerMediaObject
-  });
-
-  const answerSdp = sdpTransform.write(localSdpObject);
-  const forcedLocalDtlsRole =
-    transport.dtlsParameters.role && transport.dtlsParameters.role !== 'auto'
-      ? transport.dtlsParameters.role === 'server' ? 'client' : 'server'
-      : undefined;
-  const dtlsParameters = commonUtils.extractDtlsParameters({ sdpObject: localSdpObject });
-
-  dtlsParameters.role = forcedLocalDtlsRole ?? 'client';
-
-  return { answerSdp, dtlsParameters };
-};
+// handlers/Chrome111.js, receive(), for one audio consumer in a fresh transport
+const receiveOffer = (device: TDevice, transport: TTransport, consumer: any) =>
+  receiveOne(device, new RemoteSdp(clone(transport)), consumer, 0);
 
 // the server side, made with a real mediasoup worker so the transports and the consumer's
 // parameters are exactly what the Accordance server would send
@@ -243,12 +134,7 @@ const makeServerSide = async (captured: any) => {
   try {
     const router = await worker.createRouter({ mediaCodecs });
     const transportOptions = { listenInfos: [{ protocol: 'udp', ip: '127.0.0.1' }] };
-    const toParams = (t: any): TTransport => ({
-      id: t.id,
-      iceParameters: t.iceParameters,
-      iceCandidates: t.iceCandidates,
-      dtlsParameters: t.dtlsParameters
-    });
+    const toParams = toTransportParams;
 
     const producerTransport = await router.createWebRtcTransport(transportOptions);
     const consumerTransport = await router.createWebRtcTransport(transportOptions);
