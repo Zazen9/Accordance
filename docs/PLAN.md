@@ -28,11 +28,17 @@ Mark the step being worked on with **(in progress)**.
    voice channel in the browser (dev client: `bun dev` in `accordance/apps/client`, pointed
    at the dev server on port 4995), and confirm both sides hear each other and the React
    client shows mute (`--muted`). Needs a person with a microphone; not automated.
-2. **(waiting on the user)** Desktop build of the `app`: it compiles and passes clippy,
-   but linking needs `libxdo` (Dioxus desktop's menu crate `muda` requires it on Linux and
-   cannot be switched off), which is not installed: `sudo pacman -S xdotool`. Then
-   `dx serve --platform desktop` in `crates/app`, sign in, join with the test tone and
-   check the same things as the web build (below).
+2. **(waiting on the user)** Click-through of the desktop `app`. It builds, links (xdotool
+   installed) and runs: `GDK_BACKEND=x11 cargo run -p app` opens the window with the
+   sign-in form drawn correctly. `dx run`/`dx serve` refuse to start because dx 0.7.11
+   will not run against Dioxus 0.7.10 and there is no Dioxus 0.7.11 crate; plain cargo
+   loads the stylesheet fine (`dx build` for the web only warns). WebKitGTK ignores
+   xdotool's window-targeted keystrokes, so the click-through needs a person: start
+   `cargo run -p voice-engine --example cross_check -- --account 1 --wait 600`, then in
+   the app sign in as `rs-test-2`, tick the test tone, join General Voice, mute, unmute,
+   leave; the example prints `PASS` when it heard the app and saw it leave. A first try
+   (2026-11-30) did not reach the app window: a "User 4" joined General Voice from
+   elsewhere instead and was not heard above the threshold.
 3. Manual check of the app with people on the React client (criteria 1, 2 and 4 through
    the app rather than the examples): desktop and web app with the microphone, someone in
    the React client, both hear each other, mute shows there.
@@ -382,6 +388,9 @@ server. Standalone server binaries are also published for people who don't use D
 
 Newest first. One line per meaningful change: date, what changed, why.
 
+- 2026-11-30: Desktop `app` links and runs with xdotool installed (`cargo run -p app`;
+  dx 0.7.11 refuses Dioxus 0.7.10). `cross_check` takes `--wait` for checks a person
+  drives. The desktop click-through is still to do.
 - 2026-11-30: Dioxus `app` written; the web build works end to end against the dev server
   and the desktop engine. The desktop build needs `libxdo` (xdotool), added to setup and
   CI. CI's wasm job lints the web app. Next: desktop app once xdotool is installed.

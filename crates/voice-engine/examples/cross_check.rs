@@ -3,9 +3,10 @@
 //! The web half is the "Cross check" button on `tools/web-voice-check`, signed in as the
 //! other test account.
 //!
-//! `cargo run -p voice-engine --example cross_check -- [--account 1|2]`
+//! `cargo run -p voice-engine --example cross_check -- [--account 1|2] [--wait <seconds>]`
 //!
-//! Prints `PASS` or `FAIL ...` and exits non-zero on failure. Gives up after 90 s.
+//! Prints `PASS` or `FAIL ...` and exits non-zero on failure. Gives up after `--wait`
+//! seconds (90 by default; longer when a person drives the other side).
 
 use accordance_api::{ServerUrl, Session};
 use std::{collections::HashMap, time::Duration};
@@ -50,10 +51,10 @@ fn heard(voice: &Voice, threshold: f32) -> Option<(i64, f32)> {
         .max_by(|a, b| a.1.total_cmp(&b.1))
 }
 
-async fn check(voice: &Voice) -> Result<(), String> {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(90);
+async fn check(voice: &Voice, wait: Duration) -> Result<(), String> {
+    let deadline = tokio::time::Instant::now() + wait;
 
-    println!("joined; waiting to hear the web client (press Cross check on the page)");
+    println!("joined; waiting to hear the other client (the page's Cross check, or the app)");
 
     let (remote_id, level) = loop {
         if let Some(found) = heard(voice, 0.05) {
@@ -113,7 +114,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     )
     .await?;
 
-    let result = check(&voice).await;
+    let wait = argument("--wait")
+        .and_then(|seconds| seconds.parse().ok())
+        .map_or(Duration::from_secs(90), Duration::from_secs);
+    let result = check(&voice, wait).await;
 
     voice.leave().await?;
 
