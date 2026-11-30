@@ -31,15 +31,21 @@ Mark the step being worked on with **(in progress)**.
      playout are **initialised false**, 0 packets are sent and PipeWire shows no recording
      or playback stream. The first line of that run, from an earlier test tone join in
      the same process, sent 591 packets.
-   - Likely cause to test first: a tone join calls `set_adm_recording_enabled(false)`, so
-     WebRTC's InitRecording/StartRecording become no-ops, and a later microphone join in
-     the same process never gets recording started again. Reproduce with an example that
-     joins with the tone, leaves, then joins with the mic (opens the mic: run it with the
-     user). Fix candidates: after `start_sending` with the microphone, call
-     `init_recording()` and `start_recording()` when `recording_is_initialized()` is false
-     (same for playout); or keep recording enabled and never disable it for the tone.
-   - Also worth checking: whether a microphone-only join in a fresh app process works (the
-     user's first try may also have followed a tone join).
+   - The full log of that run (a fresh app process, no test tone) changes the picture:
+     the first lines show recording **initialised true**, own level 0.84 and 0.31 and
+     packets flowing, alternating with lines where recording is initialised false; after
+     that (likely a leave and rejoin) every line shows initialised false and 0 packets.
+     So the microphone did work at first; recording stops mid-session and never restarts
+     on a later join. Suspects: muting (`set_enabled(false)` on the device track may stop
+     the device module's recording in LiveKit's build), and leaving (releasing the
+     platform module in `stop()`), after which a rejoin does not start recording again.
+     Also check why the dot did not light while own level was 0.84.
+   - Next: reproduce with an example that joins with the mic, mutes, unmutes, leaves and
+     rejoins, printing diagnostics after each step (opens the mic: run it with the user).
+     Fix candidates: call `init_recording()`/`start_recording()` (and the playout pair)
+     when `recording_is_initialized()` is false after joining or unmuting; mute by
+     sending silence another way instead of disabling the device track; keep the platform
+     module acquired for the life of the process.
    - Uncommitted when found: nothing; the diagnostics, `mic_check` and this note are
      committed together.
 2. **(waiting on the user)** Manual check of the desktop engine with people on the React web
