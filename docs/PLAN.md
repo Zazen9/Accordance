@@ -1,0 +1,303 @@
+# Accordance in Rust: plan
+
+Living document. Update it whenever a decision, scope item, status or risk changes
+(see "Keeping this plan current" at the end).
+
+Last updated: 2026-11-29
+
+## Goal
+
+Rebuild Accordance with Rust as the primary language, using the existing TypeScript
+project (`../accordance`) as the reference for layout and functionality:
+
+- **Server**: axum + tokio, SQLite (sqlx), mediasoup's official Rust crate.
+- **Client**: Dioxus, one codebase for web (WebAssembly) and desktop.
+- **Voice**: native WebRTC on desktop, so Linux calls no longer depend on WebKitGTK's
+  WebRTC (disabled in the WebKitGTK 2.54 series). The web build must use the browser's
+  WebRTC, since browsers do not allow any code to open its own media connections.
+
+## Immediate next steps
+
+Always current: updated after every completed step, so work can resume from here if a
+session ends without warning (usage limits, crashes). Each step names what "done" means.
+Mark the step being worked on with **(in progress)**.
+
+1. **(in progress)** Add the first GitHub Actions CI workflow (fmt, clippy, test on Linux; wasm build check),
+   laid out as a matrix. Done when it passes locally with the same commands.
+2. Live test for `trpc-client` against the local Accordance server (`bun dev` in
+   `accordance/apps/server`): `others.handshake` succeeds. Needs the server running.
+3. Build `accordance-api`: `POST /login`, `others.handshake`, `others.joinServer` and the
+   voice routes listed under Prototype A. Done when a Rust test logs in and joins the
+   server with a dev test account (two dev accounts still to be created).
+4. Finish `mediasoup-signaling`: port `ortc` (capabilities and RTP parameters),
+   `commonUtils`/`unifiedPlanUtils`, `RemoteSdp`/`RemoteMediaSection` and the Chrome111
+   send/receive steps, audio only. Fixture harness in `tools/fixtures`: router capabilities
+   from a real mediasoup worker with Accordance's codec list, browser SDP captured from
+   Chromium in the desktop app's browser pane (`tools/sdp-capture`, served by the
+   `sdp-capture` entry in `/home/bruce/Projects/.claude/launch.json`). Done when the Rust
+   output matches mediasoup-client's on every fixture.
+5. `voice-engine` native (LiveKit `libwebrtc` + `cpal`), then web (`web-sys`), then the
+   Dioxus `app`.
+
+Already done: first commit (workspace skeleton, `trpc-client` with protocol tests, the
+sdp-transform port in `mediasoup-signaling/src/sdp.rs`, `NOTICE`). Rust 1.100.1 stable with the wasm32 target, `dioxus-cli` 0.7.11 (Dioxus 0.7.10
+is the latest stable; 0.8 is still alpha), Cargo workspace with the five crates.
+
+## Why this approach (decisions so far)
+
+| Decision | Reason |
+|---|---|
+| Rewrite in a new repository, not inside `accordance` | Comparable scope to the whole current project; keeps the working app untouched. Upstream Sharkord merges stop applying. |
+| Dioxus over Tauri for the new client | Shared Rust UI for web and desktop, and Rust code runs in-process on desktop. Note Dioxus desktop still renders through the system webview (wry), so the UI is HTML; only media moves native. |
+| Native WebRTC through LiveKit's `libwebrtc` crate (desktop) | Wraps Google's WebRTC (Chrome's engine): echo cancellation, noise suppression and every codec Accordance uses. webrtc-rs was the alternative but lacks audio processing and codecs. Confirm in Prototype A. |
+| Browser WebRTC through `web-sys` (web) | The only option in a browser. |
+| Screen sharing is a must have, both viewing and sending | User requirement. Any video display approach that cannot handle 1080p screen shares is rejected. |
+| Releases are built only by GitHub Actions, from this one repository | One shared codebase packaged per platform on each platform's runner; reproducible, with signing secrets kept out of the repository. |
+| Windows and macOS are supported targets | Platform code stays in small modules behind shared interfaces; see "Platforms". |
+| Audio-only probing in the mediasoup port for Prototype A | The native capability probe adds only an audio transceiver, so H264 profile matching (`h264-profile-level-id`) is not needed yet. It is ported with video in Prototype B. |
+| Port sdp-transform onto `serde_json::Value` (key order preserved) | Same object model as mediasoup-client, so its logic ports line for line and results can be compared with JavaScript fixtures directly. |
+| Prove the risky parts first with prototypes | The mediasoup client port and desktop video display are the two things most likely to fail. |
+
+## Roadmap
+
+| Phase | What | Status |
+|---|---|---|
+| Prototype A | Voice (audio only) on web and Linux desktop against the **existing** Accordance server | In progress |
+| Prototype B | Display remote screen shares (1080p@30fps minimum) and webcams in Dioxus desktop | Not started |
+| Prototype C | Send screen shares from Linux desktop (PipeWire portal, optional system audio) | Not started |
+| Server rewrite | axum server reusing the existing SQLite schema and the 45 migrations, route by route | Not started |
+| Client rewrite | Chat UI, settings, etc. in Dioxus | Not started |
+| Video and screen share | Webcam sending, simulcast and quality switching, screen capture on Windows and macOS | Not started |
+| Windows and macOS | Desktop builds, screen capture, permissions, signing and notarisation | Not started |
+| Plugins | New plugin system (likely WebAssembly); existing JavaScript plugins will not carry over | Not started |
+
+## Prototype A: scope
+
+### Protocol it speaks (traced from the current web client)
+
+1. `POST /login` with `{ identity, password }` returns `{ token }` (JWT, HS256).
+2. Open the tRPC v11 WebSocket at `ws(s)://<host>`. The token goes in
+   `connectionParams` as `{ token }`. No data transformer, so messages are plain JSON.
+3. `others.handshake` (query) returns `{ hasPassword, handshakeHash, serverVersion }`,
+   then `others.joinServer` (query) with `{ handshakeHash, password?, locale, clientVersion }`.
+4. Voice:
+   - `voice.join({ channelId, state: { micMuted, soundMuted } })` returns `{ routerRtpCapabilities }`.
+   - Send: `createProducerTransport`, `connectProducerTransport({ dtlsParameters })`,
+     `produce({ transportId, kind: 'audio', rtpParameters })`.
+   - Receive: `createConsumerTransport`, `connectConsumerTransport`, `getProducers`
+     (returns `remoteAudioIds` and others), subscription `onNewProducer`, then
+     `consume({ kind, remoteId, rtpCapabilities })` returning
+     `{ producerId, consumerId, consumerKind, consumerRtpParameters, consumerType, qualityLayers }`.
+   - `updateState` for mute, `leave` to end.
+5. The media server listens on UDP and TCP; in dev it binds `127.0.0.1`.
+
+Server codecs: Opus for audio; VP9, VP8, H264 and AV1 for video (only Opus matters here).
+Reference code: `accordance/apps/client/src/components/voice-provider/`,
+`accordance/apps/client/src/features/server/voice/actions.ts`,
+`accordance/apps/server/src/routers/voice/`.
+
+### Workspace layout
+
+| Crate | Job |
+|---|---|
+| `trpc-client` | Minimal tRPC v11 WebSocket client: connection params, query, mutation, subscription, keep-alive. `tokio-tungstenite` on desktop, browser WebSocket on web. |
+| `accordance-api` | Typed request/response structs for the routes above, plus `POST /login`. |
+| `mediasoup-signaling` | Rust port of the audio part of mediasoup-client 3.26 (ISC licence, attribution kept): server parameters to SDP and back. Pure logic, tested against fixtures captured from the real mediasoup-client. |
+| `voice-engine` | One interface, two implementations: native (LiveKit `libwebrtc` + `cpal`) and web (`web-sys`). |
+| `app` | Dioxus app for web and desktop: server URL, login, voice channel list, join/leave, mute, participants with speaking indicator. |
+
+### Done means
+
+1. Desktop build logs in and joins voice; the current React web client hears it and it hears them.
+2. Web build does the same from a browser.
+3. Desktop and web builds hear each other.
+4. Mute works and the React client shows the muted state.
+5. Leaving is clean and the server shows the user left.
+6. Unit tests pass for the mediasoup port, compared with real mediasoup-client output.
+
+### Out of scope for Prototype A
+
+Video, screen share, simulcast, reconnecting after drops, OIDC login, password-protected
+servers (easy to add), chat and other features, Windows and macOS, packaging and CI,
+custom noise suppression.
+
+### Setup
+
+- System packages (CachyOS): `rustup clang alsa-lib pkgconf webkit2gtk-4.1`.
+- `rustup default stable`, `rustup target add wasm32-unknown-unknown`, `dioxus-cli`.
+- The first native build downloads Google's prebuilt WebRTC library (a few hundred MB)
+  from LiveKit's GitHub releases.
+- Test against the local Accordance server (`bun dev` in `accordance/apps/server`) with two
+  test accounts in the dev database only.
+
+### Risks
+
+- Porting the SDP logic correctly (mitigated by fixture tests against mediasoup-client).
+- LiveKit's `libwebrtc` crate working cleanly outside LiveKit's own system.
+
+## Prototype B: next steps
+
+Starts once Prototype A is done, and reuses its crates (`trpc-client`, `accordance-api`,
+`mediasoup-signaling`, the native `voice-engine`).
+
+**Question it answers:** can Dioxus desktop show remote video smoothly? The UI is drawn in
+the system webview, so frames decoded by native WebRTC must get into that page somehow.
+
+**Steps:**
+
+1. Extend `mediasoup-signaling` to receive video: consume `video` (webcam) producers, VP8
+   first (the simplest of the server's codecs), then VP9/H264/AV1. Add fixture tests the
+   same way as for audio.
+2. Receive and decode one remote webcam stream with LiveKit's `libwebrtc` (receive only, no
+   sending yet).
+3. Try ways of getting frames into the Dioxus desktop UI, measuring each one:
+   - **a.** Encode frames as JPEG/WebP and serve them through a custom protocol or
+     WebSocket to an `<img>`/`<canvas>`. Simplest; likely CPU heavy.
+   - **b.** Send raw RGBA frames over IPC and draw them on a `<canvas>`. No encode step, but
+     a lot of data per frame.
+   - **c.** A native child window or overlay (wgpu or GTK) placed over the video area.
+     Fastest, but needs layout syncing with the page.
+   - **d.** Dioxus's native renderer (Blitz). Possibly the best long-term option, but
+     still experimental.
+4. Measure each at 640x360@30fps (webcam) and 1920x1080@30fps (screen-share size):
+   frames per second actually displayed, added latency, CPU use.
+5. Write up the result in this plan: which approach wins, and whether it is good enough
+   for screen sharing or only for webcams.
+
+**Done means (screen sharing is a hard requirement):**
+
+1. A remote **screen share** (the `screen` stream kind) from the current React client shows
+   in the Dioxus desktop app at **1920x1080@30fps**, readable text, less than about 100 ms
+   added latency, at reasonable CPU use. Also measure 1080p@60fps and 1440p@30fps, since
+   the React client lets users pick higher quality.
+2. A remote webcam shows at 640x360@30fps under the same conditions.
+
+Because screen sharing must work, an approach that only manages webcam sizes **fails**.
+Options a and b (frames copied into the page) are unlikely to reach 1080p; expect c (a
+native video surface) or d to be the winner.
+
+**Out of scope:** sending video or capturing the screen (moved to Prototype C below),
+simulcast/quality switching, the web build (browsers already render WebRTC video
+natively in `<video>`).
+
+**If it fails:** do not drop screen sharing. Instead use native windows for all video, or
+reconsider the desktop UI toolkit (for example a fully native renderer) before the client
+rewrite starts.
+
+## Prototype C: sending a screen share (must have)
+
+Starts after Prototype B. Screen sharing must work in both directions on desktop.
+
+1. Capture the screen on Linux through the **xdg-desktop-portal ScreenCast API with
+   PipeWire** (the only way that works on Wayland; also covers X11 sessions). Candidate
+   crates: `ashpd` for the portal, `pipewire` for the stream.
+2. Optional system audio with the share (the current client has a `screen_audio` stream
+   kind), captured from PipeWire.
+3. Encode and send through native WebRTC as a `screen` producer (plus `screen_audio`),
+   honouring the bitrate the user picks, as the React client does.
+4. Check that the current React client and the Prototype B viewer both show it at
+   1080p@30fps with readable text.
+5. The web build uses the browser's `getDisplayMedia`; confirm it works there too.
+
+**Done means:** a Linux desktop user on Wayland (and X11) can share a screen or window, with
+or without system audio, and other users on the React client, the web build and the
+desktop build see it at 1080p@30fps.
+
+Windows and macOS capture come later, but the design must not rule them out.
+
+## Platforms
+
+Targets: Linux (x64, arm64), Windows (x64), macOS (Apple Silicon and Intel), and the web
+build in any modern browser. The server builds for Linux (x64, arm64), Windows and macOS.
+
+| Piece | Linux | Windows | macOS |
+|---|---|---|---|
+| UI (Dioxus desktop) | WebKitGTK | WebView2 | WKWebView |
+| Voice and video (LiveKit `libwebrtc`) | Prebuilt, shared code | Prebuilt, shared code | Prebuilt, shared code |
+| Microphone and speakers (`cpal`) | ALSA / PipeWire | WASAPI | CoreAudio |
+| Screen capture | PipeWire portal (Wayland and X11) | Windows Graphics Capture | ScreenCaptureKit (macOS 12.3+) |
+| System audio with a share | PipeWire | WASAPI loopback | ScreenCaptureKit (macOS 13+) |
+| Native video surface (if Prototype B picks one) | wgpu (Vulkan) | wgpu (Direct3D 12) | wgpu (Metal) |
+| Permissions | Portal prompts | Microphone privacy settings | Microphone, camera and screen-recording entitlements and prompts |
+| Packaging | AppImage, .deb, .tar.gz | MSI or NSIS installer | .dmg |
+| Signing | Not required | Code-signing certificate (avoids SmartScreen warnings) | Developer ID signing and notarisation (Apple developer account) |
+
+Rules:
+
+- Platform-specific code lives in small, clearly named modules or crates behind one
+  shared interface (for example `screen-capture` with `linux`, `windows` and `macos`
+  modules), selected with `cfg(target_os)`. Everything else is shared.
+- Prefer cross-platform crates (wgpu, cpal) where they are good enough, so the
+  per-platform code stays small.
+- Windows and macOS webviews do have working WebRTC, but the app still uses the native
+  engine everywhere so behaviour is the same on all platforms.
+- Linux is the first platform for every prototype; Windows and macOS must not be ruled out
+  by any design choice.
+
+## Builds and releases
+
+All release builds are produced by **GitHub Actions** from this one repository. Nobody
+builds a release by hand on their own machine.
+
+- **One codebase, assembled per platform.** The shared workspace is built on each
+  platform's runner, and only the thin platform-specific layer differs. Packaging config
+  (icons, installer metadata, entitlements) lives in the repository next to the code.
+- **CI on every push and pull request:** `cargo fmt --check`, `cargo clippy`, `cargo test`
+  for the whole workspace, on Linux, Windows and macOS runners, plus a wasm build check.
+- **Release workflow** (manual trigger or version tag), a build matrix:
+
+  | Runner | Output |
+  |---|---|
+  | Linux x64 (and arm64) | Desktop: AppImage, .deb, .tar.gz. Server binary. Docker image. |
+  | Windows x64 | Desktop: signed installer. Server binary. |
+  | macOS (Apple Silicon and Intel, or a universal build) | Desktop: signed, notarised .dmg. Server binary. |
+  | Linux (any) | Web build bundle (WebAssembly and assets), served by the server. |
+
+  Every artifact is attached to one GitHub release, with checksums.
+- **Secrets** for signing (Windows certificate, Apple Developer ID and notarisation
+  credentials) are GitHub Actions secrets, never in the repository. Until they exist, the
+  workflow produces unsigned builds and says so in the release notes.
+- **Caching:** the Cargo registry, build outputs and the prebuilt WebRTC library are cached
+  per runner, keyed on `Cargo.lock`, so builds stay fast.
+- Dependency versions are pinned (`Cargo.lock` committed, `--locked` everywhere, actions
+  pinned to versions), as in the current Accordance workflows.
+- The first workflow lands with Prototype A (Linux build plus tests). Windows and macOS
+  jobs are added when those platforms are first built, but the workflow is laid out as a
+  matrix from the start.
+
+## Open questions
+
+- Support password-protected servers in Prototype A?
+- Server rewrite: keep tRPC-compatible endpoints during the transition, or switch to
+  Dioxus server functions with generated types from the start?
+- Plugin system design (WebAssembly? embedded JS engine?).
+
+## Status log
+
+Newest first. One line per meaningful change: date, what changed, why.
+
+- 2026-11-29: Toolchain done. `trpc-client` written (native and wasm32) with protocol
+  tests; sdp-transform ported for `mediasoup-signaling`. Decided on audio-only probing for
+  Prototype A (H264 matching moves to Prototype B).
+- 2026-11-29: Added "Platforms" (Linux, Windows, macOS, web) and "Builds and releases"
+  (all releases built by GitHub Actions from this repository, one matrix per platform).
+- 2026-11-29: Screen sharing made a hard requirement. Prototype B now targets 1080p
+  screen shares, and new Prototype C covers sending screen shares on Linux.
+- 2026-11-29: Added Prototype B next steps (video display approaches and measurements).
+- 2026-11-29: Plan written. Prototype A scope agreed. Rust toolchain installation started.
+
+## Keeping this plan current
+
+Update this file in the same change whenever any of these happen:
+
+- a decision is made or reversed (add or edit a row in "Why this approach");
+- scope changes (in or out of scope, "Done means");
+- a phase starts, finishes or is blocked (Roadmap status);
+- a risk materialises or is retired, or an open question is answered;
+- the protocol or crate layout changes.
+
+Always add a line to the status log and bump "Last updated".
+
+**"Immediate next steps" is updated after every completed step, not only at the end of a
+session.** Sessions can end without warning, so this list must always say exactly where
+to pick up: what is in progress, what partly happened, and what comes next.
