@@ -22,17 +22,23 @@ Always current: updated after every completed step, so work can resume from here
 session ends without warning (usage limits, crashes). Each step names what "done" means.
 Mark the step being worked on with **(in progress)**.
 
-1. **(in progress)** `voice-engine` native: LiveKit `libwebrtc` 0.4.2 PeerConnection driven
-   by `mediasoup-signaling`, microphone and speakers through `cpal`. First milestone: a
-   test binary that logs in as `rs-test-1`, joins voice on the dev server, sends the
-   microphone and plays everyone else. Then capture a `libwebrtc` fixture with
-   `tools/fixtures/generate.ts` (the probe and send offers come from the engine instead of
-   the capture page) and check the port against it. The first build downloads Google's
-   prebuilt WebRTC library.
-2. `voice-engine` web (`web-sys` RTCPeerConnection and getUserMedia).
-3. The Dioxus `app` for web and desktop.
+1. **(in progress)** Manual check of the desktop engine with people on the React web
+   client (done criterion 1): run
+   `cargo run -p voice-engine --example join -- --account 1` while someone is in the same
+   voice channel in the browser (dev client: `bun dev` in `accordance/apps/client`, pointed
+   at the dev server on port 4995), and confirm both sides hear each other and the React
+   client shows mute (`--muted`). Needs a person with a microphone; not automated.
+2. `voice-engine` web (`web-sys` RTCPeerConnection and getUserMedia), with a browser
+   fixture check against the dev server like the native live test.
+3. The Dioxus `app` for web and desktop (server URL, login, voice channel list, join and
+   leave, mute, participants with a speaking indicator from `Voice::levels`).
 
-Already done: `mediasoup-signaling` ports sdp-transform, `ortc`, `commonUtils`,
+Already done: the native `voice-engine` joins voice through the real dev server and its
+mediasoup worker. `cargo test -p voice-engine -- --ignored` has one client send a tone and
+another hear it (RMS 0.21 for a 0.3 sine), then checks mute and unmute, both directions,
+in under a second. `tools/fixtures/libwebrtc.json` is captured from the engine
+(`examples/capture_fixture.rs`) and the port matches mediasoup-client on it too.
+`mediasoup-signaling` ports sdp-transform, `ortc`, `commonUtils`,
 `unifiedPlanUtils`, `RemoteSdp`/`RemoteMediaSection` and the Device/send/receive steps
 (audio, WebRTC transports), and matches mediasoup-client exactly on the Chromium fixture:
 capabilities, DTLS parameters, produce parameters and the SDP text both ways
@@ -60,6 +66,8 @@ is the latest stable; 0.8 is still alpha), Cargo workspace with the five crates.
 | Audio-only probing in the mediasoup port for Prototype A | The native capability probe adds only an audio transceiver, so H264 profile matching (`h264-profile-level-id`) is not needed yet. It is ported with video in Prototype B. |
 | Port sdp-transform onto `serde_json::Value` (key order preserved) | Same object model as mediasoup-client, so its logic ports line for line and results can be compared with JavaScript fixtures directly. |
 | The mediasoup port works on `serde_json::Value`, not typed structs | mediasoup-client mutates loosely typed objects (parameters are numbers or strings, a missing key differs from an empty one); mirroring that keeps the port faithful and directly comparable with the JSON fixtures. Typed wrappers can sit at the API edge. |
+| Desktop audio through WebRTC's own platform audio device module, not `cpal` | libwebrtc 0.4.2 includes it (`acquire_platform_adm`, `create_device_audio_track`, ADM playout), so microphone, speakers, echo cancellation and noise suppression work as in Chrome. `cpal` was dropped. Tests use a pushed tone source and the synthetic device (playout off), which still decodes for measuring. |
+| Probe engine capabilities in a separate, short-lived PeerConnectionFactory | libwebrtc 0.4.2 bug: closing a PeerConnection whose audio transceiver was never negotiated stops every later receiver in that factory from decoding. Reproduced without mediasoup in `voice-engine/examples/loopback.rs`; negotiated PeerConnections are fine to close, so leave and rejoin work. |
 | Prove the risky parts first with prototypes | The mediasoup client port and desktop video display are the two things most likely to fail. |
 
 ## Roadmap
@@ -127,7 +135,8 @@ custom noise suppression.
 
 ### Setup
 
-- System packages (CachyOS): `rustup clang alsa-lib pkgconf webkit2gtk-4.1`.
+- System packages (CachyOS): `rustup clang alsa-lib pkgconf webkit2gtk-4.1`. `cpal` is not
+  used after all (WebRTC's own audio device module handles devices).
 - `rustup default stable`, `rustup target add wasm32-unknown-unknown`, `dioxus-cli`.
 - The first native build downloads Google's prebuilt WebRTC library (a few hundred MB)
   from LiveKit's GitHub releases.
@@ -166,7 +175,9 @@ custom noise suppression.
 
 - Porting the SDP logic correctly. Retired for audio on Chromium: the port matches
   mediasoup-client exactly; a `libwebrtc` fixture follows with the native engine.
-- LiveKit's `libwebrtc` crate working cleanly outside LiveKit's own system.
+- LiveKit's `libwebrtc` crate working outside LiveKit's own system. Retired: it works
+  with mediasoup, apart from the probe bug above, which has a workaround. Worth reporting
+  upstream (livekit/rust-sdks) with `examples/loopback.rs`.
 
 ## Prototype B: next steps
 
@@ -337,6 +348,10 @@ Newest first. One line per meaningful change: date, what changed, why.
 
 - 2026-11-29: Added "Server deployment (Docker)": multi-arch image as the primary server
   distribution, same volume, PUID/PGID, env vars, ports and Unraid template as today.
+- 2026-11-29: Native `voice-engine` works end to end through the dev server's mediasoup
+  (automated tone test). Found and worked around a libwebrtc 0.4.2 bug (closing an
+  unnegotiated probe PeerConnection breaks later decoding). Switched from `cpal` to
+  WebRTC's own audio device module. Added the `libwebrtc` fixture; the port matches it.
 - 2026-11-29: `mediasoup-signaling` done; matches mediasoup-client 3.26 exactly on the
   Chromium fixture. The generator now snapshots the send extended capabilities before the
   codec options are applied, since in JavaScript they share objects with the produce

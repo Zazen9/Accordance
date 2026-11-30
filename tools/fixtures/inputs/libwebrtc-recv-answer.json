@@ -1,0 +1,5 @@
+{
+  "engine": "libwebrtc",
+  "userAgent": "libwebrtc 0.4.2 (webrtc-sys 0.3.55)",
+  "answerSdp": "v=0\r\no=- 5901024783077508680 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0\r\na=extmap-allow-mixed\r\na=msid-semantic: WMS\r\nm=audio 9 UDP/TLS/RTP/SAVPF 112\r\nc=IN IP4 0.0.0.0\r\na=rtcp:9 IN IP4 0.0.0.0\r\na=ice-ufrag:oSMV\r\na=ice-pwd:tudBnQow8k1M16LfeEWEO0PL\r\na=ice-options:trickle\r\na=fingerprint:sha-256 92:54:F6:A3:37:6B:C0:C0:AC:EC:D7:43:73:8E:C2:86:BC:88:23:00:BB:23:C8:6E:1A:52:77:BE:65:4E:A9:F9\r\na=setup:active\r\na=mid:0\r\na=extmap:6 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\na=extmap:5 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01\r\na=extmap:1 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=recvonly\r\na=rtcp-mux\r\na=rtcp-rsize\r\na=rtpmap:112 opus/48000/2\r\na=rtcp-fb:112 transport-cc\r\na=fmtp:112 minptime=10;useinbandfec=1\r\n"
+}

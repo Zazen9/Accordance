@@ -69,4 +69,4 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Build crates used by the web app
-        run: cargo build --locked --target wasm32-unknown-unknown -p trpc-client -p mediasoup-signaling -p accordance-api
+        run: cargo build --locked --target wasm32-unknown-unknown -p trpc-client -p mediasoup-signaling -p accordance-api -p voice-engine

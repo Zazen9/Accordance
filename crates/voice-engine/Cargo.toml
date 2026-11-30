@@ -1,6 +1,22 @@
 [package]
 name = "voice-engine"
 version = "0.1.0"
-edition = "2024"
+description = "Voice over mediasoup: native libwebrtc on desktop, the browser's WebRTC on the web"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
 
 [dependencies]
+accordance-api.workspace = true
+futures.workspace = true
+mediasoup-signaling.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+libwebrtc.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["signal"] }

@@ -1,0 +1,1496 @@
+{
+  "generatedBy": "tools/fixtures/generate.ts with mediasoup-client 3.26.0",
+  "engine": "libwebrtc",
+  "userAgent": "libwebrtc 0.4.2 (webrtc-sys 0.3.55)",
+  "codecOptions": {
+    "opusStereo": false,
+    "opusFec": true,
+    "opusDtx": false,
+    "opusMaxPlaybackRate": 48000,
+    "opusMaxAverageBitrate": 128000
+  },
+  "inputs": {
+    "routerRtpCapabilities": {
+      "codecs": [
+        {
+          "kind": "video",
+          "mimeType": "video/VP9",
+          "clockRate": 90000,
+          "rtcpFeedback": [
+            {
+              "type": "nack",
+              "parameter": ""
+            },
+            {
+              "type": "nack",
+              "parameter": "pli"
+            },
+            {
+              "type": "ccm",
+              "parameter": "fir"
+            },
+            {
+              "type": "goog-remb",
+              "parameter": ""
+            },
+            {
+              "type": "transport-cc",
+              "parameter": ""
+            }
+          ],
+          "parameters": {
+            "profile-id": 0,
+            "x-google-start-bitrate": 2000
+          },
+          "preferredPayloadType": 100
+        },
+        {
+          "kind": "video",
+          "mimeType": "video/rtx",
+          "preferredPayloadType": 101,
+          "clockRate": 90000,
+          "parameters": {
+            "apt": 100
+          },
+          "rtcpFeedback": []
+        },
+        {
+          "kind": "video",
+          "mimeType": "video/VP8",
+          "clockRate": 90000,
+          "rtcpFeedback": [
+            {
+              "type": "nack",
+              "parameter": ""
+            },
+            {
+              "type": "nack",
+              "parameter": "pli"
+            },
+            {
+              "type": "ccm",
+              "parameter": "fir"
+            },
+            {
+              "type": "goog-remb",
+              "parameter": ""
+            },
+            {
+              "type": "transport-cc",
+              "parameter": ""
+            }
+          ],
+          "parameters": {
+            "x-google-start-bitrate": 2000
+          },
+          "preferredPayloadType": 102
+        },
+        {
+          "kind": "video",
+          "mimeType": "video/rtx",
+          "preferredPayloadType": 103,
+          "clockRate": 90000,
+          "parameters": {
+            "apt": 102
+          },
+          "rtcpFeedback": []
+        },
+        {
+          "kind": "video",
+          "mimeType": "video/H264",
+          "clockRate": 90000,
+          "parameters": {
+            "level-asymmetry-allowed": 1,
+            "packetization-mode": 1,
+            "profile-level-id": "42e01f",
+            "x-google-start-bitrate": 2000
+          },
+          "rtcpFeedback": [
+            {
+              "type": "nack",
+              "parameter": ""
+            },
+            {
+              "type": "nack",
+              "parameter": "pli"
+            },
+            {
+              "type": "ccm",
+              "parameter": "fir"
+            },
+            {
+              "type": "goog-remb",
+              "parameter": ""
+            },
+            {
+              "type": "transport-cc",
+              "parameter": ""
+            }
+          ],
+          "preferredPayloadType": 104
+        },
+        {
+          "kind": "video",
+          "mimeType": "video/rtx",
+          "preferredPayloadType": 105,
+          "clockRate": 90000,
+          "parameters": {
+            "apt": 104
+          },
+          "rtcpFeedback": []
+        },
+        {
+          "kind": "video",
+          "mimeType": "video/H264",
+          "clockRate": 90000,
+          "parameters": {
+            "level-asymmetry-allowed": 1,
+            "packetization-mode": 1,
+            "profile-level-id": "640032",
+            "x-google-start-bitrate": 2000
+          },
+          "rtcpFeedback": [
+            {
+              "type": "nack",
+              "parameter": ""
+            },
+            {
+              "type": "nack",
+              "parameter": "pli"
+            },
+            {
+              "type": "ccm",
+              "parameter": "fir"
+            },
+            {
+              "type": "goog-remb",
+              "parameter": ""
+            },
+            {
+              "type": "transport-cc",
+              "parameter": ""
+            }
+          ],
+          "preferredPayloadType": 106
+        },
+        {
+          "kind": "video",
+          "mimeType": "video/rtx",
+          "preferredPayloadType": 107,
+          "clockRate": 90000,
+          "parameters": {
+            "apt": 106
+          },
+          "rtcpFeedback": []
+        },
+        {
+          "kind": "video",
+          "mimeType": "video/H264",
+          "clockRate": 90000,
+          "parameters": {
+            "level-asymmetry-allowed": 1,
+            "packetization-mode": 1,
+            "profile-level-id": "4d0032",
+            "x-google-start-bitrate": 2000
+          },
+          "rtcpFeedback": [
+            {
+              "type": "nack",
+              "parameter": ""
+            },
+            {
+              "type": "nack",
+              "parameter": "pli"
+            },
+            {
+              "type": "ccm",
+              "parameter": "fir"
+            },
+            {
+              "type": "goog-remb",
+              "parameter": ""
+            },
+            {
+              "type": "transport-cc",
+              "parameter": ""
+            }
+          ],
+          "preferredPayloadType": 108
+        },
+        {
+          "kind": "video",
+          "mimeType": "video/rtx",
+          "preferredPayloadType": 109,
+          "clockRate": 90000,
+          "parameters": {
+            "apt": 108
+          },
+          "rtcpFeedback": []
+        },
+        {
+          "kind": "video",
+          "mimeType": "video/AV1",
+          "clockRate": 90000,
+          "parameters": {
+            "x-google-start-bitrate": 2000
+          },
+          "rtcpFeedback": [
+            {
+              "type": "nack",
+              "parameter": ""
+            },
+            {
+              "type": "nack",
+              "parameter": "pli"
+            },
+            {
+              "type": "ccm",
+              "parameter": "fir"
+            },
+            {
+              "type": "goog-remb",
+              "parameter": ""
+            },
+            {
+              "type": "transport-cc",
+              "parameter": ""
+            }
+          ],
+          "preferredPayloadType": 110
+        },
+        {
+          "kind": "video",
+          "mimeType": "video/rtx",
+          "preferredPayloadType": 111,
+          "clockRate": 90000,
+          "parameters": {
+            "apt": 110
+          },
+          "rtcpFeedback": []
+        },
+        {
+          "kind": "audio",
+          "mimeType": "audio/opus",
+          "clockRate": 48000,
+          "channels": 2,
+          "rtcpFeedback": [
+            {
+              "type": "nack",
+              "parameter": ""
+            },
+            {
+              "type": "transport-cc",
+              "parameter": ""
+            }
+          ],
+          "parameters": {
+            "useinbandfec": 1,
+            "usedtx": 1,
+            "stereo": 1,
+            "sprop-stereo": 1,
+            "maxplaybackrate": 48000,
+            "maxaveragebitrate": 128000
+          },
+          "preferredPayloadType": 112
+        }
+      ],
+      "headerExtensions": [
+        {
+          "kind": "audio",
+          "uri": "urn:ietf:params:rtp-hdrext:sdes:mid",
+          "preferredId": 1,
+          "preferredEncrypt": false,
+          "direction": "sendrecv"
+        },
+        {
+          "kind": "video",
+          "uri": "urn:ietf:params:rtp-hdrext:sdes:mid",
+          "preferredId": 1,
+          "preferredEncrypt": false,
+          "direction": "sendrecv"
+        },
+        {
+          "kind": "video",
+          "uri": "urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id",
+          "preferredId": 2,
+          "preferredEncrypt": false,
+          "direction": "recvonly"
+        },
+        {
+          "kind": "video",
+          "uri": "urn:ietf:params:rtp-hdrext:sdes:repaired-rtp-stream-id",
+          "preferredId": 3,
+          "preferredEncrypt": false,
+          "direction": "recvonly"
+        },
+        {
+          "kind": "video",
+          "uri": "http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time",
+          "preferredId": 4,
+          "preferredEncrypt": false,
+          "direction": "sendrecv"
+        },
+        {
+          "kind": "audio",
+          "uri": "http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01",
+          "preferredId": 5,
+          "preferredEncrypt": false,
+          "direction": "sendrecv"
+        },
+        {
+          "kind": "video",
+          "uri": "http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01",
+          "preferredId": 5,
+          "preferredEncrypt": false,
+          "direction": "sendrecv"
+        },
+        {
+          "kind": "audio",
+          "uri": "urn:ietf:params:rtp-hdrext:ssrc-audio-level",
+          "preferredId": 6,
+          "preferredEncrypt": false,
+          "direction": "sendrecv"
+        },
+        {
+          "kind": "video",
+          "uri": "https://aomediacodec.github.io/av1-rtp-spec/#dependency-descriptor-rtp-header-extension",
+          "preferredId": 7,
+          "preferredEncrypt": false,
+          "direction": "recvonly"
+        },
+        {
+          "kind": "video",
+          "uri": "urn:3gpp:video-orientation",
+          "preferredId": 8,
+          "preferredEncrypt": false,
+          "direction": "sendrecv"
+        },
+        {
+          "kind": "audio",
+          "uri": "http://www.webrtc.org/experiments/rtp-hdrext/abs-capture-time",
+          "preferredId": 9,
+          "preferredEncrypt": false,
+          "direction": "sendrecv"
+        },
+        {
+          "kind": "video",
+          "uri": "http://www.webrtc.org/experiments/rtp-hdrext/abs-capture-time",
+          "preferredId": 9,
+          "preferredEncrypt": false,
+          "direction": "sendrecv"
+        },
+        {
+          "kind": "audio",
+          "uri": "http://www.webrtc.org/experiments/rtp-hdrext/playout-delay",
+          "preferredId": 10,
+          "preferredEncrypt": false,
+          "direction": "sendrecv"
+        },
+        {
+          "kind": "video",
+          "uri": "http://www.webrtc.org/experiments/rtp-hdrext/playout-delay",
+          "preferredId": 10,
+          "preferredEncrypt": false,
+          "direction": "sendrecv"
+        },
+        {
+          "kind": "audio",
+          "uri": "urn:mediasoup:params:rtp-hdrext:packet-id",
+          "preferredId": 11,
+          "preferredEncrypt": false,
+          "direction": "sendrecv"
+        },
+        {
+          "kind": "video",
+          "uri": "urn:mediasoup:params:rtp-hdrext:packet-id",
+          "preferredId": 11,
+          "preferredEncrypt": false,
+          "direction": "sendrecv"
+        }
+      ]
+    },
+    "producerTransport": {
+      "id": "87f33f64-4836-41f8-ac5a-cceb085f3166",
+      "iceParameters": {
+        "usernameFragment": "kmjx31t07654c0hbnla9xubs75ivth4e",
+        "password": "ydrtfd4lv2lndtllejnxq7dxt9bwt9o0",
+        "iceLite": true
+      },
+      "iceCandidates": [
+        {
+          "foundation": "udpcandidate",
+          "priority": 1076302079,
+          "ip": "127.0.0.1",
+          "address": "127.0.0.1",
+          "protocol": "udp",
+          "port": 54469,
+          "type": "host"
+        }
+      ],
+      "dtlsParameters": {
+        "fingerprints": [
+          {
+            "algorithm": "sha-1",
+            "value": "91:49:A0:2B:B6:27:B1:60:CE:06:1C:EE:A8:5F:DF:F2:CB:41:B0:B9"
+          },
+          {
+            "algorithm": "sha-224",
+            "value": "BD:E7:57:9B:5B:79:06:38:60:B8:77:80:08:54:9E:8C:BE:B9:FA:73:99:78:6B:DC:AC:07:75:0B"
+          },
+          {
+            "algorithm": "sha-256",
+            "value": "2B:BC:F2:A9:9D:EB:D5:81:D8:AE:6F:7D:72:3A:73:BD:90:C8:1A:56:12:1C:17:6A:5E:82:E4:36:0F:BA:66:CF"
+          },
+          {
+            "algorithm": "sha-384",
+            "value": "C0:6C:F3:F2:2E:DC:8F:F6:B1:6C:42:E9:4D:8A:9D:4E:D5:35:AB:88:F3:42:3B:A4:7B:A9:7B:B6:8D:3C:CF:CA:BF:00:EB:1B:CC:6A:24:90:08:96:03:4A:0D:DA:65:9A"
+          },
+          {
+            "algorithm": "sha-512",
+            "value": "74:BC:F5:28:7F:CF:3A:11:80:11:77:8A:10:B9:08:6F:BD:55:B4:93:24:2B:1C:3C:B0:F3:6D:48:C0:15:9E:C5:38:EF:D2:32:88:D4:DD:27:9C:10:EE:18:AC:4A:1E:D5:FB:0E:77:0D:2F:C5:9B:47:EE:9E:CD:3F:0F:63:5D:47"
+          }
+        ],
+        "role": "auto"
+      }
+    },
+    "consumerTransport": {
+      "id": "9989685d-e140-463c-a563-67555a5fd849",
+      "iceParameters": {
+        "usernameFragment": "c5vle11mxe44t3em9f7bg9kb3qbldlel",
+        "password": "gl497ckdj97bua8hd0ah0j65nmw23dko",
+        "iceLite": true
+      },
+      "iceCandidates": [
+        {
+          "foundation": "udpcandidate",
+          "priority": 1076302079,
+          "ip": "127.0.0.1",
+          "address": "127.0.0.1",
+          "protocol": "udp",
+          "port": 40412,
+          "type": "host"
+        }
+      ],
+      "dtlsParameters": {
+        "fingerprints": [
+          {
+            "algorithm": "sha-1",
+            "value": "91:49:A0:2B:B6:27:B1:60:CE:06:1C:EE:A8:5F:DF:F2:CB:41:B0:B9"
+          },
+          {
+            "algorithm": "sha-224",
+            "value": "BD:E7:57:9B:5B:79:06:38:60:B8:77:80:08:54:9E:8C:BE:B9:FA:73:99:78:6B:DC:AC:07:75:0B"
+          },
+          {
+            "algorithm": "sha-256",
+            "value": "2B:BC:F2:A9:9D:EB:D5:81:D8:AE:6F:7D:72:3A:73:BD:90:C8:1A:56:12:1C:17:6A:5E:82:E4:36:0F:BA:66:CF"
+          },
+          {
+            "algorithm": "sha-384",
+            "value": "C0:6C:F3:F2:2E:DC:8F:F6:B1:6C:42:E9:4D:8A:9D:4E:D5:35:AB:88:F3:42:3B:A4:7B:A9:7B:B6:8D:3C:CF:CA:BF:00:EB:1B:CC:6A:24:90:08:96:03:4A:0D:DA:65:9A"
+          },
+          {
+            "algorithm": "sha-512",
+            "value": "74:BC:F5:28:7F:CF:3A:11:80:11:77:8A:10:B9:08:6F:BD:55:B4:93:24:2B:1C:3C:B0:F3:6D:48:C0:15:9E:C5:38:EF:D2:32:88:D4:DD:27:9C:10:EE:18:AC:4A:1E:D5:FB:0E:77:0D:2F:C5:9B:47:EE:9E:CD:3F:0F:63:5D:47"
+          }
+        ],
+        "role": "auto"
+      }
+    },
+    "consumer": {
+      "id": "fc6e3503-06ab-47a2-8e70-e32aff57a118",
+      "producerId": "680ef071-10bd-471b-8aa8-5d4d20746bef",
+      "kind": "audio",
+      "type": "simple",
+      "rtpParameters": {
+        "codecs": [
+          {
+            "mimeType": "audio/opus",
+            "payloadType": 112,
+            "clockRate": 48000,
+            "channels": 2,
+            "parameters": {
+              "minptime": 10,
+              "useinbandfec": 1,
+              "sprop-stereo": 0,
+              "usedtx": 0
+            },
+            "rtcpFeedback": [
+              {
+                "type": "transport-cc",
+                "parameter": ""
+              }
+            ]
+          }
+        ],
+        "headerExtensions": [
+          {
+            "uri": "urn:ietf:params:rtp-hdrext:sdes:mid",
+            "id": 1,
+            "encrypt": false,
+            "parameters": {}
+          },
+          {
+            "uri": "http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01",
+            "id": 5,
+            "encrypt": false,
+            "parameters": {}
+          },
+          {
+            "uri": "urn:ietf:params:rtp-hdrext:ssrc-audio-level",
+            "id": 6,
+            "encrypt": false,
+            "parameters": {}
+          }
+        ],
+        "encodings": [
+          {
+            "ssrc": 873939868
+          }
+        ],
+        "rtcp": {
+          "cname": "WAJJYKO6A5STJTl8",
+          "reducedSize": true
+        },
+        "msid": "accordance-fixture fixture",
+        "mid": "0"
+      }
+    },
+    "recvProbe": "v=0\r\no=- 464276657425697457 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0\r\na=extmap-allow-mixed\r\na=msid-semantic: WMS\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111 63 9 0 8 13 110 126\r\nc=IN IP4 0.0.0.0\r\na=rtcp:9 IN IP4 0.0.0.0\r\na=ice-ufrag:wr6B\r\na=ice-pwd:VdlfSI/g2tRDCj9dcyjG3/Y1\r\na=ice-options:trickle\r\na=fingerprint:sha-256 0F:33:B5:BF:AF:16:14:9B:E1:8F:A9:33:49:C6:7F:91:32:C5:6E:63:DC:2D:F5:44:A0:9A:6D:A9:0E:3B:E6:6E\r\na=setup:actpass\r\na=mid:0\r\na=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\na=extmap:2 http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time\r\na=extmap:3 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01\r\na=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=inactive\r\na=rtcp-mux\r\na=rtcp-rsize\r\na=rtpmap:111 opus/48000/2\r\na=rtcp-fb:111 transport-cc\r\na=fmtp:111 minptime=10;useinbandfec=1\r\na=rtpmap:63 red/48000/2\r\na=fmtp:63 111/111\r\na=rtpmap:9 G722/8000\r\na=rtpmap:0 PCMU/8000\r\na=rtpmap:8 PCMA/8000\r\na=rtpmap:13 CN/8000\r\na=rtpmap:110 telephone-event/48000\r\na=rtpmap:126 telephone-event/8000\r\n",
+    "sendProbe": "v=0\r\no=- 2084547293194470201 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0\r\na=extmap-allow-mixed\r\na=msid-semantic: WMS\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111 63 9 0 8 13 110 126\r\nc=IN IP4 0.0.0.0\r\na=rtcp:9 IN IP4 0.0.0.0\r\na=ice-ufrag:YvGs\r\na=ice-pwd:gzxhAMP1ks2V3TfpKby3i9MK\r\na=ice-options:trickle\r\na=fingerprint:sha-256 D9:8C:A7:F6:C4:32:30:3B:3B:75:8F:95:1F:EE:76:69:B2:CC:BB:7E:02:5A:CD:2B:B9:57:9D:F6:3F:66:BA:B6\r\na=setup:actpass\r\na=mid:0\r\na=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\na=extmap:2 http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time\r\na=extmap:3 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01\r\na=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=sendonly\r\na=msid:- 331b7898-d11c-4ae4-813e-1297448bcab7\r\na=rtcp-mux\r\na=rtcp-rsize\r\na=rtpmap:111 opus/48000/2\r\na=rtcp-fb:111 transport-cc\r\na=fmtp:111 minptime=10;useinbandfec=1\r\na=rtpmap:63 red/48000/2\r\na=fmtp:63 111/111\r\na=rtpmap:9 G722/8000\r\na=rtpmap:0 PCMU/8000\r\na=rtpmap:8 PCMA/8000\r\na=rtpmap:13 CN/8000\r\na=rtpmap:110 telephone-event/48000\r\na=rtpmap:126 telephone-event/8000\r\na=ssrc:3781266012 cname:IuJ6KHwqWwwycG5F\r\na=ssrc:3781266012 msid:- 331b7898-d11c-4ae4-813e-1297448bcab7\r\n",
+    "sendOffer": "v=0\r\no=- 2725213644667569795 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0\r\na=extmap-allow-mixed\r\na=msid-semantic: WMS accordance-fixture\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111 63 9 0 8 13 110 126\r\nc=IN IP4 0.0.0.0\r\na=rtcp:9 IN IP4 0.0.0.0\r\na=ice-ufrag:tNV0\r\na=ice-pwd:DhjfJGDVSZmhRSbrW8Ex3dM5\r\na=ice-options:trickle\r\na=fingerprint:sha-256 D6:4D:12:D0:7C:B3:55:C3:B3:13:EB:92:A6:7B:91:ED:D1:4D:A4:1E:EB:33:2C:9F:03:D0:14:64:C2:75:5E:FD\r\na=setup:actpass\r\na=mid:0\r\na=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\na=extmap:2 http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time\r\na=extmap:3 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01\r\na=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=sendonly\r\na=msid:accordance-fixture fixture\r\na=rtcp-mux\r\na=rtcp-rsize\r\na=rtpmap:111 opus/48000/2\r\na=rtcp-fb:111 transport-cc\r\na=fmtp:111 minptime=10;useinbandfec=1\r\na=rtpmap:63 red/48000/2\r\na=fmtp:63 111/111\r\na=rtpmap:9 G722/8000\r\na=rtpmap:0 PCMU/8000\r\na=rtpmap:8 PCMA/8000\r\na=rtpmap:13 CN/8000\r\na=rtpmap:110 telephone-event/48000\r\na=rtpmap:126 telephone-event/8000\r\na=ssrc:1003672343 cname:WAJJYKO6A5STJTl8\r\na=ssrc:1003672343 msid:accordance-fixture fixture\r\n",
+    "sendLocal": "v=0\r\no=- 2725213644667569795 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0\r\na=extmap-allow-mixed\r\na=msid-semantic: WMS accordance-fixture\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111 63 9 0 8 13 110 126\r\nc=IN IP4 0.0.0.0\r\na=rtcp:9 IN IP4 0.0.0.0\r\na=ice-ufrag:tNV0\r\na=ice-pwd:DhjfJGDVSZmhRSbrW8Ex3dM5\r\na=ice-options:trickle\r\na=fingerprint:sha-256 D6:4D:12:D0:7C:B3:55:C3:B3:13:EB:92:A6:7B:91:ED:D1:4D:A4:1E:EB:33:2C:9F:03:D0:14:64:C2:75:5E:FD\r\na=setup:actpass\r\na=mid:0\r\na=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\na=extmap:2 http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time\r\na=extmap:3 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01\r\na=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=sendonly\r\na=msid:accordance-fixture fixture\r\na=rtcp-mux\r\na=rtcp-rsize\r\na=rtpmap:111 opus/48000/2\r\na=rtcp-fb:111 transport-cc\r\na=fmtp:111 minptime=10;useinbandfec=1\r\na=rtpmap:63 red/48000/2\r\na=fmtp:63 111/111\r\na=rtpmap:9 G722/8000\r\na=rtpmap:0 PCMU/8000\r\na=rtpmap:8 PCMA/8000\r\na=rtpmap:13 CN/8000\r\na=rtpmap:110 telephone-event/48000\r\na=rtpmap:126 telephone-event/8000\r\na=ssrc:1003672343 cname:WAJJYKO6A5STJTl8\r\na=ssrc:1003672343 msid:accordance-fixture fixture\r\n",
+    "streamId": "accordance-fixture",
+    "trackId": "fixture",
+    "mid": "0",
+    "recvAnswer": "v=0\r\no=- 5901024783077508680 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0\r\na=extmap-allow-mixed\r\na=msid-semantic: WMS\r\nm=audio 9 UDP/TLS/RTP/SAVPF 112\r\nc=IN IP4 0.0.0.0\r\na=rtcp:9 IN IP4 0.0.0.0\r\na=ice-ufrag:oSMV\r\na=ice-pwd:tudBnQow8k1M16LfeEWEO0PL\r\na=ice-options:trickle\r\na=fingerprint:sha-256 92:54:F6:A3:37:6B:C0:C0:AC:EC:D7:43:73:8E:C2:86:BC:88:23:00:BB:23:C8:6E:1A:52:77:BE:65:4E:A9:F9\r\na=setup:active\r\na=mid:0\r\na=extmap:6 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\na=extmap:5 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01\r\na=extmap:1 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=recvonly\r\na=rtcp-mux\r\na=rtcp-rsize\r\na=rtpmap:112 opus/48000/2\r\na=rtcp-fb:112 transport-cc\r\na=fmtp:112 minptime=10;useinbandfec=1\r\n"
+  },
+  "expected": {
+    "normalizedRouterRtpCapabilities": {
+      "codecs": [
+        {
+          "kind": "video",
+          "mimeType": "video/VP9",
+          "clockRate": 90000,
+          "rtcpFeedback": [
+            {
+              "type": "nack",
+              "parameter": ""
+            },
+            {
+              "type": "nack",
+              "parameter": "pli"
+            },
+            {
+              "type": "ccm",
+              "parameter": "fir"
+            },
+            {
+              "type": "goog-remb",
+              "parameter": ""
+            },
+            {
+              "type": "transport-cc",
+              "parameter": ""
+            }
+          ],
+          "parameters": {
+            "profile-id": 0,
+            "x-google-start-bitrate": 2000
+          },
+          "preferredPayloadType": 100
+        },
+        {
+          "kind": "video",
+          "mimeType": "video/rtx",
+          "preferredPayloadType": 101,
+          "clockRate": 90000,
+          "parameters": {
+            "apt": 100
+          },
+          "rtcpFeedback": []
+        },
+        {
+          "kind": "video",
+          "mimeType": "video/VP8",
+          "clockRate": 90000,
+          "rtcpFeedback": [
+            {
+              "type": "nack",
+              "parameter": ""
+            },
+            {
+              "type": "nack",
+              "parameter": "pli"
+            },
+            {
+              "type": "ccm",
+              "parameter": "fir"
+            },
+            {
+              "type": "goog-remb",
+              "parameter": ""
+            },
+            {
+              "type": "transport-cc",
+              "parameter": ""
+            }
+          ],
+          "parameters": {
+            "x-google-start-bitrate": 2000
+          },
+          "preferredPayloadType": 102
+        },
+        {
+          "kind": "video",
+          "mimeType": "video/rtx",
+          "preferredPayloadType": 103,
+          "clockRate": 90000,
+          "parameters": {
+            "apt": 102
+          },
+          "rtcpFeedback": []
+        },
+        {
+          "kind": "video",
+          "mimeType": "video/H264",
+          "clockRate": 90000,
+          "parameters": {
+            "level-asymmetry-allowed": 1,
+            "packetization-mode": 1,
+            "profile-level-id": "42e01f",
+            "x-google-start-bitrate": 2000
+          },
+          "rtcpFeedback": [
+            {
+              "type": "nack",
+              "parameter": ""
+            },
+            {
+              "type": "nack",
+              "parameter": "pli"
+            },
+            {
+              "type": "ccm",
+              "parameter": "fir"
+            },
+            {
+              "type": "goog-remb",
+              "parameter": ""
+            },
+            {
+              "type": "transport-cc",
+              "parameter": ""
+            }
+          ],
+          "preferredPayloadType": 104
+        },
+        {
+          "kind": "video",
+          "mimeType": "video/rtx",
+          "preferredPayloadType": 105,
+          "clockRate": 90000,
+          "parameters": {
+            "apt": 104
+          },
+          "rtcpFeedback": []
+        },
+        {
+          "kind": "video",
+          "mimeType": "video/H264",
+          "clockRate": 90000,
+          "parameters": {
+            "level-asymmetry-allowed": 1,
+            "packetization-mode": 1,
+            "profile-level-id": "640032",
+            "x-google-start-bitrate": 2000
+          },
+          "rtcpFeedback": [
+            {
+              "type": "nack",
+              "parameter": ""
+            },
+            {
+              "type": "nack",
+              "parameter": "pli"
+            },
+            {
+              "type": "ccm",
+              "parameter": "fir"
+            },
+            {
+              "type": "goog-remb",
+              "parameter": ""
+            },
+            {
+              "type": "transport-cc",
+              "parameter": ""
+            }
+          ],
+          "preferredPayloadType": 106
+        },
+        {
+          "kind": "video",
+          "mimeType": "video/rtx",
+          "preferredPayloadType": 107,
+          "clockRate": 90000,
+          "parameters": {
+            "apt": 106
+          },
+          "rtcpFeedback": []
+        },
+        {
+          "kind": "video",
+          "mimeType": "video/H264",
+          "clockRate": 90000,
+          "parameters": {
+            "level-asymmetry-allowed": 1,
+            "packetization-mode": 1,
+            "profile-level-id": "4d0032",
+            "x-google-start-bitrate": 2000
+          },
+          "rtcpFeedback": [
+            {
+              "type": "nack",
+              "parameter": ""
+            },
+            {
+              "type": "nack",
+              "parameter": "pli"
+            },
+            {
+              "type": "ccm",
+              "parameter": "fir"
+            },
+            {
+              "type": "goog-remb",
+              "parameter": ""
+            },
+            {
+              "type": "transport-cc",
+              "parameter": ""
+            }
+          ],
+          "preferredPayloadType": 108
+        },
+        {
+          "kind": "video",
+          "mimeType": "video/rtx",
+          "preferredPayloadType": 109,
+          "clockRate": 90000,
+          "parameters": {
+            "apt": 108
+          },
+          "rtcpFeedback": []
+        },
+        {
+          "kind": "video",
+          "mimeType": "video/AV1",
+          "clockRate": 90000,
+          "parameters": {
+            "x-google-start-bitrate": 2000
+          },
+          "rtcpFeedback": [
+            {
+              "type": "nack",
+              "parameter": ""
+            },
+            {
+              "type": "nack",
+              "parameter": "pli"
+            },
+            {
+              "type": "ccm",
+              "parameter": "fir"
+            },
+            {
+              "type": "goog-remb",
+              "parameter": ""
+            },
+            {
+              "type": "transport-cc",
+              "parameter": ""
+            }
+          ],
+          "preferredPayloadType": 110
+        },
+        {
+          "kind": "video",
+          "mimeType": "video/rtx",
+          "preferredPayloadType": 111,
+          "clockRate": 90000,
+          "parameters": {
+            "apt": 110
+          },
+          "rtcpFeedback": []
+        },
+        {
+          "kind": "audio",
+          "mimeType": "audio/opus",
+          "clockRate": 48000,
+          "channels": 2,
+          "rtcpFeedback": [
+            {
+              "type": "nack",
+              "parameter": ""
+            },
+            {
+              "type": "transport-cc",
+              "parameter": ""
+            }
+          ],
+          "parameters": {
+            "useinbandfec": 1,
+            "usedtx": 1,
+            "stereo": 1,
+            "sprop-stereo": 1,
+            "maxplaybackrate": 48000,
+            "maxaveragebitrate": 128000
+          },
+          "preferredPayloadType": 112
+        }
+      ],
+      "headerExtensions": [
+        {
+          "kind": "audio",
+          "uri": "urn:ietf:params:rtp-hdrext:sdes:mid",
+          "preferredId": 1,
+          "preferredEncrypt": false,
+          "direction": "sendrecv"
+        },
+        {
+          "kind": "video",
+          "uri": "urn:ietf:params:rtp-hdrext:sdes:mid",
+          "preferredId": 1,
+          "preferredEncrypt": false,
+          "direction": "sendrecv"
+        },
+        {
+          "kind": "video",
+          "uri": "urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id",
+          "preferredId": 2,
+          "preferredEncrypt": false,
+          "direction": "recvonly"
+        },
+        {
+          "kind": "video",
+          "uri": "urn:ietf:params:rtp-hdrext:sdes:repaired-rtp-stream-id",
+          "preferredId": 3,
+          "preferredEncrypt": false,
+          "direction": "recvonly"
+        },
+        {
+          "kind": "video",
+          "uri": "http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time",
+          "preferredId": 4,
+          "preferredEncrypt": false,
+          "direction": "sendrecv"
+        },
+        {
+          "kind": "audio",
+          "uri": "http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01",
+          "preferredId": 5,
+          "preferredEncrypt": false,
+          "direction": "sendrecv"
+        },
+        {
+          "kind": "video",
+          "uri": "http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01",
+          "preferredId": 5,
+          "preferredEncrypt": false,
+          "direction": "sendrecv"
+        },
+        {
+          "kind": "audio",
+          "uri": "urn:ietf:params:rtp-hdrext:ssrc-audio-level",
+          "preferredId": 6,
+          "preferredEncrypt": false,
+          "direction": "sendrecv"
+        },
+        {
+          "kind": "video",
+          "uri": "https://aomediacodec.github.io/av1-rtp-spec/#dependency-descriptor-rtp-header-extension",
+          "preferredId": 7,
+          "preferredEncrypt": false,
+          "direction": "recvonly"
+        },
+        {
+          "kind": "video",
+          "uri": "urn:3gpp:video-orientation",
+          "preferredId": 8,
+          "preferredEncrypt": false,
+          "direction": "sendrecv"
+        },
+        {
+          "kind": "audio",
+          "uri": "http://www.webrtc.org/experiments/rtp-hdrext/abs-capture-time",
+          "preferredId": 9,
+          "preferredEncrypt": false,
+          "direction": "sendrecv"
+        },
+        {
+          "kind": "video",
+          "uri": "http://www.webrtc.org/experiments/rtp-hdrext/abs-capture-time",
+          "preferredId": 9,
+          "preferredEncrypt": false,
+          "direction": "sendrecv"
+        },
+        {
+          "kind": "audio",
+          "uri": "http://www.webrtc.org/experiments/rtp-hdrext/playout-delay",
+          "preferredId": 10,
+          "preferredEncrypt": false,
+          "direction": "sendrecv"
+        },
+        {
+          "kind": "video",
+          "uri": "http://www.webrtc.org/experiments/rtp-hdrext/playout-delay",
+          "preferredId": 10,
+          "preferredEncrypt": false,
+          "direction": "sendrecv"
+        },
+        {
+          "kind": "audio",
+          "uri": "urn:mediasoup:params:rtp-hdrext:packet-id",
+          "preferredId": 11,
+          "preferredEncrypt": false,
+          "direction": "sendrecv"
+        },
+        {
+          "kind": "video",
+          "uri": "urn:mediasoup:params:rtp-hdrext:packet-id",
+          "preferredId": 11,
+          "preferredEncrypt": false,
+          "direction": "sendrecv"
+        }
+      ]
+    },
+    "nativeRecvRtpCapabilities": {
+      "codecs": [
+        {
+          "kind": "audio",
+          "mimeType": "audio/opus",
+          "preferredPayloadType": 111,
+          "clockRate": 48000,
+          "channels": 2,
+          "parameters": {
+            "minptime": 10,
+            "useinbandfec": 1
+          },
+          "rtcpFeedback": [
+            {
+              "type": "transport-cc",
+              "parameter": ""
+            },
+            {
+              "type": "nack"
+            }
+          ]
+        },
+        {
+          "kind": "audio",
+          "mimeType": "audio/red",
+          "preferredPayloadType": 63,
+          "clockRate": 48000,
+          "channels": 2,
+          "parameters": {
+            "111/111": ""
+          },
+          "rtcpFeedback": []
+        },
+        {
+          "kind": "audio",
+          "mimeType": "audio/G722",
+          "preferredPayloadType": 9,
+          "clockRate": 8000,
+          "channels": 1,
+          "parameters": {},
+          "rtcpFeedback": []
+        },
+        {
+          "kind": "audio",
+          "mimeType": "audio/PCMU",
+          "preferredPayloadType": 0,
+          "clockRate": 8000,
+          "channels": 1,
+          "parameters": {},
+          "rtcpFeedback": []
+        },
+        {
+          "kind": "audio",
+          "mimeType": "audio/PCMA",
+          "preferredPayloadType": 8,
+          "clockRate": 8000,
+          "channels": 1,
+          "parameters": {},
+          "rtcpFeedback": []
+        },
+        {
+          "kind": "audio",
+          "mimeType": "audio/CN",
+          "preferredPayloadType": 13,
+          "clockRate": 8000,
+          "channels": 1,
+          "parameters": {},
+          "rtcpFeedback": []
+        },
+        {
+          "kind": "audio",
+          "mimeType": "audio/telephone-event",
+          "preferredPayloadType": 110,
+          "clockRate": 48000,
+          "channels": 1,
+          "parameters": {},
+          "rtcpFeedback": []
+        },
+        {
+          "kind": "audio",
+          "mimeType": "audio/telephone-event",
+          "preferredPayloadType": 126,
+          "clockRate": 8000,
+          "channels": 1,
+          "parameters": {},
+          "rtcpFeedback": []
+        }
+      ],
+      "headerExtensions": [
+        {
+          "kind": "audio",
+          "uri": "urn:ietf:params:rtp-hdrext:ssrc-audio-level",
+          "preferredId": 1,
+          "preferredEncrypt": false,
+          "direction": "sendrecv"
+        },
+        {
+          "kind": "audio",
+          "uri": "http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time",
+          "preferredId": 2,
+          "preferredEncrypt": false,
+          "direction": "sendrecv"
+        },
+        {
+          "kind": "audio",
+          "uri": "http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01",
+          "preferredId": 3,
+          "preferredEncrypt": false,
+          "direction": "sendrecv"
+        },
+        {
+          "kind": "audio",
+          "uri": "urn:ietf:params:rtp-hdrext:sdes:mid",
+          "preferredId": 4,
+          "preferredEncrypt": false,
+          "direction": "sendrecv"
+        }
+      ]
+    },
+    "nativeSendRtpCapabilities": {
+      "codecs": [
+        {
+          "kind": "audio",
+          "mimeType": "audio/opus",
+          "preferredPayloadType": 111,
+          "clockRate": 48000,
+          "channels": 2,
+          "parameters": {
+            "minptime": 10,
+            "useinbandfec": 1
+          },
+          "rtcpFeedback": [
+            {
+              "type": "transport-cc",
+              "parameter": ""
+            },
+            {
+              "type": "nack"
+            }
+          ]
+        },
+        {
+          "kind": "audio",
+          "mimeType": "audio/red",
+          "preferredPayloadType": 63,
+          "clockRate": 48000,
+          "channels": 2,
+          "parameters": {
+            "111/111": ""
+          },
+          "rtcpFeedback": []
+        },
+        {
+          "kind": "audio",
+          "mimeType": "audio/G722",
+          "preferredPayloadType": 9,
+          "clockRate": 8000,
+          "channels": 1,
+          "parameters": {},
+          "rtcpFeedback": []
+        },
+        {
+          "kind": "audio",
+          "mimeType": "audio/PCMU",
+          "preferredPayloadType": 0,
+          "clockRate": 8000,
+          "channels": 1,
+          "parameters": {},
+          "rtcpFeedback": []
+        },
+        {
+          "kind": "audio",
+          "mimeType": "audio/PCMA",
+          "preferredPayloadType": 8,
+          "clockRate": 8000,
+          "channels": 1,
+          "parameters": {},
+          "rtcpFeedback": []
+        },
+        {
+          "kind": "audio",
+          "mimeType": "audio/CN",
+          "preferredPayloadType": 13,
+          "clockRate": 8000,
+          "channels": 1,
+          "parameters": {},
+          "rtcpFeedback": []
+        },
+        {
+          "kind": "audio",
+          "mimeType": "audio/telephone-event",
+          "preferredPayloadType": 110,
+          "clockRate": 48000,
+          "channels": 1,
+          "parameters": {},
+          "rtcpFeedback": []
+        },
+        {
+          "kind": "audio",
+          "mimeType": "audio/telephone-event",
+          "preferredPayloadType": 126,
+          "clockRate": 8000,
+          "channels": 1,
+          "parameters": {},
+          "rtcpFeedback": []
+        }
+      ],
+      "headerExtensions": [
+        {
+          "kind": "audio",
+          "uri": "urn:ietf:params:rtp-hdrext:ssrc-audio-level",
+          "preferredId": 1,
+          "preferredEncrypt": false,
+          "direction": "sendrecv"
+        },
+        {
+          "kind": "audio",
+          "uri": "http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time",
+          "preferredId": 2,
+          "preferredEncrypt": false,
+          "direction": "sendrecv"
+        },
+        {
+          "kind": "audio",
+          "uri": "http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01",
+          "preferredId": 3,
+          "preferredEncrypt": false,
+          "direction": "sendrecv"
+        },
+        {
+          "kind": "audio",
+          "uri": "urn:ietf:params:rtp-hdrext:sdes:mid",
+          "preferredId": 4,
+          "preferredEncrypt": false,
+          "direction": "sendrecv"
+        }
+      ]
+    },
+    "recvRtpCapabilities": {
+      "codecs": [
+        {
+          "kind": "audio",
+          "mimeType": "audio/opus",
+          "preferredPayloadType": 112,
+          "clockRate": 48000,
+          "channels": 2,
+          "parameters": {
+            "minptime": 10,
+            "useinbandfec": 1
+          },
+          "rtcpFeedback": [
+            {
+              "type": "transport-cc",
+              "parameter": ""
+            },
+            {
+              "type": "nack",
+              "parameter": ""
+            }
+          ]
+        }
+      ],
+      "headerExtensions": [
+        {
+          "kind": "audio",
+          "uri": "urn:ietf:params:rtp-hdrext:sdes:mid",
+          "preferredId": 1,
+          "preferredEncrypt": false,
+          "direction": "sendrecv"
+        },
+        {
+          "kind": "audio",
+          "uri": "http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01",
+          "preferredId": 5,
+          "preferredEncrypt": false,
+          "direction": "sendrecv"
+        },
+        {
+          "kind": "audio",
+          "uri": "urn:ietf:params:rtp-hdrext:ssrc-audio-level",
+          "preferredId": 6,
+          "preferredEncrypt": false,
+          "direction": "sendrecv"
+        }
+      ]
+    },
+    "sendRtpCapabilities": {
+      "codecs": [
+        {
+          "kind": "audio",
+          "mimeType": "audio/opus",
+          "preferredPayloadType": 111,
+          "clockRate": 48000,
+          "channels": 2,
+          "parameters": {
+            "minptime": 10,
+            "useinbandfec": 1
+          },
+          "rtcpFeedback": [
+            {
+              "type": "transport-cc",
+              "parameter": ""
+            },
+            {
+              "type": "nack",
+              "parameter": ""
+            }
+          ]
+        }
+      ],
+      "headerExtensions": [
+        {
+          "kind": "audio",
+          "uri": "urn:ietf:params:rtp-hdrext:sdes:mid",
+          "preferredId": 4,
+          "preferredEncrypt": false,
+          "direction": "sendrecv"
+        },
+        {
+          "kind": "audio",
+          "uri": "http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01",
+          "preferredId": 3,
+          "preferredEncrypt": false,
+          "direction": "sendrecv"
+        },
+        {
+          "kind": "audio",
+          "uri": "urn:ietf:params:rtp-hdrext:ssrc-audio-level",
+          "preferredId": 1,
+          "preferredEncrypt": false,
+          "direction": "sendrecv"
+        }
+      ]
+    },
+    "canProduceAudio": true,
+    "send": {
+      "extendedRtpCapabilities": {
+        "codecs": [
+          {
+            "kind": "audio",
+            "mimeType": "audio/opus",
+            "clockRate": 48000,
+            "channels": 2,
+            "localPayloadType": 111,
+            "remotePayloadType": 112,
+            "localParameters": {
+              "minptime": 10,
+              "useinbandfec": 1
+            },
+            "remoteParameters": {
+              "useinbandfec": 1,
+              "usedtx": 1,
+              "stereo": 1,
+              "sprop-stereo": 1,
+              "maxplaybackrate": 48000,
+              "maxaveragebitrate": 128000
+            },
+            "rtcpFeedback": [
+              {
+                "type": "transport-cc",
+                "parameter": ""
+              },
+              {
+                "type": "nack",
+                "parameter": ""
+              }
+            ]
+          }
+        ],
+        "headerExtensions": [
+          {
+            "kind": "audio",
+            "uri": "urn:ietf:params:rtp-hdrext:sdes:mid",
+            "sendId": 4,
+            "recvId": 1,
+            "encrypt": false,
+            "direction": "sendrecv"
+          },
+          {
+            "kind": "audio",
+            "uri": "http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01",
+            "sendId": 3,
+            "recvId": 5,
+            "encrypt": false,
+            "direction": "sendrecv"
+          },
+          {
+            "kind": "audio",
+            "uri": "urn:ietf:params:rtp-hdrext:ssrc-audio-level",
+            "sendId": 1,
+            "recvId": 6,
+            "encrypt": false,
+            "direction": "sendrecv"
+          }
+        ]
+      },
+      "dtlsParameters": {
+        "role": "client",
+        "fingerprints": [
+          {
+            "algorithm": "sha-256",
+            "value": "D6:4D:12:D0:7C:B3:55:C3:B3:13:EB:92:A6:7B:91:ED:D1:4D:A4:1E:EB:33:2C:9F:03:D0:14:64:C2:75:5E:FD"
+          }
+        ]
+      },
+      "rtpParameters": {
+        "mid": "0",
+        "codecs": [
+          {
+            "mimeType": "audio/opus",
+            "payloadType": 111,
+            "clockRate": 48000,
+            "channels": 2,
+            "parameters": {
+              "minptime": 10,
+              "useinbandfec": 1,
+              "sprop-stereo": 0,
+              "usedtx": 0
+            },
+            "rtcpFeedback": [
+              {
+                "type": "transport-cc",
+                "parameter": ""
+              }
+            ]
+          }
+        ],
+        "headerExtensions": [
+          {
+            "uri": "urn:ietf:params:rtp-hdrext:sdes:mid",
+            "id": 4,
+            "encrypt": false,
+            "parameters": {}
+          },
+          {
+            "uri": "http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01",
+            "id": 3,
+            "encrypt": false,
+            "parameters": {}
+          },
+          {
+            "uri": "urn:ietf:params:rtp-hdrext:ssrc-audio-level",
+            "id": 1,
+            "encrypt": false,
+            "parameters": {}
+          }
+        ],
+        "encodings": [
+          {
+            "ssrc": 1003672343
+          }
+        ],
+        "rtcp": {
+          "cname": "WAJJYKO6A5STJTl8",
+          "reducedSize": true
+        },
+        "msid": "accordance-fixture fixture"
+      },
+      "answerSdp": "v=0\r\no=mediasoup-client-v3.26.0 10000 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\na=extmap-allow-mixed\r\na=ice-lite\r\na=fingerprint:sha-512 74:BC:F5:28:7F:CF:3A:11:80:11:77:8A:10:B9:08:6F:BD:55:B4:93:24:2B:1C:3C:B0:F3:6D:48:C0:15:9E:C5:38:EF:D2:32:88:D4:DD:27:9C:10:EE:18:AC:4A:1E:D5:FB:0E:77:0D:2F:C5:9B:47:EE:9E:CD:3F:0F:63:5D:47\r\na=ice-options:ice2\r\na=msid-semantic: WMS *\r\na=group:BUNDLE 0\r\nm=audio 7 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 127.0.0.1\r\na=rtpmap:111 opus/48000/2\r\na=fmtp:111 useinbandfec=1;usedtx=0;stereo=0;sprop-stereo=1;maxplaybackrate=48000;maxaveragebitrate=128000\r\na=rtcp-fb:111 transport-cc \r\na=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=extmap:3 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01\r\na=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\na=setup:passive\r\na=mid:0\r\na=recvonly\r\na=ice-ufrag:kmjx31t07654c0hbnla9xubs75ivth4e\r\na=ice-pwd:ydrtfd4lv2lndtllejnxq7dxt9bwt9o0\r\na=candidate:udpcandidate 1 udp 1076302079 127.0.0.1 54469 typ host\r\na=end-of-candidates\r\na=ice-options:renomination\r\na=rtcp-mux\r\na=rtcp-rsize\r\n"
+    },
+    "receive": {
+      "canReceive": true,
+      "normalizedRtpParameters": {
+        "codecs": [
+          {
+            "mimeType": "audio/opus",
+            "payloadType": 112,
+            "clockRate": 48000,
+            "channels": 2,
+            "parameters": {
+              "minptime": 10,
+              "useinbandfec": 1,
+              "sprop-stereo": 0,
+              "usedtx": 0
+            },
+            "rtcpFeedback": [
+              {
+                "type": "transport-cc",
+                "parameter": ""
+              }
+            ]
+          }
+        ],
+        "headerExtensions": [
+          {
+            "uri": "urn:ietf:params:rtp-hdrext:sdes:mid",
+            "id": 1,
+            "encrypt": false,
+            "parameters": {}
+          },
+          {
+            "uri": "http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01",
+            "id": 5,
+            "encrypt": false,
+            "parameters": {}
+          },
+          {
+            "uri": "urn:ietf:params:rtp-hdrext:ssrc-audio-level",
+            "id": 6,
+            "encrypt": false,
+            "parameters": {}
+          }
+        ],
+        "encodings": [
+          {
+            "ssrc": 873939868
+          }
+        ],
+        "rtcp": {
+          "cname": "WAJJYKO6A5STJTl8",
+          "reducedSize": true
+        },
+        "msid": "accordance-fixture fixture",
+        "mid": "0"
+      },
+      "offerSdp": "v=0\r\no=mediasoup-client-v3.26.0 10000 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\na=extmap-allow-mixed\r\na=ice-lite\r\na=fingerprint:sha-512 74:BC:F5:28:7F:CF:3A:11:80:11:77:8A:10:B9:08:6F:BD:55:B4:93:24:2B:1C:3C:B0:F3:6D:48:C0:15:9E:C5:38:EF:D2:32:88:D4:DD:27:9C:10:EE:18:AC:4A:1E:D5:FB:0E:77:0D:2F:C5:9B:47:EE:9E:CD:3F:0F:63:5D:47\r\na=ice-options:ice2\r\na=msid-semantic: WMS *\r\na=group:BUNDLE 0\r\nm=audio 7 UDP/TLS/RTP/SAVPF 112\r\nc=IN IP4 127.0.0.1\r\na=rtpmap:112 opus/48000/2\r\na=fmtp:112 minptime=10;useinbandfec=1;sprop-stereo=0;usedtx=0\r\na=rtcp-fb:112 transport-cc \r\na=extmap:1 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=extmap:5 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01\r\na=extmap:6 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\na=extmap-allow-mixed\r\na=setup:actpass\r\na=mid:0\r\na=msid:accordance-fixture fc6e3503-06ab-47a2-8e70-e32aff57a118\r\na=sendonly\r\na=ice-ufrag:c5vle11mxe44t3em9f7bg9kb3qbldlel\r\na=ice-pwd:gl497ckdj97bua8hd0ah0j65nmw23dko\r\na=candidate:udpcandidate 1 udp 1076302079 127.0.0.1 40412 typ host\r\na=end-of-candidates\r\na=ice-options:renomination\r\na=ssrc:873939868 cname:WAJJYKO6A5STJTl8\r\na=rtcp-mux\r\na=rtcp-rsize\r\n",
+      "answerSdp": "v=0\r\no=- 5901024783077508680 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=extmap-allow-mixed\r\na=msid-semantic:  WMS\r\na=group:BUNDLE 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 112\r\nc=IN IP4 0.0.0.0\r\na=rtpmap:112 opus/48000/2\r\na=fmtp:112 minptime=10;useinbandfec=1;stereo=0\r\na=rtcp:9 IN IP4 0.0.0.0\r\na=rtcp-fb:112 transport-cc\r\na=extmap:6 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\na=extmap:5 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01\r\na=extmap:1 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=setup:active\r\na=mid:0\r\na=recvonly\r\na=ice-ufrag:oSMV\r\na=ice-pwd:tudBnQow8k1M16LfeEWEO0PL\r\na=fingerprint:sha-256 92:54:F6:A3:37:6B:C0:C0:AC:EC:D7:43:73:8E:C2:86:BC:88:23:00:BB:23:C8:6E:1A:52:77:BE:65:4E:A9:F9\r\na=ice-options:trickle\r\na=rtcp-mux\r\na=rtcp-rsize\r\n",
+      "dtlsParameters": {
+        "role": "client",
+        "fingerprints": [
+          {
+            "algorithm": "sha-256",
+            "value": "92:54:F6:A3:37:6B:C0:C0:AC:EC:D7:43:73:8E:C2:86:BC:88:23:00:BB:23:C8:6E:1A:52:77:BE:65:4E:A9:F9"
+          }
+        ]
+      }
+    }
+  }
+}

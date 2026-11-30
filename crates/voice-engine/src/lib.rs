@@ -1,1 +1,60 @@
+//! Voice for the Accordance prototype: joins a voice channel through mediasoup, sends the
+//! microphone and plays everyone else.
+//!
+//! Desktop builds use LiveKit's `libwebrtc` (Google's WebRTC, the engine inside Chrome),
+//! including its own audio device module for the microphone and speakers, so capture,
+//! echo cancellation, noise suppression and playout behave as in the browser. The web
+//! build will use the browser's WebRTC.
 
+#[cfg(not(target_arch = "wasm32"))]
+mod native;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use native::Voice;
+
+/// what is sent
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum AudioInput {
+    /// the selected recording device, through WebRTC's audio device module
+    Microphone,
+    /// a generated sine tone, for tests and checks without a microphone
+    Tone { frequency_hz: f32 },
+}
+
+/// where received audio goes
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AudioOutput {
+    /// the selected playout device, through WebRTC's audio device module
+    Speakers,
+    /// nowhere: audio is only decoded and measured (tests, headless checks)
+    Silent,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct VoiceOptions {
+    pub input: AudioInput,
+    pub output: AudioOutput,
+    pub mic_muted: bool,
+}
+
+impl Default for VoiceOptions {
+    fn default() -> Self {
+        Self {
+            input: AudioInput::Microphone,
+            output: AudioOutput::Speakers,
+            mic_muted: false,
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("server: {0}")]
+    Server(#[from] accordance_api::Error),
+    #[error("signaling: {0}")]
+    Signaling(#[from] mediasoup_signaling::Error),
+    #[error("webrtc: {0}")]
+    WebRtc(String),
+}
+
+pub type Result<T> = std::result::Result<T, Error>;

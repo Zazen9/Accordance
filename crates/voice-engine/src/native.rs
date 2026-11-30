@@ -1,0 +1,613 @@
+//! The desktop engine: libwebrtc PeerConnections driven by `mediasoup-signaling`.
+//!
+//! One PeerConnection sends (the microphone producer) and one receives (a consumer per
+//! remote speaker), as mediasoup-client does with its send and receive transports.
+//! Negotiation on the receiving PeerConnection is serialised behind a lock, since two
+//! consumers arriving together must not interleave their offer/answer steps.
+
+use crate::{AudioInput, AudioOutput, Error, Result, VoiceOptions};
+use accordance_api::{
+    Session,
+    types::{
+        JoinVoiceState, NewProducer, ProducerClosed, StreamKind, TransportOptions, VoiceStateUpdate,
+    },
+};
+use futures::StreamExt;
+use libwebrtc::{
+    MediaType,
+    audio_frame::AudioFrame,
+    audio_source::{AudioSourceOptions, native::NativeAudioSource},
+    audio_stream::native::NativeAudioStream,
+    audio_track::RtcAudioTrack,
+    media_stream_track::MediaStreamTrack,
+    peer_connection::{AnswerOptions, OfferOptions, PeerConnection},
+    peer_connection_factory::{
+        PeerConnectionFactory, RtcConfiguration, native::PeerConnectionFactoryExt,
+    },
+    rtp_transceiver::{RtpTransceiverDirection, RtpTransceiverInit},
+    session_description::{SdpType, SessionDescription},
+    stats::RtcStats,
+};
+use mediasoup_signaling::{CodecOptions, Device, RecvHandler, SendHandler, TransportParameters};
+use std::{
+    collections::HashMap,
+    f32::consts::TAU,
+    sync::{Arc, Mutex, OnceLock},
+    time::Duration,
+};
+use tokio::task::JoinHandle;
+
+const SAMPLE_RATE: u32 = 48_000;
+const FRAME_MS: u32 = 10;
+const SAMPLES_PER_FRAME: u32 = SAMPLE_RATE / 1000 * FRAME_MS;
+
+/// one factory per process: it owns WebRTC's threads and the audio device module
+fn factory() -> &'static PeerConnectionFactory {
+    static FACTORY: OnceLock<PeerConnectionFactory> = OnceLock::new();
+
+    FACTORY.get_or_init(PeerConnectionFactory::default)
+}
+
+fn webrtc(error: impl std::fmt::Display) -> Error {
+    Error::WebRtc(error.to_string())
+}
+
+/// accordance/apps/client/src/components/voice-provider/index.tsx, the microphone producer
+fn mic_codec_options() -> CodecOptions {
+    CodecOptions {
+        opus_stereo: Some(false),
+        opus_fec: Some(true),
+        opus_dtx: Some(false),
+        opus_max_playback_rate: Some(48_000),
+        opus_max_average_bitrate: Some(128_000),
+        ..CodecOptions::default()
+    }
+}
+
+fn new_peer_connection() -> Result<PeerConnection> {
+    factory()
+        .create_peer_connection(RtcConfiguration::default())
+        .map_err(webrtc)
+}
+
+fn transport_parameters(options: &TransportOptions) -> Result<TransportParameters> {
+    let value = serde_json::to_value(options).map_err(webrtc)?;
+
+    Ok(TransportParameters::from_json(&value))
+}
+
+/// an offer from a throwaway PeerConnection with one audio transceiver, which is how
+/// mediasoup-client learns what the engine supports
+async fn probe(
+    factory: &PeerConnectionFactory,
+    direction: RtpTransceiverDirection,
+) -> Result<String> {
+    let pc = factory
+        .create_peer_connection(RtcConfiguration::default())
+        .map_err(webrtc)?;
+
+    pc.add_transceiver_for_media(
+        MediaType::Audio,
+        RtpTransceiverInit {
+            direction,
+            stream_ids: Vec::new(),
+            send_encodings: Vec::new(),
+        },
+    )
+    .map_err(webrtc)?;
+
+    let offer = pc
+        .create_offer(OfferOptions::default())
+        .await
+        .map_err(webrtc);
+
+    pc.close();
+
+    Ok(offer?.to_string())
+}
+
+/// the receive and send probe offers, made once per process.
+///
+/// They run in a factory of their own that is dropped afterwards: in libwebrtc 0.4.2,
+/// closing a PeerConnection whose audio transceiver was never negotiated stops every later
+/// receiver in the same factory from decoding (packets arrive, nothing is decoded). See
+/// `examples/loopback.rs`, which reproduces it without mediasoup. A separate factory keeps
+/// the main one clean, and the probes describe the same build either way.
+async fn probes() -> Result<&'static (String, String)> {
+    static PROBES: tokio::sync::OnceCell<(String, String)> = tokio::sync::OnceCell::const_new();
+
+    PROBES
+        .get_or_try_init(|| async {
+            let prober = PeerConnectionFactory::default();
+            let recv = probe(&prober, RtpTransceiverDirection::RecvOnly).await?;
+            let send = probe(&prober, RtpTransceiverDirection::SendOnly).await?;
+
+            Ok((recv, send))
+        })
+        .await
+}
+
+fn parse(sdp: &str, kind: SdpType) -> Result<SessionDescription> {
+    SessionDescription::parse(sdp, kind).map_err(|error| Error::WebRtc(format!("{error:?}")))
+}
+
+fn rms(samples: &[i16]) -> f32 {
+    if samples.is_empty() {
+        return 0.0;
+    }
+
+    let sum: f64 = samples.iter().map(|&s| f64::from(s) * f64::from(s)).sum();
+
+    ((sum / samples.len() as f64).sqrt() / f64::from(i16::MAX)) as f32
+}
+
+struct Consumer {
+    local_id: String,
+    meter: JoinHandle<()>,
+}
+
+struct Receiving {
+    pc: PeerConnection,
+    handler: RecvHandler,
+    /// keyed by the remote user id
+    consumers: HashMap<i64, Consumer>,
+}
+
+struct Inner {
+    session: Session,
+    device: Device,
+    send_pc: PeerConnection,
+    send_track: RtcAudioTrack,
+    receiving: tokio::sync::Mutex<Receiving>,
+    /// the latest audio level (RMS, 0 to 1) heard from each remote user
+    levels: Arc<Mutex<HashMap<i64, f32>>>,
+}
+
+/// a joined voice channel; dropping it without [`Voice::leave`] stops the media but does
+/// not tell the server
+pub struct Voice {
+    inner: Arc<Inner>,
+    tasks: Vec<JoinHandle<()>>,
+    uses_device_module: bool,
+}
+
+impl Voice {
+    /// joins `channel_id`, starts sending and starts receiving everyone already there
+    pub async fn join(session: &Session, channel_id: i64, options: VoiceOptions) -> Result<Self> {
+        let factory = factory();
+
+        // the platform audio device module gives the microphone and speakers; with playout
+        // off it falls back to a synthetic device that still decodes for the sinks, which
+        // is what Silent relies on
+        let uses_device_module = factory.acquire_platform_adm();
+
+        factory.set_adm_recording_enabled(options.input == AudioInput::Microphone);
+        factory.set_adm_playout_enabled(options.output == AudioOutput::Speakers);
+
+        let joined = session
+            .join_voice(
+                channel_id,
+                JoinVoiceState {
+                    mic_muted: options.mic_muted,
+                    sound_muted: false,
+                },
+            )
+            .await?;
+
+        let (recv_probe, send_probe) = probes().await?;
+        let device = Device::load(&joined.router_rtp_capabilities, recv_probe, send_probe)?;
+
+        let mut tasks = Vec::new();
+        let (send_pc, send_track) = start_sending(session, &device, options, &mut tasks).await?;
+
+        let consumer_transport = session.create_consumer_transport().await?;
+        let receiving = Receiving {
+            pc: new_peer_connection()?,
+            handler: RecvHandler::new(transport_parameters(&consumer_transport)?),
+            consumers: HashMap::new(),
+        };
+
+        let inner = Arc::new(Inner {
+            session: session.clone(),
+            device,
+            send_pc,
+            send_track,
+            receiving: tokio::sync::Mutex::new(receiving),
+            levels: Arc::new(Mutex::new(HashMap::new())),
+        });
+
+        // channel scoped, so opened after voice.join, and before reading who already
+        // produces so nothing slips between the two
+        let mut new_producers = session.on_new_producer()?;
+        let mut closed_producers = session.on_producer_closed()?;
+
+        let existing = session.get_producers().await?;
+
+        for remote_id in existing.remote_audio_ids {
+            consume_audio(&inner, remote_id).await?;
+        }
+
+        let events = Arc::clone(&inner);
+
+        tasks.push(tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    event = new_producers.next_as::<NewProducer>() => match event {
+                        Some(Ok(event)) if event.kind == StreamKind::Audio => {
+                            if let Err(error) = consume_audio(&events, event.remote_id).await {
+                                tracing::warn!(%error, remote_id = event.remote_id, "could not consume");
+                            }
+                        }
+                        Some(_) => {}
+                        None => break,
+                    },
+                    event = closed_producers.next_as::<ProducerClosed>() => match event {
+                        Some(Ok(event)) if event.kind == StreamKind::Audio => {
+                            if let Err(error) = stop_consuming(&events, event.remote_id).await {
+                                tracing::warn!(%error, remote_id = event.remote_id, "could not stop consuming");
+                            }
+                        }
+                        Some(_) => {}
+                        None => break,
+                    },
+                }
+            }
+        }));
+
+        Ok(Self {
+            inner,
+            tasks,
+            uses_device_module,
+        })
+    }
+
+    /// the latest audio level (RMS, 0 to 1) heard from each remote user in the channel
+    pub fn levels(&self) -> HashMap<i64, f32> {
+        self.inner.levels.lock().unwrap().clone()
+    }
+
+    /// connection states of the sending and receiving PeerConnections and the remote users
+    /// being received, for debugging and status displays
+    pub async fn diagnostics(&self) -> String {
+        let receiving = self.inner.receiving.lock().await;
+        let mut consumers: Vec<_> = receiving
+            .consumers
+            .iter()
+            .map(|(id, c)| format!("{id}@mid{}", c.local_id))
+            .collect();
+
+        consumers.sort();
+
+        let mut rtp = Vec::new();
+
+        for stats in self.inner.send_pc.get_stats().await.unwrap_or_default() {
+            match stats {
+                RtcStats::OutboundRtp(out) => {
+                    rtp.push(format!("sent {} packets", out.sent.packets_sent))
+                }
+                RtcStats::MediaSource(source) if source.source.kind == "audio" => {
+                    rtp.push(format!(
+                        "source level {:.3}, energy {:.3}, {:.1} s",
+                        source.audio.audio_level,
+                        source.audio.total_audio_energy,
+                        source.audio.total_samples_duration
+                    ))
+                }
+                _ => {}
+            }
+        }
+
+        for stats in receiving.pc.get_stats().await.unwrap_or_default() {
+            if let RtcStats::InboundRtp(inbound) = stats {
+                rtp.push(format!(
+                    "received {} packets, {} samples decoded, audio level {:.3}, energy {:.3}, concealed {}",
+                    inbound.received.packets_received,
+                    inbound.inbound.total_samples_received,
+                    inbound.inbound.audio_level,
+                    inbound.inbound.total_audio_energy,
+                    inbound.inbound.concealed_samples
+                ));
+            }
+        }
+
+        let transceivers: Vec<String> = receiving
+            .pc
+            .transceivers()
+            .iter()
+            .map(|t| {
+                format!(
+                    "{:?} {:?}/{:?}",
+                    t.mid(),
+                    t.direction(),
+                    t.current_direction()
+                )
+            })
+            .collect();
+
+        rtp.push(format!(
+            "receive transceivers [{}], signaling {:?}",
+            transceivers.join(", "),
+            receiving.pc.signaling_state()
+        ));
+
+        format!(
+            "send {:?}/{:?}, receive {:?}/{:?}, consumers [{}], {}",
+            self.inner.send_pc.connection_state(),
+            self.inner.send_pc.ice_connection_state(),
+            receiving.pc.connection_state(),
+            receiving.pc.ice_connection_state(),
+            consumers.join(", "),
+            rtp.join("; ")
+        )
+    }
+
+    /// mutes or unmutes the microphone; the track keeps running and sends silence, as
+    /// mediasoup-client's `disableTrackOnPause` does, and the server is told the new state
+    pub async fn set_mic_muted(&self, muted: bool) -> Result<()> {
+        self.inner.send_track.set_enabled(!muted);
+        self.inner
+            .session
+            .update_voice_state(VoiceStateUpdate {
+                mic_muted: Some(muted),
+                sound_muted: None,
+            })
+            .await?;
+
+        Ok(())
+    }
+
+    /// leaves the channel: tells the server, then stops all media
+    pub async fn leave(mut self) -> Result<()> {
+        let result = self.inner.session.leave_voice().await;
+
+        self.stop();
+
+        Ok(result?)
+    }
+
+    fn stop(&mut self) {
+        for task in self.tasks.drain(..) {
+            task.abort();
+        }
+
+        if let Ok(mut receiving) = self.inner.receiving.try_lock() {
+            for (_, consumer) in receiving.consumers.drain() {
+                consumer.meter.abort();
+            }
+
+            receiving.pc.close();
+        }
+
+        self.inner.send_pc.close();
+
+        if self.uses_device_module {
+            factory().release_platform_adm();
+            self.uses_device_module = false;
+        }
+    }
+}
+
+impl Drop for Voice {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// the send side of `Chrome111.send()` for one audio track, then `produce`
+async fn start_sending(
+    session: &Session,
+    device: &Device,
+    options: VoiceOptions,
+    tasks: &mut Vec<JoinHandle<()>>,
+) -> Result<(PeerConnection, RtcAudioTrack)> {
+    let transport = session.create_producer_transport().await?;
+    let mut handler = SendHandler::new(transport_parameters(&transport)?);
+    let pc = new_peer_connection()?;
+
+    let track = match options.input {
+        AudioInput::Microphone => factory().create_device_audio_track("microphone"),
+        AudioInput::Tone { frequency_hz } => {
+            let source = NativeAudioSource::new(AudioSourceOptions::default(), SAMPLE_RATE, 1, 100);
+            let track = factory().create_audio_track("tone", source.clone());
+
+            tasks.push(tokio::spawn(play_tone(source, frequency_hz)));
+
+            track
+        }
+    };
+
+    track.set_enabled(!options.mic_muted);
+
+    // the stream id only has to be stable; mediasoup-client uses a random MediaStream id
+    let stream_id = format!("accordance-{}", transport.id);
+    let transceiver = pc
+        .add_transceiver(
+            MediaStreamTrack::Audio(track.clone()),
+            RtpTransceiverInit {
+                direction: RtpTransceiverDirection::SendOnly,
+                stream_ids: vec![stream_id.clone()],
+                send_encodings: Vec::new(),
+            },
+        )
+        .map_err(webrtc)?;
+
+    let offer = pc
+        .create_offer(OfferOptions::default())
+        .await
+        .map_err(webrtc)?;
+    let offer_sdp = offer.to_string();
+    let prepared = handler.prepare_send(device, "audio", &offer_sdp)?;
+
+    if let Some(dtls) = &prepared.dtls_parameters {
+        session.connect_producer_transport(dtls.clone()).await?;
+    }
+
+    pc.set_local_description(offer).await.map_err(webrtc)?;
+
+    let mid = transceiver
+        .mid()
+        .ok_or_else(|| Error::WebRtc("the send transceiver has no mid".into()))?;
+
+    // libwebrtc exposes no pending local description; it applies the offer unchanged, so
+    // the offer text is what mediasoup-client would read back from pc.localDescription
+    let completed = handler.complete_send(
+        prepared,
+        &offer_sdp,
+        &mid,
+        &stream_id,
+        &track.id(),
+        Some(&mic_codec_options()),
+    )?;
+
+    pc.set_remote_description(parse(&completed.answer_sdp, SdpType::Answer)?)
+        .await
+        .map_err(webrtc)?;
+
+    session
+        .produce(&transport.id, StreamKind::Audio, completed.rtp_parameters)
+        .await?;
+
+    Ok((pc, track))
+}
+
+/// a sine tone pushed in 10 ms frames, paced by the clock
+async fn play_tone(source: NativeAudioSource, frequency_hz: f32) {
+    let mut interval = tokio::time::interval(Duration::from_millis(u64::from(FRAME_MS)));
+    let mut phase = 0.0f32;
+    let step = TAU * frequency_hz / SAMPLE_RATE as f32;
+
+    loop {
+        interval.tick().await;
+
+        let mut frame = AudioFrame::new(SAMPLE_RATE, 1, SAMPLES_PER_FRAME);
+
+        for sample in frame.data.to_mut().iter_mut() {
+            *sample = (phase.sin() * f32::from(i16::MAX) * 0.3) as i16;
+            phase = (phase + step) % TAU;
+        }
+
+        if source.capture_frame(&frame).await.is_err() {
+            break;
+        }
+    }
+}
+
+/// `consume`, then the receive side of `Chrome111.receive()`
+async fn consume_audio(inner: &Arc<Inner>, remote_id: i64) -> Result<()> {
+    let mut receiving = inner.receiving.lock().await;
+
+    if receiving.consumers.contains_key(&remote_id) {
+        return Ok(());
+    }
+
+    let consumed = inner
+        .session
+        .consume(
+            StreamKind::Audio,
+            remote_id,
+            inner.device.recv_rtp_capabilities().clone(),
+        )
+        .await?;
+
+    let prepared = receiving.handler.prepare_receive(
+        &inner.device,
+        "audio",
+        &consumed.consumer_id,
+        &consumed.consumer_rtp_parameters,
+    )?;
+    let local_id = prepared.local_id.clone();
+
+    receiving
+        .pc
+        .set_remote_description(parse(&prepared.offer_sdp, SdpType::Offer)?)
+        .await
+        .map_err(webrtc)?;
+
+    let answer = receiving
+        .pc
+        .create_answer(AnswerOptions::default())
+        .await
+        .map_err(webrtc)?;
+    let answer_sdp = answer.to_string();
+    let offer_sdp = prepared.offer_sdp.clone();
+    let completed = receiving.handler.complete_receive(prepared, &answer_sdp)?;
+
+    if std::env::var_os("ACCORDANCE_DEBUG_SDP").is_some() {
+        eprintln!(
+            "--- receive offer\n{offer_sdp}--- engine answer\n{answer_sdp}--- applied answer\n{}",
+            completed.answer_sdp
+        );
+    }
+
+    if let Some(dtls) = completed.dtls_parameters {
+        inner.session.connect_consumer_transport(dtls).await?;
+    }
+
+    receiving
+        .pc
+        .set_local_description(parse(&completed.answer_sdp, SdpType::Answer)?)
+        .await
+        .map_err(webrtc)?;
+
+    let track = receiving
+        .pc
+        .transceivers()
+        .into_iter()
+        .find(|transceiver| transceiver.mid().as_deref() == Some(local_id.as_str()))
+        .and_then(|transceiver| transceiver.receiver().track())
+        .and_then(|track| match track {
+            MediaStreamTrack::Audio(track) => Some(track),
+            MediaStreamTrack::Video(_) => None,
+        })
+        .ok_or_else(|| Error::WebRtc(format!("no audio track for mid {local_id}")))?;
+
+    let meter = tokio::spawn(measure(track, remote_id, Arc::clone(&inner.levels)));
+
+    receiving
+        .consumers
+        .insert(remote_id, Consumer { local_id, meter });
+
+    Ok(())
+}
+
+async fn stop_consuming(inner: &Arc<Inner>, remote_id: i64) -> Result<()> {
+    let mut receiving = inner.receiving.lock().await;
+    let Some(consumer) = receiving.consumers.remove(&remote_id) else {
+        return Ok(());
+    };
+
+    consumer.meter.abort();
+    inner.levels.lock().unwrap().remove(&remote_id);
+
+    let offer = receiving.handler.stop_receiving(&consumer.local_id)?;
+
+    receiving
+        .pc
+        .set_remote_description(parse(&offer, SdpType::Offer)?)
+        .await
+        .map_err(webrtc)?;
+
+    let answer = receiving
+        .pc
+        .create_answer(AnswerOptions::default())
+        .await
+        .map_err(webrtc)?;
+
+    receiving
+        .pc
+        .set_local_description(answer)
+        .await
+        .map_err(webrtc)?;
+
+    Ok(())
+}
+
+/// decodes the remote track and keeps its latest level; playout to the speakers, when on,
+/// happens inside WebRTC's audio device module independently of this
+async fn measure(track: RtcAudioTrack, remote_id: i64, levels: Arc<Mutex<HashMap<i64, f32>>>) {
+    let mut stream = NativeAudioStream::new(track, SAMPLE_RATE as i32, 1);
+
+    while let Some(frame) = stream.next().await {
+        levels.lock().unwrap().insert(remote_id, rms(&frame.data));
+    }
+}
