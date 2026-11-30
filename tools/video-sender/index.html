@@ -17,10 +17,15 @@ mediasoup-client, as the React client does. Query parameters: <code>account</cod
 VP8 in three layers like the React client's webcam; or <code>single</code>),
 <code>codec</code> (with <code>single</code>: VP8, VP9, H264, H264-high, AV1), <code>width</code>,
 <code>height</code>, <code>fps</code> (640, 360, 30), <code>kind</code>
-(<code>video</code> or <code>screen</code>).</p>
+(<code>video</code> or <code>screen</code>), <code>source</code> (<code>canvas</code> control,
+<code>file</code> deterministic 1080p pattern at <code>fps</code>, or experimental
+<code>worker</code> track). For single-layer comparisons, <code>hint=detail</code> requests
+detail preservation and <code>bitrateKbps</code> sets the encoder bitrate ceiling.
+The 3840×2160 file source requires the server's <code>ACCORDANCE_4K_FIXTURE</code> path.</p>
 <button id="start">Start sending</button>
 <button id="stop" disabled>Stop</button>
 <p><canvas id="canvas"></canvas></p>
+<video id="video-source" muted playsinline hidden></video>
 <pre id="log"></pre>
 <pre id="stats"></pre>
 <script type="module" src="/page.js"></script>

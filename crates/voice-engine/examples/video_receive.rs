@@ -41,7 +41,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let seconds: u32 = argument("--seconds")
         .and_then(|value| value.parse().ok())
         .unwrap_or(10);
-    let server = ServerUrl::parse(&env["ACCORDANCE_TEST_URL"])?;
+    let server_url =
+        std::env::var("ACCORDANCE_TEST_URL").unwrap_or_else(|_| env["ACCORDANCE_TEST_URL"].clone());
+    let server = ServerUrl::parse(&server_url)?;
     let token = accordance_api::login(
         &server,
         &env[&format!("ACCORDANCE_TEST_IDENTITY_{account}")],

@@ -41,11 +41,12 @@ const build = async () => {
 };
 
 const page = await build();
+const port = Number(process.env.PORT ?? 8768);
 
 Bun.serve({
   hostname: '127.0.0.1',
-  port: Number(process.env.PORT ?? 8768),
-  fetch(req) {
+  port,
+  async fetch(req) {
     const url = new URL(req.url);
 
     if (url.pathname === '/') return new Response(Bun.file(join(here, 'index.html')));
@@ -54,11 +55,37 @@ Bun.serve({
       return new Response(page, { headers: { 'content-type': 'text/javascript' } });
     }
 
+    if (url.pathname === '/test-pattern.webm') {
+      return new Response(Bun.file(join(here, 'test-pattern.webm')), {
+        headers: { 'content-type': 'video/webm', 'cache-control': 'no-store' }
+      });
+    }
+
+    if (url.pathname === '/test-pattern-60.webm') {
+      return new Response(Bun.file(join(here, 'test-pattern-60.webm')), {
+        headers: { 'content-type': 'video/webm', 'cache-control': 'no-store' }
+      });
+    }
+
+    if (url.pathname === '/test-pattern-4k.webm' && process.env.ACCORDANCE_4K_FIXTURE) {
+      return new Response(Bun.file(process.env.ACCORDANCE_4K_FIXTURE), {
+        headers: { 'content-type': 'video/webm', 'cache-control': 'no-store' }
+      });
+    }
+
+    if (url.pathname === '/report' && req.method === 'POST') {
+      const report = await req.json().catch(() => null);
+      if (!report || !Array.isArray(report.layers)) return new Response('bad report', { status: 400 });
+
+      console.log(`sender ${String(report.source).slice(0, 40)}: ${report.layers.join('; ').slice(0, 500)}`);
+      return new Response(null, { status: 204 });
+    }
+
     if (url.pathname === '/config.json') {
       const account = url.searchParams.get('account') ?? '2';
 
       return Response.json({
-        server: devEnv.ACCORDANCE_TEST_URL,
+        server: process.env.ACCORDANCE_TEST_URL ?? devEnv.ACCORDANCE_TEST_URL,
         identity: devEnv[`ACCORDANCE_TEST_IDENTITY_${account}`],
         password: devEnv[`ACCORDANCE_TEST_PASSWORD_${account}`]
       });
@@ -68,4 +95,4 @@ Bun.serve({
   }
 });
 
-console.log('video sender listening on http://127.0.0.1:8768/');
+console.log(`video sender listening on http://127.0.0.1:${port}/`);

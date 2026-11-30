@@ -10,6 +10,7 @@ const fps = Number(option('fps', '30'));
 const mode = option('mode', 'simulcast');
 const codecName = option('codec', 'VP8');
 const streamKind = option('kind', 'video');
+const source = option('source', 'canvas');
 
 const logElement = document.getElementById('log')!;
 const log = (line: string) => {
@@ -116,9 +117,137 @@ const startCanvas = () => {
   return { track: canvas.captureStream(fps).getVideoTracks()[0], stop: () => ticker.terminate() };
 };
 
+const startVideoFile = async () => {
+  const video = document.getElementById('video-source') as HTMLVideoElement & {
+    captureStream?: () => MediaStream;
+    webkitCaptureStream?: () => MediaStream;
+  };
+  const capture = video.captureStream ?? video.webkitCaptureStream;
+  if (!capture) throw new Error('HTMLVideoElement.captureStream is unavailable');
+  if (width === 3840 && height === 2160 && fps === 30) {
+    video.src = '/test-pattern-4k.webm';
+  } else {
+    video.src = fps >= 60 ? '/test-pattern-60.webm' : '/test-pattern.webm';
+  }
+  video.loop = true;
+  video.muted = true;
+  video.playsInline = true;
+
+  await new Promise<void>((resolve, reject) => {
+    video.addEventListener('canplay', () => resolve(), { once: true });
+    video.addEventListener('error', () => reject(new Error('test video could not be decoded')), { once: true });
+    video.load();
+  });
+  await video.play();
+
+  const stream = capture.call(video);
+  const track = stream.getVideoTracks()[0];
+  if (!track) throw new Error('test video produced no capture track');
+
+  return {
+    track,
+    stop: () => {
+      video.pause();
+      stream.getTracks().forEach((streamTrack) => streamTrack.stop());
+      video.removeAttribute('src');
+      video.load();
+    }
+  };
+};
+
+// An experimental source that draws and creates VideoFrames in a dedicated worker. The
+// normal canvas source remains the control. This avoids routing every draw through a
+// backgrounded document's main thread and compositor before WebRTC can encode it.
+const startWorkerTrack = async () => {
+  const workerSource = `
+    try {
+      const generator = globalThis.VideoTrackGenerator
+        ? new VideoTrackGenerator()
+        : globalThis.MediaStreamTrackGenerator
+          ? new MediaStreamTrackGenerator({ kind: 'video' })
+          : null;
+      if (!generator) throw new Error('VideoTrackGenerator is unavailable in this browser worker');
+      const canvas = new OffscreenCanvas(${width}, ${height});
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('OffscreenCanvas 2D context is unavailable');
+      const writer = generator.writable.getWriter();
+      let frame = 0;
+      let running = true;
+      let next = performance.now();
+      const draw = async () => {
+        if (!running) return;
+        frame += 1;
+        context.fillStyle = 'hsl(' + ((frame * 2) % 360) + ' 40% 20%)';
+        context.fillRect(0, 0, ${width}, ${height});
+        context.fillStyle = '#f5c542';
+        context.fillRect(((frame * 4) % (${width} + 80)) - 80, ${height} / 2 - 40, 80, 80);
+        context.fillStyle = '#fff';
+        context.font = '${Math.round(height / 10)}px system-ui';
+        context.fillText('frame ' + frame, 20, ${height} / 6);
+        context.fillText(new Date().toISOString().slice(11, 23), 20, ${height} - 20);
+        await writer.write(new VideoFrame(canvas, { timestamp: Math.round(performance.now() * 1000) }));
+        next += ${1000 / fps};
+        setTimeout(draw, Math.max(0, next - performance.now()));
+      };
+      self.onmessage = async (event) => {
+        if (event.data === 'stop') {
+          running = false;
+          await writer.close().catch(() => {});
+          generator.track.stop();
+          self.close();
+        }
+      };
+      self.postMessage({ track: generator.track }, [generator.track]);
+      draw();
+    } catch (error) {
+      self.postMessage({ error: error instanceof Error ? error.message : String(error) });
+    }
+  `;
+  const workerUrl = URL.createObjectURL(new Blob([workerSource], { type: 'text/javascript' }));
+  const worker = new Worker(workerUrl);
+  URL.revokeObjectURL(workerUrl);
+  const track = await new Promise<MediaStreamTrack>((resolve, reject) => {
+    worker.onmessage = (event) => {
+      if (event.data.error) reject(new Error(event.data.error));
+      else resolve(event.data.track);
+    };
+    worker.onerror = (event) => reject(new Error(event.message));
+  });
+
+  return { track, stop: () => worker.postMessage('stop') };
+};
+
 let stopAll: (() => Promise<void>) | undefined;
 
 const start = async () => {
+  // Select the capture path before joining so an unsupported experimental source cannot
+  // leave a voice session behind when initialization fails.
+  let picture:
+    | Awaited<ReturnType<typeof startWorkerTrack>>
+    | Awaited<ReturnType<typeof startVideoFile>>
+    | ReturnType<typeof startCanvas>;
+  let activeSource = source === 'file' ? `file ${fps}fps` : source;
+
+  if (source === 'worker') {
+    try {
+      picture = await startWorkerTrack();
+    } catch (error) {
+      log(`worker-generated track unavailable (${error instanceof Error ? error.message : error}); falling back to canvas capture`);
+      activeSource = 'canvas fallback';
+      picture = startCanvas();
+    }
+  } else if (source === 'file') {
+    try {
+      picture = await startVideoFile();
+    } catch (error) {
+      log(`video-file source unavailable (${error instanceof Error ? error.message : error}); falling back to canvas capture`);
+      activeSource = 'canvas fallback';
+      picture = startCanvas();
+    }
+  } else {
+    picture = startCanvas();
+  }
+
   const config = await (await fetch(`/config.json?account=${option('account', '2')}`)).json();
   const login = await fetch(`${config.server}/login`, {
     method: 'POST',
@@ -165,7 +294,6 @@ const start = async () => {
       .then((id: string) => callback({ id }), errback);
   });
 
-  const picture = startCanvas();
   // what this device can send, as the React client picks its webcam and screen codecs
   const codecs = device.sendRtpCapabilities.codecs ?? [];
   let options: any;
@@ -204,19 +332,31 @@ const start = async () => {
     options = { track: picture.track, codec, appData: { kind: streamKind } };
   }
 
+  const bitrateKbps = Number(params.get('bitrateKbps'));
+  if (mode === 'single' && Number.isFinite(bitrateKbps) && bitrateKbps > 0) {
+    options.encodings = [{ maxBitrate: bitrateKbps * 1000 }];
+    options.codecOptions = {
+      videoGoogleStartBitrate: Math.min(2000, bitrateKbps),
+      videoGoogleMaxBitrate: bitrateKbps
+    };
+  }
+  if (params.get('hint') === 'detail') picture.track.contentHint = 'detail';
+
   const producer = await transport.produce(options);
   const sent = producer.rtpParameters.codecs[0];
 
   log(
     `sending ${streamKind} ${width}x${height}@${fps} as ${sent.mimeType}` +
       `${sent.parameters?.['profile-level-id'] ? ` ${sent.parameters['profile-level-id']}` : ''}` +
-      `, ${producer.rtpParameters.encodings?.length ?? 1} encoding(s); producer ${producer.id}`
+      `, ${producer.rtpParameters.encodings?.length ?? 1} encoding(s) from ${activeSource}; producer ${producer.id}`
   );
 
   // each layer as the browser sends it, and why it holds one back
   const statsElement = document.getElementById('stats')!;
   const stats = setInterval(async () => {
     const report = await producer.getStats();
+    const { width, height, frameRate } = producer.track?.getSettings() ?? {};
+    const input = `track ${width ?? '?'}x${height ?? '?'} @ ${frameRate ?? '?'} fps`;
     const layers: string[] = [];
     let frames = 0;
 
@@ -227,11 +367,19 @@ const start = async () => {
       layers.push(
         `${entry.rid ?? 'single'}: ${entry.frameWidth ?? 0}x${entry.frameHeight ?? 0} ` +
           `${entry.framesPerSecond ?? 0} fps, ${entry.active === false ? 'inactive' : 'active'}` +
-          `, limited by ${entry.qualityLimitationReason ?? 'none'}`
+          `, encoded ${entry.framesEncoded ?? 0}, sent ${entry.framesSent ?? 0}, ` +
+          `limited by ${entry.qualityLimitationReason ?? 'none'}, ` +
+          `encoder ${entry.encoderImplementation ?? 'unreported'}, ` +
+          `power efficient ${entry.powerEfficientEncoder ?? 'unreported'}`
       );
     });
     document.title = `Video sender: ${frames} frames encoded`;
-    statsElement.textContent = layers.sort().join('\n');
+    statsElement.textContent = [input, ...layers.sort()].join('\n');
+    fetch('/report', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ source: activeSource, layers: [input, ...layers] })
+    }).catch(() => {});
   }, 1000);
 
   stopAll = async () => {

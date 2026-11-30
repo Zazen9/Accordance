@@ -44,7 +44,9 @@ fn argument(name: &str) -> Option<String> {
 async fn join() -> Result<String, String> {
     let env = dev_env();
     let account = argument("--account").unwrap_or_else(|| "1".into());
-    let server = ServerUrl::parse(&env["ACCORDANCE_TEST_URL"])?;
+    let server_url =
+        std::env::var("ACCORDANCE_TEST_URL").unwrap_or_else(|_| env["ACCORDANCE_TEST_URL"].clone());
+    let server = ServerUrl::parse(&server_url)?;
     let token = accordance_api::login(
         &server,
         &env[&format!("ACCORDANCE_TEST_IDENTITY_{account}")],
