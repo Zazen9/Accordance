@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Video sender</title>
+<style>
+  body { font: 14px/1.5 system-ui, sans-serif; margin: 2rem; background: #fff; color: #111; }
+  canvas { border: 1px solid #ccc; max-width: 100%; }
+  pre { white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<h1>Video sender</h1>
+<p>Joins a voice channel on the dev server and sends this canvas as a webcam through
+mediasoup-client, as the React client does. Query parameters: <code>account</code> (2),
+<code>channel</code> (the first voice channel), <code>mode</code> (<code>simulcast</code>:
+VP8 in three layers like the React client's webcam; or <code>single</code>),
+<code>codec</code> (with <code>single</code>: VP8, VP9, H264, H264-high, AV1), <code>width</code>,
+<code>height</code>, <code>fps</code> (640, 360, 30), <code>kind</code>
+(<code>video</code> or <code>screen</code>).</p>
+<button id="start">Start sending</button>
+<button id="stop" disabled>Stop</button>
+<p><canvas id="canvas"></canvas></p>
+<pre id="log"></pre>
+<pre id="stats"></pre>
+<script type="module" src="/page.js"></script>
+</body>
+</html>

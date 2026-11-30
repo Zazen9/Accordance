@@ -77,6 +77,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             input: AudioInput::Microphone,
             output: AudioOutput::Speakers,
             mic_muted: muted,
+            receive_video: false,
         },
     )
     .await?;

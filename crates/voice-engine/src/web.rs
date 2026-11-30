@@ -364,6 +364,11 @@ impl Voice {
         self.inner.levels.borrow().clone()
     }
 
+    /// remote video is received on the desktop only so far (Prototype B); always empty
+    pub fn video(&self) -> Vec<crate::RemoteVideo> {
+        Vec::new()
+    }
+
     /// the latest level (RMS, 0 to 1) of what this client sends; 0 while muted
     pub fn mic_level(&self) -> f32 {
         self.inner.mic_level.get()

@@ -11,6 +11,9 @@ Rebuild Accordance with Rust as the primary language, using the existing TypeScr
 project (`../accordance`) as the reference for layout and functionality:
 
 - **Server**: axum + tokio, SQLite (sqlx), mediasoup's official Rust crate.
+- **Backend deployment (hard requirement)**: the Accordance server must be deployable and
+  supported as a Docker container. The image is the primary server distribution; standalone
+  binaries remain an additional option.
 - **Client**: Dioxus, one codebase for web (WebAssembly) and desktop.
 - **Voice**: native WebRTC on desktop, so Linux calls no longer depend on WebKitGTK's
   WebRTC (disabled in the WebKitGTK 2.54 series). The web build must use the browser's
@@ -22,12 +25,12 @@ Always current: updated after every completed step, so work can resume from here
 session ends without warning (usage limits, crashes). Each step names what "done" means.
 Mark the step being worked on with **(in progress)**.
 
-1. Prototype B, step 2: receive and decode one remote webcam stream with libwebrtc in
-   `voice-engine` (receive only): consume `video` producers next to audio, get frames from
-   the remote video track (`NativeVideoStream`), and measure frames per second decoded.
-   Needs a video producer on the dev server: a browser page that sends a camera or a
-   canvas stream (the React client, or a small test page like `tools/web-voice-check`).
-   Remember libwebrtc has no H264 High (step 1 findings).
+1. Prototype B, step 3: get decoded frames into the Dioxus desktop UI, trying the options
+   listed under "Prototype B: next steps" (a: encoded images to an `<img>`/`<canvas>`, b:
+   raw RGBA to a `<canvas>`, c: a native surface over the video area, d: Blitz), starting
+   with the cheapest to rule in or out. Measure each per the Prototype B step 4 list, at
+   1280x720@30 (webcam) and 1920x1080@30 (screen), using `tools/video-sender` as the
+   source and `examples/video_receive.rs` as the decode baseline below.
 2. **(deferred validation)** Manual check of the desktop engine with people on the React web
    client (done criterion 1): run
    `cargo run -p voice-engine --example join -- --account 1` while someone is in the same
@@ -37,7 +40,30 @@ Mark the step being worked on with **(in progress)**.
    through the desktop and web apps when convenient. Prototype A is treated as complete
    for moving forward, with this real-client interop check explicitly outstanding.
 
-Already done: Prototype B step 1, video receive in `mediasoup-signaling`. Both engines
+Already done: Prototype B step 2, decoding remote video on the desktop. `voice-engine`
+has `VoiceOptions::receive_video` (desktop only so far): it consumes webcam (`video`) and
+`screen` producers next to audio, decodes each through a `NativeVideoStream` (libwebrtc's
+default queue of one frame, so the latest frame wins) and reports size, total frames and
+frames in the last second through `Voice::video()`. Consumers are now keyed by user and
+stream kind; a producer closed event stops that kind, a leave stops all of the user's.
+`tools/video-sender` (a browser page with the real mediasoup-client sending an animated
+canvas, VP8 simulcast like the React client's webcam or one codec; run
+`bun tools/video-sender/server.ts` or the `video-sender` preview entry, port 8768) and
+`cargo run -p voice-engine --example video_receive` measured on this machine (Ryzen 7
+8840U, Linux, debug build of the Rust side, Chromium 156 in the browser pane sending):
+- VP8, VP9, H264 42e01f and AV1, single stream 640x360@30: all decoded at 640x360,
+  30 fps, no gaps.
+- VP8 simulcast from a 640x360 canvas: Chrome sends only the 160x90 and 320x180 layers
+  (its top layer stays empty at that size), so 320x180@30 is the best there is.
+- VP8 simulcast from 1280x720: the top layer, 1280x720@30, from the first second.
+- A 1920x1080@30 VP8 screen share: 1920x1080 at 30 fps (299 frames in 10 s), about 25 %
+  of one core and 106 MB resident for the whole process (`ps` sampled). Decode only, no
+  display.
+- Not testable here: H264 High, which Chromium in the browser pane cannot send (its send
+  capabilities have no High profile); the desktop could not receive it anyway.
+Latency and dropped frames are not measured yet (step 4).
+
+Prototype B step 1, video receive in `mediasoup-signaling`. Both engines
 probe as mediasoup-client does (an audio and a video transceiver, the video one with an
 `L3T3` scalability mode). `h264-profile-level-id` is ported (`src/h264.rs`, with its own
 unit tests), and strict H264 matching rewrites the matched codecs' `profile-level-id` in
@@ -498,12 +524,18 @@ server. Standalone server binaries are also published for people who don't use D
 
 Newest first. One line per meaningful change: date, what changed, why.
 
+- 2026-11-30: Prototype B step 2 done: the desktop engine receives and decodes webcams and
+  screen shares from the real mediasoup-client (all four codecs, simulcast, 1080p@30 at
+  about a quarter of a core). Added `tools/video-sender` and `examples/video_receive.rs`.
+  Next: frames into the Dioxus UI.
 - 2026-11-30: Prototype B step 1 done: video receive in `mediasoup-signaling` matches
   mediasoup-client on Chromium and libwebrtc fixtures for every server video codec;
   `h264-profile-level-id` ported; probes now include video. Found libwebrtc lacks H264
   High. Next: decode a remote webcam stream.
 - 2026-11-30: Noted that the dead audio module may come from our old engine (receiving in
   the microphone's factory), not libwebrtc; untested.
+- 2026-11-30: Made Docker deployment an explicit hard requirement for the backend, matching
+  the existing Docker distribution and compatibility section below.
 - 2026-11-30: Started Prototype B after reconciling the latest real-microphone and speaker
   checks. Prototype A is marked complete for forward progress, with React-client manual
   interop explicitly deferred. Prototype B step 1 is in progress; inspection found the

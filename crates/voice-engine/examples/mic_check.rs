@@ -63,6 +63,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 AudioOutput::Silent
             },
             mic_muted: false,
+            receive_video: false,
         },
     )
     .await?;

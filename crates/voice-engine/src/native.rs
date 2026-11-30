@@ -5,7 +5,7 @@
 //! Negotiation on the receiving PeerConnection is serialised behind a lock, since two
 //! consumers arriving together must not interleave their offer/answer steps.
 
-use crate::{AudioInput, AudioOutput, Error, Result, VoiceOptions, mic_codec_options};
+use crate::{AudioInput, AudioOutput, Error, RemoteVideo, Result, VoiceOptions, mic_codec_options};
 use accordance_api::{
     Session,
     types::{
@@ -29,13 +29,15 @@ use libwebrtc::{
     rtp_transceiver::{RtpTransceiverDirection, RtpTransceiverInit},
     session_description::{SdpType, SessionDescription},
     stats::RtcStats,
+    video_stream::native::NativeVideoStream,
+    video_track::RtcVideoTrack,
 };
 use mediasoup_signaling::{Device, RecvHandler, SendHandler, TransportParameters};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     f32::consts::TAU,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::task::JoinHandle;
 
@@ -155,11 +157,40 @@ struct Consumer {
     meter: JoinHandle<()>,
 }
 
+/// a remote user's stream of one kind
+type StreamKey = (i64, StreamKind);
+
 struct Receiving {
     pc: PeerConnection,
     handler: RecvHandler,
-    /// keyed by the remote user id
-    consumers: HashMap<i64, Consumer>,
+    consumers: HashMap<StreamKey, Consumer>,
+}
+
+/// what is known about a remote video stream from its decoded frames
+#[derive(Default)]
+struct VideoMeter {
+    width: u32,
+    height: u32,
+    frames: u64,
+    /// when the frames of the last second arrived
+    recent: VecDeque<Instant>,
+}
+
+/// the stream kinds this client consumes
+fn wanted(kind: StreamKind, receive_video: bool) -> bool {
+    match kind {
+        StreamKind::Audio => true,
+        StreamKind::Video | StreamKind::Screen => receive_video,
+        _ => false,
+    }
+}
+
+/// the mediasoup kind of a stream kind
+fn media_kind(kind: StreamKind) -> &'static str {
+    match kind {
+        StreamKind::Audio | StreamKind::ScreenAudio | StreamKind::ExternalAudio => "audio",
+        _ => "video",
+    }
 }
 
 struct Inner {
@@ -170,6 +201,9 @@ struct Inner {
     receiving: tokio::sync::Mutex<Receiving>,
     /// the latest audio level (RMS, 0 to 1) heard from each remote user
     levels: Arc<Mutex<HashMap<i64, f32>>>,
+    /// the remote video streams being decoded
+    video: Arc<Mutex<HashMap<StreamKey, VideoMeter>>>,
+    receive_video: bool,
     /// the latest level of what is sent, before muting
     mic_level: Mutex<f32>,
     /// last, so the PeerConnections and tracks above are dropped before it
@@ -228,6 +262,8 @@ impl Voice {
             send_track,
             receiving: tokio::sync::Mutex::new(receiving),
             levels: Arc::new(Mutex::new(HashMap::new())),
+            video: Arc::new(Mutex::new(HashMap::new())),
+            receive_video: options.receive_video,
             mic_level: Mutex::new(0.0),
             factory: Arc::clone(&factory),
         });
@@ -246,7 +282,17 @@ impl Voice {
         let existing = session.get_producers().await?;
 
         for remote_id in existing.remote_audio_ids {
-            consume_audio(&inner, remote_id).await?;
+            consume(&inner, remote_id, StreamKind::Audio).await?;
+        }
+
+        if options.receive_video {
+            for remote_id in existing.remote_video_ids {
+                consume(&inner, remote_id, StreamKind::Video).await?;
+            }
+
+            for remote_id in existing.remote_screen_ids {
+                consume(&inner, remote_id, StreamKind::Screen).await?;
+            }
         }
 
         let events = Arc::clone(&inner);
@@ -255,8 +301,8 @@ impl Voice {
             loop {
                 tokio::select! {
                     event = new_producers.next_as::<NewProducer>() => match event {
-                        Some(Ok(event)) if event.kind == StreamKind::Audio => {
-                            if let Err(error) = consume_audio(&events, event.remote_id).await {
+                        Some(Ok(event)) if wanted(event.kind, events.receive_video) => {
+                            if let Err(error) = consume(&events, event.remote_id, event.kind).await {
                                 tracing::warn!(%error, remote_id = event.remote_id, "could not consume");
                             }
                         }
@@ -264,8 +310,8 @@ impl Voice {
                         None => break,
                     },
                     event = closed_producers.next_as::<ProducerClosed>() => match event {
-                        Some(Ok(event)) if event.kind == StreamKind::Audio => {
-                            if let Err(error) = stop_consuming(&events, event.remote_id).await {
+                        Some(Ok(event)) => {
+                            if let Err(error) = stop_consuming(&events, event.remote_id, Some(event.kind)).await {
                                 tracing::warn!(%error, remote_id = event.remote_id, "could not stop consuming");
                             }
                         }
@@ -274,7 +320,7 @@ impl Voice {
                     },
                     event = leaves.next_as::<UserLeftVoice>() => match event {
                         Some(Ok(event)) if event.channel_id == channel_id => {
-                            if let Err(error) = stop_consuming(&events, event.user_id).await {
+                            if let Err(error) = stop_consuming(&events, event.user_id, None).await {
                                 tracing::warn!(%error, remote_id = event.user_id, "could not stop consuming");
                             }
                         }
@@ -297,6 +343,28 @@ impl Voice {
         self.inner.levels.lock().unwrap().clone()
     }
 
+    /// the remote webcams and screen shares being decoded (with `receive_video`), by user
+    pub fn video(&self) -> Vec<RemoteVideo> {
+        let mut list: Vec<RemoteVideo> = self
+            .inner
+            .video
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|((user_id, kind), meter)| RemoteVideo {
+                user_id: *user_id,
+                kind: *kind,
+                width: meter.width,
+                height: meter.height,
+                frames: meter.frames,
+                fps: meter.recent.len() as u32,
+            })
+            .collect();
+
+        list.sort_by_key(|video| (video.user_id, video.kind as u8));
+        list
+    }
+
     /// the latest level (0 to 1) of what this client sends; 0 while muted. This is
     /// WebRTC's own audio level, which follows the peaks, so it reads a little above the
     /// RMS of [`Voice::levels`] (0.30 against 0.21 for a 0.3 sine)
@@ -315,7 +383,7 @@ impl Voice {
         let mut consumers: Vec<_> = receiving
             .consumers
             .iter()
-            .map(|(id, c)| format!("{id}@mid{}", c.local_id))
+            .map(|((id, kind), c)| format!("{id}{kind:?}@mid{}", c.local_id))
             .collect();
 
         consumers.sort();
@@ -543,17 +611,17 @@ async fn play_tone(source: NativeAudioSource, frequency_hz: f32) {
 }
 
 /// `consume`, then the receive side of `Chrome111.receive()`
-async fn consume_audio(inner: &Arc<Inner>, remote_id: i64) -> Result<()> {
+async fn consume(inner: &Arc<Inner>, remote_id: i64, kind: StreamKind) -> Result<()> {
     let mut receiving = inner.receiving.lock().await;
 
-    if receiving.consumers.contains_key(&remote_id) {
+    if receiving.consumers.contains_key(&(remote_id, kind)) {
         return Ok(());
     }
 
     let consumed = inner
         .session
         .consume(
-            StreamKind::Audio,
+            kind,
             remote_id,
             inner.device.recv_rtp_capabilities().clone(),
         )
@@ -561,7 +629,7 @@ async fn consume_audio(inner: &Arc<Inner>, remote_id: i64) -> Result<()> {
 
     let prepared = receiving.handler.prepare_receive(
         &inner.device,
-        "audio",
+        media_kind(kind),
         &consumed.consumer_id,
         &consumed.consumer_rtp_parameters,
     )?;
@@ -605,31 +673,61 @@ async fn consume_audio(inner: &Arc<Inner>, remote_id: i64) -> Result<()> {
         .into_iter()
         .find(|transceiver| transceiver.mid().as_deref() == Some(local_id.as_str()))
         .and_then(|transceiver| transceiver.receiver().track())
-        .and_then(|track| match track {
-            MediaStreamTrack::Audio(track) => Some(track),
-            MediaStreamTrack::Video(_) => None,
-        })
-        .ok_or_else(|| Error::WebRtc(format!("no audio track for mid {local_id}")))?;
+        .ok_or_else(|| Error::WebRtc(format!("no track for mid {local_id}")))?;
 
-    let meter = tokio::spawn(measure(track, remote_id, Arc::clone(&inner.levels)));
+    let meter = match track {
+        MediaStreamTrack::Audio(track) => {
+            tokio::spawn(measure(track, remote_id, Arc::clone(&inner.levels)))
+        }
+        MediaStreamTrack::Video(track) => tokio::spawn(measure_video(
+            track,
+            (remote_id, kind),
+            Arc::clone(&inner.video),
+        )),
+    };
 
     receiving
         .consumers
-        .insert(remote_id, Consumer { local_id, meter });
+        .insert((remote_id, kind), Consumer { local_id, meter });
 
     Ok(())
 }
 
-async fn stop_consuming(inner: &Arc<Inner>, remote_id: i64) -> Result<()> {
+/// stops receiving `remote_id`'s stream of `kind`, or all of their streams for `None`
+async fn stop_consuming(
+    inner: &Arc<Inner>,
+    remote_id: i64,
+    kind: Option<StreamKind>,
+) -> Result<()> {
     let mut receiving = inner.receiving.lock().await;
-    let Some(consumer) = receiving.consumers.remove(&remote_id) else {
-        return Ok(());
-    };
+    let keys: Vec<StreamKey> = receiving
+        .consumers
+        .keys()
+        .filter(|(id, k)| *id == remote_id && kind.is_none_or(|kind| kind == *k))
+        .copied()
+        .collect();
 
-    consumer.meter.abort();
-    inner.levels.lock().unwrap().remove(&remote_id);
+    for key in keys {
+        let Some(consumer) = receiving.consumers.remove(&key) else {
+            continue;
+        };
 
-    let offer = receiving.handler.stop_receiving(&consumer.local_id)?;
+        consumer.meter.abort();
+
+        if key.1 == StreamKind::Audio {
+            inner.levels.lock().unwrap().remove(&remote_id);
+        }
+
+        inner.video.lock().unwrap().remove(&key);
+        stop_receiving(&mut receiving, &consumer.local_id).await?;
+    }
+
+    Ok(())
+}
+
+/// the receive side of `Chrome111.stopReceiving()` for one transceiver
+async fn stop_receiving(receiving: &mut Receiving, local_id: &str) -> Result<()> {
+    let offer = receiving.handler.stop_receiving(local_id)?;
 
     receiving
         .pc
@@ -650,6 +748,34 @@ async fn stop_consuming(inner: &Arc<Inner>, remote_id: i64) -> Result<()> {
         .map_err(webrtc)?;
 
     Ok(())
+}
+
+/// counts the decoded frames of a remote video track and keeps their size
+async fn measure_video(
+    track: RtcVideoTrack,
+    key: StreamKey,
+    video: Arc<Mutex<HashMap<StreamKey, VideoMeter>>>,
+) {
+    let mut stream = NativeVideoStream::new(track);
+
+    while let Some(frame) = stream.next().await {
+        let now = Instant::now();
+        let mut video = video.lock().unwrap();
+        let meter = video.entry(key).or_default();
+
+        meter.width = frame.buffer.width();
+        meter.height = frame.buffer.height();
+        meter.frames += 1;
+        meter.recent.push_back(now);
+
+        while meter
+            .recent
+            .front()
+            .is_some_and(|at| now.duration_since(*at) > Duration::from_secs(1))
+        {
+            meter.recent.pop_front();
+        }
+    }
 }
 
 /// decodes the remote track and keeps its latest level; playout to the speakers, when on,

@@ -244,6 +244,7 @@ pub fn ServerView(connection: Connection, on_disconnected: EventHandler<String>)
                 input,
                 output: AudioOutput::Speakers,
                 mic_muted: false,
+                receive_video: false,
             };
 
             match Voice::join(&session, channel_id, options).await {

@@ -43,6 +43,9 @@ pub struct VoiceOptions {
     pub input: AudioInput,
     pub output: AudioOutput,
     pub mic_muted: bool,
+    /// also receive webcams and screen shares (desktop only for now; Prototype B), see
+    /// `Voice::video`
+    pub receive_video: bool,
 }
 
 impl Default for VoiceOptions {
@@ -51,8 +54,24 @@ impl Default for VoiceOptions {
             input: AudioInput::Microphone,
             output: AudioOutput::Speakers,
             mic_muted: false,
+            receive_video: false,
         }
     }
+}
+
+/// a remote webcam or screen share being received and decoded
+#[derive(Debug, Clone, PartialEq)]
+pub struct RemoteVideo {
+    pub user_id: i64,
+    /// `Video` (webcam) or `Screen`
+    pub kind: accordance_api::types::StreamKind,
+    /// of the latest decoded frame
+    pub width: u32,
+    pub height: u32,
+    /// decoded since the stream started
+    pub frames: u64,
+    /// decoded in the last second
+    pub fps: u32,
 }
 
 #[derive(Debug, thiserror::Error)]

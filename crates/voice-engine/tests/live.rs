@@ -81,6 +81,7 @@ async fn a_listener_hears_a_speaker_through_mediasoup() {
         },
         output: AudioOutput::Silent,
         mic_muted: false,
+        receive_video: false,
     };
 
     let (speaker_session, speaker_server) = signed_in(1).await;

@@ -68,6 +68,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         input: AudioInput::Microphone,
         output: AudioOutput::Speakers,
         mic_muted: false,
+        receive_video: false,
     };
 
     let voice = Voice::join(&session, channel, options).await?;

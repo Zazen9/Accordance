@@ -94,6 +94,7 @@ async fn check() -> Result<(), String> {
         },
         output: AudioOutput::Silent,
         mic_muted: false,
+        receive_video: false,
     };
     let started = js_sys::Date::now();
 
@@ -211,6 +212,7 @@ async fn cross_check(account: u8) -> Result<(), String> {
             },
             output: AudioOutput::Silent,
             mic_muted: false,
+            receive_video: false,
         },
     )
     .await
