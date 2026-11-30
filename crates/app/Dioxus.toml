@@ -1,0 +1,6 @@
+[application]
+name = "Accordance"
+
+[bundle]
+identifier = "io.accordance.desktop"
+publisher = "Accordance"

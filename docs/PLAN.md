@@ -25,6 +25,23 @@ Always current: updated after every completed step, so work can resume from here
 session ends without warning (usage limits, crashes). Each step names what "done" means.
 Mark the step being worked on with **(in progress)**.
 
+- Linux x64 packaging: the manual **Linux x64 AppImage** workflow builds the current
+  Dioxus desktop client on Ubuntu 24.04 and uploads the AppImage and its SHA-256 checksum
+  as a run artifact. The prototype VA-API screen sender is an opt-in voice-engine feature
+  and is outside this client build. On CachyOS x64, `dx bundle --locked --release
+  --platform desktop --package-types appimage` with the pinned runtime produced an image
+  that passed the runtime and checksum checks. Extraction confirmed the desktop binary
+  and stylesheet. Next: dispatch the workflow on GitHub and launch the downloaded
+  AppImage on Linux.
+
+- Prototype backend packaging: **Publish Backend Docker Image** manually builds the
+  existing TypeScript server from a pinned `Zazen9/accordance` revision and pushes the
+  amd64/arm64 image to Docker Hub as `zazen9/accordance-rs:dev`. Set Actions
+  secrets `DOCKER_USERNAME` and `DOCKER_PASSWORD` (a Docker Hub token with write access).
+  For private source access, set `ACCORDANCE_SOURCE_TOKEN` with read access to that
+  repository. Next: dispatch, pull the published image, and verify AppImage sign-in and
+  voice against a container started from it.
+
 1. **(in progress)** Desktop-to-desktop 1080p60 (Prototype B done criterion 2). Reached
    with a synthetic native sender and software encoding (results under "Already done").
    Next, in order:
@@ -819,6 +836,12 @@ quality if the stream falls back to 1080p30.
 ## Status log
 
 Newest first. One line per meaningful change: date, what changed, why.
+
+- 2026-11-30: Added a manual Docker Hub workflow for the existing Accordance backend
+  under `zazen9/accordance-rs` so the prototype AppImage can connect to a containerized server.
+
+- 2026-11-30: Added manual GitHub Actions packaging for the Linux x64 desktop AppImage
+  and checksum so the prototype client can be downloaded from a workflow run.
 
 - 2026-11-30: The user judged small text readable in a desktop-to-desktop screen share at
   60 fps (1804x1080 from a 2560x1533 window, viewer maximised). Latency still to measure.

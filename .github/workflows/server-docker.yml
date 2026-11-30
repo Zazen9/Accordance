@@ -1,0 +1,41 @@
+name: Publish Backend Docker Image
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-backend-dev
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      # Check out into the workspace root so the backend's local actions and Dockerfile
+      # resolve paths the same way they do in the Accordance repository.
+      - name: Checkout compatible Accordance backend
+        id: backend
+        uses: actions/checkout@v5
+        with:
+          repository: Zazen9/accordance
+          ref: c56c9a0242f53339f41cfbc5cdc54694cddc8c75
+          token: ${{ secrets.ACCORDANCE_SOURCE_TOKEN || github.token }}
+          persist-credentials: false
+
+      - name: Build backend artifacts
+        uses: ./.github/actions/build-accordance
+
+      - name: Build and push to Docker Hub
+        uses: ./.github/actions/docker-build-publish
+        with:
+          docker_username: ${{ secrets.DOCKER_USERNAME }}
+          docker_password: ${{ secrets.DOCKER_PASSWORD }}
+          platforms: linux/amd64,linux/arm64
+          tags: zazen9/accordance-rs:dev
+          labels: |
+            org.opencontainers.image.title=Accordance Server
+            org.opencontainers.image.source=https://github.com/Zazen9/accordance
+            org.opencontainers.image.revision=${{ steps.backend.outputs.commit }}

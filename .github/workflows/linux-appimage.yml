@@ -1,0 +1,71 @@
+name: Linux x64 AppImage
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  appimage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang pkg-config libasound2-dev libwebkit2gtk-4.1-dev libxdo-dev libfuse2t64
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: linux-x64-appimage
+
+      - name: Install Dioxus CLI
+        # 0.7.11 is a CLI-only patch for Dioxus 0.7.10.
+        run: cargo install dioxus-cli --version 0.7.11 --locked
+
+      - name: Build AppImage
+        working-directory: crates/app
+        run: |
+          runtime="${RUNNER_TEMP}/appimage-runtime-x86_64"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64 \
+            --output "$runtime"
+          printf '%s  %s\n' 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d "$runtime" | sha256sum --check
+
+          LDAI_RUNTIME_FILE="$runtime" \
+          dx bundle --locked --release --platform desktop --package-types appimage \
+            --out-dir "${RUNNER_TEMP}/accordance-appimage"
+
+      - name: Verify AppImage and generate checksum
+        working-directory: ${{ runner.temp }}/accordance-appimage
+        run: |
+          appimage=accordance-linux-x64.AppImage
+          mv -- ./*.AppImage "$appimage"
+          headers=$(readelf -lW "$appimage")
+          if [[ "$headers" == *INTERP* ]]; then
+            echo "::error::AppImage has a dynamically linked runtime"
+            exit 1
+          fi
+          "./$appimage" --appimage-version
+          sha256sum -- "$appimage" > SHA256SUMS
+
+      - name: Upload AppImage
+        uses: actions/upload-artifact@v4
+        with:
+          name: accordance-linux-x64-appimage
+          path: |
+            ${{ runner.temp }}/accordance-appimage/accordance-linux-x64.AppImage
+            ${{ runner.temp }}/accordance-appimage/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
