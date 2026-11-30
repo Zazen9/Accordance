@@ -36,7 +36,13 @@ Mark the step being worked on with **(in progress)**.
 The manual check in step 1 can also cover the web engine (criterion 2) once the app
 exists, since the check page sends a tone rather than a microphone.
 
-Already done: the desktop microphone after a rejoin. `examples/mic_sequence.rs` (join,
+Already done: playout to the speakers. `cargo run -p voice-engine --example playout_check`
+(two clients in one process, tones only, no microphone; plays a 440 Hz tone for about
+4 s) has the listener hear the speaker at RMS 0.214 with no concealed samples, WebRTC's
+playout initialised, and PipeWire showing the process playing on the speakers. Hearing a
+real person through them is part of the React client check.
+
+The desktop microphone after a rejoin. `examples/mic_sequence.rs` (join,
 mute, unmute, leave, join again, with the real mic) showed that a second join in the same
 `PeerConnectionFactory` records nothing: after the first session ends, that factory's
 platform audio device module reads -1 recording devices and recording can never be
@@ -405,6 +411,8 @@ server. Standalone server binaries are also published for people who don't use D
 
 Newest first. One line per meaningful change: date, what changed, why.
 
+- 2026-11-30: Speaker playout checked (`examples/playout_check.rs`): received audio reaches
+  the speakers through the platform audio module.
 - 2026-11-30: Desktop app confirmed with the real microphone across a leave and rejoin.
 - 2026-11-30: Fixed the desktop microphone going silent after a leave and rejoin: libwebrtc
   0.4.2's platform audio module dies after a session in its factory ends, so each join
