@@ -21,6 +21,8 @@ pub fn router(state: AppState) -> Router {
         .route("/healthz", get(healthz))
         .route("/info", get(info))
         .route("/login", post(login::login))
+        .route("/upload", post(crate::files::upload))
+        .route("/public/{*path}", get(crate::files::public))
         .fallback(not_found)
         .layer(axum::middleware::map_response(common_headers))
         .with_state(state)

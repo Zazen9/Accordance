@@ -1,7 +1,10 @@
 //! What every request shares: the database, the configuration, the server's signing
 //! secret, who is online, and the event bus behind tRPC subscriptions.
 
-use crate::config::Config;
+use crate::{
+    config::{Config, Paths},
+    files::TempFiles,
+};
 use serde_json::Value;
 use sqlx::SqlitePool;
 use std::{
@@ -16,6 +19,8 @@ pub struct AppState(Arc<Inner>);
 pub struct Inner {
     pub pool: SqlitePool,
     pub config: Config,
+    pub paths: Paths,
+    pub temp_files: TempFiles,
     /// `settings.secret_token`: signs sign-in tokens and file links; never changes
     pub secret: String,
     pub presence: Presence,
@@ -31,7 +36,7 @@ impl std::ops::Deref for AppState {
 }
 
 impl AppState {
-    pub async fn new(pool: SqlitePool, config: Config) -> Result<Self, String> {
+    pub async fn new(pool: SqlitePool, config: Config, paths: Paths) -> Result<Self, String> {
         let secret: Option<String> =
             sqlx::query_scalar("SELECT secret_token FROM settings LIMIT 1")
                 .fetch_one(&pool)
@@ -41,6 +46,8 @@ impl AppState {
         Ok(Self(Arc::new(Inner {
             pool,
             config,
+            paths,
+            temp_files: TempFiles::default(),
             secret: secret.ok_or("secret token not found in the server settings")?,
             presence: Presence::default(),
             pubsub: PubSub::new(),
@@ -83,6 +90,10 @@ impl Presence {
         false
     }
 
+    pub fn online_user_ids(&self) -> Vec<i64> {
+        self.sockets.lock().unwrap().keys().copied().collect()
+    }
+
     pub fn is_online(&self, user_id: i64) -> bool {
         self.sockets.lock().unwrap().contains_key(&user_id)
     }
@@ -116,7 +127,6 @@ impl PubSub {
         }));
     }
 
-    #[allow(dead_code)]
     pub fn publish_for(&self, user_ids: Vec<i64>, topic: &'static str, payload: Value) {
         let _ = self.sender.send(Arc::new(Event {
             topic,
@@ -131,8 +141,50 @@ impl PubSub {
 }
 
 /// `ServerEvents` in `packages/shared/src/events.ts`
+#[allow(dead_code)]
 pub mod events {
+    pub const NEW_MESSAGE: &str = "newMessage";
+    pub const MESSAGE_UPDATE: &str = "messageUpdate";
+    pub const MESSAGE_DELETE: &str = "messageDelete";
+    pub const MESSAGE_TYPING: &str = "messageTyping";
+    pub const THREAD_REPLY_COUNT_UPDATE: &str = "threadReplyCountUpdate";
+    pub const THREAD_FOLLOW_UPDATE: &str = "threadFollowUpdate";
     pub const USER_JOIN: &str = "userJoin";
     pub const USER_LEAVE: &str = "userLeave";
+    pub const CHANNEL_CREATE: &str = "channelCreate";
+    pub const CHANNEL_UPDATE: &str = "channelUpdate";
+    pub const CHANNEL_DELETE: &str = "channelDelete";
+    pub const CHANNEL_PERMISSIONS_UPDATE: &str = "channelPermissionsUpdate";
+    pub const CHANNEL_READ_STATES_UPDATE: &str = "channelReadStatesUpdate";
+    pub const CHANNEL_READ_STATES_DELTA: &str = "channelReadStatesDelta";
+    pub const USER_JOIN_VOICE: &str = "userJoinVoice";
+    pub const USER_LEAVE_VOICE: &str = "userLeaveVoice";
+    pub const USER_VOICE_STATE_UPDATE: &str = "userVoiceStateUpdate";
+    pub const USER_VOICE_MOVED: &str = "userVoiceMoved";
+    pub const USER_VOICE_REACTION: &str = "userVoiceReaction";
+    pub const VOICE_CHANNEL_STATE_UPDATE: &str = "voiceChannelStateUpdate";
+    pub const VOICE_ADD_EXTERNAL_STREAM: &str = "voiceAddExternalStream";
+    pub const VOICE_UPDATE_EXTERNAL_STREAM: &str = "voiceUpdateExternalStream";
+    pub const VOICE_REMOVE_EXTERNAL_STREAM: &str = "voiceRemoveExternalStream";
+    pub const EMOJI_CREATE: &str = "emojiCreate";
+    pub const EMOJI_UPDATE: &str = "emojiUpdate";
+    pub const EMOJI_DELETE: &str = "emojiDelete";
+    pub const ROLE_CREATE: &str = "roleCreate";
+    pub const ROLE_UPDATE: &str = "roleUpdate";
+    pub const ROLE_DELETE: &str = "roleDelete";
     pub const USER_CREATE: &str = "userCreate";
+    pub const USER_UPDATE: &str = "userUpdate";
+    pub const USER_DELETE: &str = "userDelete";
+    pub const SERVER_SETTINGS_UPDATE: &str = "serverSettingsUpdate";
+    pub const PLUGIN_LOG: &str = "pluginLog";
+    pub const PLUGIN_COMMANDS_CHANGE: &str = "pluginCommandsChange";
+    pub const PLUGIN_COMPONENTS_CHANGE: &str = "pluginComponentsChange";
+    pub const PLUGIN_CAPABILITY_ACCESS_CHANGE: &str = "pluginCapabilityAccessChange";
+    pub const PLUGIN_METADATA_CHANGE: &str = "pluginMetadataChange";
+    pub const PLUGIN_PUSH: &str = "pluginPush";
+    pub const PLUGIN_EPHEMERAL_RESPONSE: &str = "pluginEphemeralResponse";
+    pub const CATEGORY_CREATE: &str = "categoryCreate";
+    pub const CATEGORY_UPDATE: &str = "categoryUpdate";
+    pub const CATEGORY_DELETE: &str = "categoryDelete";
+    pub const DM_CONVERSATION_UPDATE: &str = "dmConversationUpdate";
 }

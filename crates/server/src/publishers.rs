@@ -1,0 +1,101 @@
+//! Realtime events (`db/publishers.ts`): build the payload once and hand it to the
+//! users it concerns.
+
+use crate::{
+    messages, permissions, queries, settings,
+    state::{AppState, events},
+};
+use serde_json::json;
+
+/// `publishMessage`: the message to everyone online who can see the channel, and for a
+/// root message, one more unread to everyone but its author
+pub async fn publish_message(
+    state: &AppState,
+    message_id: i64,
+    channel_id: i64,
+    create: bool,
+) -> Result<(), sqlx::Error> {
+    let Some(message) = messages::get_message(state, message_id).await? else {
+        return Ok(());
+    };
+
+    let audience = permissions::affected_online_user_ids(state, channel_id, "VIEW_CHANNEL").await?;
+    let topic = if create {
+        events::NEW_MESSAGE
+    } else {
+        events::MESSAGE_UPDATE
+    };
+    let author = message.get("userId").and_then(serde_json::Value::as_i64);
+    let is_reply = !message
+        .get("parentMessageId")
+        .unwrap_or(&serde_json::Value::Null)
+        .is_null();
+
+    state.pubsub.publish_for(audience.clone(), topic, message);
+
+    if is_reply {
+        return Ok(());
+    }
+
+    let others: Vec<i64> = audience
+        .into_iter()
+        .filter(|id| Some(*id) != author)
+        .collect();
+
+    if !others.is_empty() {
+        state.pubsub.publish_for(
+            others,
+            events::CHANNEL_READ_STATES_DELTA,
+            json!({ "channelId": channel_id, "delta": 1 }),
+        );
+    }
+
+    Ok(())
+}
+
+/// `publishDirectMessageConversation`: one conversation's state, to that participant
+pub async fn publish_dm_conversation(
+    state: &AppState,
+    user_id: i64,
+    channel_id: i64,
+) -> Result<(), sqlx::Error> {
+    let conversation = queries::get_direct_message_conversations(&state.pool, user_id)
+        .await?
+        .into_iter()
+        .find(|c| c.get("channelId").and_then(serde_json::Value::as_i64) == Some(channel_id));
+
+    if let Some(conversation) = conversation {
+        state
+            .pubsub
+            .publish_for(vec![user_id], events::DM_CONVERSATION_UPDATE, conversation);
+    }
+
+    Ok(())
+}
+
+/// `publishChannelPermissions`: each user's resolved channel permissions, to them
+pub async fn publish_channel_permissions(
+    state: &AppState,
+    user_ids: &[i64],
+) -> Result<(), sqlx::Error> {
+    for user_id in user_ids {
+        let permissions = queries::get_all_channel_user_permissions(&state.pool, *user_id).await?;
+        state.pubsub.publish_for(
+            vec![*user_id],
+            events::CHANNEL_PERMISSIONS_UPDATE,
+            permissions,
+        );
+    }
+
+    Ok(())
+}
+
+/// `publishSettings`: the public settings, to everyone
+pub async fn publish_settings(state: &AppState) -> Result<(), sqlx::Error> {
+    let settings = settings::get(state).await?;
+    state.pubsub.publish(
+        events::SERVER_SETTINGS_UPDATE,
+        settings::public(state, &settings),
+    );
+    Ok(())
+}

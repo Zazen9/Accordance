@@ -17,6 +17,12 @@ pub struct Paths {
     pub db: PathBuf,
     pub backups: PathBuf,
     pub config_ini: PathBuf,
+    /// stored files, served at `/public`
+    pub public: PathBuf,
+    /// uploads waiting to be saved
+    pub tmp: PathBuf,
+    /// uploads while they arrive
+    pub uploads: PathBuf,
 }
 
 impl Paths {
@@ -36,6 +42,9 @@ impl Paths {
             db: data.join("db.sqlite"),
             backups: data.join("backups"),
             config_ini: data.join("config.ini"),
+            public: data.join("public"),
+            tmp: data.join("tmp"),
+            uploads: data.join("uploads"),
             data,
         }
     }

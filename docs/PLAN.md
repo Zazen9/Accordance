@@ -98,8 +98,33 @@ Mark the step being worked on with **(in progress)**.
       45 hash/timestamp pairs, foreign keys and message relations on a reference
       upgrade. The fixture can be regenerated with
       `python /tmp/accordance-s1-pre0018.py` from the workspace root.
-  - **S2 Text**: roles and permissions, channels, categories, messages, DMs,
+  - **S2 Text (in progress)**: roles and permissions, channels, categories, messages, DMs,
     threads, uploads and `/public`, files, pub/sub events.
+    - Slice 1 done (2026-12-01): what the Rust client uses. Ported:
+      - every non-voice subscription, with the reference topics and targeting;
+      - `messages.get` (pages, jump windows, thread summaries, files,
+        reactions, reply previews, media-proxy link previews);
+      - `messages.send` with attachments, through an `ammonia` sanitizer with
+        the reference allow-lists;
+      - `dms.open`, `others.updateSettings`, `others.changeLogo`;
+      - `POST /upload` and `GET /public` (signed links, ETag, ranges);
+      - channel access checks and event audiences (`permissions.rs`).
+      The Rust web client works against the Rust server, checked with two
+      accounts. It signed in and showed history with attachments, the DM list,
+      and live channel messages and DMs, with no client or server errors.
+      `compare.ts ... chat` matched the reference on history, sanitized
+      content, the upload, `/public` headers, DMs and rejected requests.
+      The only difference was the error stack the reference adds in
+      development.
+    - Next in S2:
+      - link previews (`enqueueProcessMetadata` fetches linked pages; port
+        its safeguards);
+      - thread replies (following, mentions, `threads.*`);
+      - message edit, delete, reactions, pins, typing, mark as read;
+      - channels and categories (create, update, delete, reorder,
+        permissions); roles; emojis;
+      - user profile updates, avatars and banners.
+      Uploads are kept as sent: the optional WebP optimization is not ported.
     - Suggested first slice: use the same channel visibility rules for
       `others.joinServer` and `messages.get`. Compare history ordering and
       pagination with the reference, then verify that a private channel or DM
@@ -1637,6 +1662,10 @@ let users select supported resolution and frame rate combinations, and show the 
 quality if the stream falls back to 1080p30.
 
 ## Status log
+
+- 2026-12-01: S2 slice 1: messages, DMs, uploads, `/public`, settings and all
+  non-voice subscriptions on the Rust server. The Rust web client chats on it
+  with two accounts, and the chat scenario matches the reference.
 
 - 2026-12-01: S1 done: `crates/server` (axum, sqlx, Drizzle-compatible migrator,
   seed, `/healthz`, `/info`, `/login`, tRPC WebSocket, handshake, joinServer,

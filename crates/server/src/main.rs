@@ -6,8 +6,13 @@
 mod auth;
 mod config;
 mod db;
+mod files;
 mod http;
+mod messages;
+mod permissions;
+mod publishers;
 mod queries;
+mod sanitize;
 mod schema;
 mod settings;
 mod state;
@@ -34,7 +39,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         pool.close().await;
         return Ok(());
     }
-    let state = state::AppState::new(pool, config.clone()).await?;
+    let state = state::AppState::new(pool, config.clone(), paths.clone()).await?;
 
     let app = http::router(state);
     let host = if config.server.host.is_empty() {

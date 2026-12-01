@@ -14,6 +14,7 @@
 //!   closes the socket when nothing arrives within 10 s
 
 mod error;
+mod procedures;
 mod routes;
 
 pub use error::TrpcError;
@@ -60,6 +61,10 @@ pub struct SessionState {
 }
 
 impl Session {
+    pub fn state(&self) -> &AppState {
+        &self.state
+    }
+
     fn send(&self, value: Value) {
         let _ = self
             .outgoing
@@ -285,7 +290,8 @@ fn handle(
             let session = session.clone();
             tokio::spawn(async move {
                 let response = match routes::call(&session, &request.method, &params.path, params.input).await {
-                    Ok(data) => json!({ "id": id, "result": { "type": "data", "data": data } }),
+                    Ok(Some(data)) => json!({ "id": id, "result": { "type": "data", "data": data } }),
+                    Ok(None) => json!({ "id": id, "result": { "type": "data" } }),
                     Err(error) => {
                         error.log(&params.path);
                         json!({ "id": id, "error": error.shape(Some(&params.path)) })

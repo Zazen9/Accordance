@@ -30,26 +30,117 @@ fn authenticated(session: &Session) -> Result<()> {
     )
 }
 
-fn parse<T: for<'de> Deserialize<'de>>(input: Option<Value>) -> Result<T> {
+pub(super) fn parse<T: for<'de> Deserialize<'de>>(input: Option<Value>) -> Result<T> {
     serde_json::from_value(input.unwrap_or(Value::Null))
         .map_err(|error| TrpcError::new("BAD_REQUEST", &error.to_string()))
 }
+
+/// a procedure's answer: `Some` is sent as `data`; `None` (a procedure that returns
+/// nothing) leaves `data` out, as `JSON.stringify` drops `undefined`
+pub type Output = Option<Value>;
 
 pub async fn call(
     session: &Arc<Session>,
     method: &str,
     path: &str,
     input: Option<Value>,
-) -> Result<Value> {
+) -> Result<Output> {
+    // the two public procedures: the handshake and join are what authenticate
     match (method, path) {
-        ("query", "others.handshake") => handshake(session).await,
-        ("query", "others.joinServer") => join_server(session, input).await,
-        ("mutation", "users.renewToken") => {
-            authenticated(session)?;
-            renew_token(session).await
-        }
+        ("query", "others.handshake") => return handshake(session).await.map(Some),
+        ("query", "others.joinServer") => return join_server(session, input).await.map(Some),
+        _ => {}
+    }
+
+    let known = matches!(
+        (method, path),
+        ("mutation", "users.renewToken")
+            | ("query", "messages.get")
+            | ("mutation", "messages.send")
+            | ("mutation", "dms.open")
+            | ("mutation", "others.updateSettings")
+            | ("mutation", "others.changeLogo")
+    );
+
+    if !known {
+        return Err(not_found(method, path));
+    }
+
+    authenticated(session)?;
+
+    match path {
+        "users.renewToken" => renew_token(session).await.map(Some),
+        "messages.get" => super::procedures::get_messages(session, parse(input)?)
+            .await
+            .map(Some),
+        "messages.send" => super::procedures::send_message(session, parse(input)?)
+            .await
+            .map(Some),
+        "dms.open" => super::procedures::open_direct_message(session, parse(input)?)
+            .await
+            .map(Some),
+        "others.updateSettings" => super::procedures::update_settings(session, input)
+            .await
+            .map(|()| None),
+        "others.changeLogo" => super::procedures::change_logo(session, parse(input)?)
+            .await
+            .map(|()| None),
         _ => Err(not_found(method, path)),
     }
+}
+
+/// every subscription and its topic: `All` for `pubsub.subscribe`, `Own` for
+/// `pubsub.subscribeFor(ctx.userId)`. Voice and plugin subscriptions whose payloads are
+/// built per subscriber come with their phases
+fn subscription_topic(path: &str) -> Option<(&'static str, bool)> {
+    use events::*;
+
+    Some(match path {
+        "categories.onCreate" => (CATEGORY_CREATE, false),
+        "categories.onUpdate" => (CATEGORY_UPDATE, false),
+        "categories.onDelete" => (CATEGORY_DELETE, false),
+        "channels.onCreate" => (CHANNEL_CREATE, true),
+        "channels.onUpdate" => (CHANNEL_UPDATE, true),
+        "channels.onDelete" => (CHANNEL_DELETE, true),
+        "channels.onPermissionsUpdate" => (CHANNEL_PERMISSIONS_UPDATE, true),
+        "channels.onReadStateUpdate" => (CHANNEL_READ_STATES_UPDATE, true),
+        "channels.onReadStateDelta" => (CHANNEL_READ_STATES_DELTA, true),
+        "dms.onConversationUpdate" => (DM_CONVERSATION_UPDATE, true),
+        "emojis.onCreate" => (EMOJI_CREATE, false),
+        "emojis.onUpdate" => (EMOJI_UPDATE, false),
+        "emojis.onDelete" => (EMOJI_DELETE, false),
+        "messages.onNew" => (NEW_MESSAGE, true),
+        "messages.onUpdate" => (MESSAGE_UPDATE, true),
+        "messages.onDelete" => (MESSAGE_DELETE, true),
+        "messages.onTyping" => (MESSAGE_TYPING, true),
+        "messages.onThreadReplyCountUpdate" => (THREAD_REPLY_COUNT_UPDATE, true),
+        "others.onServerSettingsUpdate" => (SERVER_SETTINGS_UPDATE, false),
+        "plugins.onCapabilityAccessChange" => (PLUGIN_CAPABILITY_ACCESS_CHANGE, false),
+        "plugins.onCommandsChange" => (PLUGIN_COMMANDS_CHANGE, false),
+        "plugins.onComponentsChange" => (PLUGIN_COMPONENTS_CHANGE, false),
+        "plugins.onMetadataChange" => (PLUGIN_METADATA_CHANGE, false),
+        "plugins.onPush" => (PLUGIN_PUSH, true),
+        "plugins.onEphemeralResponse" => (PLUGIN_EPHEMERAL_RESPONSE, true),
+        "roles.onCreate" => (ROLE_CREATE, false),
+        "roles.onUpdate" => (ROLE_UPDATE, false),
+        "roles.onDelete" => (ROLE_DELETE, false),
+        "threads.onFollowUpdate" => (THREAD_FOLLOW_UPDATE, true),
+        "users.onJoin" => (USER_JOIN, false),
+        "users.onLeave" => (USER_LEAVE, false),
+        "users.onCreate" => (USER_CREATE, false),
+        "users.onUpdate" => (USER_UPDATE, false),
+        "users.onDelete" => (USER_DELETE, false),
+        "voice.onJoin" => (USER_JOIN_VOICE, true),
+        "voice.onLeave" => (USER_LEAVE_VOICE, true),
+        "voice.onUpdateState" => (USER_VOICE_STATE_UPDATE, true),
+        "voice.onMoved" => (USER_VOICE_MOVED, true),
+        "voice.onReaction" => (USER_VOICE_REACTION, true),
+        "voice.onChannelStateUpdate" => (VOICE_CHANNEL_STATE_UPDATE, true),
+        "voice.onAddExternalStream" => (VOICE_ADD_EXTERNAL_STREAM, true),
+        "voice.onUpdateExternalStream" => (VOICE_UPDATE_EXTERNAL_STREAM, true),
+        "voice.onRemoveExternalStream" => (VOICE_REMOVE_EXTERNAL_STREAM, true),
+        _ => return None,
+    })
 }
 
 pub fn subscribe(
@@ -57,22 +148,25 @@ pub fn subscribe(
     path: &str,
     _input: Option<Value>,
 ) -> Result<BoxStream<'static, Value>> {
-    let topic = match path {
-        "users.onJoin" => events::USER_JOIN,
-        "users.onLeave" => events::USER_LEAVE,
-        "users.onCreate" => events::USER_CREATE,
-        _ => return Err(not_found("subscription", path)),
+    let Some((topic, own)) = subscription_topic(path) else {
+        return Err(not_found("subscription", path));
     };
 
     authenticated(session)?;
-    Ok(topic_stream(session, topic).boxed())
+    let user = own.then_some(session.user.id);
+    Ok(topic_stream(session, topic, user).boxed())
 }
 
-/// `pubsub.subscribe(topic)`: every untargeted event on the topic
-fn topic_stream(session: &Session, topic: &'static str) -> impl Stream<Item = Value> + use<> {
+/// `pubsub.subscribe(topic)` (untargeted events) or, with a user,
+/// `pubsub.subscribeFor(user, topic)` (events targeted at them)
+fn topic_stream(
+    session: &Session,
+    topic: &'static str,
+    user: Option<i64>,
+) -> impl Stream<Item = Value> + use<> {
     BroadcastStream::new(session.state.pubsub.receiver()).filter_map(move |event| {
         let value = match event {
-            Ok(event) if is_for(&event, topic) => Some(event.payload.clone()),
+            Ok(event) if is_for(&event, topic, user) => Some(event.payload.clone()),
             Ok(_) => None,
             Err(BroadcastStreamRecvError::Lagged(skipped)) => {
                 tracing::warn!("a subscriber to {topic} fell behind by {skipped} events");
@@ -84,8 +178,16 @@ fn topic_stream(session: &Session, topic: &'static str) -> impl Stream<Item = Va
     })
 }
 
-fn is_for(event: &Event, topic: &str) -> bool {
-    event.topic == topic && event.targets.is_none()
+fn is_for(event: &Event, topic: &str, user: Option<i64>) -> bool {
+    if event.topic != topic {
+        return false;
+    }
+
+    match (&event.targets, user) {
+        (None, None) => true,
+        (Some(targets), Some(user)) => targets.contains(&user),
+        _ => false,
+    }
 }
 
 /// `others.handshake` (public: it starts the join)
