@@ -4,6 +4,7 @@
 use crate::{
     config::{Config, Paths},
     files::TempFiles,
+    voice::Voice,
 };
 use serde_json::Value;
 use sqlx::SqlitePool;
@@ -25,6 +26,7 @@ pub struct Inner {
     pub secret: String,
     pub presence: Presence,
     pub pubsub: PubSub,
+    pub voice: Voice,
 }
 
 impl std::ops::Deref for AppState {
@@ -43,6 +45,21 @@ impl AppState {
                 .await
                 .map_err(|error| format!("server settings: {error}"))?;
 
+        let pubsub = PubSub::new();
+        let voice = Voice::start(&config, pubsub.clone()).await?;
+
+        // `initVoiceRuntimes`: every voice channel but DMs gets a room
+        let voice_channels: Vec<i64> = sqlx::query_scalar(
+            "SELECT id FROM channels WHERE type = 'VOICE' AND is_dm_channel = 0",
+        )
+        .fetch_all(&pool)
+        .await
+        .map_err(|error| format!("voice channels: {error}"))?;
+
+        for channel_id in voice_channels {
+            voice.create_runtime(channel_id).await?;
+        }
+
         Ok(Self(Arc::new(Inner {
             pool,
             config,
@@ -50,7 +67,8 @@ impl AppState {
             temp_files: TempFiles::default(),
             secret: secret.ok_or("secret token not found in the server settings")?,
             presence: Presence::default(),
-            pubsub: PubSub::new(),
+            pubsub,
+            voice,
         })))
     }
 }
@@ -128,9 +146,12 @@ impl Presence {
 pub struct Event {
     pub topic: &'static str,
     pub targets: Option<Vec<i64>>,
+    /// for `subscribeForChannel` listeners: the voice room it concerns
+    pub channel: Option<i64>,
     pub payload: Value,
 }
 
+#[derive(Clone)]
 pub struct PubSub {
     sender: broadcast::Sender<Arc<Event>>,
 }
@@ -146,6 +167,7 @@ impl PubSub {
         let _ = self.sender.send(Arc::new(Event {
             topic,
             targets: None,
+            channel: None,
             payload,
         }));
     }
@@ -154,6 +176,17 @@ impl PubSub {
         let _ = self.sender.send(Arc::new(Event {
             topic,
             targets: Some(user_ids),
+            channel: None,
+            payload,
+        }));
+    }
+
+    /// `publishForChannel`: to the listeners of one voice room
+    pub fn publish_for_channel(&self, channel_id: i64, topic: &'static str, payload: Value) {
+        let _ = self.sender.send(Arc::new(Event {
+            topic,
+            targets: None,
+            channel: Some(channel_id),
             payload,
         }));
     }
@@ -189,6 +222,8 @@ pub mod events {
     pub const VOICE_ADD_EXTERNAL_STREAM: &str = "voiceAddExternalStream";
     pub const VOICE_UPDATE_EXTERNAL_STREAM: &str = "voiceUpdateExternalStream";
     pub const VOICE_REMOVE_EXTERNAL_STREAM: &str = "voiceRemoveExternalStream";
+    pub const VOICE_NEW_PRODUCER: &str = "voiceNewProducer";
+    pub const VOICE_PRODUCER_CLOSED: &str = "voiceProducerClosed";
     pub const EMOJI_CREATE: &str = "emojiCreate";
     pub const EMOJI_UPDATE: &str = "emojiUpdate";
     pub const EMOJI_DELETE: &str = "emojiDelete";

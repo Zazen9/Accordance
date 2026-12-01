@@ -21,6 +21,7 @@ mod profile;
 mod roles;
 mod routes;
 mod validation;
+mod voice;
 
 pub use error::TrpcError;
 
@@ -63,9 +64,19 @@ pub struct SessionState {
     /// set by `others.joinServer`; protected procedures need it
     pub authenticated: bool,
     pub handshake_hash: String,
+    /// the voice room this connection joined (`ctx.currentVoiceChannelId`)
+    pub voice_channel: Option<i64>,
 }
 
 impl Session {
+    pub fn voice_channel(&self) -> Option<i64> {
+        self.mutable.lock().unwrap().voice_channel
+    }
+
+    pub fn set_voice_channel(&self, channel_id: Option<i64>) {
+        self.mutable.lock().unwrap().voice_channel = channel_id;
+    }
+
     pub fn state(&self) -> &AppState {
         &self.state
     }
@@ -351,7 +362,17 @@ async fn on_close(session: &Session) {
         return;
     }
 
-    if session.state.presence.remove(session.user.id, session.id) {
+    let last = session.state.presence.remove(session.user.id, session.id);
+
+    // `handleSocketClose`: the call goes with the last connection, or with the one that
+    // joined it
+    if let Some(runtime) = session.state.voice.runtime_of_user(session.user.id)
+        && (last || session.voice_channel() == Some(runtime.id))
+    {
+        voice::remove_user_from_voice(&session.state, &runtime, session.user.id).await;
+    }
+
+    if last {
         session
             .state
             .pubsub

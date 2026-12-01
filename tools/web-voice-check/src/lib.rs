@@ -14,6 +14,24 @@ use wasm_bindgen::prelude::*;
 
 const DEV_ENV: &str = include_str!("../../dev-server.env.example");
 
+/// `?server=http://host:port` on the page, else the dev server from the env file
+fn server_address(env: &HashMap<&'static str, &'static str>) -> String {
+    web_sys::window()
+        .and_then(|window| window.location().search().ok())
+        .and_then(|search| {
+            search
+                .trim_start_matches('?')
+                .split('&')
+                .find_map(|pair| pair.strip_prefix("server=").map(str::to_owned))
+        })
+        .and_then(|value| {
+            js_sys::decode_uri_component(&value)
+                .ok()
+                .and_then(|v| v.as_string())
+        })
+        .unwrap_or_else(|| env["ACCORDANCE_TEST_URL"].to_owned())
+}
+
 fn dev_env() -> HashMap<&'static str, &'static str> {
     DEV_ENV
         .lines()
@@ -38,7 +56,7 @@ fn log(line: &str) {
 
 async fn signed_in(account: u8) -> Result<(Session, JoinedServer), String> {
     let env = dev_env();
-    let server = ServerUrl::parse(env["ACCORDANCE_TEST_URL"]).map_err(|e| e.to_string())?;
+    let server = ServerUrl::parse(&server_address(&env)).map_err(|e| e.to_string())?;
     let token = accordance_api::login(
         &server,
         env[format!("ACCORDANCE_TEST_IDENTITY_{account}").as_str()],

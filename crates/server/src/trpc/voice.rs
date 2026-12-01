@@ -1,0 +1,531 @@
+//! Voice procedures (`routers/voice`). Each acts on the room the connection joined
+//! (`getCurrentVoiceRuntime`). Presence events go to the room and to everyone online who
+//! can see the channel (`publishVoicePresence`); producer events go to the room only.
+//!
+//! Not yet ported (S3 slice V2): `setConsumerQuality`, `sendReaction`, moderator moves
+//! and server mutes, quality layer validation, and stopping streams a permission change
+//! revokes. Plugin hooks and external streams are S5; per-route rate limits are S4.
+
+use super::{Session, TrpcError, error::invariant};
+use crate::{
+    permissions,
+    state::{AppState, events},
+    voice::{StreamKind, UserStateUpdate, VoiceRuntime},
+};
+use mediasoup::prelude::*;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+type Result<T> = std::result::Result<T, TrpcError>;
+
+/// `publishVoicePresence`: the room, the user the event is about, and everyone online
+/// who can see the channel
+pub async fn publish_presence(
+    state: &AppState,
+    runtime: &VoiceRuntime,
+    members: Vec<i64>,
+    topic: &'static str,
+    payload: Value,
+) {
+    let mut audience = members;
+
+    if let Some(user) = payload.get("userId").and_then(Value::as_i64)
+        && !audience.contains(&user)
+    {
+        audience.push(user);
+    }
+
+    match permissions::affected_online_user_ids(state, runtime.id, "VIEW_CHANNEL").await {
+        Ok(viewers) => {
+            for viewer in viewers {
+                if !audience.contains(&viewer) {
+                    audience.push(viewer);
+                }
+            }
+        }
+        Err(error) => tracing::error!("voice presence audience: {error}"),
+    }
+
+    state.pubsub.publish_for(audience, topic, payload);
+}
+
+/// `publishChannelState`: the call started (or ended)
+async fn publish_channel_state(state: &AppState, runtime: &VoiceRuntime, members: Vec<i64>) {
+    let active_since = runtime.voice_map_entry()["activeSince"].clone();
+
+    publish_presence(
+        state,
+        runtime,
+        members,
+        events::VOICE_CHANNEL_STATE_UPDATE,
+        json!({ "channelId": runtime.id, "state": { "activeSince": active_since } }),
+    )
+    .await;
+}
+
+/// `removeUserFromVoice`: out of the room, everyone told, and a channel the user can no
+/// longer see taken off their list
+pub async fn remove_user_from_voice(state: &AppState, runtime: &Arc<VoiceRuntime>, user_id: i64) {
+    let members = runtime.user_ids();
+    let ended = runtime.remove_user(user_id);
+
+    if ended {
+        publish_channel_state(state, runtime, members).await;
+    }
+
+    publish_presence(
+        state,
+        runtime,
+        runtime.user_ids(),
+        events::USER_LEAVE_VOICE,
+        json!({ "channelId": runtime.id, "userId": user_id }),
+    )
+    .await;
+
+    // `unpublishHiddenChannelFromUser`
+    let can_view =
+        permissions::channel_user_can(&state.pool, runtime.id, user_id, "VIEW_CHANNEL", false)
+            .await
+            .unwrap_or(true);
+
+    if !can_view {
+        state.pubsub.publish_for(
+            vec![user_id],
+            events::CHANNEL_DELETE,
+            Value::from(runtime.id),
+        );
+
+        for member in runtime.user_ids() {
+            state.pubsub.publish_for(
+                vec![user_id],
+                events::USER_LEAVE_VOICE,
+                json!({ "channelId": runtime.id, "userId": member }),
+            );
+        }
+    }
+}
+
+/// `getCurrentVoiceRuntime`
+async fn current_runtime(session: &Session) -> Result<(Arc<VoiceRuntime>, i64)> {
+    let state = session.state();
+    permissions::needs_permission(&state.pool, session.user.id, "JOIN_VOICE_CHANNELS").await?;
+
+    let Some(channel_id) = session.voice_channel() else {
+        return Err(TrpcError::new(
+            "BAD_REQUEST",
+            "User is not in a voice channel",
+        ));
+    };
+    let Some(runtime) = state.voice.runtime(channel_id) else {
+        return Err(TrpcError::new(
+            "INTERNAL_SERVER_ERROR",
+            "Voice runtime not found for this channel",
+        ));
+    };
+
+    Ok((runtime, channel_id))
+}
+
+async fn channel_can(
+    state: &AppState,
+    channel_id: i64,
+    user_id: i64,
+    permission: &str,
+) -> Result<bool> {
+    Ok(permissions::channel_user_can(&state.pool, channel_id, user_id, permission, true).await?)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JoinState {
+    #[serde(default)]
+    mic_muted: bool,
+    #[serde(default)]
+    sound_muted: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JoinInput {
+    channel_id: i64,
+    state: JoinState,
+}
+
+/// `voice.join`: into the room (out of any other), answering the router's capabilities
+pub async fn join(session: &Session, input: JoinInput) -> Result<Value> {
+    let state = session.state();
+    let pool = &state.pool;
+    let user_id = session.user.id;
+
+    permissions::needs_permission(pool, user_id, "JOIN_VOICE_CHANNELS").await?;
+    permissions::needs_channel_permission(pool, input.channel_id, user_id, "JOIN").await?;
+
+    let channel: Option<(String, i64, String)> =
+        sqlx::query_as("SELECT type, is_dm_channel, name FROM channels WHERE id = ?")
+            .bind(input.channel_id)
+            .fetch_optional(pool)
+            .await?;
+    let Some((kind, is_dm, name)) = channel else {
+        return Err(TrpcError::new("NOT_FOUND", "Channel not found"));
+    };
+
+    invariant(
+        kind == "VOICE",
+        "BAD_REQUEST",
+        "Channel is not a voice channel",
+    )?;
+    invariant(
+        is_dm == 0,
+        "BAD_REQUEST",
+        "Cannot join a direct message channel as a voice channel",
+    )?;
+
+    let can_speak = channel_can(state, input.channel_id, user_id, "SPEAK").await?;
+
+    let Some(runtime) = state.voice.runtime(input.channel_id) else {
+        return Err(TrpcError::new(
+            "INTERNAL_SERVER_ERROR",
+            "Voice runtime not found for this channel",
+        ));
+    };
+
+    if let Some(previous) = state.voice.runtime_of_user(user_id) {
+        remove_user_from_voice(state, &previous, user_id).await;
+    }
+
+    let started = runtime.add_user(
+        user_id,
+        crate::voice::UserState {
+            mic_muted: input.state.mic_muted || !can_speak,
+            sound_muted: input.state.sound_muted,
+            ..Default::default()
+        },
+    );
+
+    if started {
+        publish_channel_state(state, &runtime, runtime.user_ids()).await;
+    }
+
+    session.set_voice_channel(Some(input.channel_id));
+
+    publish_presence(
+        state,
+        &runtime,
+        runtime.user_ids(),
+        events::USER_JOIN_VOICE,
+        json!({ "channelId": input.channel_id, "userId": user_id, "state": runtime.user_state(user_id) }),
+    )
+    .await;
+
+    tracing::info!("{} joined voice channel {name}", session.user.name);
+
+    Ok(json!({ "routerRtpCapabilities": runtime.rtp_capabilities() }))
+}
+
+/// `voice.leave`
+pub async fn leave(session: &Session) -> Result<()> {
+    let state = session.state();
+    let (runtime, channel_id) = current_runtime(session).await?;
+
+    let kind: Option<String> = sqlx::query_scalar("SELECT type FROM channels WHERE id = ?")
+        .bind(channel_id)
+        .fetch_optional(&state.pool)
+        .await?;
+    let Some(kind) = kind else {
+        return Err(TrpcError::new("NOT_FOUND", "Channel not found"));
+    };
+
+    invariant(
+        kind == "VOICE",
+        "BAD_REQUEST",
+        "Channel is not a voice channel",
+    )?;
+    invariant(
+        runtime.has_user(session.user.id),
+        "BAD_REQUEST",
+        "User not in voice channel",
+    )?;
+
+    remove_user_from_voice(state, &runtime, session.user.id).await;
+    session.set_voice_channel(None);
+    Ok(())
+}
+
+/// `voice.createProducerTransport` / `voice.createConsumerTransport`
+pub async fn create_transport(session: &Session, producing: bool) -> Result<Value> {
+    let (runtime, _) = current_runtime(session).await?;
+
+    runtime
+        .create_user_transport(session.user.id, producing)
+        .await
+        .map_err(TrpcError::internal)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectInput {
+    dtls_parameters: Value,
+}
+
+/// `voice.connectProducerTransport` / `voice.connectConsumerTransport`
+pub async fn connect_transport(
+    session: &Session,
+    input: ConnectInput,
+    producing: bool,
+) -> Result<()> {
+    let (runtime, _) = current_runtime(session).await?;
+    let Some(transport) = runtime.transport(session.user.id, producing) else {
+        let side = if producing { "Producer" } else { "Consumer" };
+        return Err(TrpcError::new(
+            "NOT_FOUND",
+            &format!("{side} transport not found"),
+        ));
+    };
+
+    let dtls_parameters: DtlsParameters = serde_json::from_value(input.dtls_parameters)
+        .map_err(|error| TrpcError::new("INTERNAL_SERVER_ERROR", &error.to_string()))?;
+
+    transport
+        .connect(WebRtcTransportRemoteParameters { dtls_parameters })
+        .await
+        .map_err(|error| TrpcError::new("INTERNAL_SERVER_ERROR", &error.to_string()))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProduceInput {
+    #[allow(dead_code)]
+    transport_id: String,
+    kind: StreamKind,
+    rtp_parameters: Value,
+    quality_layers: Option<Value>,
+}
+
+/// `STREAM_KIND_PERMISSIONS`: the channel permission, and the server one, to send a kind
+fn stream_permissions(kind: StreamKind) -> Option<(&'static str, Option<&'static str>)> {
+    match kind {
+        StreamKind::Audio => Some(("SPEAK", None)),
+        StreamKind::Video => Some(("WEBCAM", Some("ENABLE_WEBCAM"))),
+        StreamKind::Screen | StreamKind::ScreenAudio => {
+            Some(("SHARE_SCREEN", Some("SHARE_SCREEN")))
+        }
+        _ => None,
+    }
+}
+
+/// `voice.produce`: a stream from the user; the room hears of it
+pub async fn produce(session: &Session, input: ProduceInput) -> Result<Value> {
+    let Some((channel_permission, server_permission)) = stream_permissions(input.kind) else {
+        return Err(TrpcError::new("BAD_REQUEST", "Invalid stream kind"));
+    };
+
+    let state = session.state();
+    let user_id = session.user.id;
+    let (runtime, channel_id) = current_runtime(session).await?;
+
+    invariant(
+        channel_can(state, channel_id, user_id, channel_permission).await?,
+        "FORBIDDEN",
+        "Insufficient channel permissions",
+    )?;
+
+    if let Some(permission) = server_permission {
+        permissions::needs_permission(&state.pool, user_id, permission).await?;
+    }
+
+    let Some(transport) = runtime.transport(user_id, true) else {
+        return Err(TrpcError::new("NOT_FOUND", "Producer transport not found"));
+    };
+
+    let rtp_parameters: RtpParameters = serde_json::from_value(input.rtp_parameters)
+        .map_err(|error| TrpcError::new("INTERNAL_SERVER_ERROR", &error.to_string()))?;
+    let mut options = ProducerOptions::new(input.kind.media_kind(), rtp_parameters);
+    options.app_data = AppData::new(json!({ "kind": input.kind.as_str(), "userId": user_id }));
+
+    let producer = transport
+        .produce(options)
+        .await
+        .map_err(|error| TrpcError::new("INTERNAL_SERVER_ERROR", &error.to_string()))?;
+    let producer_id = producer.id().to_string();
+
+    runtime.add_producer(user_id, input.kind, producer, input.quality_layers);
+
+    state.pubsub.publish_for_channel(
+        channel_id,
+        events::VOICE_NEW_PRODUCER,
+        json!({ "channelId": channel_id, "remoteId": user_id, "kind": input.kind.as_str() }),
+    );
+
+    Ok(Value::from(producer_id))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConsumeInput {
+    kind: StreamKind,
+    remote_id: i64,
+    rtp_capabilities: Value,
+    paused: Option<bool>,
+}
+
+/// `voice.consume`: a stream of someone in the room, for this user
+pub async fn consume(session: &Session, input: ConsumeInput) -> Result<Value> {
+    let user_id = session.user.id;
+    let (runtime, _) = current_runtime(session).await?;
+
+    let Some(producer) = runtime.producer(input.remote_id, input.kind) else {
+        return Err(TrpcError::new("NOT_FOUND", "Producer not found"));
+    };
+    let Some(transport) = runtime.transport(user_id, false) else {
+        return Err(TrpcError::new("NOT_FOUND", "Consumer transport not found"));
+    };
+
+    let capabilities: RtpCapabilities =
+        serde_json::from_value(input.rtp_capabilities).unwrap_or_default();
+
+    if !runtime.can_consume(&producer.id(), &capabilities) {
+        tracing::warn!(
+            "user {user_id} cannot consume the {} stream of user {}",
+            input.kind.as_str(),
+            input.remote_id
+        );
+        return Err(TrpcError::new(
+            "PRECONDITION_FAILED",
+            "Your browser can't play the video codec this stream uses.",
+        ));
+    }
+
+    let mut options = ConsumerOptions::new(producer.id(), capabilities);
+    options.paused = input.paused.unwrap_or(false);
+
+    let consumer = transport
+        .consume(options)
+        .await
+        .map_err(|error| TrpcError::new("INTERNAL_SERVER_ERROR", &error.to_string()))?;
+
+    let answer = json!({
+        "producerId": producer.id().to_string(),
+        "consumerId": consumer.id().to_string(),
+        "consumerKind": input.kind.as_str(),
+        "consumerRtpParameters": consumer.rtp_parameters(),
+        "consumerType": consumer.r#type(),
+        "qualityLayers": runtime.quality_layers(input.remote_id, input.kind),
+    });
+
+    runtime.add_consumer(
+        user_id,
+        input.remote_id,
+        input.kind,
+        consumer,
+        producer.id(),
+    );
+    Ok(answer)
+}
+
+/// `voice.getProducers`
+pub async fn get_producers(session: &Session) -> Result<Value> {
+    let (runtime, _) = current_runtime(session).await?;
+    Ok(runtime.remote_ids(session.user.id))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KindInput {
+    kind: StreamKind,
+}
+
+/// `voice.closeProducer`: quietly nothing when the user already left or the stream is
+/// already gone
+pub async fn close_producer(session: &Session, input: KindInput) -> Result<()> {
+    let state = session.state();
+    permissions::needs_permission(&state.pool, session.user.id, "JOIN_VOICE_CHANNELS").await?;
+
+    let Some(channel_id) = session.voice_channel() else {
+        return Ok(());
+    };
+    let Some(runtime) = state.voice.runtime(channel_id) else {
+        return Err(TrpcError::new(
+            "INTERNAL_SERVER_ERROR",
+            "Voice runtime not found for this channel",
+        ));
+    };
+    let Some(producer) = runtime.remove_producer(session.user.id, input.kind) else {
+        return Ok(());
+    };
+
+    let producer_id = producer.id().to_string();
+    drop(producer);
+
+    state.pubsub.publish_for_channel(
+        channel_id,
+        events::VOICE_PRODUCER_CLOSED,
+        json!({
+            "channelId": channel_id,
+            "remoteId": session.user.id,
+            "kind": input.kind.as_str(),
+            "producerId": producer_id,
+        }),
+    );
+    Ok(())
+}
+
+/// `voice.updateState`: fields the user may not change here are ignored
+pub async fn update_state(session: &Session, input: UserStateUpdate) -> Result<()> {
+    let state = session.state();
+    let user_id = session.user.id;
+    let (runtime, channel_id) = current_runtime(session).await?;
+
+    let mut update = input;
+
+    if !channel_can(state, channel_id, user_id, "SPEAK").await? {
+        update.mic_muted = None;
+    }
+    if !channel_can(state, channel_id, user_id, "WEBCAM").await? {
+        update.webcam_enabled = None;
+    }
+    if !channel_can(state, channel_id, user_id, "SHARE_SCREEN").await? {
+        update.sharing_screen = None;
+    }
+
+    runtime.update_user_state(user_id, |current| update.apply(current));
+
+    publish_presence(
+        state,
+        &runtime,
+        runtime.user_ids(),
+        events::USER_VOICE_STATE_UPDATE,
+        json!({ "channelId": channel_id, "userId": user_id, "state": runtime.user_state(user_id) }),
+    )
+    .await;
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PausedInput {
+    remote_id: i64,
+    kind: StreamKind,
+    paused: bool,
+}
+
+/// `voice.setConsumerPaused`
+pub async fn set_consumer_paused(session: &Session, input: PausedInput) -> Result<()> {
+    invariant(
+        !matches!(input.kind, StreamKind::Audio | StreamKind::ExternalAudio),
+        "BAD_REQUEST",
+        "Invalid stream kind",
+    )?;
+
+    let (runtime, _) = current_runtime(session).await?;
+    let Some(consumer) = runtime.consumer(session.user.id, input.remote_id, input.kind) else {
+        return Err(TrpcError::new("NOT_FOUND", "Consumer not found"));
+    };
+
+    let result = if input.paused {
+        consumer.pause().await
+    } else {
+        consumer.resume().await
+    };
+    result.map_err(|error| TrpcError::new("INTERNAL_SERVER_ERROR", &error.to_string()))
+}

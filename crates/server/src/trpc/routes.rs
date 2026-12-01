@@ -93,6 +93,18 @@ pub async fn call(
             | ("query", "threads.getFollowed")
             | ("mutation", "threads.setFollow")
             | ("mutation", "threads.markAsRead")
+            | ("mutation", "voice.join")
+            | ("mutation", "voice.leave")
+            | ("mutation", "voice.createProducerTransport")
+            | ("mutation", "voice.createConsumerTransport")
+            | ("mutation", "voice.connectProducerTransport")
+            | ("mutation", "voice.connectConsumerTransport")
+            | ("mutation", "voice.produce")
+            | ("mutation", "voice.consume")
+            | ("query", "voice.getProducers")
+            | ("mutation", "voice.closeProducer")
+            | ("mutation", "voice.updateState")
+            | ("mutation", "voice.setConsumerPaused")
             | ("mutation", "users.update")
             | ("mutation", "users.updatePassword")
             | ("mutation", "users.changeAvatar")
@@ -190,6 +202,36 @@ pub async fn call(
         "threads.markAsRead" => {
             nothing(procedures::mark_thread_as_read(session, parse(input)?).await)
         }
+        "voice.join" => super::voice::join(session, parse(input)?).await.map(Some),
+        "voice.leave" => nothing(super::voice::leave(session).await),
+        "voice.createProducerTransport" => super::voice::create_transport(session, true)
+            .await
+            .map(Some),
+        "voice.createConsumerTransport" => super::voice::create_transport(session, false)
+            .await
+            .map(Some),
+        "voice.connectProducerTransport" => {
+            nothing(super::voice::connect_transport(session, parse(input)?, true).await)
+        }
+        "voice.connectConsumerTransport" => {
+            nothing(super::voice::connect_transport(session, parse(input)?, false).await)
+        }
+        "voice.produce" => super::voice::produce(session, parse(input)?)
+            .await
+            .map(Some),
+        "voice.consume" => super::voice::consume(session, parse(input)?)
+            .await
+            .map(Some),
+        "voice.getProducers" => super::voice::get_producers(session).await.map(Some),
+        "voice.closeProducer" => {
+            nothing(super::voice::close_producer(session, parse(input)?).await)
+        }
+        "voice.updateState" => {
+            nothing(super::voice::update_state(session, parse_or_empty(input)?).await)
+        }
+        "voice.setConsumerPaused" => {
+            nothing(super::voice::set_consumer_paused(session, parse(input)?).await)
+        }
         "users.update" => nothing(super::profile::update(session, parse(input)?).await),
         "users.updatePassword" => {
             nothing(super::profile::update_password(session, parse(input)?).await)
@@ -279,25 +321,54 @@ pub fn subscribe(
     path: &str,
     _input: Option<Value>,
 ) -> Result<BoxStream<'static, Value>> {
+    // producer events reach the room the connection is in when it subscribes
+    // (`subscribeForChannel`); outside a room, a subscription that never yields
+    let room_topic = match path {
+        "voice.onNewProducer" => Some(events::VOICE_NEW_PRODUCER),
+        "voice.onProducerClosed" => Some(events::VOICE_PRODUCER_CLOSED),
+        _ => None,
+    };
+
+    if let Some(topic) = room_topic {
+        authenticated(session)?;
+        return Ok(match session.voice_channel() {
+            Some(channel) => topic_stream(session, topic, Listener::Room(channel)).boxed(),
+            None => futures::stream::pending().boxed(),
+        });
+    }
+
     let Some((topic, own)) = subscription_topic(path) else {
         return Err(not_found("subscription", path));
     };
 
     authenticated(session)?;
-    let user = own.then_some(session.user.id);
-    Ok(topic_stream(session, topic, user).boxed())
+    let listener = if own {
+        Listener::Own(session.user.id)
+    } else {
+        Listener::All
+    };
+    Ok(topic_stream(session, topic, listener).boxed())
 }
 
 /// `pubsub.subscribe(topic)` (untargeted events) or, with a user,
 /// `pubsub.subscribeFor(user, topic)` (events targeted at them)
+/// who a subscription listens as: everyone (`subscribe`), one user (`subscribeFor`) or
+/// one voice room (`subscribeForChannel`)
+#[derive(Clone, Copy)]
+enum Listener {
+    All,
+    Own(i64),
+    Room(i64),
+}
+
 fn topic_stream(
     session: &Session,
     topic: &'static str,
-    user: Option<i64>,
+    listener: Listener,
 ) -> impl Stream<Item = Value> + use<> {
     BroadcastStream::new(session.state.pubsub.receiver()).filter_map(move |event| {
         let value = match event {
-            Ok(event) if is_for(&event, topic, user) => Some(event.payload.clone()),
+            Ok(event) if is_for(&event, topic, listener) => Some(event.payload.clone()),
             Ok(_) => None,
             Err(BroadcastStreamRecvError::Lagged(skipped)) => {
                 tracing::warn!("a subscriber to {topic} fell behind by {skipped} events");
@@ -309,15 +380,18 @@ fn topic_stream(
     })
 }
 
-fn is_for(event: &Event, topic: &str, user: Option<i64>) -> bool {
+fn is_for(event: &Event, topic: &str, listener: Listener) -> bool {
     if event.topic != topic {
         return false;
     }
 
-    match (&event.targets, user) {
-        (None, None) => true,
-        (Some(targets), Some(user)) => targets.contains(&user),
-        _ => false,
+    match listener {
+        Listener::All => event.targets.is_none() && event.channel.is_none(),
+        Listener::Own(user) => event
+            .targets
+            .as_ref()
+            .is_some_and(|targets| targets.contains(&user)),
+        Listener::Room(channel) => event.channel == Some(channel),
     }
 }
 
@@ -444,8 +518,8 @@ async fn join_server(session: &Session, input: Option<Value>) -> Result<Value> {
     let followed_threads =
         queries::get_followed_threads_for_user(pool, user_id, &channel_ids).await?;
 
-    // every non-DM voice channel has a voice runtime (`initVoiceRuntimes`); until voice is
-    // ported (S3) each is idle: no users, no external streams
+    // `getVoiceMap` and `getExternalStreamsMap` over the visible voice rooms; external
+    // (plugin) streams come with S5
     let mut voice_map = serde_json::Map::new();
     let mut external_streams_map = serde_json::Map::new();
 
@@ -455,9 +529,10 @@ async fn join_server(session: &Session, input: Option<Value>) -> Result<Value> {
 
         if let (true, false, Some(id)) =
             (is_voice, is_dm, channel.get("id").and_then(Value::as_i64))
+            && let Some(runtime) = state.voice.runtime(id)
         {
-            voice_map.insert(id.to_string(), json!({ "users": {}, "activeSince": null }));
-            external_streams_map.insert(id.to_string(), json!([]));
+            voice_map.insert(id.to_string(), runtime.voice_map_entry());
+            external_streams_map.insert(id.to_string(), json!({}));
         }
     }
 

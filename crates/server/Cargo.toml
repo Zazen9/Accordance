@@ -20,6 +20,8 @@ futures.workspace = true
 hex = "0.4"
 html-escape = "0.2.15"
 md-5 = "0.10"
+# needs PYTHON pointing at a Python with pip to build its worker, see docs/PLAN.md
+mediasoup = "0.33"
 mime_guess = "2.0.5"
 percent-encoding = "2.3"
 regex.workspace = true

@@ -1,0 +1,569 @@
+//! One voice channel's room (`VoiceRuntime` in `runtimes/voice.ts`): its router, who is
+//! in it with what state, and each member's transports, producers and consumers. The
+//! state lock is never held across an await: mediasoup handles are cloned out first.
+
+use crate::{
+    db::now_millis,
+    state::{PubSub, events},
+};
+use mediasoup::{prelude::*, types::data_structures::DtlsState};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, Weak},
+};
+
+/// `StreamKind`
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StreamKind {
+    Audio,
+    Video,
+    Screen,
+    ScreenAudio,
+    ExternalVideo,
+    ExternalAudio,
+}
+
+impl StreamKind {
+    pub fn media_kind(self) -> MediaKind {
+        match self {
+            StreamKind::Audio | StreamKind::ScreenAudio | StreamKind::ExternalAudio => {
+                MediaKind::Audio
+            }
+            _ => MediaKind::Video,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            StreamKind::Audio => "audio",
+            StreamKind::Video => "video",
+            StreamKind::Screen => "screen",
+            StreamKind::ScreenAudio => "screen_audio",
+            StreamKind::ExternalVideo => "external_video",
+            StreamKind::ExternalAudio => "external_audio",
+        }
+    }
+}
+
+/// `TVoiceUserState`
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserState {
+    pub mic_muted: bool,
+    pub sound_muted: bool,
+    pub webcam_enabled: bool,
+    pub sharing_screen: bool,
+    pub server_muted: bool,
+}
+
+/// `voice.updateState` input: only the fields sent change
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserStateUpdate {
+    pub mic_muted: Option<bool>,
+    pub sound_muted: Option<bool>,
+    pub webcam_enabled: Option<bool>,
+    pub sharing_screen: Option<bool>,
+}
+
+impl UserStateUpdate {
+    pub fn apply(self, state: &mut UserState) {
+        if let Some(value) = self.mic_muted {
+            state.mic_muted = value;
+        }
+        if let Some(value) = self.sound_muted {
+            state.sound_muted = value;
+        }
+        if let Some(value) = self.webcam_enabled {
+            state.webcam_enabled = value;
+        }
+        if let Some(value) = self.sharing_screen {
+            state.sharing_screen = value;
+        }
+    }
+}
+
+#[derive(Default)]
+struct Room {
+    /// in join order, as the reference keeps them
+    users: Vec<(i64, UserState)>,
+    active_since: Option<i64>,
+    producer_transports: HashMap<i64, WebRtcTransport>,
+    consumer_transports: HashMap<i64, WebRtcTransport>,
+    producers: HashMap<(i64, StreamKind), Producer>,
+    /// per consuming user, by (remote user, kind)
+    consumers: HashMap<i64, HashMap<(i64, StreamKind), Consumer>>,
+    quality_layers: HashMap<(i64, StreamKind), Value>,
+}
+
+pub struct VoiceRuntime {
+    pub id: i64,
+    router: Router,
+    server: WebRtcServer,
+    internal_address: Option<String>,
+    max_bitrate: u64,
+    pubsub: PubSub,
+    room: Mutex<Room>,
+}
+
+/// transport parameters as clients receive them (`TTransportParams`)
+fn transport_params(transport: &WebRtcTransport, internal: Option<&str>) -> Value {
+    let mut candidates: Vec<Value> = transport
+        .ice_candidates()
+        .iter()
+        .map(|candidate| serde_json::to_value(candidate).unwrap_or(Value::Null))
+        .collect();
+
+    // `addInternalIceCandidates`: each candidate again on the internal address, ranked
+    // just above, for LAN clients that cannot reach the public one
+    if let Some(internal) = internal {
+        let internal_v6 = internal.contains(':');
+        let extra: Vec<Value> = candidates
+            .iter()
+            .filter(|c| {
+                let address = c["address"].as_str().unwrap_or("");
+                address != internal && address.contains(':') == internal_v6
+            })
+            .map(|c| {
+                let mut c = c.clone();
+                c["foundation"] = Value::from(format!(
+                    "{}internal",
+                    c["foundation"].as_str().unwrap_or("")
+                ));
+                c["priority"] = Value::from(c["priority"].as_u64().unwrap_or(0) + 1);
+                c["ip"] = Value::from(internal);
+                c["address"] = Value::from(internal);
+                c
+            })
+            .collect();
+        candidates = extra.into_iter().chain(candidates).collect();
+    }
+
+    json!({
+        "id": transport.id().to_string(),
+        "iceParameters": transport.ice_parameters(),
+        "iceCandidates": candidates,
+        "dtlsParameters": transport.dtls_parameters(),
+    })
+}
+
+impl VoiceRuntime {
+    pub fn new(
+        id: i64,
+        router: Router,
+        server: WebRtcServer,
+        internal_address: Option<String>,
+        max_bitrate: u64,
+        pubsub: PubSub,
+    ) -> Self {
+        Self {
+            id,
+            router,
+            server,
+            internal_address,
+            max_bitrate,
+            pubsub,
+            room: Mutex::new(Room::default()),
+        }
+    }
+
+    pub fn rtp_capabilities(&self) -> Value {
+        serde_json::to_value(self.router.rtp_capabilities()).unwrap_or(Value::Null)
+    }
+
+    pub fn has_user(&self, user_id: i64) -> bool {
+        self.room
+            .lock()
+            .unwrap()
+            .users
+            .iter()
+            .any(|(id, _)| *id == user_id)
+    }
+
+    pub fn user_ids(&self) -> Vec<i64> {
+        self.room
+            .lock()
+            .unwrap()
+            .users
+            .iter()
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
+    pub fn user_state(&self, user_id: i64) -> UserState {
+        self.room
+            .lock()
+            .unwrap()
+            .users
+            .iter()
+            .find(|(id, _)| *id == user_id)
+            .map(|(_, state)| *state)
+            .unwrap_or_default()
+    }
+
+    /// `getVoiceMap` entry: `{ users: { id: state }, activeSince }`
+    pub fn voice_map_entry(&self) -> Value {
+        let room = self.room.lock().unwrap();
+        let users: serde_json::Map<String, Value> = room
+            .users
+            .iter()
+            .map(|(id, state)| {
+                (
+                    id.to_string(),
+                    serde_json::to_value(state).unwrap_or(Value::Null),
+                )
+            })
+            .collect();
+
+        json!({ "users": users, "activeSince": room.active_since })
+    }
+
+    /// `addUser`; the first user starts the call. Answers whether it started
+    pub fn add_user(&self, user_id: i64, state: UserState) -> bool {
+        let mut room = self.room.lock().unwrap();
+
+        if room.users.iter().any(|(id, _)| *id == user_id) {
+            return false;
+        }
+
+        room.users.push((user_id, state));
+
+        if room.users.len() == 1 {
+            room.active_since = Some(now_millis());
+            return true;
+        }
+
+        false
+    }
+
+    /// `removeUser`: out of the room with everything they sent or received. Answers
+    /// whether the call ended
+    pub fn remove_user(&self, user_id: i64) -> bool {
+        let dropped;
+        let ended;
+        {
+            let mut room = self.room.lock().unwrap();
+            let was_member = room.users.iter().any(|(id, _)| *id == user_id);
+            ended = was_member && room.users.len() == 1;
+
+            if ended {
+                room.active_since = None;
+            }
+
+            room.users.retain(|(id, _)| *id != user_id);
+            dropped = Self::take_user_resources(&mut room, user_id);
+        }
+
+        // closed outside the lock
+        drop(dropped);
+        ended
+    }
+
+    /// `cleanupUserResources`, handing back what to drop
+    fn take_user_resources(room: &mut Room, user_id: i64) -> Vec<Box<dyn std::any::Any + Send>> {
+        let mut dropped: Vec<Box<dyn std::any::Any + Send>> = Vec::new();
+
+        if let Some(t) = room.producer_transports.remove(&user_id) {
+            dropped.push(Box::new(t));
+        }
+        if let Some(t) = room.consumer_transports.remove(&user_id) {
+            dropped.push(Box::new(t));
+        }
+
+        let keys: Vec<_> = room
+            .producers
+            .keys()
+            .filter(|(id, _)| *id == user_id)
+            .copied()
+            .collect();
+        for key in keys {
+            room.quality_layers.remove(&key);
+            if let Some(p) = room.producers.remove(&key) {
+                dropped.push(Box::new(p));
+            }
+        }
+
+        if let Some(own) = room.consumers.remove(&user_id) {
+            dropped.push(Box::new(own));
+        }
+
+        for consumers in room.consumers.values_mut() {
+            let keys: Vec<_> = consumers
+                .keys()
+                .filter(|(remote, _)| *remote == user_id)
+                .copied()
+                .collect();
+            for key in keys {
+                if let Some(c) = consumers.remove(&key) {
+                    dropped.push(Box::new(c));
+                }
+            }
+        }
+
+        dropped
+    }
+
+    /// `updateUserState`: merges the given fields
+    pub fn update_user_state(&self, user_id: i64, update: impl FnOnce(&mut UserState)) {
+        let mut room = self.room.lock().unwrap();
+
+        if let Some((_, state)) = room.users.iter_mut().find(|(id, _)| *id == user_id) {
+            update(state);
+        }
+    }
+
+    async fn create_transport(&self) -> Result<WebRtcTransport, String> {
+        let mut options = WebRtcTransportOptions::new_with_server(self.server.clone());
+        options.enable_udp = true;
+        options.enable_tcp = true;
+        options.prefer_udp = true;
+        options.prefer_tcp = false;
+        options.initial_available_outgoing_bitrate = self.max_bitrate.min(10_000_000);
+
+        let transport = self
+            .router
+            .create_webrtc_transport(options)
+            .await
+            .map_err(|error| error.to_string())?;
+
+        transport
+            .set_max_incoming_bitrate(self.max_bitrate)
+            .await
+            .map_err(|error| error.to_string())?;
+        transport
+            .set_max_outgoing_bitrate(self.max_bitrate)
+            .await
+            .map_err(|error| error.to_string())?;
+
+        Ok(transport)
+    }
+
+    /// `createProducerTransport` / `createConsumerTransport`: replaces the user's
+    /// previous one; a failed or closed DTLS connection removes it again
+    pub async fn create_user_transport(
+        self: &Arc<Self>,
+        user_id: i64,
+        producing: bool,
+    ) -> Result<Value, String> {
+        let transport = self.create_transport().await?;
+        let params = transport_params(&transport, self.internal_address.as_deref());
+        let weak: Weak<Self> = Arc::downgrade(self);
+        let transport_id = transport.id();
+
+        transport
+            .on_dtls_state_change(move |state| {
+                if matches!(state, DtlsState::Failed | DtlsState::Closed)
+                    && let Some(runtime) = weak.upgrade()
+                {
+                    runtime.remove_transport(user_id, producing, transport_id);
+                }
+            })
+            .detach();
+
+        let previous = {
+            let mut room = self.room.lock().unwrap();
+            let map = if producing {
+                &mut room.producer_transports
+            } else {
+                &mut room.consumer_transports
+            };
+            map.insert(user_id, transport)
+        };
+
+        if previous.is_some() {
+            // the old transport's producers or consumers go with it
+            self.drop_transport_streams(user_id, producing);
+        }
+
+        Ok(params)
+    }
+
+    /// a transport gone: what it carried goes too (the reference's transport `close`
+    /// observer)
+    fn remove_transport(&self, user_id: i64, producing: bool, transport_id: TransportId) {
+        let removed = {
+            let mut room = self.room.lock().unwrap();
+            let map = if producing {
+                &mut room.producer_transports
+            } else {
+                &mut room.consumer_transports
+            };
+
+            if map.get(&user_id).is_some_and(|t| t.id() == transport_id) {
+                map.remove(&user_id)
+            } else {
+                None
+            }
+        };
+
+        if removed.is_some() {
+            self.drop_transport_streams(user_id, producing);
+        }
+    }
+
+    fn drop_transport_streams(&self, user_id: i64, producing: bool) {
+        let dropped: Vec<Box<dyn std::any::Any + Send>> = {
+            let mut room = self.room.lock().unwrap();
+
+            if producing {
+                let keys: Vec<_> = room
+                    .producers
+                    .keys()
+                    .filter(|(id, _)| *id == user_id)
+                    .copied()
+                    .collect();
+                keys.into_iter()
+                    .filter_map(|key| {
+                        room.quality_layers.remove(&key);
+                        room.producers
+                            .remove(&key)
+                            .map(|p| Box::new(p) as Box<dyn std::any::Any + Send>)
+                    })
+                    .collect()
+            } else {
+                room.consumers
+                    .remove(&user_id)
+                    .map(|c| vec![Box::new(c) as Box<dyn std::any::Any + Send>])
+                    .unwrap_or_default()
+            }
+        };
+
+        drop(dropped);
+    }
+
+    pub fn transport(&self, user_id: i64, producing: bool) -> Option<WebRtcTransport> {
+        let room = self.room.lock().unwrap();
+        let map = if producing {
+            &room.producer_transports
+        } else {
+            &room.consumer_transports
+        };
+        map.get(&user_id).cloned()
+    }
+
+    /// `addProducer`: replaces the user's previous producer of that kind
+    pub fn add_producer(
+        &self,
+        user_id: i64,
+        kind: StreamKind,
+        producer: Producer,
+        layers: Option<Value>,
+    ) {
+        let previous = {
+            let mut room = self.room.lock().unwrap();
+            match layers {
+                Some(layers) => room.quality_layers.insert((user_id, kind), layers),
+                None => room.quality_layers.remove(&(user_id, kind)),
+            };
+            room.producers.insert((user_id, kind), producer)
+        };
+
+        drop(previous);
+    }
+
+    pub fn producer(&self, user_id: i64, kind: StreamKind) -> Option<Producer> {
+        self.room
+            .lock()
+            .unwrap()
+            .producers
+            .get(&(user_id, kind))
+            .cloned()
+    }
+
+    /// `removeProducer`
+    pub fn remove_producer(&self, user_id: i64, kind: StreamKind) -> Option<Producer> {
+        let mut room = self.room.lock().unwrap();
+        room.quality_layers.remove(&(user_id, kind));
+        room.producers.remove(&(user_id, kind))
+    }
+
+    pub fn quality_layers(&self, user_id: i64, kind: StreamKind) -> Value {
+        self.room
+            .lock()
+            .unwrap()
+            .quality_layers
+            .get(&(user_id, kind))
+            .cloned()
+            .unwrap_or_else(|| json!([]))
+    }
+
+    /// `addConsumer`; when the producer closes, everyone in the room hears of it (once
+    /// per consumer, as the reference's `producerclose` handler does)
+    pub fn add_consumer(
+        &self,
+        user_id: i64,
+        remote_id: i64,
+        kind: StreamKind,
+        consumer: Consumer,
+        producer_id: ProducerId,
+    ) {
+        let pubsub = self.pubsub.clone();
+        let channel_id = self.id;
+
+        consumer
+            .on_producer_close(move || {
+                pubsub.publish_for_channel(
+                    channel_id,
+                    events::VOICE_PRODUCER_CLOSED,
+                    json!({
+                        "channelId": channel_id,
+                        "remoteId": remote_id,
+                        "kind": kind.as_str(),
+                        "producerId": producer_id.to_string(),
+                    }),
+                );
+            })
+            .detach();
+
+        let previous = self
+            .room
+            .lock()
+            .unwrap()
+            .consumers
+            .entry(user_id)
+            .or_default()
+            .insert((remote_id, kind), consumer);
+
+        drop(previous);
+    }
+
+    pub fn consumer(&self, user_id: i64, remote_id: i64, kind: StreamKind) -> Option<Consumer> {
+        self.room
+            .lock()
+            .unwrap()
+            .consumers
+            .get(&user_id)
+            .and_then(|consumers| consumers.get(&(remote_id, kind)))
+            .cloned()
+    }
+
+    /// `getRemoteIds`: whose streams of each kind the user can consume
+    pub fn remote_ids(&self, user_id: i64) -> Value {
+        let room = self.room.lock().unwrap();
+        let ids = |kind: StreamKind| -> Vec<i64> {
+            let mut ids: Vec<i64> = room
+                .producers
+                .keys()
+                .filter(|(id, k)| *k == kind && *id != user_id)
+                .map(|(id, _)| *id)
+                .collect();
+            ids.sort_unstable();
+            ids
+        };
+
+        json!({
+            "remoteVideoIds": ids(StreamKind::Video),
+            "remoteAudioIds": ids(StreamKind::Audio),
+            "remoteScreenIds": ids(StreamKind::Screen),
+            "remoteScreenAudioIds": ids(StreamKind::ScreenAudio),
+            "remoteExternalStreamIds": [],
+        })
+    }
+
+    pub fn can_consume(&self, producer_id: &ProducerId, capabilities: &RtpCapabilities) -> bool {
+        self.router.can_consume(producer_id, capabilities)
+    }
+}

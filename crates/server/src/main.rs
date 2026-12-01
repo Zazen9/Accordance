@@ -19,6 +19,7 @@ mod settings;
 mod state;
 mod threads;
 mod trpc;
+mod voice;
 
 use std::net::SocketAddr;
 use tracing_subscriber::EnvFilter;

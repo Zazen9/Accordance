@@ -25,8 +25,19 @@ pub fn router(state: AppState) -> Router {
         .route("/public/{*path}", get(crate::files::public))
         .route("/media-proxy", get(crate::media_preview::proxy))
         .fallback(not_found)
+        .layer(axum::middleware::from_fn(preflight))
         .layer(axum::middleware::map_response(common_headers))
         .with_state(state)
+}
+
+/// an `OPTIONS` request is answered with 204 and the CORS headers, whatever the path, as
+/// the reference does, so browsers on another origin pass their preflight
+async fn preflight(request: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    if request.method() == axum::http::Method::OPTIONS {
+        return StatusCode::NO_CONTENT.into_response();
+    }
+
+    next.run(request).await
 }
 
 /// the headers every reference response carries (`createHttpServer`), with CORS for

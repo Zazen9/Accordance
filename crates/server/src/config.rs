@@ -87,7 +87,13 @@ pub struct ServerConfig {
 
 #[derive(Debug, Clone)]
 pub struct WebRtcConfig {
+    /// UDP and TCP, shared by every transport
+    pub port: u16,
     pub max_bitrate: u64,
+    /// an IPv4 address or hostname to announce; empty looks the public address up
+    pub announced_address: String,
+    /// an extra address for LAN clients that cannot reach the public one
+    pub internal_announced_address: Option<String>,
 }
 
 /// the reference defaults (`defaultConfig` in `config.ts`), in its section and key names
@@ -120,6 +126,16 @@ const ENV_OVERRIDES: &[(&str, &str, &str)] = &[
     ("server", "backupDatabase", "ACCORDANCE_BACKUP_DATABASE"),
     ("webRtc", "port", "ACCORDANCE_WEBRTC_PORT"),
     ("webRtc", "maxBitrate", "ACCORDANCE_WEBRTC_MAX_BITRATE"),
+    (
+        "webRtc",
+        "announcedAddress",
+        "ACCORDANCE_WEBRTC_ANNOUNCED_ADDRESS",
+    ),
+    (
+        "webRtc",
+        "internalAnnouncedAddress",
+        "ACCORDANCE_WEBRTC_INTERNAL_ANNOUNCED_ADDRESS",
+    ),
 ];
 
 pub fn load(paths: &Paths) -> Result<Config, String> {
@@ -194,7 +210,12 @@ pub fn load(paths: &Paths) -> Result<Config, String> {
             backup_database: get("server", "backupDatabase") != "false",
         },
         web_rtc: WebRtcConfig {
+            port: port("webRtc", "port")?,
             max_bitrate: number("webRtc", "maxBitrate")?,
+            announced_address: get("webRtc", "announcedAddress").trim().to_owned(),
+            internal_announced_address: Some(get("webRtc", "internalAnnouncedAddress").trim())
+                .filter(|address| !address.is_empty())
+                .map(str::to_owned),
         },
     })
 }

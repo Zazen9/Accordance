@@ -204,7 +204,7 @@ Mark the step being worked on with **(in progress)**.
     - **Resume here: S3 Voice (in progress 2026-12-01).** Reference read:
       `runtimes/voice.ts` (1,264 lines), `utils/mediasoup.ts` and the 17
       `routers/voice` files. Port in three slices:
-      - **V1 (in progress)**: one mediasoup worker and a `WebRtcServer` on
+      - **V1 (done 2026-12-01)**: one mediasoup worker and a `WebRtcServer` on
         `webRtc.port` (UDP and TCP), with the announced address chosen as the
         reference does:
         - an explicit `webRtc.announcedAddress`;
@@ -223,7 +223,22 @@ Mark the step being worked on with **(in progress)**.
         Done when `joins_voice_and_others_are_told` passes against the Rust
         server, and the native desktop app and the browser hear each other
         through it.
-      - **V2**: `setConsumerQuality` (simulcast layers), `sendReaction`,
+        Result: `crates/server/src/voice/` (worker, `WebRtcServer`, announced
+        address, rooms) and `trpc/voice.rs` (the 12 procedures). Checks run
+        against the Rust server (WebRTC on 40400, announcing 127.0.0.1):
+        - all three `accordance-api` live tests pass, including
+          `joins_voice_and_others_are_told`;
+        - both `voice-engine` live tests pass: a listener hears the speaker's
+          tone, and a screen share starts, stops and starts again;
+        - `tools/web-voice-check` (now with a `?server=` override) passes in
+          Chromium: tone heard, mute silences, unmute restores, leave cleans up;
+        - the desktop/web cross check passes both ways: the native engine
+          hears the browser, and the browser hears the native engine;
+        - the `join` comparison still matches, with `voiceMap` from the live
+          rooms (external stream maps are `{}` objects, as the reference's).
+        The server now answers `OPTIONS` preflights with 204, as the reference
+        does, so browsers on another origin can sign in.
+      - **V2 (next)**: `setConsumerQuality` (simulcast layers), `sendReaction`,
         moderator moves and server mutes (`voice-moderation.ts`, move grants),
         stopping revoked streams after role or channel permission changes,
         runtimes created and destroyed with voice channels, and voice state
@@ -1769,6 +1784,9 @@ let users select supported resolution and frame rate combinations, and show the 
 quality if the stream falls back to 1080p30.
 
 ## Status log
+
+- 2026-12-01: S3 V1 done: mediasoup voice on the Rust server. Native and browser
+  clients hear each other through it; all voice live tests pass. Next: V2.
 
 - 2026-12-01: S3 voice started: reference read, port planned in slices V1 to V3.
 

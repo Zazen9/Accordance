@@ -16,4 +16,4 @@ js-sys.workspace = true
 voice-engine.workspace = true
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
-web-sys = { workspace = true, features = ["Document", "Element", "HtmlElement", "Window", "console"] }
+web-sys = { workspace = true, features = ["Document", "Element", "HtmlElement", "Location", "Window", "console"] }
