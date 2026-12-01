@@ -69,9 +69,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         output: AudioOutput::Speakers,
         mic_muted: false,
         receive_video: false,
+        ..VoiceOptions::default()
     };
 
-    let voice = Voice::join(&session, channel, options).await?;
+    let voice = Voice::join(&session, channel, options.clone()).await?;
 
     report("joined", &voice).await;
     voice.set_mic_muted(true).await?;

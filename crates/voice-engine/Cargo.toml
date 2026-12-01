@@ -22,6 +22,11 @@ tokio.workspace = true
 # FFmpeg's development files at build time
 [target.'cfg(target_os = "linux")'.dependencies]
 ffmpeg-sys-next = { version = "9.1", default-features = false, features = ["avcodec", "avfilter"], optional = true }
+# webcam capture through Video4Linux (the `camera` feature); libwebrtc has no camera
+# capturer. MJPEG frames are decoded with zune-jpeg, since UVC cameras only reach 720p30
+# in MJPEG
+v4l = { version = "=0.14.0", optional = true }
+zune-jpeg = { version = "=0.5.15", optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 gloo-timers.workspace = true
@@ -54,6 +59,7 @@ features = [
     "RtcPeerConnection",
     "RtcPeerConnectionState",
     "RtcRtpReceiver",
+    "RtcRtpSender",
     "RtcRtpTransceiver",
     "RtcRtpTransceiverDirection",
     "RtcRtpTransceiverInit",
@@ -64,6 +70,8 @@ features = [
 ]
 
 [features]
+# webcam sending on Linux desktop
+camera = ["dep:v4l", "dep:zune-jpeg"]
 # encode H264 on the GPU ourselves with FFmpeg's VA-API encoder (Linux); see `src/vaapi.rs`
 vaapi = ["dep:ffmpeg-sys-next"]
 

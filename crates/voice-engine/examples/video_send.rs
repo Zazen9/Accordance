@@ -5,15 +5,21 @@
 //!
 //! `cargo run --release -p voice-engine --example video_send -- [--account 1|2]
 //!     [--width 1920] [--height 1080] [--fps 60] [--codec video/H264] [--kbps 8000]
-//!     [--kind screen|video] [--encoder auto|software|hardware] [--input pattern|screen]
-//!     [--seconds 30]`
+//!     [--kind screen|video] [--encoder auto|software|hardware] [--input pattern|screen|camera]
+//!     [--seconds 30] [--device /dev/video0]`
+//!
+//! `--input camera --kind video` sends a webcam (needs `--features camera`; `--device`
+//! picks one, the first by default).
 //!
 //! `--input screen` shares the desktop or a window chosen in the system's share picker,
 //! scaled to fit inside the size (needs `--features vaapi` and H264).
 //!
 //! `LIVEKIT_PREFERRED_HW_ENCODER=vaapi` asks for VA-API encoding (H264 only).
 
-use accordance_api::{ServerUrl, Session, types::StreamKind};
+use accordance_api::{
+    ServerUrl, Session,
+    types::{StreamKind, VoiceStateUpdate},
+};
 use std::{collections::HashMap, time::Duration};
 use voice_engine::{
     AudioInput, AudioOutput, VideoEncoder, VideoInput, VideoSendOptions, Voice, VoiceOptions,
@@ -75,6 +81,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             output: AudioOutput::Silent,
             mic_muted: true,
             receive_video: false,
+            ..VoiceOptions::default()
         },
     )
     .await?;
@@ -85,6 +92,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
         input: match argument("--input").as_deref() {
             Some("screen") => VideoInput::Screen,
+            Some("camera") => VideoInput::Camera,
             _ => VideoInput::TestPattern,
         },
         width: number("--width", 1920),
@@ -97,6 +105,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             Some("hardware") => VideoEncoder::Hardware,
             _ => VideoEncoder::Auto,
         },
+        device: argument("--device"),
     };
 
     println!(
@@ -114,7 +123,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         options.codec.as_deref().unwrap_or("the first codec"),
         options.max_bitrate_bps.unwrap_or(0) / 1000
     );
+    let kind = options.kind;
+
     voice.send_video(options).await?;
+
+    // as the clients do, so others show the share
+    let flag = |on: bool| match kind {
+        StreamKind::Screen => VoiceStateUpdate {
+            sharing_screen: Some(on),
+            ..VoiceStateUpdate::default()
+        },
+        _ => VoiceStateUpdate {
+            webcam_enabled: Some(on),
+            ..VoiceStateUpdate::default()
+        },
+    };
+
+    voice.set_state(flag(true)).await?;
 
     for second in 1..=number("--seconds", 30) {
         tokio::time::sleep(Duration::from_secs(1)).await;

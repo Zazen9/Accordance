@@ -1,5 +1,4 @@
-//! Typed client for the parts of the Accordance server that Prototype A uses: password
-//! login over HTTP, then the server and voice procedures over the tRPC WebSocket.
+//! Typed client for Accordance login, attachment uploads, chat, and voice signaling.
 //!
 //! mediasoup parameters (`rtpCapabilities`, `dtlsParameters`, ...) are passed through as
 //! JSON values. `mediasoup-signaling` owns their meaning; this crate only carries them.
@@ -7,11 +6,12 @@
 mod http;
 pub mod types;
 
-pub use http::{LoginError, login};
+pub use http::{LoginError, login, server_info};
 pub use trpc_client::{CloseInfo, Error, Subscription};
 
 use serde::Serialize;
 use serde_json::{Value, json};
+use std::sync::Arc;
 use types::*;
 
 /// a server address as the user types it (`http://host:port` or `https://host`)
@@ -55,6 +55,8 @@ impl ServerUrl {
 #[derive(Clone)]
 pub struct Session {
     client: trpc_client::Client,
+    server: ServerUrl,
+    token: Arc<str>,
 }
 
 const NO_INPUT: Option<()> = None;
@@ -64,7 +66,17 @@ impl Session {
         let client =
             trpc_client::Client::connect(&server.websocket(), json!({ "token": token })).await?;
 
-        Ok(Self { client })
+        Ok(Self {
+            client,
+            server: server.clone(),
+            token: Arc::from(token),
+        })
+    }
+
+    /// a new connection to the same server with the same token, for recovering a dropped
+    /// one. It starts unauthenticated: run the handshake and `join_server` again
+    pub async fn reconnect(&self) -> Result<Self, Error> {
+        Self::connect(&self.server, &self.token).await
     }
 
     /// resolves when the server closes the connection (kicks and bans have their own codes)
@@ -114,6 +126,105 @@ impl Session {
                 Some(json!({ "channelId": channel_id, "state": state })),
             )
             .await
+    }
+
+    pub async fn messages(
+        &self,
+        channel_id: i64,
+        cursor: Option<MessageCursor>,
+    ) -> Result<MessagePage, Error> {
+        self.client
+            .query(
+                "messages.get",
+                Some(json!({ "channelId": channel_id, "cursor": cursor })),
+            )
+            .await
+    }
+
+    pub async fn send_message(
+        &self,
+        channel_id: i64,
+        content: &str,
+        files: &[String],
+    ) -> Result<Option<i64>, Error> {
+        self.client
+            .mutation(
+                "messages.send",
+                Some(json!({ "channelId": channel_id, "content": content, "files": files })),
+            )
+            .await
+    }
+
+    /// the server's public name, description and logo (`GET /info`)
+    pub async fn server_info(&self) -> Result<types::ServerInfo, LoginError> {
+        http::server_info(&self.server).await
+    }
+
+    /// `others.updateSettings({ name })`: 2 to 24 characters, needs MANAGE_SETTINGS
+    pub async fn update_server_name(&self, name: &str) -> Result<(), Error> {
+        self.client
+            .mutation::<Value>("others.updateSettings", Some(json!({ "name": name })))
+            .await?;
+
+        Ok(())
+    }
+
+    /// `others.changeLogo`: an uploaded file's id ([`Session::upload_file`]) for a new
+    /// logo, `None` to remove it; needs MANAGE_SETTINGS
+    pub async fn change_logo(&self, file_id: Option<&str>) -> Result<(), Error> {
+        let input = match file_id {
+            Some(id) => json!({ "fileId": id }),
+            None => json!({}),
+        };
+
+        self.client
+            .mutation::<Value>("others.changeLogo", Some(input))
+            .await?;
+
+        Ok(())
+    }
+
+    /// `others.onServerSettingsUpdate`: the public settings, after an owner changes them
+    pub fn on_server_settings_update(&self) -> Result<Subscription, Error> {
+        self.client
+            .subscribe("others.onServerSettingsUpdate", NO_INPUT)
+    }
+
+    pub fn on_new_message(&self) -> Result<Subscription, Error> {
+        self.client.subscribe("messages.onNew", NO_INPUT)
+    }
+
+    /// uploads a file for later use (a message attachment, a logo); returns its
+    /// temporary id
+    pub async fn upload_file(&self, name: &str, bytes: Vec<u8>) -> Result<String, LoginError> {
+        self.upload_message_file(name, bytes).await
+    }
+
+    pub async fn upload_message_file(
+        &self,
+        name: &str,
+        bytes: Vec<u8>,
+    ) -> Result<String, LoginError> {
+        http::upload(&self.server, &self.token, &encode_component(name), bytes).await
+    }
+
+    /// where a `/public` file such as the logo is served; the logo is never behind
+    /// signed links
+    pub fn public_file_url(&self, file: &types::PublicFile) -> String {
+        public_file_url(&self.server, file)
+    }
+
+    pub fn message_file_url(&self, file: &MessageFile) -> String {
+        let mut url = self
+            .server
+            .http(&format!("/public/{}", encode_component(&file.name)));
+        if let Some(token) = &file.access_token {
+            url.push_str(&format!("?accessToken={}", encode_component(token)));
+            if let Some(expires) = file.access_token_expires_at {
+                url.push_str(&format!("&expires={expires}"));
+            }
+        }
+        url
     }
 
     pub async fn leave_voice(&self) -> Result<(), Error> {
@@ -232,6 +343,24 @@ impl Session {
 
         Ok(())
     }
+}
+
+/// [`Session::public_file_url`] before signing in
+pub fn public_file_url(server: &ServerUrl, file: &types::PublicFile) -> String {
+    server.http(&format!("/public/{}", encode_component(&file.name)))
+}
+
+fn encode_component(value: &str) -> String {
+    use std::fmt::Write;
+    let mut encoded = String::new();
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
+            encoded.push(char::from(byte));
+        } else {
+            write!(encoded, "%{byte:02X}").expect("writing to a String");
+        }
+    }
+    encoded
 }
 
 #[cfg(test)]

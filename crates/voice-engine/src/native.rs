@@ -6,8 +6,9 @@
 //! consumers arriving together must not interleave their offer/answer steps.
 
 use crate::{
-    AudioInput, AudioOutput, Error, RemoteVideo, Result, SentVideo, VideoEncoder, VideoFrame,
-    VideoInput, VideoSendOptions, VoiceOptions, mic_codec_options,
+    AudioDevice, AudioDevices, AudioInput, AudioOutput, Error, RemoteVideo, Result, SentVideo,
+    VideoEncoder, VideoFrame, VideoInput, VideoSendOptions, VoiceOptions, mic_codec_options,
+    send_codec,
 };
 use accordance_api::{
     Session,
@@ -31,7 +32,7 @@ use libwebrtc::{
     },
     rtp_parameters::RtpEncodingParameters,
     rtp_sender::VideoEncoderBackend,
-    rtp_transceiver::{RtpTransceiverDirection, RtpTransceiverInit},
+    rtp_transceiver::{RtpTransceiver, RtpTransceiverDirection, RtpTransceiverInit},
     session_description::{SdpType, SessionDescription},
     stats::RtcStats,
     video_frame::{I420Buffer, VideoBuffer, VideoFrame as LibVideoFrame, VideoRotation},
@@ -66,6 +67,54 @@ const MIC_LEVEL_INTERVAL: Duration = Duration::from_millis(100);
 /// stops working after a session in it ends (its device list reads -1 and recording can
 /// never be initialised again), so a second join in the same factory sends no microphone
 /// audio (`examples/mic_sequence.rs`). A fresh factory per join gets a fresh module
+/// the microphones and speakers WebRTC's audio device module sees, from a factory of its
+/// own (as the capability probes are), on a blocking thread since opening the module talks
+/// to the sound server. An id is the device's GUID, or its name where Linux has only
+/// index placeholders, so a saved choice survives devices being added or removed
+pub async fn audio_devices() -> Result<AudioDevices> {
+    tokio::task::spawn_blocking(|| {
+        let factory = PeerConnectionFactory::default();
+
+        if !factory.acquire_platform_adm() {
+            return Err(Error::WebRtc("no audio device module".into()));
+        }
+
+        let id = |guid: String, name: &str| {
+            if guid.is_empty() || guid.starts_with("index:") {
+                name.to_owned()
+            } else {
+                guid
+            }
+        };
+        let inputs = (0..factory.recording_devices().max(0) as u16)
+            .map(|index| {
+                let name = factory.recording_device_name(index);
+
+                AudioDevice {
+                    id: id(factory.recording_device_guid(index), &name),
+                    name,
+                }
+            })
+            .collect();
+        let outputs = (0..factory.playout_devices().max(0) as u16)
+            .map(|index| {
+                let name = factory.playout_device_name(index);
+
+                AudioDevice {
+                    id: id(factory.playout_device_guid(index), &name),
+                    name,
+                }
+            })
+            .collect();
+
+        factory.release_platform_adm();
+
+        Ok(AudioDevices { inputs, outputs })
+    })
+    .await
+    .map_err(webrtc)?
+}
+
 fn new_factory() -> Arc<PeerConnectionFactory> {
     Arc::new(PeerConnectionFactory::default())
 }
@@ -168,6 +217,8 @@ fn rms(samples: &[i16]) -> f32 {
 struct Consumer {
     local_id: String,
     meter: JoinHandle<()>,
+    /// an audio stream's track, disabled while deafened so libwebrtc stops playing it
+    audio: Option<RtcAudioTrack>,
 }
 
 /// a remote user's stream of one kind
@@ -182,6 +233,8 @@ struct Receiving {
 /// what is known about a remote video stream from its decoded frames
 #[derive(Default)]
 struct VideoMeter {
+    // Identifies this consumer across a stop and restart by the same presenter.
+    generation: Arc<()>,
     width: u32,
     height: u32,
     frames: u64,
@@ -194,7 +247,7 @@ struct VideoMeter {
 }
 
 /// the frame as packed I420, or `None` for buffer types other than I420 and NV12
-fn pack_i420(buffer: &dyn VideoBuffer, sequence: u64) -> Option<VideoFrame> {
+fn pack_i420(buffer: &dyn VideoBuffer, sequence: u64, received_at: Instant) -> Option<VideoFrame> {
     let (width, height) = (buffer.width(), buffer.height());
     let (chroma_width, chroma_height) = (width.div_ceil(2), height.div_ceil(2));
     let mut data = vec![0u8; (width * height + 2 * chroma_width * chroma_height) as usize];
@@ -233,6 +286,7 @@ fn pack_i420(buffer: &dyn VideoBuffer, sequence: u64) -> Option<VideoFrame> {
         width,
         height,
         sequence,
+        received_at,
         data,
     })
 }
@@ -251,10 +305,11 @@ fn copy_plane(src: &[u8], stride: u32, dst: &mut [u8], width: u32, height: u32) 
 }
 
 /// the stream kinds this client consumes
-fn wanted(kind: StreamKind, receive_video: bool) -> bool {
+fn wanted(kind: StreamKind, receive_video: bool, receive_screens: bool) -> bool {
     match kind {
         StreamKind::Audio => true,
-        StreamKind::Video | StreamKind::Screen => receive_video,
+        StreamKind::Video => receive_video,
+        StreamKind::Screen => receive_video || receive_screens,
         _ => false,
     }
 }
@@ -277,7 +332,11 @@ struct Sending {
 
 /// a video track being sent and what feeds it
 struct SentTrack {
+    kind: StreamKind,
     _track: RtcVideoTrack,
+    transceiver: RtpTransceiver,
+    /// the transceiver's mid, the send handler's local id
+    mid: String,
     task: JoinHandle<()>,
     /// tells a source thread (the hardware encoder's) to finish
     stop: Arc<AtomicBool>,
@@ -302,10 +361,13 @@ struct Inner {
     /// the remote video streams being decoded
     video: Arc<Mutex<HashMap<StreamKey, VideoMeter>>>,
     receive_video: bool,
+    receive_screens: bool,
     /// why sent video streams stopped, for [`Voice::video_errors`]
     video_errors: Arc<Mutex<Vec<String>>>,
     /// the latest level of what is sent, before muting
     mic_level: Mutex<f32>,
+    /// deafened: received audio is not played
+    sound_muted: AtomicBool,
     /// last, so the PeerConnections and tracks above are dropped before it
     factory: Arc<PeerConnectionFactory>,
 }
@@ -331,12 +393,27 @@ impl Voice {
         factory.set_adm_recording_enabled(options.input == AudioInput::Microphone);
         factory.set_adm_playout_enabled(options.output == AudioOutput::Speakers);
 
+        // chosen before recording and playout start, so the module opens these directly
+        if uses_device_module {
+            if let Some(id) = &options.input_device
+                && !factory.set_recording_device_by_guid(id)
+            {
+                tracing::warn!(device = %id, "microphone not found, using the default");
+            }
+
+            if let Some(id) = &options.output_device
+                && !factory.set_playout_device_by_guid(id)
+            {
+                tracing::warn!(device = %id, "speakers not found, using the default");
+            }
+        }
+
         let joined = session
             .join_voice(
                 channel_id,
                 JoinVoiceState {
                     mic_muted: options.mic_muted,
-                    sound_muted: false,
+                    sound_muted: options.sound_muted,
                 },
             )
             .await?;
@@ -346,7 +423,7 @@ impl Voice {
 
         let mut tasks = Vec::new();
         let (send_pc, send_track, sending) =
-            start_sending(&factory, session, &device, options, &mut tasks).await?;
+            start_sending(&factory, session, &device, &options, &mut tasks).await?;
 
         let consumer_transport = session.create_consumer_transport().await?;
         let receiving = Receiving {
@@ -365,8 +442,10 @@ impl Voice {
             levels: Arc::new(Mutex::new(HashMap::new())),
             video: Arc::new(Mutex::new(HashMap::new())),
             receive_video: options.receive_video,
+            receive_screens: options.receive_screens,
             video_errors: Arc::new(Mutex::new(Vec::new())),
             mic_level: Mutex::new(0.0),
+            sound_muted: AtomicBool::new(options.sound_muted),
             factory: Arc::clone(&factory),
         });
 
@@ -391,19 +470,23 @@ impl Voice {
             for remote_id in existing.remote_video_ids {
                 consume(&inner, remote_id, StreamKind::Video).await?;
             }
+        }
 
+        if options.receive_video || options.receive_screens {
             for remote_id in existing.remote_screen_ids {
                 consume(&inner, remote_id, StreamKind::Screen).await?;
             }
         }
 
         let events = Arc::clone(&inner);
+        let own_user_id = options.own_user_id;
 
         tasks.push(tokio::spawn(async move {
             loop {
                 tokio::select! {
                     event = new_producers.next_as::<NewProducer>() => match event {
-                        Some(Ok(event)) if wanted(event.kind, events.receive_video) => {
+                        Some(Ok(event)) if wanted(event.kind, events.receive_video, events.receive_screens)
+                        && Some(event.remote_id) != own_user_id => {
                             if let Err(error) = consume(&events, event.remote_id, event.kind).await {
                                 tracing::warn!(%error, remote_id = event.remote_id, "could not consume");
                             }
@@ -453,6 +536,7 @@ impl Voice {
             .lock()
             .unwrap()
             .iter()
+            .filter(|(_, meter)| meter.frames > 0)
             .map(|((user_id, kind), meter)| RemoteVideo {
                 user_id: *user_id,
                 kind: *kind,
@@ -471,6 +555,27 @@ impl Voice {
     /// transport; it runs until the session ends
     pub async fn send_video(&self, options: VideoSendOptions) -> Result<()> {
         send_video(&self.inner, &options).await
+    }
+
+    /// stops sending `kind` (a no-op when it is not being sent), as mediasoup-client's
+    /// `producer.close()`: the source stops, the track leaves its transceiver, the send
+    /// side renegotiates and the server closes the producer
+    pub async fn stop_video(&self, kind: StreamKind) -> Result<()> {
+        stop_video(&self.inner, kind).await
+    }
+
+    /// the video kinds being sent whose source is still running; a screen share drops out
+    /// when the picker is dismissed or capture ends, with the reason in
+    /// [`Voice::video_errors`]. Call [`Voice::stop_video`] for it to clean up
+    pub async fn video_sending(&self) -> Vec<StreamKind> {
+        let sending = self.inner.sending.lock().await;
+
+        sending
+            .video
+            .iter()
+            .filter(|sent| !sent.task.is_finished())
+            .map(|sent| sent.kind)
+            .collect()
     }
 
     /// why sent video streams stopped (a failed capture or encoder), oldest first
@@ -616,14 +721,36 @@ impl Voice {
     /// mutes or unmutes the microphone; the track keeps running and sends silence, as
     /// mediasoup-client's `disableTrackOnPause` does, and the server is told the new state
     pub async fn set_mic_muted(&self, muted: bool) -> Result<()> {
-        self.inner.send_track.set_enabled(!muted);
-        self.inner
-            .session
-            .update_voice_state(VoiceStateUpdate {
-                mic_muted: Some(muted),
-                sound_muted: None,
-            })
-            .await?;
+        self.set_state(VoiceStateUpdate {
+            mic_muted: Some(muted),
+            sound_muted: None,
+            ..VoiceStateUpdate::default()
+        })
+        .await
+    }
+
+    /// applies a mute and deafen change locally, then tells the server in one update.
+    /// Deafening disables every received audio track, which libwebrtc plays at volume 0
+    pub async fn set_state(&self, update: VoiceStateUpdate) -> Result<()> {
+        if let Some(muted) = update.mic_muted {
+            self.inner.send_track.set_enabled(!muted);
+        }
+
+        if let Some(muted) = update.sound_muted {
+            self.inner.sound_muted.store(muted, Ordering::Relaxed);
+
+            let receiving = self.inner.receiving.lock().await;
+
+            for audio in receiving
+                .consumers
+                .values()
+                .filter_map(|c| c.audio.as_ref())
+            {
+                audio.set_enabled(!muted);
+            }
+        }
+
+        self.inner.session.update_voice_state(update).await?;
 
         Ok(())
     }
@@ -671,7 +798,7 @@ async fn start_sending(
     factory: &PeerConnectionFactory,
     session: &Session,
     device: &Device,
-    options: VoiceOptions,
+    options: &VoiceOptions,
     tasks: &mut Vec<JoinHandle<()>>,
 ) -> Result<(PeerConnection, RtcAudioTrack, Sending)> {
     let transport = session.create_producer_transport().await?;
@@ -750,24 +877,62 @@ async fn start_sending(
     Ok((pc, track, sending))
 }
 
-/// the codec in the device's send capabilities with this MIME type
-fn send_codec(device: &Device, mime_type: &str) -> Result<serde_json::Value> {
-    device.send_rtp_capabilities()["codecs"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|codec| {
-            codec["mimeType"]
-                .as_str()
-                .is_some_and(|m| m.eq_ignore_ascii_case(mime_type))
-        })
-        .cloned()
-        .ok_or_else(|| Error::WebRtc(format!("the server takes no {mime_type}")))
+async fn stop_video(inner: &Inner, kind: StreamKind) -> Result<()> {
+    let mut sending = inner.sending.lock().await;
+    let Some(index) = sending.video.iter().position(|sent| sent.kind == kind) else {
+        return Ok(());
+    };
+    let sent = sending.video.remove(index);
+
+    sent.stop();
+
+    // Chrome111.stopSending. Its `replaceTrack(null)` is left out: libwebrtc 0.4.2's
+    // `RtpSender::set_track(None)` dereferences a null track and crashes, and
+    // `removeTrack` detaches the track from the sender anyway
+    let _ = inner.send_pc.remove_track(sent.transceiver.sender());
+    let (closed, answer) = sending.handler.stop_send(&sent.mid)?;
+
+    if closed {
+        let _ = sent.transceiver.stop();
+    }
+
+    let offer = inner
+        .send_pc
+        .create_offer(OfferOptions::default())
+        .await
+        .map_err(webrtc)?;
+
+    inner
+        .send_pc
+        .set_local_description(offer)
+        .await
+        .map_err(webrtc)?;
+    inner
+        .send_pc
+        .set_remote_description(parse(&answer, SdpType::Answer)?)
+        .await
+        .map_err(webrtc)?;
+    drop(sending);
+
+    inner.session.close_producer(kind).await?;
+
+    Ok(())
 }
 
 /// `produce()` of a video track on the existing sending transport: a new `sendonly`
 /// transceiver, renegotiated as `Chrome111.send()` does for a second producer
 async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
+    if inner
+        .sending
+        .lock()
+        .await
+        .video
+        .iter()
+        .any(|sent| sent.kind == options.kind)
+    {
+        return Err(Error::WebRtc(format!("already sending {:?}", options.kind)));
+    }
+
     let codec = match &options.codec {
         Some(mime_type) => Some(send_codec(&inner.device, mime_type)?),
         None => None,
@@ -780,6 +945,12 @@ async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
         .codec
         .as_deref()
         .is_some_and(|codec| codec.eq_ignore_ascii_case("video/h264"));
+
+    if options.input == VideoInput::Camera && !crate::CAMERA_SUPPORTED {
+        return Err(Error::WebRtc(
+            "webcam sending needs the `camera` feature on Linux for now".into(),
+        ));
+    }
 
     // the screen is captured and encoded on the GPU (ours), so it needs that path for now
     if options.input == VideoInput::Screen
@@ -921,6 +1092,7 @@ async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
             options.height,
             options.fps,
         )),
+        (_, VideoInput::Camera) => camera_task(options, source, &stop, &inner.video_errors),
         (_, VideoInput::Screen) => {
             let stop = Arc::clone(&stop);
             let fps = options.fps;
@@ -948,11 +1120,15 @@ async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
             options.fps,
         )),
         VideoInput::Screen => unreachable!("refused above without the vaapi feature"),
+        VideoInput::Camera => camera_task(options, source, &stop, &inner.video_errors),
     };
     let transport_id = sending.transport_id.clone();
 
     sending.video.push(SentTrack {
+        kind: options.kind,
         _track: track,
+        transceiver,
+        mid,
         task,
         stop,
     });
@@ -962,6 +1138,56 @@ async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
         .await?;
 
     Ok(())
+}
+
+/// a webcam on its own thread, reading and converting frames until `stop`; a failure is
+/// kept for [`Voice::video_errors`] and ends the task, which [`Voice::video_sending`]
+/// reports
+#[cfg_attr(
+    not(all(target_os = "linux", feature = "camera")),
+    allow(unused_variables)
+)]
+fn camera_task(
+    options: &VideoSendOptions,
+    source: NativeVideoSource,
+    stop: &Arc<AtomicBool>,
+    errors: &Arc<Mutex<Vec<String>>>,
+) -> JoinHandle<()> {
+    #[cfg(all(target_os = "linux", feature = "camera"))]
+    {
+        let stop = Arc::clone(stop);
+        let errors = Arc::clone(errors);
+        let device = options.device.clone();
+        let (width, height, fps) = (options.width, options.height, options.fps);
+
+        tokio::task::spawn_blocking(move || {
+            if let Err(error) =
+                crate::camera::capture(device.as_deref(), width, height, fps, source, &stop)
+            {
+                tracing::error!(%error, "the camera stopped");
+                errors
+                    .lock()
+                    .unwrap()
+                    .push(format!("the camera stopped: {error}"));
+            }
+        })
+    }
+
+    #[cfg(not(all(target_os = "linux", feature = "camera")))]
+    unreachable!("refused in send_video without the camera feature")
+}
+
+/// the cameras this build can send from; empty without the `camera` feature
+pub async fn video_devices() -> Vec<crate::VideoDevice> {
+    #[cfg(all(target_os = "linux", feature = "camera"))]
+    {
+        tokio::task::spawn_blocking(crate::camera::devices)
+            .await
+            .unwrap_or_default()
+    }
+
+    #[cfg(not(all(target_os = "linux", feature = "camera")))]
+    Vec::new()
 }
 
 /// the test pattern's luma: vertical bars sliding sideways and a bright block crossing the
@@ -1226,20 +1452,38 @@ async fn consume(inner: &Arc<Inner>, remote_id: i64, kind: StreamKind) -> Result
         .and_then(|transceiver| transceiver.receiver().track())
         .ok_or_else(|| Error::WebRtc(format!("no track for mid {local_id}")))?;
 
-    let meter = match track {
+    let (meter, audio) = match track {
         MediaStreamTrack::Audio(track) => {
-            tokio::spawn(measure(track, remote_id, Arc::clone(&inner.levels)))
+            track.set_enabled(!inner.sound_muted.load(Ordering::Relaxed));
+            let meter = tokio::spawn(measure(track.clone(), remote_id, Arc::clone(&inner.levels)));
+
+            (meter, Some(track))
         }
-        MediaStreamTrack::Video(track) => tokio::spawn(measure_video(
-            track,
-            (remote_id, kind),
-            Arc::clone(&inner.video),
-        )),
+        MediaStreamTrack::Video(track) => {
+            let key = (remote_id, kind);
+            let meter = VideoMeter::default();
+            let generation = Arc::clone(&meter.generation);
+            inner.video.lock().unwrap().insert(key, meter);
+            (
+                tokio::spawn(measure_video(
+                    track,
+                    key,
+                    generation,
+                    Arc::clone(&inner.video),
+                )),
+                None,
+            )
+        }
     };
 
-    receiving
-        .consumers
-        .insert((remote_id, kind), Consumer { local_id, meter });
+    receiving.consumers.insert(
+        (remote_id, kind),
+        Consumer {
+            local_id,
+            meter,
+            audio,
+        },
+    );
 
     Ok(())
 }
@@ -1305,6 +1549,7 @@ async fn stop_receiving(receiving: &mut Receiving, local_id: &str) -> Result<()>
 async fn measure_video(
     track: RtcVideoTrack,
     key: StreamKey,
+    generation: Arc<()>,
     video: Arc<Mutex<HashMap<StreamKey, VideoMeter>>>,
 ) {
     let mut stream = NativeVideoStream::new(track);
@@ -1317,9 +1562,14 @@ async fn measure_video(
         sequence += 1;
 
         // copied before taking the lock, so the lock is only held to swap it in
-        let packed = pack_i420(frame.buffer.as_ref(), sequence).map(Arc::new);
+        let packed = pack_i420(frame.buffer.as_ref(), sequence, now).map(Arc::new);
         let mut video = video.lock().unwrap();
-        let meter = video.entry(key).or_default();
+        let Some(meter) = video
+            .get_mut(&key)
+            .filter(|meter| Arc::ptr_eq(&meter.generation, &generation))
+        else {
+            break;
+        };
 
         meter.width = frame.buffer.width();
         meter.height = frame.buffer.height();

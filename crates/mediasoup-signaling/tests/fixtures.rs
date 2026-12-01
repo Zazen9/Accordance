@@ -18,8 +18,10 @@ fn fixtures() -> Vec<(String, Value)> {
             let name = path.file_stem().unwrap().to_string_lossy().into_owned();
             let text = std::fs::read_to_string(&path).unwrap();
 
-            (name, serde_json::from_str(&text).unwrap())
+            (name, serde_json::from_str::<Value>(&text).unwrap())
         })
+        // other fixtures share the folder, such as the reference chat capture
+        .filter(|(_, fixture)| fixture["inputs"].get("routerRtpCapabilities").is_some())
         .collect();
 
     found.sort_by(|a, b| a.0.cmp(&b.0));

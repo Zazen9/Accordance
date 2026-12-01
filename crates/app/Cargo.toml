@@ -10,17 +10,31 @@ publish.workspace = true
 accordance-api.workspace = true
 dioxus = "0.7.10"
 futures.workspace = true
+html-escape = "0.2.15"
+serde.workspace = true
 serde_json.workspace = true
 voice-engine.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+blitz-screen = { path = "../blitz-screen", optional = true }
+dioxus-native = { version = "0.7.10", optional = true }
 tokio = { workspace = true, features = ["time"] }
+# already in the desktop build through dioxus-desktop's tray-icon; the OS config folder
+dirs = "6.0.0"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 gloo-timers.workspace = true
+wasm-bindgen.workspace = true
+web-sys = { workspace = true, features = ["HtmlVideoElement", "Location", "Storage", "Window"] }
 
 [features]
 # `dx serve --platform web|desktop` picks one; plain cargo builds the desktop app
 default = ["desktop"]
 web = ["dioxus/web"]
 desktop = ["dioxus/desktop"]
+# spike (2026-11-30): the desktop app on Dioxus's native renderer (Blitz) instead of the
+# webview; `cargo run -p app --no-default-features --features native`
+native = ["dioxus/native", "dep:blitz-screen", "dep:dioxus-native"]
+# screen sharing from the Linux desktop: portal capture and FFmpeg's VA-API H264 encoder
+# (needs FFmpeg's development files to build); the web build shares without it
+vaapi = ["voice-engine/vaapi"]

@@ -1,10 +1,10 @@
-//! `POST /login`, the only HTTP call the prototype makes.
+//! HTTP login and the reference server's temporary attachment upload.
 //!
 //! The server answers `200 { success, token }`, `400 { errors: { field: message } }` for
 //! bad credentials or validation, and `429 { error }` when rate limited or locked out.
 //! An unknown identity is registered on the spot while the server allows new users.
 
-use crate::ServerUrl;
+use crate::{ServerUrl, types::ServerInfo};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -85,6 +85,119 @@ async fn post_json(url: &str, body: &Value) -> Result<(u16, String), LoginError>
         .map_err(|error| LoginError::Network(error.to_string()))?;
 
     Ok((status, text))
+}
+
+/// `GET /info`, before signing in: the server's name, description and logo
+pub async fn server_info(server: &ServerUrl) -> Result<ServerInfo, LoginError> {
+    let (status, body) = get_text(&server.http("/info")).await?;
+
+    if status != 200 {
+        return Err(LoginError::Unexpected { status });
+    }
+
+    serde_json::from_str(&body).map_err(|_| LoginError::Unexpected { status })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn get_text(url: &str) -> Result<(u16, String), LoginError> {
+    let response = reqwest::get(url)
+        .await
+        .map_err(|error| LoginError::Network(error.to_string()))?;
+    let status = response.status().as_u16();
+    let text = response
+        .text()
+        .await
+        .map_err(|error| LoginError::Network(error.to_string()))?;
+
+    Ok((status, text))
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn get_text(url: &str) -> Result<(u16, String), LoginError> {
+    let response = gloo_net::http::Request::get(url)
+        .send()
+        .await
+        .map_err(|error| LoginError::Network(error.to_string()))?;
+    let status = response.status();
+    let text = response
+        .text()
+        .await
+        .map_err(|error| LoginError::Network(error.to_string()))?;
+
+    Ok((status, text))
+}
+
+pub(crate) async fn upload(
+    server: &ServerUrl,
+    token: &str,
+    encoded_name: &str,
+    bytes: Vec<u8>,
+) -> Result<String, LoginError> {
+    let (status, body) = post_upload(&server.http("/upload"), token, encoded_name, bytes).await?;
+    if status != 200 {
+        return Err(read_failure(status, &body));
+    }
+
+    #[derive(Deserialize)]
+    struct Uploaded {
+        id: String,
+    }
+
+    serde_json::from_str::<Uploaded>(&body)
+        .map(|file| file.id)
+        .map_err(|_| LoginError::Unexpected { status })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn post_upload(
+    url: &str,
+    token: &str,
+    name: &str,
+    bytes: Vec<u8>,
+) -> Result<(u16, String), LoginError> {
+    let response = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|error| LoginError::Network(error.to_string()))?
+        .post(url)
+        .header("content-type", "application/octet-stream")
+        .header("x-file-name", name)
+        .header("x-token", token)
+        .body(bytes)
+        .send()
+        .await
+        .map_err(|error| LoginError::Network(error.to_string()))?;
+    let status = response.status().as_u16();
+    let body = response
+        .text()
+        .await
+        .map_err(|error| LoginError::Network(error.to_string()))?;
+    Ok((status, body))
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn post_upload(
+    url: &str,
+    token: &str,
+    name: &str,
+    bytes: Vec<u8>,
+) -> Result<(u16, String), LoginError> {
+    let response = gloo_net::http::Request::post(url)
+        .redirect(web_sys::RequestRedirect::Error)
+        .header("content-type", "application/octet-stream")
+        .header("x-file-name", name)
+        .header("x-token", token)
+        .body(bytes)
+        .map_err(|error| LoginError::Network(error.to_string()))?
+        .send()
+        .await
+        .map_err(|error| LoginError::Network(error.to_string()))?;
+    let status = response.status();
+    let body = response
+        .text()
+        .await
+        .map_err(|error| LoginError::Network(error.to_string()))?;
+    Ok((status, body))
 }
 
 #[cfg(target_arch = "wasm32")]

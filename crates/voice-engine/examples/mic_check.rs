@@ -2,13 +2,17 @@
 //! played or kept) and prints the level the engine measures and the device module state,
 //! to find out why a microphone is silent.
 //!
-//! `cargo run -p voice-engine --example mic_check -- [--account 1|2] [--seconds 5] [--speakers]`
+//! `cargo run -p voice-engine --example mic_check -- [--account 1|2] [--seconds 5] [--speakers]
+//! [--devices] [--input <id>] [--output <id>]`
 //!
-//! `--speakers` also plays the channel, as the app does.
+//! `--speakers` also plays the channel, as the app does. `--devices` lists the devices
+//! first from a separate factory, as the app's device picker does, which checks that the
+//! listing leaves the session's microphone working. `--input` and `--output` pick devices
+//! by the ids that listing prints. `ACCORDANCE_TEST_URL` overrides the dev server.
 
 use accordance_api::{ServerUrl, Session};
 use std::{collections::HashMap, time::Duration};
-use voice_engine::{AudioInput, AudioOutput, Voice, VoiceOptions};
+use voice_engine::{AudioInput, AudioOutput, Voice, VoiceOptions, audio_devices};
 
 fn dev_env() -> HashMap<String, String> {
     let path = concat!(
@@ -40,7 +44,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let seconds: u32 = argument("--seconds")
         .and_then(|value| value.parse().ok())
         .unwrap_or(5);
-    let server = ServerUrl::parse(&env["ACCORDANCE_TEST_URL"])?;
+    let server = ServerUrl::parse(
+        &std::env::var("ACCORDANCE_TEST_URL")
+            .unwrap_or_else(|_| env["ACCORDANCE_TEST_URL"].clone()),
+    )?;
+
+    if std::env::args().any(|arg| arg == "--devices") {
+        let found = audio_devices().await?;
+
+        for (kind, list) in [("input", &found.inputs), ("output", &found.outputs)] {
+            for device in list {
+                println!("{kind}: {} (id {:?})", device.name, device.id);
+            }
+        }
+    }
+
     let token = accordance_api::login(
         &server,
         &env[&format!("ACCORDANCE_TEST_IDENTITY_{account}")],
@@ -64,6 +82,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             },
             mic_muted: false,
             receive_video: false,
+            input_device: argument("--input"),
+            output_device: argument("--output"),
+            ..VoiceOptions::default()
         },
     )
     .await?;

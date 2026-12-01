@@ -8,9 +8,8 @@ publish.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 accordance-api.workspace = true
+blitz-screen = { path = "../../crates/blitz-screen" }
 dioxus = { version = "0.7.10", default-features = false, features = ["native", "launch", "lib"] }
 dioxus-native = "0.7.10"
 tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
 voice-engine.workspace = true
-# the wgpu Vello (anyrender_vello 0.6) renders with, so textures can be handed to it
-wgpu = { version = "26", default-features = false }

@@ -8,6 +8,71 @@ use std::rc::Rc;
 /// the local dev server, as in `tools/dev-server.env.example`
 const DEFAULT_ADDRESS: &str = "http://127.0.0.1:4995";
 
+fn default_address() -> String {
+    // a desktop build started against another server, such as a local test backend
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Ok(address) = std::env::var("ACCORDANCE_SERVER")
+        && !address.is_empty()
+    {
+        return address;
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    if let Some(window) = web_sys::window() {
+        let location = window.location();
+        if location
+            .pathname()
+            .is_ok_and(|path| path.starts_with("/rust/"))
+            && let Ok(origin) = location.origin()
+        {
+            return origin;
+        }
+    }
+    DEFAULT_ADDRESS.to_owned()
+}
+
+/// why joining failed, and whether retrying with the same token can help
+pub struct JoinError {
+    pub message: String,
+    pub fatal: bool,
+}
+
+impl From<accordance_api::Error> for JoinError {
+    fn from(error: accordance_api::Error) -> Self {
+        // the token was refused or the account can no longer join, as the React client
+        // treats UNAUTHORIZED and FORBIDDEN while reconnecting
+        let fatal = matches!(
+            &error,
+            accordance_api::Error::Server(shape)
+                if matches!(shape.code_name(), Some("UNAUTHORIZED" | "FORBIDDEN"))
+        );
+
+        Self {
+            message: error.to_string(),
+            fatal,
+        }
+    }
+}
+
+/// the handshake and `joinServer` on a fresh connection, at sign in and on reconnect
+pub async fn join(session: Session) -> Result<Connection, JoinError> {
+    let handshake = session.handshake().await?;
+
+    if handshake.has_password {
+        return Err(JoinError {
+            message: "password-protected servers are not supported yet".into(),
+            fatal: true,
+        });
+    }
+
+    let joined = session.join_server(&handshake.handshake_hash, None).await?;
+
+    Ok(Connection {
+        session,
+        server: Rc::new(joined),
+    })
+}
+
 async fn connect(address: &str, identity: &str, password: &str) -> Result<Connection, String> {
     let server = ServerUrl::parse(address)?;
     let token = accordance_api::login(&server, identity, password)
@@ -16,37 +81,22 @@ async fn connect(address: &str, identity: &str, password: &str) -> Result<Connec
     let session = Session::connect(&server, &token)
         .await
         .map_err(|error| format!("could not connect: {error}"))?;
-    let handshake = session
-        .handshake()
-        .await
-        .map_err(|error| error.to_string())?;
 
-    if handshake.has_password {
-        return Err("password-protected servers are not supported yet".into());
-    }
-
-    let joined = session
-        .join_server(&handshake.handshake_hash, None)
-        .await
-        .map_err(|error| error.to_string())?;
-
-    Ok(Connection {
-        session,
-        server: Rc::new(joined),
-    })
+    join(session).await.map_err(|error| error.message)
 }
 
 #[component]
 pub fn Login(notice: Option<String>, on_connected: EventHandler<Connection>) -> Element {
-    let mut address = use_signal(|| DEFAULT_ADDRESS.to_owned());
+    let mut address = use_signal(default_address);
+    let server_preview = crate::brand::use_server_preview(address);
     let mut identity = use_signal(String::new);
     let mut password = use_signal(String::new);
     let mut busy = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
 
-    let submit = move |event: FormEvent| {
-        event.prevent_default();
-
+    // a click or Enter rather than the form's submit event: Blitz (the desktop renderer)
+    // turns a submit into an HTML form navigation and never tells the app
+    let mut submit = move || {
         if busy() {
             return;
         }
@@ -68,8 +118,25 @@ pub fn Login(notice: Option<String>, on_connected: EventHandler<Connection>) -> 
 
     rsx! {
         main { class: "login",
-            form { class: "card", onsubmit: submit,
-                h1 { "Accordance" }
+            div {
+                class: "card",
+                role: "form",
+                onkeydown: move |event| {
+                    if event.key() == Key::Enter {
+                        submit();
+                    }
+                },
+                {
+                    let preview = server_preview.read().clone().flatten();
+                    let title = preview.as_ref().map(|b| b.name.clone()).unwrap_or_else(|| "Accordance".into());
+                    let logo = preview.and_then(|b| b.logo_url);
+                    rsx! {
+                        div { class: "brand",
+                            crate::brand::ServerEmblem { logo_url: logo, size: 56 }
+                            h1 { "{title}" }
+                        }
+                    }
+                }
                 label {
                     "Server"
                     input {
@@ -98,7 +165,11 @@ pub fn Login(notice: Option<String>, on_connected: EventHandler<Connection>) -> 
                 if let Some(message) = message {
                     p { class: "error", "{message}" }
                 }
-                button { r#type: "submit", disabled: busy(),
+                button {
+                    r#type: "button",
+                    class: "primary",
+                    disabled: busy(),
+                    onclick: move |_| submit(),
                     if busy() {
                         "Signing in…"
                     } else {

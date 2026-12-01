@@ -1,10 +1,16 @@
 //! End to end through a local Accordance dev server and its mediasoup worker: one client
 //! sends a tone, the other must hear it. See `tools/dev-server.env.example`.
-//! Run with `cargo test -p voice-engine -- --ignored --nocapture`.
+//! Run with `cargo test -p voice-engine --test live -- --ignored --nocapture --test-threads=1`
+//! (the tests share the two accounts, which can each be in one channel at a time).
 
-use accordance_api::{ServerUrl, Session, types::JoinedServer};
+use accordance_api::{
+    ServerUrl, Session,
+    types::{JoinedServer, StreamKind, VoiceStateUpdate},
+};
 use std::{collections::HashMap, time::Duration};
-use voice_engine::{AudioInput, AudioOutput, Voice, VoiceOptions};
+use voice_engine::{
+    AudioInput, AudioOutput, VideoEncoder, VideoInput, VideoSendOptions, Voice, VoiceOptions,
+};
 
 fn dev_env() -> HashMap<String, String> {
     let path = concat!(
@@ -30,7 +36,11 @@ fn dev_env() -> HashMap<String, String> {
 
 async fn signed_in(account: u8) -> (Session, JoinedServer) {
     let env = dev_env();
-    let server = ServerUrl::parse(&env["ACCORDANCE_TEST_URL"]).unwrap();
+    let server = ServerUrl::parse(
+        &std::env::var("ACCORDANCE_TEST_URL")
+            .unwrap_or_else(|_| env["ACCORDANCE_TEST_URL"].clone()),
+    )
+    .unwrap();
     let token = accordance_api::login(
         &server,
         &env[&format!("ACCORDANCE_TEST_IDENTITY_{account}")],
@@ -82,6 +92,7 @@ async fn a_listener_hears_a_speaker_through_mediasoup() {
         output: AudioOutput::Silent,
         mic_muted: false,
         receive_video: false,
+        ..VoiceOptions::default()
     };
 
     let (speaker_session, speaker_server) = signed_in(1).await;
@@ -95,7 +106,7 @@ async fn a_listener_hears_a_speaker_through_mediasoup() {
 
     // the listener joins first, so the speaker's producer arrives as a new producer event;
     // the speaker then joins and finds the listener's producer already there
-    let listener = Voice::join(&listener_session, channel, tone)
+    let listener = Voice::join(&listener_session, channel, tone.clone())
         .await
         .expect("listener joins");
     let speaker = Voice::join(&speaker_session, channel, tone)
@@ -132,6 +143,31 @@ async fn a_listener_hears_a_speaker_through_mediasoup() {
     speaker.set_mic_muted(false).await.expect("unmute");
     wait_for_level(&listener, speaker_id, |level| level > 0.05, "unmuted").await;
 
+    // deafening stops playout only; the received track keeps running, so undeafening
+    // plays again without renegotiating
+    listener
+        .set_state(VoiceStateUpdate {
+            mic_muted: Some(true),
+            sound_muted: Some(true),
+            ..VoiceStateUpdate::default()
+        })
+        .await
+        .expect("deafen");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    println!(
+        "while deafened, the listener measures RMS {:.3}",
+        listener.levels().get(&speaker_id).copied().unwrap_or(0.0)
+    );
+    listener
+        .set_state(VoiceStateUpdate {
+            mic_muted: Some(false),
+            sound_muted: Some(false),
+            ..VoiceStateUpdate::default()
+        })
+        .await
+        .expect("undeafen");
+    wait_for_level(&listener, speaker_id, |level| level > 0.05, "undeafened").await;
+
     speaker.leave().await.expect("speaker leaves");
 
     // the server reports the speaker's producer closed, and the listener drops it
@@ -147,4 +183,102 @@ async fn a_listener_hears_a_speaker_through_mediasoup() {
     }
 
     listener.leave().await.expect("listener leaves");
+}
+
+/// frames received from `user_id`'s screen so far, if it is being received
+fn screen_frames(voice: &Voice, user_id: i64) -> Option<u64> {
+    voice
+        .video()
+        .into_iter()
+        .find(|video| video.user_id == user_id && video.kind == StreamKind::Screen)
+        .map(|video| video.frames)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the local Accordance dev server"]
+async fn a_screen_share_starts_stops_and_starts_again() {
+    let silent = VoiceOptions {
+        input: AudioInput::Tone {
+            frequency_hz: 440.0,
+        },
+        output: AudioOutput::Silent,
+        ..VoiceOptions::default()
+    };
+    let (sharer_session, sharer_server) = signed_in(1).await;
+    let (viewer_session, _) = signed_in(2).await;
+    let channel = sharer_server
+        .voice_channels()
+        .next()
+        .expect("a voice channel")
+        .id;
+    let sharer_id = sharer_server.own_user_id;
+    let viewer = Voice::join(
+        &viewer_session,
+        channel,
+        VoiceOptions {
+            receive_video: true,
+            ..silent.clone()
+        },
+    )
+    .await
+    .expect("viewer joins");
+    let sharer = Voice::join(&sharer_session, channel, silent)
+        .await
+        .expect("sharer joins");
+    let share = VideoSendOptions {
+        kind: StreamKind::Screen,
+        input: VideoInput::TestPattern,
+        width: 1280,
+        height: 720,
+        fps: 30,
+        codec: None,
+        max_bitrate_bps: Some(2_500_000),
+        encoder: VideoEncoder::Software,
+        device: None,
+    };
+
+    // two rounds, so stopping leaves the send side able to share again
+    for round in 1..=2 {
+        sharer
+            .send_video(share.clone())
+            .await
+            .expect("share starts");
+        assert_eq!(sharer.video_sending().await, [StreamKind::Screen]);
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+
+        while screen_frames(&viewer, sharer_id).unwrap_or(0) < 30 {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "round {round}: the viewer got {:?} screen frames after 15 s",
+                screen_frames(&viewer, sharer_id)
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+
+        println!(
+            "round {round}: the viewer decodes the share ({:?})",
+            viewer.video()
+        );
+
+        sharer
+            .stop_video(StreamKind::Screen)
+            .await
+            .expect("share stops");
+        assert!(sharer.video_sending().await.is_empty());
+
+        // the server closes the producer and the viewer drops its consumer
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+
+        while screen_frames(&viewer, sharer_id).is_some() {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "round {round}: the viewer still receives the share 5 s after it stopped"
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    sharer.leave().await.expect("sharer leaves");
+    viewer.leave().await.expect("viewer leaves");
 }

@@ -52,10 +52,15 @@ pub struct CloseInfo {
 
 type Reply = Result<Value, Error>;
 
+struct SubscriptionSender {
+    events: mpsc::UnboundedSender<Reply>,
+    started: Option<oneshot::Sender<()>>,
+}
+
 #[derive(Default)]
 struct State {
     calls: HashMap<u64, oneshot::Sender<Reply>>,
-    subscriptions: HashMap<u64, mpsc::UnboundedSender<Reply>>,
+    subscriptions: HashMap<u64, SubscriptionSender>,
     closed: Option<CloseInfo>,
 }
 
@@ -140,23 +145,26 @@ impl Client {
         let input = input.map(serde_json::to_value).transpose()?;
         let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = mpsc::unbounded();
+        let (started_tx, started) = oneshot::channel();
 
         if let Some(error) = self.inner.closed_error() {
             return Err(error);
         }
 
-        self.inner
-            .state
-            .lock()
-            .unwrap()
-            .subscriptions
-            .insert(id, tx);
+        self.inner.state.lock().unwrap().subscriptions.insert(
+            id,
+            SubscriptionSender {
+                events: tx,
+                started: Some(started_tx),
+            },
+        );
         self.inner
             .send(protocol::request(id, Method::Subscription, path, input));
 
         Ok(Subscription {
             id,
             rx,
+            started: started.shared(),
             inner: Arc::downgrade(&self.inner),
             ended: false,
         })
@@ -205,11 +213,17 @@ impl Client {
 pub struct Subscription {
     id: u64,
     rx: mpsc::UnboundedReceiver<Reply>,
+    started: Shared<oneshot::Receiver<()>>,
     inner: std::sync::Weak<Inner>,
     ended: bool,
 }
 
 impl Subscription {
+    /// Wait for the server to register the subscription before fetching its initial state.
+    pub async fn wait_started(&self) -> bool {
+        self.started.clone().await.is_ok()
+    }
+
     /// the next event decoded as `T`, or `None` once the subscription has ended
     pub async fn next_as<T: DeserializeOwned>(&mut self) -> Option<Result<T, Error>> {
         let item = self.next().await?;
@@ -297,12 +311,20 @@ fn dispatch(inner: &Inner, text: &str) {
 
     match response {
         Response::Result { id, kind } => match kind {
-            ResultKind::Started => {}
+            ResultKind::Started => {
+                if let Some(started) = state
+                    .subscriptions
+                    .get_mut(&id)
+                    .and_then(|sub| sub.started.take())
+                {
+                    let _ = started.send(());
+                }
+            }
             ResultKind::Data(value) => {
                 if let Some(tx) = state.calls.remove(&id) {
                     let _ = tx.send(Ok(value));
-                } else if let Some(tx) = state.subscriptions.get(&id) {
-                    let _ = tx.unbounded_send(Ok(value));
+                } else if let Some(sub) = state.subscriptions.get(&id) {
+                    let _ = sub.events.unbounded_send(Ok(value));
                 }
             }
             ResultKind::Stopped => {
@@ -315,8 +337,8 @@ fn dispatch(inner: &Inner, text: &str) {
         } => {
             if let Some(tx) = state.calls.remove(&id) {
                 let _ = tx.send(Err(Error::Server(error)));
-            } else if let Some(tx) = state.subscriptions.remove(&id) {
-                let _ = tx.unbounded_send(Err(Error::Server(error)));
+            } else if let Some(sub) = state.subscriptions.remove(&id) {
+                let _ = sub.events.unbounded_send(Err(Error::Server(error)));
             }
         }
         Response::Error { id: None, error } => {

@@ -73,6 +73,7 @@ async fn join() -> Result<String, String> {
             output: AudioOutput::Silent,
             mic_muted: true,
             receive_video: true,
+            ..VoiceOptions::default()
         },
     )
     .await

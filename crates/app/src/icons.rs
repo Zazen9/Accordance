@@ -1,0 +1,133 @@
+//! Line icons for the Archsage Sapphire design (`docs/design`): 24 px strokes in the
+//! current text colour, hidden from assistive technology since every control that uses
+//! one also has a text label or an `aria-label`.
+
+use dioxus::prelude::*;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Icon {
+    Mic,
+    MicOff,
+    Headphones,
+    HeadphonesOff,
+    PhoneOff,
+    Camera,
+    Monitor,
+    Sliders,
+    Speaker,
+    Hash,
+    Voice,
+    Paperclip,
+    Chat,
+    Close,
+    Check,
+    Palette,
+}
+
+impl Icon {
+    /// stroke paths on a 24 × 24 grid
+    fn paths(self) -> &'static [&'static str] {
+        match self {
+            Icon::Mic => &[
+                "M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z",
+                "M19 11a7 7 0 0 1-14 0",
+                "M12 18v3",
+            ],
+            Icon::MicOff => &[
+                "M3 3l18 18",
+                "M9 9v3a3 3 0 0 0 5.1 2.1",
+                "M15 9.3V6a3 3 0 0 0-5.7-1.3",
+                "M17 16.9A7 7 0 0 1 5 11",
+                "M19 11a7 7 0 0 1-.4 2.3",
+                "M12 18v3",
+            ],
+            Icon::Headphones => &[
+                "M3 18v-6a9 9 0 0 1 18 0v6",
+                "M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3z",
+                "M3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z",
+            ],
+            Icon::HeadphonesOff => &[
+                "M3 3l18 18",
+                "M3 18v-6a9 9 0 0 1 2.6-6.4",
+                "M8.6 3.7A9 9 0 0 1 21 12v4",
+                "M3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z",
+            ],
+            Icon::PhoneOff => {
+                &["M3 14.5c5-4.7 13-4.7 18 0l-2 2.5-3.5-1.2v-2.4c-2.3-.8-4.7-.8-7 0v2.4L5 17z"]
+            }
+            Icon::Camera => &["M3 7h12v10H3z", "M15 10.5l6-3.5v10l-6-3.5"],
+            Icon::Monitor => &["M3 4h18v12H3z", "M8 20h8", "M12 16v4"],
+            Icon::Sliders => &[
+                "M4 7h10",
+                "M18 7h2",
+                "M16 5v4",
+                "M4 17h2",
+                "M10 17h10",
+                "M8 15v4",
+            ],
+            Icon::Speaker => &[
+                "M4 9h4l5-4v14l-5-4H4z",
+                "M16 9a4 4 0 0 1 0 6",
+                "M18.5 6.5a8 8 0 0 1 0 11",
+            ],
+            Icon::Hash => &["M5 9h15", "M4 15h15", "M10 3 8 21", "M16 3l-2 18"],
+            Icon::Voice => &["M4 10v4", "M8 7v10", "M12 4v16", "M16 7v10", "M20 10v4"],
+            Icon::Paperclip => &[
+                "M21 11.5 12.5 20a5 5 0 0 1-7-7L14 4.5a3.4 3.4 0 0 1 4.8 4.8l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4L15.5 7.8",
+            ],
+            Icon::Chat => &["M4 5h16v11H9l-5 4z"],
+            Icon::Close => &["M6 6l12 12", "M18 6 6 18"],
+            Icon::Check => &["M5 12.5l4.5 4.5L19 7"],
+            Icon::Palette => &[
+                "M12 3a9 9 0 1 0 0 18c1.2 0 2-.8 2-1.8 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-1 .8-1.8 1.8-1.8H17a4 4 0 0 0 4-4c0-4.4-4-8-9-8z",
+                "M7.5 11.5h.01",
+                "M10 7.5h.01",
+                "M14.5 7.5h.01",
+            ],
+        }
+    }
+}
+
+#[component]
+pub fn Svg(icon: Icon, #[props(default = 18)] size: u32) -> Element {
+    rsx! {
+        svg {
+            class: "icon",
+            width: "{size}",
+            height: "{size}",
+            view_box: "0 0 24 24",
+            fill: "none",
+            stroke: "currentColor",
+            stroke_width: "1.8",
+            stroke_linecap: "round",
+            stroke_linejoin: "round",
+            "aria-hidden": "true",
+            for path in icon.paths() {
+                path { d: "{path}" }
+            }
+        }
+    }
+}
+
+/// the default emblem, "chord" (concept 4 of the emblem study): three rings meeting in
+/// one point, voices in accord. It takes the theme's `--accent` and `--brand-gold`, so it
+/// sits in any palette. Servers show their own logo instead when they have one
+/// (`brand::ServerEmblem`)
+#[component]
+pub fn BrandMark(#[props(default = 32)] size: u32) -> Element {
+    rsx! {
+        svg {
+            class: "brand-mark",
+            width: "{size}",
+            height: "{size}",
+            view_box: "0 0 64 64",
+            "aria-hidden": "true",
+            g { fill: "none", stroke: "var(--accent)", stroke_width: "3.4",
+                circle { cx: "32", cy: "22", r: "12" }
+                circle { cx: "23", cy: "38", r: "12" }
+                circle { cx: "41", cy: "38", r: "12" }
+            }
+            circle { cx: "32", cy: "32.7", r: "4.6", fill: "var(--brand-gold)" }
+        }
+    }
+}

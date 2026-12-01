@@ -41,6 +41,46 @@ pub struct Channel {
 pub struct PublicUser {
     pub id: i64,
     pub name: String,
+    #[serde(default)]
+    pub role_ids: Vec<i64>,
+}
+
+/// a server role and its global permissions (`Permission` names such as
+/// `MANAGE_SETTINGS`)
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Role {
+    pub id: i64,
+    #[serde(default)]
+    pub permissions: Vec<String>,
+}
+
+/// the owner role, which may do everything (`OWNER_ROLE_ID`)
+pub const OWNER_ROLE_ID: i64 = 1;
+
+/// a stored file served from `/public` (the server logo)
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PublicFile {
+    pub name: String,
+}
+
+/// `GET /info`: what anyone may see before signing in, as the React connect screen shows
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerInfo {
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub logo: Option<PublicFile>,
+}
+
+/// `others.onServerSettingsUpdate` (the public settings); only what the client uses
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PublicSettings {
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,9 +116,33 @@ pub struct JoinedServer {
     /// keyed by channel id
     #[serde(default)]
     pub voice_map: BTreeMap<String, VoiceChannelState>,
+    #[serde(default)]
+    pub roles: Vec<Role>,
 }
 
 impl JoinedServer {
+    /// whether this client's user holds a global permission, as the React client's
+    /// `rolesCan`: the owner always does. Only for what the UI offers; the server checks
+    /// every operation itself
+    pub fn can(&self, permission: &str) -> bool {
+        let Some(own) = self.users.iter().find(|user| user.id == self.own_user_id) else {
+            return false;
+        };
+
+        own.role_ids.contains(&OWNER_ROLE_ID)
+            || self
+                .roles
+                .iter()
+                .filter(|role| own.role_ids.contains(&role.id))
+                .any(|role| role.permissions.iter().any(|held| held == permission))
+    }
+
+    pub fn text_channels(&self) -> impl Iterator<Item = &Channel> {
+        self.channels
+            .iter()
+            .filter(|channel| channel.kind == ChannelType::Text && !channel.is_dm)
+    }
+
     pub fn voice_channels(&self) -> impl Iterator<Item = &Channel> {
         self.channels
             .iter()
@@ -91,6 +155,43 @@ impl JoinedServer {
             .find(|user| user.id == user_id)
             .map(|user| user.name.as_str())
     }
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageCursor {
+    pub created_at: i64,
+    pub id: i64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Message {
+    pub id: i64,
+    pub channel_id: i64,
+    pub user_id: i64,
+    pub content: String,
+    pub created_at: i64,
+    pub parent_message_id: Option<i64>,
+    pub files: Vec<MessageFile>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageFile {
+    pub name: String,
+    pub original_name: String,
+    #[serde(rename = "_accessToken")]
+    pub access_token: Option<String>,
+    #[serde(rename = "_accessTokenExpiresAt")]
+    pub access_token_expires_at: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessagePage {
+    pub messages: Vec<Message>,
+    pub next_cursor: Option<MessageCursor>,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize)]
@@ -158,6 +259,11 @@ pub struct VoiceStateUpdate {
     pub mic_muted: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sound_muted: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub webcam_enabled: Option<bool>,
+    /// the server drops this without the channel's share screen permission
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sharing_screen: Option<bool>,
 }
 
 /// `voice.onNewProducer`
@@ -194,4 +300,67 @@ pub struct UserVoiceState {
 pub struct UserLeftVoice {
     pub channel_id: i64,
     pub user_id: i64,
+}
+
+#[cfg(test)]
+mod chat_tests {
+    use super::*;
+
+    #[test]
+    fn decodes_reference_chat_history_and_live_reply() {
+        let fixture: Value =
+            serde_json::from_str(include_str!("../../../tools/fixtures/reference-chat.json"))
+                .unwrap();
+        let latest: MessagePage = serde_json::from_value(fixture["latest"].clone()).unwrap();
+        let older: MessagePage = serde_json::from_value(fixture["older"].clone()).unwrap();
+        let oldest: MessagePage = serde_json::from_value(fixture["oldest"].clone()).unwrap();
+        let live: Message = serde_json::from_value(fixture["onNew"].clone()).unwrap();
+
+        assert_eq!(latest.next_cursor.unwrap().id, live.id);
+        assert_eq!(latest.messages[0].id, live.id);
+        assert!(live.created_at >= older.messages[0].created_at);
+        assert!(oldest.next_cursor.is_none());
+        assert_eq!(live.files[0].original_name, "fixture.txt");
+        assert!(live.files[0].access_token.is_none());
+        assert!(live.parent_message_id.is_none());
+    }
+}
+
+#[cfg(test)]
+mod permission_tests {
+    use super::*;
+
+    fn server(own_roles: Vec<i64>) -> JoinedServer {
+        serde_json::from_value(serde_json::json!({
+            "serverName": "S",
+            "ownUserId": 5,
+            "channels": [],
+            "users": [{ "id": 5, "name": "me", "roleIds": own_roles }],
+            "roles": [
+                { "id": 1, "permissions": [] },
+                { "id": 2, "permissions": ["MANAGE_SETTINGS"] },
+                { "id": 3, "permissions": ["SEND_MESSAGES"] }
+            ]
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn owners_and_roles_with_the_permission_can() {
+        assert!(server(vec![1]).can("MANAGE_SETTINGS"));
+        assert!(server(vec![3, 2]).can("MANAGE_SETTINGS"));
+        assert!(!server(vec![3]).can("MANAGE_SETTINGS"));
+        assert!(!server(vec![]).can("MANAGE_SETTINGS"));
+    }
+
+    #[test]
+    fn reads_server_info() {
+        let info: ServerInfo = serde_json::from_str(
+            r#"{"serverId":"x","name":"Harbor","description":null,"logo":{"name":"a b.png","id":4},"allowNewUsers":true}"#,
+        )
+        .unwrap();
+
+        assert_eq!(info.name, "Harbor");
+        assert_eq!(info.logo.unwrap().name, "a b.png");
+    }
 }

@@ -95,6 +95,7 @@ async fn check() -> Result<(), String> {
         output: AudioOutput::Silent,
         mic_muted: false,
         receive_video: false,
+        ..VoiceOptions::default()
     };
     let started = js_sys::Date::now();
 
@@ -111,7 +112,7 @@ async fn check() -> Result<(), String> {
         "signed in; channel {channel}, speaker is user {speaker_id}"
     ));
 
-    let listener = Voice::join(&listener_session, channel, tone)
+    let listener = Voice::join(&listener_session, channel, tone.clone())
         .await
         .map_err(|e| format!("listener joins: {e}"))?;
     let speaker = Voice::join(&speaker_session, channel, tone)
@@ -213,6 +214,7 @@ async fn cross_check(account: u8) -> Result<(), String> {
             output: AudioOutput::Silent,
             mic_muted: false,
             receive_video: false,
+            ..VoiceOptions::default()
         },
     )
     .await

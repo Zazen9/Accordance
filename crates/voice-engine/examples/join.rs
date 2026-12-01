@@ -1,7 +1,11 @@
 //! Joins a voice channel with the real microphone and speakers, as a manual check that
 //! the desktop engine can talk to people on the React web client.
 //!
-//! `cargo run -p voice-engine --example join -- [--account 1|2] [--channel <id>] [--muted]`
+//! `cargo run -p voice-engine --example join -- [--account 1|2] [--channel <id>] [--muted]
+//! [--tone]`
+//!
+//! `--tone` sends a 440 Hz tone and plays nothing, for a second participant in UI checks
+//! without touching the microphone or speakers.
 //!
 //! Accounts and the server address come from `tools/dev-server.env.example` (or
 //! `ACCORDANCE_TEST_*` environment variables). Stops on Ctrl-C and leaves cleanly.
@@ -45,6 +49,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let env = dev_env();
     let account = argument("--account").unwrap_or_else(|| "1".into());
     let muted = std::env::args().any(|arg| arg == "--muted");
+    let tone = std::env::args().any(|arg| arg == "--tone");
     let server = ServerUrl::parse(&env["ACCORDANCE_TEST_URL"])?;
 
     let token = accordance_api::login(
@@ -74,10 +79,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         &session,
         channel.id,
         VoiceOptions {
-            input: AudioInput::Microphone,
-            output: AudioOutput::Speakers,
+            input: if tone {
+                AudioInput::Tone {
+                    frequency_hz: 440.0,
+                }
+            } else {
+                AudioInput::Microphone
+            },
+            output: if tone {
+                AudioOutput::Silent
+            } else {
+                AudioOutput::Speakers
+            },
             mic_muted: muted,
             receive_video: false,
+            ..VoiceOptions::default()
         },
     )
     .await?;

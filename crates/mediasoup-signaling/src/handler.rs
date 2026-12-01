@@ -324,6 +324,15 @@ impl SendHandler {
             local_id: mid.to_owned(),
         })
     }
+
+    /// `stopSending(localId)` after the track is removed from its sender: closes the
+    /// media section and returns whether it closed (stop the transceiver then) and the
+    /// answer to apply after `pc.createOffer()` and `pc.setLocalDescription(offer)`
+    pub fn stop_send(&mut self, local_id: &str) -> Result<(bool, String)> {
+        let closed = self.remote_sdp.close_media_section(local_id)?;
+
+        Ok((closed, self.remote_sdp.get_sdp()))
+    }
 }
 
 /// a receive in progress, between [`RecvHandler::prepare_receive`] and

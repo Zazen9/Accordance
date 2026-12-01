@@ -10,7 +10,7 @@
 mod native;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use native::Voice;
+pub use native::{Voice, audio_devices, video_devices};
 
 #[cfg(all(target_os = "linux", feature = "vaapi"))]
 mod vaapi;
@@ -18,13 +18,42 @@ mod vaapi;
 #[cfg(all(target_os = "linux", feature = "vaapi"))]
 mod screen;
 
+#[cfg(all(target_os = "linux", feature = "camera"))]
+mod camera;
+
 #[cfg(target_arch = "wasm32")]
 mod web;
 
 #[cfg(target_arch = "wasm32")]
-pub use web::Voice;
+pub use web::{Voice, audio_devices};
 
 use mediasoup_signaling::CodecOptions;
+
+/// whether this build can send a screen share: the browser's `getDisplayMedia` on the
+/// web, and on Linux desktop the portal capture with the `vaapi` feature's H264 encoder
+pub const SCREEN_SHARE_SUPPORTED: bool = cfg!(any(
+    target_arch = "wasm32",
+    all(target_os = "linux", feature = "vaapi")
+));
+
+/// whether this build can send a webcam: the browser's `getUserMedia` on the web, and on
+/// Linux desktop Video4Linux capture with the `camera` feature
+pub const CAMERA_SUPPORTED: bool = cfg!(any(
+    target_arch = "wasm32",
+    all(target_os = "linux", feature = "camera")
+));
+
+/// a camera the user can pick
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VideoDevice {
+    /// what to pass as [`VideoSendOptions::device`]
+    pub id: String,
+    pub name: String,
+}
+
+/// the codec a screen share is sent with: H264, which the desktop's hardware path needs
+/// and browsers decode in hardware
+pub const SCREEN_SHARE_CODEC: &str = "video/H264";
 
 /// what is sent
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -44,14 +73,24 @@ pub enum AudioOutput {
     Silent,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct VoiceOptions {
     pub input: AudioInput,
     pub output: AudioOutput,
     pub mic_muted: bool,
-    /// also receive webcams and screen shares (desktop only for now; Prototype B), see
-    /// `Voice::video`
+    /// join deafened: received audio is not played, as after [`Voice::set_state`]
+    pub sound_muted: bool,
+    /// Receive remote screen shares and, on desktop, camera video.
     pub receive_video: bool,
+    /// Receive screen shares without subscribing to cameras.
+    pub receive_screens: bool,
+    /// The signed-in user's ID, used to ignore their own producer notifications.
+    pub own_user_id: Option<i64>,
+    /// the [`AudioDevice::id`] to record from instead of the system default; an id that
+    /// is no longer present falls back to the default
+    pub input_device: Option<String>,
+    /// the [`AudioDevice::id`] to play on instead of the system default
+    pub output_device: Option<String>,
 }
 
 impl Default for VoiceOptions {
@@ -60,9 +99,29 @@ impl Default for VoiceOptions {
             input: AudioInput::Microphone,
             output: AudioOutput::Speakers,
             mic_muted: false,
+            sound_muted: false,
             receive_video: false,
+            receive_screens: false,
+            own_user_id: None,
+            input_device: None,
+            output_device: None,
         }
     }
+}
+
+/// a microphone or speaker the user can pick
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AudioDevice {
+    /// what to pass back in [`VoiceOptions`]; stable across runs where the platform allows
+    pub id: String,
+    pub name: String,
+}
+
+/// the devices [`audio_devices`] found, in the platform's order
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AudioDevices {
+    pub inputs: Vec<AudioDevice>,
+    pub outputs: Vec<AudioDevice>,
 }
 
 /// where sent video comes from
@@ -74,6 +133,9 @@ pub enum VideoInput {
     /// xdg-desktop-portal dialog, which opens when sending starts), scaled to fit inside
     /// the requested size; needs H264 and the `vaapi` feature on Linux for now
     Screen,
+    /// a webcam, [`VideoSendOptions::device`] or the first one; the camera picks its
+    /// nearest size to the one asked for. Needs the `camera` feature on Linux desktop
+    Camera,
 }
 
 /// which encoder sends video
@@ -100,6 +162,9 @@ pub struct VideoSendOptions {
     pub codec: Option<String>,
     /// the encoder's bitrate ceiling
     pub max_bitrate_bps: Option<u64>,
+    /// the camera for [`VideoInput::Camera`], a [`VideoDevice::id`]; `None` for the
+    /// default
+    pub device: Option<String>,
     /// libwebrtc falls back to another encoder when the requested one is unavailable;
     /// [`SentVideo::encoder`] says which one runs. With the `vaapi` feature on Linux,
     /// `Hardware` with H264 encodes with FFmpeg's VA-API encoder in this crate instead
@@ -131,6 +196,8 @@ pub struct VideoFrame {
     pub height: u32,
     /// counts the stream's frames, so a viewer can tell a new frame from one it has drawn
     pub sequence: u64,
+    /// When the native receiver took the decoded frame, before packing its planes.
+    pub received_at: std::time::Instant,
     pub data: Vec<u8>,
 }
 
@@ -159,7 +226,51 @@ pub enum Error {
     WebRtc(String),
 }
 
+impl Error {
+    /// whether trying the same join again soon may work: a dropped connection or a media
+    /// transport failure, not a server refusal, a signaling mismatch or a denied device
+    pub fn is_transient(&self) -> bool {
+        match self {
+            Error::Server(
+                accordance_api::Error::Connect(_) | accordance_api::Error::Closed { .. },
+            ) => true,
+            Error::Server(_) | Error::Signaling(_) => false,
+            Error::WebRtc(message) => {
+                let message = message.to_lowercase();
+
+                ![
+                    "permission",
+                    "denied",
+                    "notallowed",
+                    "notfound",
+                    "not found",
+                ]
+                .iter()
+                .any(|word| message.contains(word))
+            }
+        }
+    }
+}
+
 pub type Result<T> = std::result::Result<T, Error>;
+
+/// the server's send codec with this MIME type, as `produce({ codec })` takes it
+pub(crate) fn send_codec(
+    device: &mediasoup_signaling::Device,
+    mime_type: &str,
+) -> Result<serde_json::Value> {
+    device.send_rtp_capabilities()["codecs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|codec| {
+            codec["mimeType"]
+                .as_str()
+                .is_some_and(|m| m.eq_ignore_ascii_case(mime_type))
+        })
+        .cloned()
+        .ok_or_else(|| Error::WebRtc(format!("the server takes no {mime_type}")))
+}
 
 /// accordance/apps/client/src/components/voice-provider/index.tsx, the microphone producer
 pub(crate) fn mic_codec_options() -> CodecOptions {
@@ -170,5 +281,23 @@ pub(crate) fn mic_codec_options() -> CodecOptions {
         opus_max_playback_rate: Some(48_000),
         opus_max_average_bitrate: Some(128_000),
         ..CodecOptions::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transient_errors_are_connection_and_transport_failures() {
+        let closed = accordance_api::Error::Closed {
+            code: 1006,
+            reason: String::new(),
+        };
+
+        assert!(Error::Server(closed).is_transient());
+        assert!(Error::WebRtc("ICE failed".into()).is_transient());
+        assert!(!Error::WebRtc("Permission denied".into()).is_transient());
+        assert!(!Error::WebRtc("NotFoundError: Requested device not found".into()).is_transient());
     }
 }

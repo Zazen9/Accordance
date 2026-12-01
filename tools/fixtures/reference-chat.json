@@ -1,0 +1,161 @@
+{
+  "serverVersion": "0.0.0-dev",
+  "latest": {
+    "messages": [
+      {
+        "id": 3,
+        "content": "<p>Fixture: live reply with attachment.</p>",
+        "userId": 4,
+        "pluginId": null,
+        "pluginComponents": null,
+        "channelId": 1,
+        "parentMessageId": null,
+        "replyToMessageId": 2,
+        "editable": true,
+        "metadata": null,
+        "createdAt": 1796078331211,
+        "updatedAt": null,
+        "pinned": false,
+        "pinnedAt": null,
+        "pinnedBy": null,
+        "editedAt": null,
+        "editedBy": null,
+        "files": [
+          {
+            "id": 1,
+            "name": "fixture.txt",
+            "originalName": "fixture.txt",
+            "md5": "21f6edde52c4133a79855f2fb5404625",
+            "userId": 4,
+            "pluginId": null,
+            "size": 30,
+            "mimeType": "text/plain;charset=utf-8",
+            "extension": ".txt",
+            "createdAt": 1796078331210,
+            "updatedAt": null
+          }
+        ],
+        "reactions": [],
+        "replyTo": {
+          "id": 2,
+          "content": "<p>Fixture: first message &amp; history.</p>",
+          "userId": 4,
+          "pluginId": null
+        },
+        "replyCount": 0,
+        "replyUserIds": []
+      }
+    ],
+    "nextCursor": {
+      "createdAt": 1796078331211,
+      "id": 3
+    },
+    "hasNewer": false
+  },
+  "older": {
+    "messages": [
+      {
+        "id": 2,
+        "content": "<p>Fixture: first message &amp; history.</p>",
+        "userId": 4,
+        "pluginId": null,
+        "pluginComponents": null,
+        "channelId": 1,
+        "parentMessageId": null,
+        "replyToMessageId": null,
+        "editable": true,
+        "metadata": null,
+        "createdAt": 1796078331189,
+        "updatedAt": null,
+        "pinned": false,
+        "pinnedAt": null,
+        "pinnedBy": null,
+        "editedAt": null,
+        "editedBy": null,
+        "files": [],
+        "reactions": [],
+        "replyTo": null,
+        "replyCount": 0,
+        "replyUserIds": []
+      }
+    ],
+    "nextCursor": {
+      "createdAt": 1796078331189,
+      "id": 2
+    },
+    "hasNewer": false
+  },
+  "oldest": {
+    "messages": [
+      {
+        "id": 1,
+        "content": "<p>Welcome to Accordance!</p>",
+        "userId": 1,
+        "pluginId": null,
+        "pluginComponents": null,
+        "channelId": 1,
+        "parentMessageId": null,
+        "replyToMessageId": null,
+        "editable": true,
+        "metadata": null,
+        "createdAt": 1796078138693,
+        "updatedAt": null,
+        "pinned": false,
+        "pinnedAt": null,
+        "pinnedBy": null,
+        "editedAt": null,
+        "editedBy": null,
+        "files": [],
+        "reactions": [],
+        "replyTo": null,
+        "replyCount": 0,
+        "replyUserIds": []
+      }
+    ],
+    "nextCursor": null,
+    "hasNewer": false
+  },
+  "onNew": {
+    "id": 3,
+    "content": "<p>Fixture: live reply with attachment.</p>",
+    "userId": 4,
+    "pluginId": null,
+    "pluginComponents": null,
+    "channelId": 1,
+    "parentMessageId": null,
+    "replyToMessageId": 2,
+    "editable": true,
+    "metadata": null,
+    "createdAt": 1796078331211,
+    "updatedAt": null,
+    "pinned": false,
+    "pinnedAt": null,
+    "pinnedBy": null,
+    "editedAt": null,
+    "editedBy": null,
+    "files": [
+      {
+        "id": 1,
+        "name": "fixture.txt",
+        "originalName": "fixture.txt",
+        "md5": "21f6edde52c4133a79855f2fb5404625",
+        "userId": 4,
+        "pluginId": null,
+        "size": 30,
+        "mimeType": "text/plain;charset=utf-8",
+        "extension": ".txt",
+        "createdAt": 1796078331210,
+        "updatedAt": null
+      }
+    ],
+    "reactions": [],
+    "replyTo": {
+      "id": 2,
+      "content": "<p>Fixture: first message &amp; history.</p>",
+      "userId": 4,
+      "pluginId": null
+    },
+    "replyCount": 0,
+    "replyUserIds": []
+  }
+}

@@ -1,7 +1,17 @@
-//! A signed-in server: its voice channels with who is in each, and the voice controls.
+//! A signed-in server as the Archsage Sapphire workspace (`docs/design`): a sidebar with
+//! text and voice channels and a voice dock, and a main pane with the selected text
+//! channel or the joined voice channel's stage, call controls and screen sharing.
 
-use crate::{Connection, sleep};
-use accordance_api::types::{UserLeftVoice, UserVoiceState, VoiceUserState};
+use crate::{
+    Connection,
+    icons::{Icon, Svg},
+    prefs::ScreenShareSettings,
+    sleep,
+};
+use accordance_api::{
+    CloseInfo,
+    types::{StreamKind, UserLeftVoice, UserVoiceState, VoiceStateUpdate, VoiceUserState},
+};
 use dioxus::prelude::*;
 use futures::{StreamExt, future::ready};
 use std::{
@@ -9,7 +19,10 @@ use std::{
     rc::Rc,
     time::Duration,
 };
-use voice_engine::{AudioInput, AudioOutput, Voice, VoiceOptions};
+use voice_engine::{
+    AudioDevice, AudioInput, AudioOutput, SCREEN_SHARE_CODEC, SCREEN_SHARE_SUPPORTED, VideoEncoder,
+    VideoInput, VideoSendOptions, Voice, VoiceOptions, audio_devices,
+};
 
 /// level above which a user shows as speaking: -50 dBFS. 0.02 (-34 dBFS) missed normal
 /// speech from a laptop microphone at a low input volume; the React client is more
@@ -21,6 +34,22 @@ const SPEAKING_HOLD: u8 = 3;
 /// level readings between diagnostics lines on the console (5 s)
 const DIAGNOSTICS_EVERY: u32 = 50;
 const LEVEL_POLL: Duration = Duration::from_millis(100);
+/// level readings between checks that a screen share's capture still runs (500 ms)
+const SHARE_CHECK_EVERY: u32 = 5;
+
+/// what the main pane shows
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum View {
+    Text(i64),
+    Voice,
+}
+
+/// an open dialog
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Dialog {
+    Share,
+    Devices,
+}
 
 /// who is in each voice channel, keyed by channel id then user id
 type Presence = BTreeMap<i64, BTreeMap<i64, VoiceUserState>>;
@@ -42,13 +71,39 @@ fn initial_presence(connection: &Connection) -> Presence {
         .collect()
 }
 
+/// tries a voice join gets in all when it fails for a transient reason
+const JOIN_ATTEMPTS: u32 = 3;
+
+/// the voice session to put back after a reconnect: the channel, and the mute, deafen
+/// and test tone choices as they were when the connection dropped
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct VoiceResume {
+    pub channel_id: i64,
+    pub mic_muted: bool,
+    pub sound_muted: bool,
+    pub restore_mic: Option<bool>,
+    pub test_tone: bool,
+}
+
+/// what a join starts with
+#[derive(Clone, Copy, Default)]
+struct JoinState {
+    mic_muted: bool,
+    sound_muted: bool,
+}
+
 enum PresenceEvent {
     State(UserVoiceState),
     Left(UserLeftVoice),
 }
 
 #[component]
-pub fn ServerView(connection: Connection, on_disconnected: EventHandler<String>) -> Element {
+pub fn ServerView(
+    connection: Connection,
+    /// rejoin this voice channel on mount (after a reconnect)
+    resume: Option<VoiceResume>,
+    on_disconnected: EventHandler<(CloseInfo, Option<VoiceResume>)>,
+) -> Element {
     let mut presence = use_signal(|| initial_presence(&connection));
     let mut voice = use_signal(|| None::<Rc<Voice>>);
     let mut current_channel = use_signal(|| None::<i64>);
@@ -56,7 +111,32 @@ pub fn ServerView(connection: Connection, on_disconnected: EventHandler<String>)
     let mut busy = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
     let mut test_tone = use_signal(|| false);
+    // the mic state to put back on undeafen when deafening muted it, as the React client does
+    let mut restore_mic = use_signal(|| None::<bool>);
+    // `None` is the system default; used from the next join and kept between runs
+    let mut preferences = use_context::<Signal<crate::prefs::Preferences>>();
+    let mut devices = use_resource(audio_devices);
+    let first_text = {
+        let mut text: Vec<_> = connection.server.text_channels().collect();
 
+        text.sort_by_key(|channel| channel.position);
+        text.first().map(|channel| channel.id)
+    };
+    let mut view = use_signal(move || first_text.map_or(View::Voice, View::Text));
+    let mut dialog = use_signal(|| None::<Dialog>);
+    // this client's own screen share is running in the engine
+    let mut sharing = use_signal(|| false);
+    let mut share_busy = use_signal(|| false);
+    let mut voice_chat_open = use_signal(|| false);
+    let mut appearance_open = use_signal(|| false);
+    let mut branding_open = use_signal(|| false);
+    let branding = crate::brand::use_branding(
+        connection.session.clone(),
+        connection.server.server_name.clone(),
+    );
+    let can_brand = connection.server.can("MANAGE_SETTINGS");
+
+    let own_id = connection.server.own_user_id;
     let session = connection.session.clone();
 
     // presence for every voice channel, from the server wide voice events
@@ -124,23 +204,33 @@ pub fn ServerView(connection: Connection, on_disconnected: EventHandler<String>)
 
     let session = connection.session.clone();
 
-    // back to sign in when the server drops the connection
+    // the app reconnects or returns to sign in when the server drops the connection
     use_future(move || {
         let session = session.clone();
 
         async move {
             let info = session.closed().await;
-            let reason = if info.reason.is_empty() {
-                format!("disconnected (code {})", info.code)
-            } else {
-                format!("disconnected: {}", info.reason)
-            };
+            let channel = *current_channel.peek();
+            let resume = channel.map(|channel_id| {
+                let state = presence
+                    .peek()
+                    .get(&channel_id)
+                    .and_then(|users| users.get(&own_id))
+                    .copied()
+                    .unwrap_or_default();
 
-            on_disconnected.call(reason);
+                VoiceResume {
+                    channel_id,
+                    mic_muted: state.mic_muted,
+                    sound_muted: state.sound_muted,
+                    restore_mic: *restore_mic.peek(),
+                    test_tone: *test_tone.peek(),
+                }
+            });
+
+            on_disconnected.call((info, resume));
         }
     });
-
-    let own_id = connection.server.own_user_id;
 
     // the speaking indicator: who is above the threshold, yourself included. only a change
     // in that set re-renders, not every level reading
@@ -164,6 +254,31 @@ pub fn ServerView(connection: Connection, on_disconnected: EventHandler<String>)
                         joined.mic_level(),
                         joined.diagnostics().await
                     );
+                }
+            }
+
+            // a share the user ended outside the app (the portal, the browser's own stop
+            // button) or whose capture failed: clean up and tell the server
+            if *sharing.peek() && ticks.is_multiple_of(SHARE_CHECK_EVERY) {
+                let joined = voice.peek().clone();
+
+                if let Some(joined) = joined
+                    && !joined.video_sending().await.contains(&StreamKind::Screen)
+                {
+                    sharing.set(false);
+
+                    let reason = joined.video_errors().pop();
+                    let _ = joined.stop_video(StreamKind::Screen).await;
+                    let _ = joined
+                        .set_state(VoiceStateUpdate {
+                            sharing_screen: Some(false),
+                            ..VoiceStateUpdate::default()
+                        })
+                        .await;
+
+                    error.set(Some(
+                        reason.unwrap_or_else(|| "Screen sharing ended.".into()),
+                    ));
                 }
             }
 
@@ -207,6 +322,10 @@ pub fn ServerView(connection: Connection, on_disconnected: EventHandler<String>)
             };
 
             current_channel.set(None);
+            restore_mic.set(None);
+            // the engine stops the capture with the session, and the server closes the
+            // leaver's producers
+            sharing.set(false);
 
             if let Err(message) = session.leave_voice().await {
                 error.set(Some(message.to_string()));
@@ -220,12 +339,12 @@ pub fn ServerView(connection: Connection, on_disconnected: EventHandler<String>)
     let session = connection.session.clone();
     let leave_for_join = leave.clone();
 
-    let join = move |channel_id: i64| {
+    let join = move |channel_id: i64, state: JoinState| {
         let session = session.clone();
         let leave = leave_for_join.clone();
 
         async move {
-            if busy() || current_channel() == Some(channel_id) {
+            if *busy.peek() || *current_channel.peek() == Some(channel_id) {
                 return;
             }
 
@@ -243,21 +362,74 @@ pub fn ServerView(connection: Connection, on_disconnected: EventHandler<String>)
             let options = VoiceOptions {
                 input,
                 output: AudioOutput::Speakers,
-                mic_muted: false,
+                mic_muted: state.mic_muted,
+                sound_muted: state.sound_muted,
                 receive_video: false,
+                receive_screens: crate::voice::IN_APP_SCREEN_PLAYBACK,
+                own_user_id: Some(own_id),
+                input_device: preferences.peek().input_device.clone(),
+                output_device: preferences.peek().output_device.clone(),
             };
 
-            match Voice::join(&session, channel_id, options).await {
+            // a dropped connection or transport can recover on its own; a refusal or a
+            // denied microphone will not, so those fail at once
+            let mut attempt = 1;
+            let joined = loop {
+                match Voice::join(&session, channel_id, options.clone()).await {
+                    Err(failure) if failure.is_transient() && attempt < JOIN_ATTEMPTS => {
+                        error.set(Some(format!("Joining voice failed, retrying: {failure}")));
+                        sleep(Duration::from_secs(1 << (attempt - 1))).await;
+                        attempt += 1;
+                    }
+                    result => break result,
+                }
+            };
+
+            match joined {
                 Ok(joined) => {
+                    error.set(None);
                     voice.set(Some(Rc::new(joined)));
                     current_channel.set(Some(channel_id));
+                    view.set(View::Voice);
                 }
-                Err(message) => error.set(Some(format!("could not join: {message}"))),
+                // the browser (or its embedding) refused the microphone
+                Err(failure) if failure.to_string().contains("Permission denied") => {
+                    error.set(Some(
+                        "Microphone access was blocked. Allow it for this site, or turn on \
+                         the test tone in Voice devices."
+                            .into(),
+                    ))
+                }
+                Err(message) => error.set(Some(format!("Could not join: {message}"))),
             }
 
             busy.set(false);
         }
     };
+
+    // after a reconnect, back into the same channel as before, if it still exists
+    let rejoin = join.clone();
+    let channel_ids: HashSet<i64> = connection.server.voice_channels().map(|c| c.id).collect();
+    use_hook(move || {
+        let Some(resume) = resume else {
+            return;
+        };
+
+        if !channel_ids.contains(&resume.channel_id) {
+            error.set(Some("The voice channel you were in is gone.".into()));
+            return;
+        }
+
+        test_tone.set(resume.test_tone);
+        restore_mic.set(resume.restore_mic);
+        spawn(rejoin(
+            resume.channel_id,
+            JoinState {
+                mic_muted: resume.mic_muted,
+                sound_muted: resume.sound_muted,
+            },
+        ));
+    });
 
     let own_state = current_channel().and_then(|channel| {
         presence
@@ -267,11 +439,20 @@ pub fn ServerView(connection: Connection, on_disconnected: EventHandler<String>)
             .copied()
     });
     let mic_muted = own_state.is_some_and(|state| state.mic_muted);
+    let sound_muted = own_state.is_some_and(|state| state.sound_muted);
+    let server_muted = own_state.is_some_and(|state| state.server_muted);
 
     let toggle_mute = move |_| {
+        if sound_muted || (server_muted && mic_muted) {
+            return;
+        }
+
         let Some(joined) = voice() else {
             return;
         };
+
+        // unmuting by hand while deafened is not allowed, and drops the pending restore
+        restore_mic.set(None);
 
         spawn(async move {
             if let Err(message) = joined.set_mic_muted(!mic_muted).await {
@@ -280,9 +461,114 @@ pub fn ServerView(connection: Connection, on_disconnected: EventHandler<String>)
         });
     };
 
-    let mut channels: Vec<_> = connection.server.voice_channels().cloned().collect();
+    let toggle_deafen = move |_| {
+        let Some(joined) = voice() else {
+            return;
+        };
 
-    channels.sort_by_key(|channel| channel.position);
+        let deafen = !sound_muted;
+        let mut update = VoiceStateUpdate {
+            mic_muted: None,
+            sound_muted: Some(deafen),
+            ..VoiceStateUpdate::default()
+        };
+
+        if deafen {
+            if !mic_muted {
+                update.mic_muted = Some(true);
+                restore_mic.set(Some(false));
+            }
+        } else if let Some(previous) = restore_mic.take()
+            && !server_muted
+        {
+            update.mic_muted = Some(previous);
+        }
+
+        spawn(async move {
+            if let Err(message) = joined.set_state(update).await {
+                error.set(Some(message.to_string()));
+            }
+        });
+    };
+
+    let mut start_share = move |settings: ScreenShareSettings| {
+        let Some(joined) = voice() else {
+            return;
+        };
+
+        dialog.set(None);
+        share_busy.set(true);
+        error.set(None);
+
+        spawn(async move {
+            let options = VideoSendOptions {
+                kind: StreamKind::Screen,
+                input: VideoInput::Screen,
+                width: settings.width(),
+                height: settings.height,
+                fps: settings.fps,
+                codec: Some(SCREEN_SHARE_CODEC.into()),
+                max_bitrate_bps: Some(u64::from(settings.bitrate_kbps) * 1000),
+                encoder: VideoEncoder::Auto,
+                device: None,
+            };
+
+            match joined.send_video(options).await {
+                Ok(()) => {
+                    sharing.set(true);
+
+                    if let Err(message) = joined
+                        .set_state(VoiceStateUpdate {
+                            sharing_screen: Some(true),
+                            ..VoiceStateUpdate::default()
+                        })
+                        .await
+                    {
+                        error.set(Some(message.to_string()));
+                    }
+                }
+                // the browser's picker dismissed: nothing to report
+                Err(failure) if failure.to_string().contains("Permission denied") => {}
+                Err(failure) => error.set(Some(format!("Could not share the screen: {failure}"))),
+            }
+
+            share_busy.set(false);
+        });
+    };
+
+    let stop_share = move || {
+        let Some(joined) = voice() else {
+            return;
+        };
+
+        sharing.set(false);
+        share_busy.set(true);
+
+        spawn(async move {
+            let stopped = joined.stop_video(StreamKind::Screen).await;
+            let told = joined
+                .set_state(VoiceStateUpdate {
+                    sharing_screen: Some(false),
+                    ..VoiceStateUpdate::default()
+                })
+                .await;
+
+            if let Err(message) = stopped
+                .map_err(|e| e.to_string())
+                .and(told.map_err(|e| e.to_string()))
+            {
+                error.set(Some(message));
+            }
+
+            share_busy.set(false);
+        });
+    };
+
+    let mut text_channels: Vec<_> = connection.server.text_channels().cloned().collect();
+    let mut voice_channels: Vec<_> = connection.server.voice_channels().cloned().collect();
+
+    text_channels.sort_by_key(|channel| channel.position);
+    voice_channels.sort_by_key(|channel| channel.position);
 
     let server = connection.server.clone();
     let name_of = move |user_id: i64| {
@@ -291,45 +577,139 @@ pub fn ServerView(connection: Connection, on_disconnected: EventHandler<String>)
             .map(str::to_owned)
             .unwrap_or_else(|| format!("User {user_id}"))
     };
+    let channel_name = |id: i64| {
+        connection
+            .server
+            .channels
+            .iter()
+            .find(|channel| channel.id == id)
+            .map(|channel| channel.name.clone())
+            .unwrap_or_default()
+    };
+    let current_name = current_channel().map(channel_name);
+    let connected = current_channel().is_some();
+    let remote_screen_active = crate::voice::IN_APP_SCREEN_PLAYBACK
+        && current_channel().is_some_and(|channel| {
+            presence.read().get(&channel).is_some_and(|participants| {
+                participants
+                    .iter()
+                    .any(|(&id, state)| id != own_id && state.sharing_screen)
+            })
+        });
+    let voice_main_class = if remote_screen_active {
+        "voice-main with-screen"
+    } else {
+        "voice-main"
+    };
+
+    let leave_click = {
+        let leave = leave.clone();
+        move |_| {
+            spawn(leave());
+        }
+    };
+    let leave_dock = leave_click.clone();
+    let mic_label = if mic_muted { "Unmute" } else { "Mute" };
+    let sound_label = if sound_muted { "Undeafen" } else { "Deafen" };
+    let mic_icon = if mic_muted { Icon::MicOff } else { Icon::Mic };
+    let sound_icon = if sound_muted {
+        Icon::HeadphonesOff
+    } else {
+        Icon::Headphones
+    };
+    let mute_disabled = sound_muted || (server_muted && mic_muted);
+    let share_title = if SCREEN_SHARE_SUPPORTED {
+        ""
+    } else {
+        "This desktop build cannot share the screen (build with the vaapi feature on Linux)"
+    };
 
     rsx! {
-        main { class: "server",
-            header {
-                h1 { "{connection.server.server_name}" }
-                span { class: "who", "Signed in as {name_of(own_id)}" }
-            }
-            section { class: "channels",
-                h2 { "Voice channels" }
-                if channels.is_empty() {
-                    p { class: "muted", "This server has no voice channels." }
+        div { class: if appearance_open() { "workspace with-panel" } else { "workspace" },
+            aside { class: "sidebar", aria_label: "Server navigation",
+                div { class: "server-name",
+                    crate::brand::ServerEmblem { logo_url: branding.read().logo_url.clone(), size: 40 }
+                    div { class: "server-name-text",
+                        h2 { "{branding.read().name}" }
+                        small { class: "secondary", "Signed in as {name_of(own_id)}" }
+                    }
+                    if can_brand {
+                        button {
+                            class: "icon-button",
+                            aria_label: "Server branding",
+                            title: "Server branding",
+                            onclick: move |_| branding_open.set(true),
+                            Svg { icon: Icon::Sliders }
+                        }
+                    }
+                    button {
+                        class: if appearance_open() { "icon-button selected" } else { "icon-button" },
+                        aria_label: "Appearance",
+                        title: "Appearance",
+                        aria_pressed: appearance_open(),
+                        onclick: move |_| appearance_open.toggle(),
+                        Svg { icon: Icon::Palette }
+                    }
                 }
-                ul {
-                    for channel in channels {
-                        li { key: "{channel.id}",
-                            class: if current_channel() == Some(channel.id) { "channel current" } else { "channel" },
+                if !text_channels.is_empty() {
+                    section {
+                        h3 { "Text channels" }
+                        for channel in text_channels {
                             button {
-                                class: "join",
+                                key: "{channel.id}",
+                                class: if view() == View::Text(channel.id) { "row selected" } else { "row" },
+                                aria_current: if view() == View::Text(channel.id) { "page" } else { "false" },
+                                onclick: move |_| view.set(View::Text(channel.id)),
+                                Svg { icon: Icon::Hash }
+                                span { "{channel.name}" }
+                            }
+                        }
+                    }
+                }
+                section {
+                    h3 { "Voice channels" }
+                    if voice_channels.is_empty() {
+                        p { class: "secondary row", "No voice channels." }
+                    }
+                    for channel in voice_channels {
+                        div { key: "{channel.id}",
+                            button {
+                                class: if current_channel() == Some(channel.id) && view() == View::Voice { "row selected" } else { "row" },
                                 disabled: busy(),
                                 onclick: {
                                     let join = join.clone();
                                     move |_| {
-                                        spawn(join(channel.id));
+                                        if current_channel() == Some(channel.id) {
+                                            view.set(View::Voice);
+                                        } else {
+                                            restore_mic.set(None);
+                                            spawn(join(channel.id, JoinState::default()));
+                                        }
                                     }
                                 },
-                                "{channel.name}"
+                                Svg { icon: Icon::Speaker }
+                                span { "{channel.name}" }
                             }
-                            ul { class: "participants",
+                            ul { class: "voice-members",
                                 for (user_id, state) in presence.read().get(&channel.id).cloned().unwrap_or_default() {
                                     li {
                                         key: "{user_id}",
-                                        class: if speaking.read().contains(&user_id) { "participant speaking" } else { "participant" },
-                                        span { class: "dot" }
-                                        "{name_of(user_id)}"
+                                        class: if speaking.read().contains(&user_id) && !state.mic_muted { "member speaking" } else { "member" },
+                                        span {
+                                            class: "avatar tiny",
+                                            style: "--hue: {crate::voice::hue(user_id)}",
+                                            aria_hidden: "true",
+                                            "{crate::voice::initials(&name_of(user_id))}"
+                                        }
+                                        span { class: "member-name", "{name_of(user_id)}" }
+                                        if state.sharing_screen {
+                                            span { title: "Sharing screen", Svg { icon: Icon::Monitor, size: 14 } }
+                                        }
                                         if state.mic_muted {
-                                            span { class: "badge", "muted" }
+                                            span { title: "Muted", Svg { icon: Icon::MicOff, size: 14 } }
                                         }
                                         if state.sound_muted {
-                                            span { class: "badge", "deafened" }
+                                            span { title: "Deafened", Svg { icon: Icon::HeadphonesOff, size: 14 } }
                                         }
                                     }
                                 }
@@ -337,38 +717,456 @@ pub fn ServerView(connection: Connection, on_disconnected: EventHandler<String>)
                         }
                     }
                 }
-            }
-            if let Some(message) = error() {
-                p { class: "error", "{message}" }
-            }
-            footer {
-                if current_channel().is_some() {
-                    span { class: "status", "Connected to voice" }
-                    button { onclick: toggle_mute,
-                        if mic_muted {
-                            "Unmute"
-                        } else {
-                            "Mute"
+                section { class: "dock", aria_label: "Voice connection",
+                    if let Some(name) = current_name.clone() {
+                        div { class: "dock-status",
+                            span { class: "presence", Svg { icon: Icon::Voice, size: 16 } }
+                            span { class: "dock-name", title: "{name}", "{name}" }
+                            span { class: "presence", "· Connected" }
+                        }
+                        div { class: "dock-actions",
+                            button {
+                                class: if mic_muted { "icon-button active" } else { "icon-button" },
+                                aria_label: mic_label,
+                                title: mic_label,
+                                aria_pressed: mic_muted,
+                                disabled: mute_disabled,
+                                onclick: toggle_mute,
+                                Svg { icon: mic_icon }
+                            }
+                            button {
+                                class: if sound_muted { "icon-button active" } else { "icon-button" },
+                                aria_label: sound_label,
+                                title: sound_label,
+                                aria_pressed: sound_muted,
+                                onclick: toggle_deafen,
+                                Svg { icon: sound_icon }
+                            }
+                            button {
+                                class: "icon-button danger",
+                                aria_label: "Leave voice",
+                                title: "Leave voice",
+                                onclick: leave_dock,
+                                Svg { icon: Icon::PhoneOff }
+                            }
+                        }
+                    } else {
+                        div { class: "dock-status",
+                            span { class: "secondary", "Not in voice" }
+                        }
+                        div { class: "dock-actions",
+                            button {
+                                class: "icon-button",
+                                aria_label: "Voice devices",
+                                title: "Voice devices",
+                                onclick: move |_| dialog.set(Some(Dialog::Devices)),
+                                Svg { icon: Icon::Sliders }
+                            }
                         }
                     }
-                    button {
-                        onclick: {
-                            let leave = leave.clone();
-                            move |_| {
-                                spawn(leave());
+                }
+            }
+            main { class: "main",
+                if let Some(message) = error() {
+                    div { class: "banner error", role: "alert",
+                        span { "{message}" }
+                        button {
+                            class: "icon-button",
+                            aria_label: "Dismiss",
+                            onclick: move |_| error.set(None),
+                            Svg { icon: Icon::Close, size: 16 }
+                        }
+                    }
+                }
+                match view() {
+                    View::Text(channel_id) => rsx! {
+                        div { key: "{channel_id}", class: "pane",
+                            header { class: "toolbar",
+                                Svg { icon: Icon::Hash, size: 22 }
+                                h1 { "{channel_name(channel_id)}" }
+                            }
+                            crate::chat::Chat {
+                                connection: connection.clone(),
+                                channel_id,
+                                channel_name: channel_name(channel_id),
+                            }
+                        }
+                    },
+                    View::Voice => match (current_channel(), current_name.clone()) {
+                        (Some(channel_id), Some(name)) => rsx! {
+                            header { class: "toolbar",
+                                span { class: "accent", Svg { icon: Icon::Voice, size: 22 } }
+                                h1 { "{name}" }
+                                button {
+                                    class: if voice_chat_open() { "quiet active" } else { "quiet" },
+                                    aria_pressed: voice_chat_open(),
+                                    onclick: move |_| voice_chat_open.toggle(),
+                                    Svg { icon: Icon::Chat }
+                                    "Chat"
+                                }
+                            }
+                            div { class: if voice_chat_open() { "voice-view with-chat" } else { "voice-view" },
+                                div { class: voice_main_class,
+                                    crate::voice::ScreenShareStage {
+                                        voice,
+                                        connection: connection.clone(),
+                                    }
+                                    crate::voice::VoiceGrid {
+                                        participants: crate::voice::participants(
+                                            &presence.read().get(&channel_id).cloned().unwrap_or_default(),
+                                            &speaking.read(),
+                                            own_id,
+                                            name_of.clone(),
+                                        ),
+                                    }
+                                    div { class: "controls", role: "toolbar", aria_label: "Call controls",
+                                        button {
+                                            class: if mic_muted { "control active" } else { "control" },
+                                            aria_pressed: mic_muted,
+                                            disabled: mute_disabled,
+                                            title: if server_muted { "Muted by a moderator" } else { "" },
+                                            onclick: toggle_mute,
+                                            Svg { icon: mic_icon }
+                                            "{mic_label}"
+                                        }
+                                        button {
+                                            class: if sound_muted { "control active" } else { "control" },
+                                            aria_pressed: sound_muted,
+                                            onclick: toggle_deafen,
+                                            Svg { icon: sound_icon }
+                                            "{sound_label}"
+                                        }
+                                        button {
+                                            class: "control",
+                                            disabled: true,
+                                            title: "Camera sending is not available yet",
+                                            Svg { icon: Icon::Camera }
+                                            "Camera"
+                                        }
+                                        button {
+                                            class: if sharing() { "control selected" } else { "control" },
+                                            aria_pressed: sharing(),
+                                            disabled: share_busy() || !SCREEN_SHARE_SUPPORTED,
+                                            title: share_title,
+                                            onclick: {
+                                                let mut stop_share = stop_share;
+                                                move |_| {
+                                                    if share_busy() || !SCREEN_SHARE_SUPPORTED {
+                                                        return;
+                                                    }
+
+                                                    if sharing() {
+                                                        stop_share();
+                                                    } else {
+                                                        dialog.set(Some(Dialog::Share));
+                                                    }
+                                                }
+                                            },
+                                            Svg { icon: Icon::Monitor }
+                                            if sharing() { "Stop sharing" } else { "Share screen" }
+                                        }
+                                        button {
+                                            class: "control",
+                                            onclick: move |_| dialog.set(Some(Dialog::Devices)),
+                                            Svg { icon: Icon::Sliders }
+                                            "Devices"
+                                        }
+                                        span { class: "divider", aria_hidden: "true" }
+                                        button { class: "control danger", onclick: leave_click,
+                                            Svg { icon: Icon::PhoneOff }
+                                            "Leave"
+                                        }
+                                    }
+                                }
+                                if voice_chat_open() {
+                                    aside { class: "voice-chat", aria_label: "Voice channel chat",
+                                        crate::chat::Chat {
+                                            key: "{channel_id}",
+                                            connection: connection.clone(),
+                                            channel_id,
+                                            channel_name: name.clone(),
+                                        }
+                                    }
+                                }
                             }
                         },
-                        "Leave"
+                        _ => rsx! {
+                            div { class: "empty-state",
+                                if busy() {
+                                    p { role: "status", "Joining voice…" }
+                                } else {
+                                    p { class: "secondary", "Pick a voice channel to join it." }
+                                }
+                            }
+                        },
+                    },
+                }
+            }
+            if branding_open() {
+                crate::brand::BrandingDialog {
+                    connection: connection.clone(),
+                    branding: branding.read().clone(),
+                    on_close: move |_| branding_open.set(false),
+                    on_saved: move |_| branding_open.set(false),
+                }
+            }
+            if appearance_open() {
+                crate::appearance::AppearancePanel { on_close: move |_| appearance_open.set(false) }
+            }
+            match dialog() {
+                Some(Dialog::Share) => rsx! {
+                    ShareDialog {
+                        settings: preferences.read().screen,
+                        on_cancel: move |_| dialog.set(None),
+                        on_start: move |settings: ScreenShareSettings| {
+                            if share_busy() || sharing() || !SCREEN_SHARE_SUPPORTED || voice().is_none() {
+                                return;
+                            }
+
+                            {
+                                let mut current = preferences.write();
+                                current.screen = settings;
+                                current.save();
+                            }
+                            start_share(settings);
+                        },
                     }
-                } else {
-                    label { class: "tone",
-                        input {
-                            r#type: "checkbox",
-                            checked: test_tone(),
-                            onchange: move |event| test_tone.set(event.checked()),
+                },
+                Some(Dialog::Devices) => rsx! {
+                    Modal { title: "Voice devices", on_close: move |_| dialog.set(None),
+                        p { class: "secondary",
+                            if connected { "Changes apply the next time you join." } else { "Used when you join a voice channel." }
                         }
-                        "Send a test tone instead of the microphone"
+                        DevicePicker {
+                            label: "Microphone",
+                            devices: devices.read().as_ref().and_then(|found| found.as_ref().ok()).map(|found| found.inputs.clone()),
+                            selected: preferences.read().input_device.clone(),
+                            disabled: test_tone(),
+                            on_change: move |id| {
+                                let mut current = preferences.write();
+                                current.input_device = id;
+                                current.save();
+                            },
+                        }
+                        DevicePicker {
+                            label: "Speakers",
+                            devices: devices.read().as_ref().and_then(|found| found.as_ref().ok()).map(|found| found.outputs.clone()),
+                            selected: preferences.read().output_device.clone(),
+                            disabled: false,
+                            on_change: move |id| {
+                                let mut current = preferences.write();
+                                current.output_device = id;
+                                current.save();
+                            },
+                        }
+                        label { class: "check",
+                            input {
+                                r#type: "checkbox",
+                                checked: test_tone(),
+                                onchange: move |event| test_tone.set(event.checked()),
+                            }
+                            "Send a test tone instead of the microphone"
+                        }
+                        div { class: "dialog-actions",
+                            button { class: "quiet", onclick: move |_| devices.restart(), "Refresh devices" }
+                            button { class: "primary", onclick: move |_| dialog.set(None), "Done" }
+                        }
                     }
+                },
+                None => rsx! {},
+            }
+        }
+    }
+}
+
+/// a dialog over the workspace; Escape or the close button dismisses it
+#[component]
+fn Modal(title: &'static str, on_close: EventHandler<()>, children: Element) -> Element {
+    rsx! {
+        div {
+            class: "backdrop",
+            onkeydown: move |event| {
+                if event.key() == Key::Escape {
+                    on_close.call(());
+                }
+            },
+            div { class: "dialog", role: "dialog", aria_modal: "true", aria_label: title,
+                div { class: "dialog-header",
+                    h2 { "{title}" }
+                    button {
+                        class: "icon-button",
+                        aria_label: "Close",
+                        autofocus: true,
+                        onclick: move |_| on_close.call(()),
+                        Svg { icon: Icon::Close }
+                    }
+                }
+                {children}
+            }
+        }
+    }
+}
+
+/// the screen share settings, as the React client's screen share dialog asks before a
+/// desktop share: size, frame rate and bitrate
+#[component]
+fn ShareDialog(
+    settings: ScreenShareSettings,
+    on_cancel: EventHandler<()>,
+    on_start: EventHandler<ScreenShareSettings>,
+) -> Element {
+    let mut chosen = use_signal(|| settings);
+    let picker_note = if cfg!(target_arch = "wasm32") {
+        "Your browser asks which screen, window or tab to share next."
+    } else {
+        "Your system asks which screen or window to share next."
+    };
+
+    rsx! {
+        Modal { title: "Share your screen", on_close: on_cancel,
+            SettingPicker {
+                label: "Resolution",
+                current: chosen().height.to_string(),
+                choices: ScreenShareSettings::HEIGHTS.into_iter()
+                    .map(|height| (height.to_string(), format!("{height}p"))).collect::<Vec<_>>(),
+                on_change: move |value: String| {
+                    if let Ok(height) = value.parse() {
+                        chosen.write().height = height;
+                    }
+                },
+            }
+            SettingPicker {
+                label: "Frame rate",
+                current: chosen().fps.to_string(),
+                choices: ScreenShareSettings::FRAME_RATES.into_iter()
+                    .map(|fps| (fps.to_string(), format!("{fps} fps"))).collect::<Vec<_>>(),
+                on_change: move |value: String| {
+                    if let Ok(fps) = value.parse() {
+                        chosen.write().fps = fps;
+                    }
+                },
+            }
+            SettingPicker {
+                label: "Quality",
+                current: chosen().bitrate_kbps.to_string(),
+                choices: ScreenShareSettings::BITRATES_KBPS.into_iter()
+                    .map(|kbps| (kbps.to_string(), format!("Up to {} Mb/s", f64::from(kbps) / 1000.0))).collect::<Vec<_>>(),
+                on_change: move |value: String| {
+                    if let Ok(kbps) = value.parse() {
+                        chosen.write().bitrate_kbps = kbps;
+                    }
+                },
+            }
+            p { class: "secondary", "{picker_note}" }
+            div { class: "dialog-actions",
+                button { class: "quiet", onclick: move |_| on_cancel.call(()), "Cancel" }
+                button { class: "primary", onclick: move |_| on_start.call(chosen()),
+                    Svg { icon: Icon::Monitor }
+                    "Share screen"
+                }
+            }
+        }
+    }
+}
+
+/// a choice of microphone or speakers, with the system default first. `None` while the
+/// list is loading or could not be read, which leaves the default
+#[component]
+fn DevicePicker(
+    label: &'static str,
+    devices: Option<Vec<AudioDevice>>,
+    selected: Option<String>,
+    disabled: bool,
+    on_change: EventHandler<Option<String>>,
+) -> Element {
+    let devices = devices.unwrap_or_default();
+    // a saved choice that has gone away shows as the default, which is what joining uses
+    let current = selected
+        .filter(|id| devices.iter().any(|device| &device.id == id))
+        .unwrap_or_default();
+
+    let choices = std::iter::once((String::new(), "System default".to_owned()))
+        .chain(devices.into_iter().map(|device| (device.id, device.name)))
+        .collect::<Vec<_>>();
+
+    rsx! {
+        SettingPicker {
+            label,
+            choices,
+            current,
+            disabled,
+            on_change: move |id: String| on_change.call((!id.is_empty()).then_some(id)),
+        }
+    }
+}
+
+/// Blitz does not implement an HTML select. Use ordinary buttons on that renderer.
+#[component]
+fn SettingPicker(
+    label: &'static str,
+    choices: Vec<(String, String)>,
+    current: String,
+    #[props(default)] disabled: bool,
+    on_change: EventHandler<String>,
+) -> Element {
+    #[cfg(all(
+        feature = "native",
+        not(feature = "desktop"),
+        not(target_arch = "wasm32")
+    ))]
+    {
+        let mut open = use_signal(|| false);
+        let selected = choices.iter().find(|(id, _)| id == &current);
+        let selected_name = selected.map_or("", |(_, name)| name.as_str());
+
+        rsx! {
+            div { class: "field", role: "group", aria_label: label,
+                span { "{label}" }
+                button {
+                    r#type: "button",
+                    disabled,
+                    aria_expanded: open() && !disabled,
+                    onclick: move |_| {
+                        if !disabled {
+                            open.toggle();
+                        }
+                    },
+                    "{selected_name}"
+                }
+                if open() && !disabled {
+                    div { class: "setting-options",
+                        for (id, name) in choices {
+                            button {
+                                key: "{id}",
+                                r#type: "button",
+                                aria_pressed: id == current,
+                                onclick: move |_| {
+                                    open.set(false);
+                                    on_change.call(id.clone());
+                                },
+                                "{name}"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(not(all(
+        feature = "native",
+        not(feature = "desktop"),
+        not(target_arch = "wasm32")
+    )))]
+    rsx! {
+        label { class: "field",
+            "{label}"
+            select {
+                disabled,
+                value: "{current}",
+                onchange: move |event| on_change.call(event.value()),
+                for (id, name) in choices {
+                    option { key: "{id}", value: "{id}", selected: id == current, "{name}" }
                 }
             }
         }

@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Accordance Workspace Mockup</title>
+<style>
+  * { box-sizing: border-box; }
+  :root {
+    color-scheme: dark;
+    --canvas: #0e1730; --sidebar: #131f3c; --panel: #162447;
+    --selected: #233b70; --line: #34486b; --text: #edf2ff;
+    --secondary: #b5c4de; --accent: #a5bbff; --presence: #a9c5ae; --danger: #ffc0bc;
+  }
+  [data-theme="dark"], [data-theme="system"] {
+    --canvas: #191d25; --sidebar: #20252e; --panel: #262d38;
+    --selected: #364254; --line: #485467; --text: #f4f6fa;
+    --secondary: #b9c2d0; --accent: #ccd9f8; --presence: #a9d4b6; --danger: #ffc0bc;
+  }
+  [data-theme="light"] {
+    color-scheme: light;
+    --canvas: #faf8f3; --sidebar: #f1ede3; --panel: #fffdf9;
+    --selected: #e4e8f1; --line: #c7c4ba; --text: #282d3c;
+    --secondary: #535b6a; --accent: #2e518b; --presence: #365e48; --danger: #992e39;
+  }
+  @media (prefers-color-scheme: light) {
+    [data-theme="system"] {
+      color-scheme: light;
+      --canvas: #faf8f3; --sidebar: #f1ede3; --panel: #fffdf9;
+      --selected: #e4e8f1; --line: #c7c4ba; --text: #282d3c;
+      --secondary: #535b6a; --accent: #2e518b; --presence: #365e48; --danger: #992e39;
+    }
+  }
+  body { margin: 0; background: var(--canvas); color: var(--text); font: 15px/1.5 system-ui, sans-serif; }
+  button, input { font: inherit; }
+  button { cursor: pointer; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 7px; padding: 6px 10px; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  .titlebar, .toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 14px 20px; border-bottom: 1px solid var(--line); }
+  .titlebar { justify-content: space-between; background: var(--sidebar); }
+  .brand { color: var(--accent); font-weight: 700; }
+  .workspace { display: grid; grid-template-columns: minmax(190px, 230px) minmax(0, 1fr); min-height: calc(100dvh - 62px); }
+  .sidebar { display: flex; flex-direction: column; gap: 22px; background: var(--sidebar); padding: 20px 14px; border-right: 1px solid var(--line); }
+  h1, h2, h3, p { margin: 0; }
+  h1 { font-size: 1.25rem; margin-right: auto; }
+  h2 { font-size: 1.05rem; }
+  h3 { font-size: .8rem; color: var(--secondary); margin: 0 0 5px 8px; }
+  .row { padding: 6px 8px; border-radius: 6px; overflow-wrap: anywhere; }
+  .selected { background: var(--selected); color: var(--accent); font-weight: 700; }
+  .sidebar small, time, .secondary { color: var(--secondary); }
+  .dock { margin-top: auto; padding: 12px 8px 0; border-top: 1px solid var(--line); }
+  .dock .presence, .preview .presence { color: var(--presence); }
+  .dock-actions { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
+  .danger { color: var(--danger); }
+  .chat { display: flex; flex-direction: column; min-width: 0; }
+  .timeline { display: grid; align-content: start; gap: 24px; padding: 28px 22px; }
+  article { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 12px; }
+  .avatar { display: grid; place-items: center; width: 36px; height: 36px; background: var(--selected); border-radius: 9px; font-weight: 700; color: var(--accent); }
+  time { font-size: .8rem; margin-left: 9px; }
+  .metadata { display: inline-block; margin-top: 6px; padding: 3px 8px; border-radius: 6px; background: var(--panel); color: var(--accent); }
+  .composer { margin: auto 22px 22px; padding: 12px; border: 1px solid var(--line); background: var(--panel); border-radius: 8px; color: var(--secondary); }
+  dialog { max-width: min(400px, calc(100vw - 24px)); width: 100%; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 20px; }
+  dialog::backdrop { background: #0a102977; }
+  .dialog-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; }
+  fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: 8px; }
+  legend { margin-bottom: 10px; }
+  label { display: flex; align-items: center; gap: 10px; padding: 8px; border: 1px solid var(--line); border-radius: 7px; cursor: pointer; }
+  label:has(input:checked) { background: var(--selected); }
+  input { accent-color: var(--accent); }
+  .swatch { display: inline-block; width: 26px; height: 18px; border-radius: 4px; border: 1px solid var(--line); background: var(--sample); margin-left: auto; }
+  .preview { margin-top: 14px; padding: 10px; background: var(--canvas); border-radius: 7px; color: var(--accent); }
+  @media (max-width: 580px) {
+    .workspace { display: block; }
+    .sidebar { border-right: 0; border-bottom: 1px solid var(--line); }
+    .timeline { padding: 20px 14px; }
+  }
+</style>
+<header class="titlebar">
+  <span class="brand">Accordance</span>
+  <button id="appearance" type="button">Appearance</button>
+</header>
+<div class="workspace">
+  <aside class="sidebar" aria-label="Sample server navigation">
+    <h2>Harbor Workshop</h2>
+    <section><h3>Text channels</h3><div class="row"># general</div><div class="row selected"># build-log</div></section>
+    <section><h3>Voice channels</h3><div class="row">Studio</div><div class="row"><small>Maya · Sam</small></div><div class="row">Quiet Room</div></section>
+    <section><h3>Direct messages</h3><div class="row">Maya</div></section>
+    <section class="dock">
+      <strong>Studio</strong> <small class="presence">· Connected</small>
+      <div class="dock-actions"><span>Mute</span><span>·</span><span>Deafen</span><span>·</span><span class="danger">Leave</span></div>
+      <small>Signed in as Maya</small>
+    </section>
+  </aside>
+  <main class="chat">
+    <header class="toolbar"><h1># build-log</h1><span class="secondary">Search · Pins · Members</span></header>
+    <section class="timeline" aria-label="Sample messages">
+      <article><span class="avatar" aria-hidden="true">M</span><div><strong>Maya</strong><time>10:24</time><p>The Linux build is ready for a quick pass.</p><span class="metadata">AppImage smoke test.txt</span></div></article>
+      <article><span class="avatar" aria-hidden="true">S</span><div><strong>Sam</strong><time>10:28</time><p>I’ll check sign-in and voice first.</p><span class="metadata">✓ 2</span></div></article>
+      <article><span class="avatar" aria-hidden="true">R</span><div><strong>Robin</strong><time>10:33</time><p>Post anything you find in this thread.</p><span class="metadata">3 replies</span></div></article>
+    </section>
+    <div class="composer">＋ &nbsp; Message #build-log</div>
+  </main>
+</div>
+<dialog aria-labelledby="appearance-title">
+  <div class="dialog-header"><h2 id="appearance-title">Appearance</h2><form method="dialog"><button type="submit">Done</button></form></div>
+  <fieldset>
+    <legend>Theme</legend>
+    <label><input type="radio" name="theme" value="sapphire"> Archsage Sapphire <span class="swatch" style="--sample: #233b70"></span></label>
+    <label><input type="radio" name="theme" value="dark"> Ink <span class="swatch" style="--sample: #262d38"></span></label>
+    <label><input type="radio" name="theme" value="light"> Parchment <span class="swatch" style="--sample: #faf8f3"></span></label>
+    <label><input type="radio" name="theme" value="system"> System</label>
+  </fieldset>
+  <div class="preview"># build-log <span class="presence">· Voice connected</span></div>
+</dialog>
+<script>
+  const appearance = document.querySelector('dialog');
+  const themes = [...appearance.querySelectorAll('input[name="theme"]')];
+  const preferenceKey = 'accordance-workspace-mockup-theme';
+
+  function setTheme(value) {
+    const selected = themes.find(theme => theme.value === value) ?? themes[0];
+    selected.checked = true;
+    document.documentElement.dataset.theme = selected.value;
+  }
+
+  try {
+    setTheme(localStorage.getItem(preferenceKey));
+  } catch {
+    setTheme('sapphire');
+  }
+
+  document.querySelector('#appearance').addEventListener('click', () => appearance.showModal());
+  appearance.addEventListener('change', event => {
+    setTheme(event.target.value);
+    try {
+      localStorage.setItem(preferenceKey, document.documentElement.dataset.theme);
+    } catch {
+      // The live preview also works if the browser blocks local storage.
+    }
+  });
+</script>
+</html>

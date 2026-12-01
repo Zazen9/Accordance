@@ -1,0 +1,319 @@
+//! The joined voice channel's stage, after the React client's `VoiceGrid` and
+//! `VoiceUserCard` and laid out as `docs/design/archsage-sapphire-voice-settings.png`: a
+//! wide tile per screen share, then a tile per participant with their initials, a
+//! "Speaking" line and state badges.
+
+use crate::icons::{Icon, Svg};
+use accordance_api::types::VoiceUserState;
+use dioxus::prelude::*;
+use std::collections::{BTreeMap, HashSet};
+
+pub const IN_APP_SCREEN_PLAYBACK: bool = cfg!(any(
+    target_arch = "wasm32",
+    all(feature = "native", not(feature = "desktop"))
+));
+
+/// hues for initials backgrounds, picked by user id so a person keeps their colour
+const HUES: [u16; 8] = [210, 260, 330, 20, 45, 150, 185, 290];
+
+/// the hue of a user's initials, kept per user id
+pub fn hue(user_id: i64) -> u16 {
+    HUES[user_id.rem_euclid(HUES.len() as i64) as usize]
+}
+
+/// up to two initials from a display name
+pub fn initials(name: &str) -> String {
+    let mut words = name.split_whitespace();
+    let first = words.next().and_then(|word| word.chars().next());
+    let second = words.next_back().and_then(|word| word.chars().next());
+
+    match (first, second) {
+        (Some(a), Some(b)) => format!("{a}{b}").to_uppercase(),
+        // one word: its first two letters, so "AccordanceUser1" is not just "A"
+        (Some(_), None) => name
+            .trim()
+            .chars()
+            .take(2)
+            .collect::<String>()
+            .to_uppercase(),
+        _ => "?".into(),
+    }
+}
+
+#[derive(Clone, PartialEq)]
+pub struct Participant {
+    pub user_id: i64,
+    pub name: String,
+    pub state: VoiceUserState,
+    pub speaking: bool,
+    pub own: bool,
+}
+
+/// the participants of `users` in a stable order: you first, then by name
+pub fn participants(
+    users: &BTreeMap<i64, VoiceUserState>,
+    speaking: &HashSet<i64>,
+    own_id: i64,
+    name_of: impl Fn(i64) -> String,
+) -> Vec<Participant> {
+    let mut list: Vec<Participant> = users
+        .iter()
+        .map(|(&user_id, &state)| Participant {
+            user_id,
+            name: name_of(user_id),
+            state,
+            speaking: speaking.contains(&user_id) && !state.mic_muted,
+            own: user_id == own_id,
+        })
+        .collect();
+
+    list.sort_by(|a, b| {
+        b.own
+            .cmp(&a.own)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    list
+}
+
+#[component]
+pub fn VoiceGrid(participants: Vec<Participant>) -> Element {
+    if participants.is_empty() {
+        return rsx! {
+            p { class: "secondary", "Waiting for the server to list participants…" }
+        };
+    }
+
+    let sharing: Vec<Participant> = participants
+        .iter()
+        .filter(|participant| !IN_APP_SCREEN_PLAYBACK && participant.state.sharing_screen)
+        .cloned()
+        .collect();
+
+    rsx! {
+        ul { class: "stage", aria_label: "Participants",
+            for participant in sharing {
+                ScreenShareTile { key: "share-{participant.user_id}", participant }
+            }
+            for participant in participants {
+                VoiceUserCard { key: "{participant.user_id}", participant }
+            }
+        }
+    }
+}
+
+#[component]
+fn ScreenShareTile(participant: Participant) -> Element {
+    let text = if participant.own {
+        "You are sharing your screen. Others in the channel can see it.".to_owned()
+    } else {
+        format!(
+            "{} is sharing their screen. Open it in the desktop video viewer for now.",
+            participant.name
+        )
+    };
+
+    rsx! {
+        li { class: "tile share-tile",
+            span { class: "tile-chip",
+                Svg { icon: Icon::Monitor, size: 16 }
+                "Screen sharing"
+            }
+            p { class: "secondary", "{text}" }
+        }
+    }
+}
+
+#[component]
+fn VoiceUserCard(participant: Participant) -> Element {
+    let Participant {
+        user_id,
+        name,
+        state,
+        speaking,
+        own,
+    } = participant;
+    let class = if speaking { "tile speaking" } else { "tile" };
+    let mic_label = if state.server_muted {
+        "Muted by a moderator"
+    } else {
+        "Muted"
+    };
+
+    rsx! {
+        li { class, aria_label: if speaking { "{name}, speaking" } else { "{name}" },
+            div {
+                class: "avatar large",
+                style: "--hue: {hue(user_id)}",
+                aria_hidden: "true",
+                "{initials(&name)}"
+            }
+            span { class: "tile-name",
+                span { class: "tile-name-text", title: "{name}", "{name}" }
+                if own {
+                    span { class: "secondary", "(you)" }
+                }
+            }
+            if speaking {
+                span { class: "presence speaking-line",
+                    Svg { icon: Icon::Voice, size: 16 }
+                    "Speaking"
+                }
+            }
+            span { class: "tile-badges",
+                if state.mic_muted && !state.sound_muted {
+                    span {
+                        class: if state.server_muted { "badge danger" } else { "badge" },
+                        title: mic_label,
+                        Svg { icon: Icon::MicOff, size: 14 }
+                        "{mic_label}"
+                    }
+                }
+                if state.sound_muted {
+                    span { class: "badge",
+                        Svg { icon: Icon::HeadphonesOff, size: 14 }
+                        "Deafened"
+                    }
+                }
+                if state.webcam_enabled {
+                    span { class: "badge",
+                        Svg { icon: Icon::Camera, size: 14 }
+                        "Camera"
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn initials_from_one_or_more_words() {
+        assert_eq!(initials("Ada Lovelace"), "AL");
+        assert_eq!(initials("Grace Brewster Hopper"), "GH");
+        assert_eq!(initials("accordanceUser1"), "AC");
+        assert_eq!(initials("  "), "?");
+    }
+
+    #[test]
+    fn you_first_then_by_name_and_muted_never_speaking() {
+        let mut users = BTreeMap::new();
+        let muted = VoiceUserState {
+            mic_muted: true,
+            ..VoiceUserState::default()
+        };
+
+        users.insert(1, VoiceUserState::default());
+        users.insert(2, muted);
+        users.insert(3, VoiceUserState::default());
+
+        let speaking = HashSet::from([1, 2]);
+        let names = |id| ["", "zed", "amy", "Bob"][id as usize].to_string();
+        let list = participants(&users, &speaking, 3, names);
+        let order: Vec<i64> = list.iter().map(|p| p.user_id).collect();
+
+        assert_eq!(order, [3, 2, 1]);
+        assert!(!list[1].speaking, "a muted user's dot stays out");
+        assert!(list[2].speaking);
+    }
+}
+
+/// Keep video elements independent of the participant and speaking updates.
+#[component]
+pub fn ScreenShareStage(
+    voice: Signal<Option<std::rc::Rc<voice_engine::Voice>>>,
+    connection: crate::Connection,
+) -> Element {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let mut screens = use_signal(Vec::<(i64, web_sys::MediaStream)>::new);
+        use_future(move || async move {
+            loop {
+                let current = voice
+                    .peek()
+                    .as_ref()
+                    .map_or_else(Vec::new, |voice| voice.screen_streams());
+                if *screens.peek() != current {
+                    screens.set(current);
+                }
+                crate::sleep(std::time::Duration::from_millis(100)).await;
+            }
+        });
+
+        rsx! {
+            for (user_id, stream) in screens() {
+                ScreenShare {
+                    key: "{stream.id()}",
+                    stream,
+                    name: connection.server.user_name(user_id).map_or_else(|| format!("User {user_id}"), str::to_owned),
+                }
+            }
+        }
+    }
+
+    #[cfg(all(
+        feature = "native",
+        not(feature = "desktop"),
+        not(target_arch = "wasm32")
+    ))]
+    rsx! {
+        crate::blitz_screen_stage::ScreenStage { voice, connection }
+    }
+
+    #[cfg(not(any(
+        target_arch = "wasm32",
+        all(
+            feature = "native",
+            not(feature = "desktop"),
+            not(target_arch = "wasm32")
+        )
+    )))]
+    {
+        let _ = (voice, connection);
+        rsx! {}
+    }
+}
+
+/// Display a decoded WebRTC track directly in the browser.
+#[cfg(target_arch = "wasm32")]
+#[component]
+pub fn ScreenShare(stream: web_sys::MediaStream, name: String) -> Element {
+    use std::{cell::RefCell, rc::Rc};
+    use wasm_bindgen::JsCast;
+    use web_sys::{Element as DomElement, HtmlVideoElement};
+
+    let player = use_hook(|| Rc::new(RefCell::new(None::<HtmlVideoElement>)));
+    use_drop({
+        let player = player.clone();
+        move || {
+            if let Some(player) = player.borrow_mut().take() {
+                let _ = player.pause();
+                player.set_src_object(None);
+            }
+        }
+    });
+
+    rsx! {
+        figure { class: "screen-share",
+            figcaption { "{name}’s screen" }
+            video {
+                autoplay: true,
+                muted: true,
+                playsinline: true,
+                controls: true,
+                onmounted: move |event| {
+                    if let Some(element) = event.downcast::<DomElement>()
+                        && let Some(video) = element.dyn_ref::<HtmlVideoElement>()
+                    {
+                        if video.src_object().as_ref() != Some(&stream) {
+                            video.set_src_object(Some(&stream));
+                        }
+                        *player.borrow_mut() = Some(video.clone());
+                    }
+                },
+            }
+        }
+    }
+}
