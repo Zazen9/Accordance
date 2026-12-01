@@ -116,11 +116,15 @@ Mark the step being worked on with **(in progress)**.
       content, the upload, `/public` headers, DMs and rejected requests.
       The only difference was the error stack the reference adds in
       development.
+    - Slice 2 done (2026-12-01): thread replies with following and mentions,
+      `threads.getFollowed/setFollow/markAsRead`, `messages.edit/delete/
+      toggleReaction/togglePin/signalTyping/getOne/getPinned/getThread`,
+      `channels.markAsRead`. `compare.ts ... threads` (35 calls plus every live
+      event received) is identical to the reference. Reset both comparison
+      servers with the scratchpad `reset-compare.sh` before write scenarios.
     - Next in S2:
-      - link previews (`enqueueProcessMetadata` fetches linked pages; port
-        its safeguards);
-      - thread replies (following, mentions, `threads.*`);
-      - message edit, delete, reactions, pins, typing, mark as read;
+      - link previews plus `/media-proxy` (`enqueueProcessMetadata` fetches
+        linked pages; port its private-address safeguards); `messages.search`;
       - channels and categories (create, update, delete, reorder,
         permissions); roles; emojis;
       - user profile updates, avatars and banners.
@@ -1662,6 +1666,9 @@ let users select supported resolution and frame rate combinations, and show the 
 quality if the stream falls back to 1080p30.
 
 ## Status log
+
+- 2026-12-01: S2 slice 2: threads, edits, deletes, reactions, pins, typing and
+  read markers; the threads comparison matches the reference exactly.
 
 - 2026-12-01: S2 slice 1: messages, DMs, uploads, `/public`, settings and all
   non-voice subscriptions on the Rust server. The Rust web client chats on it

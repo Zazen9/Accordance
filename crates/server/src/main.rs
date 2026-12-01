@@ -16,6 +16,7 @@ mod sanitize;
 mod schema;
 mod settings;
 mod state;
+mod threads;
 mod trpc;
 
 use std::net::SocketAddr;

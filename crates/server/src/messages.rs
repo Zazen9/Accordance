@@ -136,7 +136,7 @@ pub async fn thread_summaries(state: &AppState, parent_ids: &[i64]) -> Result<Ha
         .collect())
 }
 
-fn summary_of(summaries: &HashMap<i64, Value>, id: i64) -> Value {
+pub fn summary_of(summaries: &HashMap<i64, Value>, id: i64) -> Value {
     summaries
         .get(&id)
         .cloned()
@@ -335,17 +335,33 @@ pub struct Cursor {
     pub id: i64,
 }
 
-/// `getMessagesPage` over a channel's root messages, with thread summaries as
-/// `messages.get` adds them. With `target` (its `createdAt`) the page is a window around
-/// it: up to 20 older messages and `limit` from it towards the present
-pub async fn channel_page(
+/// which messages a page walks: a channel's root messages (with thread summaries, as
+/// `messages.get` adds them) or one thread's replies (`messages.getThread`)
+#[derive(Clone, Copy)]
+pub enum Conversation {
+    Channel(i64),
+    Thread(i64),
+}
+
+impl Conversation {
+    fn filter(self) -> (&'static str, i64) {
+        match self {
+            Conversation::Channel(id) => ("channel_id = ? AND parent_message_id IS NULL", id),
+            Conversation::Thread(id) => ("parent_message_id = ?", id),
+        }
+    }
+}
+
+/// `getMessagesPage`, newest first. With `target` (a message's `createdAt`) the page is
+/// a window around it: up to 20 older messages and `limit` from it towards the present
+pub async fn page(
     state: &AppState,
-    channel_id: i64,
+    conversation: Conversation,
     cursor: Option<Cursor>,
     limit: i64,
     target: Option<i64>,
 ) -> Result<Value> {
-    const WHERE: &str = "channel_id = ? AND parent_message_id IS NULL";
+    let (filter, key) = conversation.filter();
     let pool = &state.pool;
     let mut next_cursor = Value::Null;
     let mut has_newer = false;
@@ -357,20 +373,20 @@ pub async fn channel_page(
 
     let rows = if let Some(target) = target {
         let older_sql = format!(
-            "SELECT * FROM messages WHERE {WHERE} AND created_at < ?
+            "SELECT * FROM messages WHERE {filter} AND created_at < ?
              ORDER BY created_at DESC, id DESC LIMIT ?"
         );
         let newer_sql = format!(
-            "SELECT * FROM messages WHERE {WHERE} AND created_at >= ?
+            "SELECT * FROM messages WHERE {filter} AND created_at >= ?
              ORDER BY created_at ASC, id ASC LIMIT ?"
         );
         let older = sqlx::query(&older_sql)
-            .bind(channel_id)
+            .bind(key)
             .bind(target)
             .bind(JUMP_CONTEXT_LIMIT + 1)
             .fetch_all(pool);
         let newer = sqlx::query(&newer_sql)
-            .bind(channel_id)
+            .bind(key)
             .bind(target)
             .bind(limit + 1)
             .fetch_all(pool);
@@ -396,30 +412,33 @@ pub async fn channel_page(
 
         newer
     } else {
-        let rows =
-            match cursor {
-                Some(cursor) => {
-                    sqlx::query(&format!(
-                        "SELECT * FROM messages WHERE {WHERE}
-                 AND (created_at < ? OR (created_at = ? AND id < ?))
-                 ORDER BY created_at DESC, id DESC LIMIT ?"
-                    ))
-                    .bind(channel_id)
+        let rows = match cursor {
+            Some(cursor) => {
+                let sql = format!(
+                    "SELECT * FROM messages WHERE {filter}
+                     AND (created_at < ? OR (created_at = ? AND id < ?))
+                     ORDER BY created_at DESC, id DESC LIMIT ?"
+                );
+                sqlx::query(&sql)
+                    .bind(key)
                     .bind(cursor.created_at)
                     .bind(cursor.created_at)
                     .bind(cursor.id)
                     .bind(limit + 1)
                     .fetch_all(pool)
                     .await?
-                }
-                None => sqlx::query(&format!(
-                    "SELECT * FROM messages WHERE {WHERE} ORDER BY created_at DESC, id DESC LIMIT ?"
-                ))
-                .bind(channel_id)
-                .bind(limit + 1)
-                .fetch_all(pool)
-                .await?,
-            };
+            }
+            None => {
+                let sql = format!(
+                    "SELECT * FROM messages WHERE {filter} ORDER BY created_at DESC, id DESC LIMIT ?"
+                );
+                sqlx::query(&sql)
+                    .bind(key)
+                    .bind(limit + 1)
+                    .fetch_all(pool)
+                    .await?
+            }
+        };
         let mut rows = to_rows(rows);
 
         if rows.len() as i64 > limit {
@@ -434,15 +453,20 @@ pub async fn channel_page(
     };
 
     let joined = join_relations(state, rows).await?;
-    let ids: Vec<i64> = joined
-        .iter()
-        .filter_map(|m| m.get("id").and_then(Value::as_i64))
-        .collect();
-    let summaries = thread_summaries(state, &ids).await?;
-    let messages: Vec<Value> = joined
-        .into_iter()
-        .map(|m| with_summary(m, &summaries))
-        .collect();
+    let messages: Vec<Value> = match conversation {
+        Conversation::Channel(_) => {
+            let ids: Vec<i64> = joined
+                .iter()
+                .filter_map(|m| m.get("id").and_then(Value::as_i64))
+                .collect();
+            let summaries = thread_summaries(state, &ids).await?;
+            joined
+                .into_iter()
+                .map(|m| with_summary(m, &summaries))
+                .collect()
+        }
+        Conversation::Thread(_) => joined.into_iter().map(Value::Object).collect(),
+    };
 
     Ok(json!({ "messages": messages, "nextCursor": next_cursor, "hasNewer": has_newer }))
 }

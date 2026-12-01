@@ -1,7 +1,7 @@
 //! The procedures ported so far, by path. Each is named after its reference file
 //! (`routers/<domain>/<name>.ts`). Unknown paths answer as tRPC does.
 
-use super::{Session, TrpcError, error::invariant};
+use super::{Session, TrpcError, error::invariant, procedures};
 use crate::{
     auth, queries, settings,
     state::{Event, events},
@@ -28,6 +28,13 @@ fn authenticated(session: &Session) -> Result<()> {
         "UNAUTHORIZED",
         "You must be authenticated to perform this action.",
     )
+}
+
+/// for inputs whose fields are all optional, which clients may send as no input at all
+fn parse_or_empty<T: for<'de> Deserialize<'de>>(input: Option<Value>) -> Result<T> {
+    parse(Some(
+        input.filter(|v| !v.is_null()).unwrap_or_else(|| json!({})),
+    ))
 }
 
 pub(super) fn parse<T: for<'de> Deserialize<'de>>(input: Option<Value>) -> Result<T> {
@@ -60,6 +67,18 @@ pub async fn call(
             | ("mutation", "dms.open")
             | ("mutation", "others.updateSettings")
             | ("mutation", "others.changeLogo")
+            | ("mutation", "messages.edit")
+            | ("mutation", "messages.delete")
+            | ("mutation", "messages.toggleReaction")
+            | ("mutation", "messages.togglePin")
+            | ("mutation", "messages.signalTyping")
+            | ("query", "messages.getOne")
+            | ("query", "messages.getPinned")
+            | ("query", "messages.getThread")
+            | ("mutation", "channels.markAsRead")
+            | ("query", "threads.getFollowed")
+            | ("mutation", "threads.setFollow")
+            | ("mutation", "threads.markAsRead")
     );
 
     if !known {
@@ -68,23 +87,47 @@ pub async fn call(
 
     authenticated(session)?;
 
+    let nothing = |result: Result<()>| result.map(|()| None);
+
     match path {
         "users.renewToken" => renew_token(session).await.map(Some),
-        "messages.get" => super::procedures::get_messages(session, parse(input)?)
+        "messages.get" => procedures::get_messages(session, parse(input)?)
             .await
             .map(Some),
-        "messages.send" => super::procedures::send_message(session, parse(input)?)
+        "messages.send" => procedures::send_message(session, parse(input)?)
             .await
             .map(Some),
-        "dms.open" => super::procedures::open_direct_message(session, parse(input)?)
+        "messages.edit" => nothing(procedures::edit_message(session, parse(input)?).await),
+        "messages.delete" => nothing(procedures::delete_message(session, parse(input)?).await),
+        "messages.toggleReaction" => {
+            nothing(procedures::toggle_reaction(session, parse(input)?).await)
+        }
+        "messages.togglePin" => nothing(procedures::toggle_pin(session, parse(input)?).await),
+        "messages.signalTyping" => nothing(procedures::signal_typing(session, parse(input)?).await),
+        "messages.getOne" => procedures::get_message(session, parse(input)?)
             .await
             .map(Some),
-        "others.updateSettings" => super::procedures::update_settings(session, input)
+        "messages.getPinned" => procedures::get_pinned(session, parse(input)?)
             .await
-            .map(|()| None),
-        "others.changeLogo" => super::procedures::change_logo(session, parse(input)?)
+            .map(Some),
+        "messages.getThread" => procedures::get_thread(session, parse(input)?)
             .await
-            .map(|()| None),
+            .map(Some),
+        "channels.markAsRead" => {
+            nothing(procedures::mark_channel_as_read(session, parse(input)?).await)
+        }
+        "threads.getFollowed" => procedures::get_followed_threads(session, parse_or_empty(input)?)
+            .await
+            .map(Some),
+        "threads.setFollow" => nothing(procedures::set_thread_follow(session, parse(input)?).await),
+        "threads.markAsRead" => {
+            nothing(procedures::mark_thread_as_read(session, parse(input)?).await)
+        }
+        "dms.open" => procedures::open_direct_message(session, parse(input)?)
+            .await
+            .map(Some),
+        "others.updateSettings" => nothing(procedures::update_settings(session, input).await),
+        "others.changeLogo" => nothing(procedures::change_logo(session, parse(input)?).await),
         _ => Err(not_found(method, path)),
     }
 }

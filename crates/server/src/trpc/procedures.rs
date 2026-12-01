@@ -9,6 +9,7 @@ use crate::{
     messages::{self, Cursor, DEFAULT_MESSAGES_LIMIT},
     permissions, publishers, sanitize, schema, settings,
     state::events,
+    threads,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -80,7 +81,14 @@ pub async fn get_messages(session: &Session, input: GetMessagesInput) -> Result<
         id: c.id,
     });
 
-    Ok(messages::channel_page(state, input.channel_id, cursor, limit, target).await?)
+    Ok(messages::page(
+        state,
+        messages::Conversation::Channel(input.channel_id),
+        cursor,
+        limit,
+        target,
+    )
+    .await?)
 }
 
 #[derive(Deserialize)]
@@ -94,9 +102,8 @@ pub struct SendMessageInput {
     reply_to_message_id: Option<i64>,
 }
 
-/// `messages.send`. Not yet ported: thread replies (`parentMessageId`, with following
-/// and mentions), plugin commands and hooks, the send rate limit, and link previews
-/// (`enqueueProcessMetadata` fetches the linked pages)
+/// `messages.send`. Not yet ported: plugin commands and hooks, the send rate limit, and
+/// link previews (`enqueueProcessMetadata` fetches the linked pages)
 pub async fn send_message(session: &Session, input: SendMessageInput) -> Result<Value> {
     invariant(
         input.content.chars().count() <= MESSAGE_MAX_LENGTH,
@@ -108,11 +115,6 @@ pub async fn send_message(session: &Session, input: SendMessageInput) -> Result<
         "BAD_REQUEST",
         "Too big: expected array to have <=20 items",
     )?;
-    invariant(
-        input.parent_message_id.is_none(),
-        "BAD_REQUEST",
-        "Thread replies are not supported by this server yet.",
-    )?;
 
     let state = session.state();
     let pool = &state.pool;
@@ -120,6 +122,30 @@ pub async fn send_message(session: &Session, input: SendMessageInput) -> Result<
 
     permissions::needs_permission(pool, user_id, "SEND_MESSAGES").await?;
     permissions::needs_channel_permission(pool, input.channel_id, user_id, "SEND_MESSAGES").await?;
+
+    let parent_id = input.parent_message_id.filter(|id| *id != 0);
+
+    if let Some(parent_id) = parent_id {
+        let parent =
+            sqlx::query("SELECT channel_id, parent_message_id FROM messages WHERE id = ? LIMIT 1")
+                .bind(parent_id)
+                .fetch_optional(pool)
+                .await?;
+        let Some(parent) = parent else {
+            return Err(TrpcError::new("NOT_FOUND", "Parent message not found."));
+        };
+
+        invariant(
+            parent.get::<i64, _>("channel_id") == input.channel_id,
+            "BAD_REQUEST",
+            "Parent message must be in the same channel.",
+        )?;
+        invariant(
+            parent.get::<Option<i64>, _>("parent_message_id").is_none(),
+            "BAD_REQUEST",
+            "Cannot reply to a thread reply. Threads are only one level deep.",
+        )?;
+    }
 
     if let Some(reply_id) = input.reply_to_message_id.filter(|id| *id != 0) {
         let channel: Option<i64> =
@@ -194,17 +220,19 @@ pub async fn send_message(session: &Session, input: SendMessageInput) -> Result<
         file_ids.push(file.get("id").and_then(Value::as_i64).unwrap_or_default());
     }
 
+    let created_at = now_millis();
     let mut tx = pool.begin().await?;
     let message_id: i64 = sqlx::query_scalar(
         "INSERT INTO messages (channel_id, user_id, content, editable, parent_message_id,
                                reply_to_message_id, created_at)
-         VALUES (?, ?, ?, 1, NULL, ?, ?) RETURNING id",
+         VALUES (?, ?, ?, 1, ?, ?, ?) RETURNING id",
     )
     .bind(input.channel_id)
     .bind(user_id)
     .bind(&content)
+    .bind(parent_id)
     .bind(input.reply_to_message_id.filter(|id| *id != 0))
-    .bind(now_millis())
+    .bind(created_at)
     .fetch_one(&mut *tx)
     .await?;
 
@@ -219,7 +247,23 @@ pub async fn send_message(session: &Session, input: SendMessageInput) -> Result<
 
     tx.commit().await?;
 
+    if let Some(parent_id) = parent_id {
+        let reply = threads::Reply {
+            id: message_id,
+            parent_id,
+            channel_id: input.channel_id,
+            user_id: Some(user_id),
+            content: Some(&content),
+            created_at,
+        };
+        threads::follow_on_reply(state, &reply).await?;
+    }
+
     publishers::publish_message(state, message_id, input.channel_id, true).await?;
+
+    if let Some(parent_id) = parent_id {
+        threads::publish_reply_count(state, parent_id, input.channel_id).await?;
+    }
 
     Ok(Value::from(message_id))
 }
@@ -684,5 +728,586 @@ pub async fn change_logo(session: &Session, input: ChangeLogoInput) -> Result<()
     }
 
     publishers::publish_settings(state).await?;
+    Ok(())
+}
+
+/// `loadMessageForWrite`: the message, after checking the caller can see its channel
+struct MessageForWrite {
+    id: i64,
+    user_id: Option<i64>,
+    channel_id: i64,
+    parent_id: Option<i64>,
+    editable: bool,
+    pinned: bool,
+}
+
+async fn load_message_for_write(session: &Session, message_id: i64) -> Result<MessageForWrite> {
+    let state = session.state();
+    let row = sqlx::query(
+        "SELECT id, user_id, channel_id, parent_message_id, editable, pinned FROM messages WHERE id = ? LIMIT 1",
+    )
+    .bind(message_id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some(row) = row else {
+        return Err(TrpcError::new("NOT_FOUND", "Message not found"));
+    };
+
+    let message = MessageForWrite {
+        id: row.get("id"),
+        user_id: row.get("user_id"),
+        channel_id: row.get("channel_id"),
+        parent_id: row.get("parent_message_id"),
+        editable: row.get::<Option<i64>, _>("editable").unwrap_or(0) != 0,
+        pinned: row.get::<Option<i64>, _>("pinned").unwrap_or(0) != 0,
+    };
+
+    permissions::assert_channel_access(state, message.channel_id, session.user.id).await?;
+    Ok(message)
+}
+
+/// `assertCanModifyMessage`: the author, or someone who manages messages
+async fn assert_can_modify(
+    session: &Session,
+    message: &MessageForWrite,
+    action: &str,
+) -> Result<()> {
+    let allowed = message.user_id == Some(session.user.id)
+        || permissions::user_can(&session.state().pool, session.user.id, "MANAGE_MESSAGES").await?;
+
+    invariant(
+        allowed,
+        "FORBIDDEN",
+        &format!("You do not have permission to {action}"),
+    )
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageIdInput {
+    message_id: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditMessageInput {
+    message_id: i64,
+    content: String,
+}
+
+/// `messages.edit`
+pub async fn edit_message(session: &Session, input: EditMessageInput) -> Result<()> {
+    invariant(
+        input.content.chars().count() <= MESSAGE_MAX_LENGTH,
+        "BAD_REQUEST",
+        "Too big: expected string to have <=10000 characters",
+    )?;
+
+    let state = session.state();
+    let message = load_message_for_write(session, input.message_id).await?;
+
+    invariant(
+        message.editable,
+        "FORBIDDEN",
+        "This message is not editable",
+    )?;
+    assert_can_modify(session, &message, "edit this message").await?;
+    invariant(
+        !sanitize::is_empty_message(&input.content),
+        "BAD_REQUEST",
+        "Message cannot be empty.",
+    )?;
+
+    let content = sanitize::sanitize_message_html(&input.content);
+
+    invariant(
+        !sanitize::is_empty_message(&content),
+        "BAD_REQUEST",
+        "Your message only contained unsupported or removed content, so there was nothing to send.",
+    )?;
+
+    let edited_at = now_millis();
+
+    sqlx::query("UPDATE messages SET content = ?, updated_at = ?, edited_at = ?, edited_by = ? WHERE id = ?")
+        .bind(&content)
+        .bind(edited_at)
+        .bind(edited_at)
+        .bind(session.user.id)
+        .bind(message.id)
+        .execute(&state.pool)
+        .await?;
+
+    if let Some(parent_id) = message.parent_id {
+        let reply = threads::Reply {
+            id: message.id,
+            parent_id,
+            channel_id: message.channel_id,
+            user_id: message.user_id,
+            content: Some(&content),
+            created_at: edited_at,
+        };
+        threads::follow_on_edit(state, &reply).await?;
+    }
+
+    publishers::publish_message(state, message.id, message.channel_id, false).await?;
+    Ok(())
+}
+
+/// `messages.delete` (`deleteMessage`): the message, its attachments, and the events
+pub async fn delete_message(session: &Session, input: MessageIdInput) -> Result<()> {
+    let state = session.state();
+    let message = load_message_for_write(session, input.message_id).await?;
+
+    assert_can_modify(session, &message, "delete this message").await?;
+
+    let file_ids: Vec<i64> =
+        sqlx::query_scalar("SELECT file_id FROM message_files WHERE message_id = ?")
+            .bind(message.id)
+            .fetch_all(&state.pool)
+            .await?;
+
+    sqlx::query("DELETE FROM messages WHERE id = ?")
+        .bind(message.id)
+        .execute(&state.pool)
+        .await?;
+
+    for file_id in file_ids {
+        files::remove_file(state, file_id).await?;
+    }
+
+    let audience =
+        permissions::affected_online_user_ids(state, message.channel_id, "VIEW_CHANNEL").await?;
+    state.pubsub.publish_for(
+        audience,
+        events::MESSAGE_DELETE,
+        json!({ "messageId": message.id, "channelId": message.channel_id, "parentMessageId": message.parent_id }),
+    );
+
+    if let Some(parent_id) = message.parent_id {
+        threads::publish_reply_count(state, parent_id, message.channel_id).await?;
+        // a deleted reply may have been unread, or the mention that made a badge red
+        threads::refresh_followers(state, parent_id, message.channel_id).await?;
+    }
+
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReactionInput {
+    message_id: i64,
+    emoji: String,
+}
+
+static EMOJI_CHARACTER: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(r"^(?:\p{Extended_Pictographic}|\p{Emoji_Component})+$").unwrap()
+});
+static EMOJI_SHORTCODE: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| regex::Regex::new(r"^[a-z0-9_+-]+$").unwrap());
+
+/// `messages.toggleReaction`: adds the caller's reaction, or takes it back
+pub async fn toggle_reaction(session: &Session, input: ReactionInput) -> Result<()> {
+    let length = input.emoji.encode_utf16().count();
+    invariant(
+        (1..=32).contains(&length),
+        "BAD_REQUEST",
+        "emoji must be 1 to 32 characters",
+    )?;
+
+    let state = session.state();
+    let pool = &state.pool;
+    let user_id = session.user.id;
+
+    permissions::needs_permission(pool, user_id, "REACT_TO_MESSAGES").await?;
+    let message = load_message_for_write(session, input.message_id).await?;
+
+    let existing: Option<i64> = sqlx::query_scalar(
+        "SELECT 1 FROM message_reactions WHERE message_id = ? AND emoji = ? AND user_id = ?",
+    )
+    .bind(message.id)
+    .bind(&input.emoji)
+    .bind(user_id)
+    .fetch_optional(pool)
+    .await?;
+
+    if existing.is_none() {
+        // `resolveKnownEmojiFileId`: a server emoji by name, a standard emoji character,
+        // or a standard emoji shortcode
+        let file_id: Option<i64> = sqlx::query_scalar("SELECT file_id FROM emojis WHERE name = ?")
+            .bind(&input.emoji)
+            .fetch_optional(pool)
+            .await?;
+
+        invariant(
+            file_id.is_some()
+                || EMOJI_CHARACTER.is_match(&input.emoji)
+                || EMOJI_SHORTCODE.is_match(&input.emoji),
+            "BAD_REQUEST",
+            "Unknown emoji",
+        )?;
+
+        sqlx::query(
+            "INSERT INTO message_reactions (message_id, emoji, user_id, file_id, created_at) VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(message.id)
+        .bind(&input.emoji)
+        .bind(user_id)
+        .bind(file_id)
+        .bind(now_millis())
+        .execute(pool)
+        .await?;
+    } else {
+        sqlx::query(
+            "DELETE FROM message_reactions WHERE message_id = ? AND emoji = ? AND user_id = ?",
+        )
+        .bind(message.id)
+        .bind(&input.emoji)
+        .bind(user_id)
+        .execute(pool)
+        .await?;
+    }
+
+    publishers::publish_message(state, message.id, message.channel_id, false).await?;
+    Ok(())
+}
+
+/// `messages.togglePin` (`setMessagePinned`)
+pub async fn toggle_pin(session: &Session, input: MessageIdInput) -> Result<()> {
+    let state = session.state();
+    permissions::needs_permission(&state.pool, session.user.id, "PIN_MESSAGES").await?;
+
+    let message = load_message_for_write(session, input.message_id).await?;
+    invariant(
+        message.parent_id.is_none(),
+        "BAD_REQUEST",
+        "Cannot pin a thread message",
+    )?;
+
+    let pinned = !message.pinned;
+    let now = now_millis();
+
+    sqlx::query(
+        "UPDATE messages SET pinned = ?, pinned_at = ?, pinned_by = ?, updated_at = ? WHERE id = ?",
+    )
+    .bind(pinned)
+    .bind(pinned.then_some(now))
+    .bind(pinned.then_some(session.user.id))
+    .bind(now)
+    .bind(message.id)
+    .execute(&state.pool)
+    .await?;
+
+    publishers::publish_message(state, message.id, message.channel_id, false).await?;
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TypingInput {
+    channel_id: i64,
+    parent_message_id: Option<i64>,
+}
+
+/// `messages.signalTyping`. Not ported: its own rate limit
+pub async fn signal_typing(session: &Session, input: TypingInput) -> Result<()> {
+    let state = session.state();
+    let user_id = session.user.id;
+
+    permissions::assert_dm_channel(state, input.channel_id, user_id).await?;
+    permissions::needs_permission(&state.pool, user_id, "SEND_MESSAGES").await?;
+    permissions::needs_channel_permission(&state.pool, input.channel_id, user_id, "SEND_MESSAGES")
+        .await?;
+
+    let audience =
+        permissions::affected_online_user_ids(state, input.channel_id, "VIEW_CHANNEL").await?;
+    let mut payload = json!({ "channelId": input.channel_id, "userId": user_id });
+
+    // `undefined` in the reference, which leaves the key out
+    if let Some(parent) = input.parent_message_id {
+        payload["parentMessageId"] = Value::from(parent);
+    }
+
+    state
+        .pubsub
+        .publish_for(audience, events::MESSAGE_TYPING, payload);
+    Ok(())
+}
+
+/// `messages.getOne`
+pub async fn get_message(session: &Session, input: MessageIdInput) -> Result<Value> {
+    let state = session.state();
+    let Some(message) = messages::get_message(state, input.message_id).await? else {
+        return Err(TrpcError::new("NOT_FOUND", "Message not found"));
+    };
+
+    let channel_id = message
+        .get("channelId")
+        .and_then(Value::as_i64)
+        .unwrap_or_default();
+    permissions::assert_channel_access(state, channel_id, session.user.id).await?;
+    Ok(message)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelIdInput {
+    channel_id: i64,
+}
+
+/// `messages.getPinned`: newest first, without thread summaries
+pub async fn get_pinned(session: &Session, input: ChannelIdInput) -> Result<Value> {
+    let state = session.state();
+    permissions::assert_channel_access(state, input.channel_id, session.user.id).await?;
+
+    let rows = sqlx::query(
+        "SELECT * FROM messages WHERE channel_id = ? AND pinned = 1 ORDER BY created_at DESC",
+    )
+    .bind(input.channel_id)
+    .fetch_all(&state.pool)
+    .await?;
+    let rows = rows
+        .iter()
+        .map(|row| schema::row("messages", row))
+        .collect();
+    let joined = messages::join_relations(state, rows).await?;
+
+    Ok(Value::Array(
+        joined.into_iter().map(Value::Object).collect(),
+    ))
+}
+
+/// `loadThreadParent`: a root message the caller can see
+async fn load_thread_parent(session: &Session, parent_id: i64) -> Result<(i64, i64)> {
+    let state = session.state();
+    let row = sqlx::query(
+        "SELECT channel_id, parent_message_id, created_at FROM messages WHERE id = ? LIMIT 1",
+    )
+    .bind(parent_id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some(row) = row else {
+        return Err(TrpcError::new("NOT_FOUND", "Parent message not found"));
+    };
+
+    let channel_id: i64 = row.get("channel_id");
+    permissions::assert_channel_access(state, channel_id, session.user.id).await?;
+    invariant(
+        row.get::<Option<i64>, _>("parent_message_id").is_none(),
+        "BAD_REQUEST",
+        "Cannot get thread for a reply message",
+    )?;
+
+    Ok((channel_id, row.get("created_at")))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GetThreadInput {
+    parent_message_id: i64,
+    cursor: Option<CursorInput>,
+    target_message_id: Option<i64>,
+    limit: Option<i64>,
+}
+
+/// `messages.getThread`: a page of one thread's replies, newest first
+pub async fn get_thread(session: &Session, input: GetThreadInput) -> Result<Value> {
+    let limit = input.limit.unwrap_or(DEFAULT_MESSAGES_LIMIT);
+    invariant(
+        (1..=DEFAULT_MESSAGES_LIMIT).contains(&limit),
+        "BAD_REQUEST",
+        "limit must be between 1 and 100",
+    )?;
+
+    let state = session.state();
+    load_thread_parent(session, input.parent_message_id).await?;
+
+    let mut target = None;
+
+    if let Some(target_id) = input.target_message_id.filter(|id| *id != 0) {
+        let created: Option<i64> = sqlx::query_scalar(
+            "SELECT created_at FROM messages WHERE id = ? AND parent_message_id = ?",
+        )
+        .bind(target_id)
+        .bind(input.parent_message_id)
+        .fetch_optional(&state.pool)
+        .await?;
+        let Some(created) = created else {
+            return Err(TrpcError::new("NOT_FOUND", "Target message not found"));
+        };
+        target = Some(created);
+    }
+
+    let cursor = input.cursor.map(|c| Cursor {
+        created_at: c.created_at,
+        id: c.id,
+    });
+    let conversation = messages::Conversation::Thread(input.parent_message_id);
+
+    Ok(messages::page(state, conversation, cursor, limit, target).await?)
+}
+
+/// `channels.markAsRead` (`markChannelAsRead`)
+pub async fn mark_channel_as_read(session: &Session, input: ChannelIdInput) -> Result<()> {
+    let state = session.state();
+    let user_id = session.user.id;
+    permissions::assert_channel_access(state, input.channel_id, user_id).await?;
+
+    let newest: Option<i64> = sqlx::query_scalar(
+        "SELECT id FROM messages WHERE channel_id = ? AND parent_message_id IS NULL ORDER BY id DESC LIMIT 1",
+    )
+    .bind(input.channel_id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some(newest) = newest else {
+        return Ok(());
+    };
+
+    sqlx::query(
+        "INSERT INTO channel_read_states (channel_id, user_id, last_read_message_id, last_read_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT (user_id, channel_id)
+         DO UPDATE SET last_read_message_id = excluded.last_read_message_id, last_read_at = excluded.last_read_at",
+    )
+    .bind(input.channel_id)
+    .bind(user_id)
+    .bind(newest)
+    .bind(now_millis())
+    .execute(&state.pool)
+    .await?;
+
+    let states = crate::queries::get_channels_read_states_for_user(&state.pool, user_id).await?;
+    let count = states
+        .get(input.channel_id.to_string())
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+
+    state.pubsub.publish_for(
+        vec![user_id],
+        events::CHANNEL_READ_STATES_UPDATE,
+        json!({ "channelId": input.channel_id, "count": count }),
+    );
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FollowedInput {
+    cursor: Option<CursorInput>,
+    limit: Option<i64>,
+}
+
+/// `threads.getFollowed`
+pub async fn get_followed_threads(session: &Session, input: FollowedInput) -> Result<Value> {
+    let limit = input.limit.unwrap_or(200);
+    invariant(
+        (1..=200).contains(&limit),
+        "BAD_REQUEST",
+        "limit must be between 1 and 200",
+    )?;
+
+    let state = session.state();
+    let channels = crate::queries::get_channels_for_user(&state.pool, session.user.id).await?;
+    let ids: Vec<i64> = channels
+        .iter()
+        .filter_map(|c| c.get("id").and_then(Value::as_i64))
+        .collect();
+    let cursor = input.cursor.map(|c| Cursor {
+        created_at: c.created_at,
+        id: c.id,
+    });
+
+    Ok(threads::followed_page(state, session.user.id, &ids, cursor, limit).await?)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetFollowInput {
+    parent_message_id: i64,
+    follow: bool,
+}
+
+/// `threads.setFollow`
+pub async fn set_thread_follow(session: &Session, input: SetFollowInput) -> Result<()> {
+    let state = session.state();
+    let user_id = session.user.id;
+    let parent_id = input.parent_message_id;
+    let (channel_id, parent_created) = load_thread_parent(session, parent_id).await?;
+
+    if input.follow {
+        let latest = threads::latest_reply(state, parent_id).await?;
+
+        sqlx::query(
+            "INSERT INTO thread_followers (user_id, parent_message_id, last_read_message_id, last_reply_at, created_at)
+             VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT (user_id, parent_message_id)
+             DO UPDATE SET last_read_message_id = excluded.last_read_message_id, has_unread_mention = 0",
+        )
+        .bind(user_id)
+        .bind(parent_id)
+        .bind(latest.map(|(id, _)| id))
+        .bind(latest.map_or(parent_created, |(_, at)| at))
+        .bind(now_millis())
+        .execute(&state.pool)
+        .await?;
+    } else {
+        sqlx::query("DELETE FROM thread_followers WHERE user_id = ? AND parent_message_id = ?")
+            .bind(user_id)
+            .bind(parent_id)
+            .execute(&state.pool)
+            .await?;
+    }
+
+    let thread = if input.follow {
+        threads::followed_thread(state, user_id, parent_id).await?
+    } else {
+        Value::Null
+    };
+
+    state.pubsub.publish_for(
+        vec![user_id],
+        events::THREAD_FOLLOW_UPDATE,
+        json!({ "parentMessageId": parent_id, "channelId": channel_id, "unreadCount": 0, "hasUnreadMention": false, "thread": thread }),
+    );
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ParentInput {
+    parent_message_id: i64,
+}
+
+/// `threads.markAsRead`
+pub async fn mark_thread_as_read(session: &Session, input: ParentInput) -> Result<()> {
+    let state = session.state();
+    let user_id = session.user.id;
+    let parent_id = input.parent_message_id;
+    let (channel_id, _) = load_thread_parent(session, parent_id).await?;
+
+    let Some((latest, _)) = threads::latest_reply(state, parent_id).await? else {
+        return Ok(());
+    };
+
+    let updated = sqlx::query(
+        "UPDATE thread_followers SET last_read_message_id = ?, has_unread_mention = 0
+         WHERE user_id = ? AND parent_message_id = ?",
+    )
+    .bind(latest)
+    .bind(user_id)
+    .bind(parent_id)
+    .execute(&state.pool)
+    .await?;
+
+    if updated.rows_affected() == 0 {
+        return Ok(());
+    }
+
+    let thread = threads::followed_thread(state, user_id, parent_id).await?;
+
+    state.pubsub.publish_for(
+        vec![user_id],
+        events::THREAD_FOLLOW_UPDATE,
+        json!({ "parentMessageId": parent_id, "channelId": channel_id, "unreadCount": 0, "hasUnreadMention": false, "thread": thread }),
+    );
     Ok(())
 }

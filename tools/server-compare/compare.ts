@@ -1,10 +1,12 @@
 // signs the same test account into two servers that share a copy of one database (the
 // reference TypeScript server and the Rust server), runs the same scenario on both and
 // diffs every answer.
-// usage: bun tools/server-compare/compare.ts <reference url> <rust url> [join|chat]
+// usage: bun tools/server-compare/compare.ts <reference url> <rust url> [join|chat|threads]
 // - join: handshake, joinServer, renewToken (read only)
 // - chat: also message history, an upload, sending a message with it, history again,
 //   opening a DM and a few rejected requests (writes: use a fresh copy each run)
+// - threads: a thread with a mention, edits, reactions, pins, typing, read markers and
+//   deletes, and every event the account received meanwhile (writes, as chat)
 // values that legitimately differ per call (handshake hashes, versions, tokens, signed
 // link expiries, presence, timestamps of rows written during the run, temporary file
 // ids and paths) are normalized before comparing
@@ -41,10 +43,20 @@ const connect = async (base: string) => {
   let nextId = 1;
   const pending = new Map<number, (value: unknown) => void>();
 
+  const events: Record<string, unknown[]> = {};
+  const subscriptions = new Map<number, string>();
+
   ws.onmessage = (event) => {
     const text = String(event.data);
     if (text === 'PING' || text === 'PONG') return;
     const message = JSON.parse(text);
+    const topic = subscriptions.get(message.id);
+
+    if (topic && message.result?.type === 'data') {
+      (events[topic] ??= []).push(message.result.data);
+      return;
+    }
+
     pending.get(message.id)?.(message);
   };
 
@@ -58,7 +70,16 @@ const connect = async (base: string) => {
       ws.send(JSON.stringify({ id, method, params: { path, input } }));
     });
 
-  return { base, token, ws, call };
+  // the subscription's own answer (started, or an error) goes to the caller
+  const subscribe = (path: string) =>
+    new Promise((resolve) => {
+      const id = nextId++;
+      subscriptions.set(id, path);
+      pending.set(id, resolve);
+      ws.send(JSON.stringify({ id, method: 'subscription', params: { path } }));
+    });
+
+  return { base, token, ws, call, subscribe, events };
 };
 
 const upload = async (base: string, token: string, name: string, bytes: Uint8Array) => {
@@ -76,7 +97,7 @@ const upload = async (base: string, token: string, name: string, bytes: Uint8Arr
 };
 
 const run = async (base: string) => {
-  const { token, ws, call } = await connect(base);
+  const { token, ws, call, subscribe, events } = await connect(base);
   const results: Record<string, unknown> = {};
   const handshake = await call('query', 'others.handshake');
 
@@ -127,6 +148,71 @@ const run = async (base: string) => {
     results.openDmAgain = other ? await call('mutation', 'dms.open', { userId: other.id }) : 'no other user';
     results.dmWithSelf = await call('mutation', 'dms.open', { userId: own });
     results.unknownProcedure = await call('query', 'nothing.here');
+  }
+
+  if (scenario === 'threads') {
+    const own = joined.result.data.ownUserId;
+    const other = joined.result.data.users.find(
+      (user: { id: number }) => user.id !== own && user.id !== 1
+    );
+    const topics = [
+      'messages.onNew',
+      'messages.onUpdate',
+      'messages.onDelete',
+      'messages.onTyping',
+      'messages.onThreadReplyCountUpdate',
+      'threads.onFollowUpdate',
+      'channels.onReadStateUpdate',
+      'channels.onReadStateDelta'
+    ];
+
+    for (const topic of topics) results[`subscribe ${topic}`] = await subscribe(topic);
+
+    const root = await call('mutation', 'messages.send', { channelId: 2, content: '<p>thread root</p>' });
+    const rootId = root.result?.data;
+    results.root = root;
+    results.reply = await call('mutation', 'messages.send', {
+      channelId: 2,
+      parentMessageId: rootId,
+      content: `<p>hi <span data-type="mention" data-user-id="${other?.id}" class="mention">@x</span></p>`
+    });
+    results.replyToReply = await call('mutation', 'messages.send', {
+      channelId: 2,
+      parentMessageId: results.reply && (results.reply as any).result?.data,
+      content: '<p>nested</p>'
+    });
+    results.wrongChannelParent = await call('mutation', 'messages.send', {
+      channelId: 1,
+      parentMessageId: rootId,
+      content: '<p>x</p>'
+    });
+    const replyId = (results.reply as any).result?.data;
+
+    results.thread = await call('query', 'messages.getThread', { parentMessageId: rootId });
+    results.threadOfReply = await call('query', 'messages.getThread', { parentMessageId: replyId });
+    results.followed = await call('query', 'threads.getFollowed', {});
+    results.unfollow = await call('mutation', 'threads.setFollow', { parentMessageId: rootId, follow: false });
+    results.follow = await call('mutation', 'threads.setFollow', { parentMessageId: rootId, follow: true });
+    results.markThread = await call('mutation', 'threads.markAsRead', { parentMessageId: rootId });
+    results.edit = await call('mutation', 'messages.edit', { messageId: replyId, content: '<p>edited <em>reply</em></p>' });
+    results.editEmpty = await call('mutation', 'messages.edit', { messageId: replyId, content: '<p></p>' });
+    results.react = await call('mutation', 'messages.toggleReaction', { messageId: rootId, emoji: 'fox' });
+    results.reactCharacter = await call('mutation', 'messages.toggleReaction', { messageId: rootId, emoji: '🦊' });
+    results.reactUnknown = await call('mutation', 'messages.toggleReaction', { messageId: rootId, emoji: 'Not An Emoji!' });
+    results.unreact = await call('mutation', 'messages.toggleReaction', { messageId: rootId, emoji: 'fox' });
+    results.pin = await call('mutation', 'messages.togglePin', { messageId: rootId });
+    results.pinReply = await call('mutation', 'messages.togglePin', { messageId: replyId });
+    results.pinned = await call('query', 'messages.getPinned', { channelId: 2 });
+    results.getOne = await call('query', 'messages.getOne', { messageId: rootId });
+    results.getMissing = await call('query', 'messages.getOne', { messageId: 99999 });
+    results.typing = await call('mutation', 'messages.signalTyping', { channelId: 2, parentMessageId: rootId });
+    results.markChannel = await call('mutation', 'channels.markAsRead', { channelId: 2 });
+    results.deleteReply = await call('mutation', 'messages.delete', { messageId: replyId });
+    results.threadAfter = await call('query', 'messages.getThread', { parentMessageId: rootId });
+    results.history = await call('query', 'messages.get', { channelId: 2, limit: 3 });
+
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    results.events = events;
   }
 
   ws.close();
