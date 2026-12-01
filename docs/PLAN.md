@@ -25,6 +25,38 @@ Always current: updated after every completed step, so work can resume from here
 session ends without warning (usage limits, crashes). Each step names what "done" means.
 Mark the step being worked on with **(in progress)**.
 
+- **TOP PRIORITY (2026-12-01, the user's call): the Rust server.** Client MVP work
+  below is paused behind it. The server lives in this workspace as `crates/server`
+  (binary `accordance-server`). It must speak the reference server's exact tRPC and
+  HTTP contracts, so the Rust client, the React client, and existing data volumes
+  keep working; the Rust client's live tests are the compatibility check.
+  Reference size: about 28k lines of TypeScript (`../accordance/apps/server/src`,
+  313 files), about 152 tRPC procedures in 13 routers, 15 HTTP routes, mediasoup,
+  JavaScript plugins, OIDC, crons and queues, and 45 Drizzle migrations.
+  Phases (each ends with live checks against the Rust client):
+  - **S1 Foundation (in progress)**: config (`config.ini` plus `ACCORDANCE_*`
+    environment overrides, the same data-path rules), SQLite through sqlx with a
+    Drizzle-compatible migrator over the 45 embedded migrations (it records rows
+    in `__drizzle_migrations` with the same hash and `created_at`, so one data
+    volume works under either server), first-run seed, `/healthz`, `/info`,
+    `/login`, a tRPC v11 WebSocket server (connection params, auth, query,
+    mutation, subscription framing), `others.handshake`, `others.joinServer`
+    and `users.renewToken`. Done when `accordance-api`'s live tests (login,
+    handshake, joinServer) pass against it and a reference-server data folder
+    opens without changes.
+  - **S2 Text**: roles and permissions, channels, categories, messages, DMs,
+    threads, uploads and `/public`, files, pub/sub events.
+  - **S3 Voice**: the mediasoup Rust crate, the `voice` router, voice runtimes.
+  - **S4 Administration**: users, invites, emojis, settings, rate limits, OIDC,
+    metrics, crons, activity log, media proxy.
+  - **S5 Plugins**: evaluate a WebAssembly host and the JavaScript plugin path.
+  - **S6 Ship**: the Docker image switches to the Rust server once the web and
+    desktop clients pass against it.
+  Comparison method: run the same requests against both servers and compare the
+  JSON responses (recorded fixtures), beside the Rust client's live tests.
+  Pending from the sign-in work: `users.renewToken` and 30-day tokens are in
+  `../accordance` but uncommitted, because that repository has about 1,035 of
+  the user's files staged; ask the user before committing there.
 - First client MVP (2026-11-30): follow [the prioritized checklist](../CHECKLIST.md).
   Use the existing TypeScript server in Docker for the first web and Linux desktop
   milestone. Finish packaged screen sharing first, then validate voice calling and
@@ -1096,7 +1128,7 @@ is the latest stable; 0.8 is still alpha), Cargo workspace with the five crates.
 | Prototype A | Voice (audio only) on web and Linux desktop against the **existing** Accordance server | Complete; manual React-client interop deferred |
 | Prototype B | Display remote screen shares (1080p@30fps minimum) and webcams in Dioxus desktop | In progress |
 | Prototype C | Send screen shares from Linux desktop (PipeWire portal, optional system audio) | In progress: app share flow on web and Linux (`vaapi`); desktop check and system audio open |
-| Server rewrite | axum server reusing the existing SQLite schema and the 45 migrations, route by route | Not started |
+| Server rewrite | axum server reusing the existing SQLite schema and the 45 migrations, route by route | **Top priority** (2026-12-01): S1 foundation in progress |
 | Client rewrite | Chat UI, settings, etc. in Dioxus | In progress: workspace to the design, text and voice channels |
 | Video and screen share | Webcam sending, simulcast, quality switching, hardware-encoding preference, screen capture on Windows and macOS | Not started |
 | Windows and macOS | Desktop builds, screen capture, permissions, signing and notarisation | Not started |
@@ -1547,6 +1579,9 @@ let users select supported resolution and frame rate combinations, and show the 
 quality if the stream falls back to 1080p30.
 
 ## Status log
+
+- 2026-12-01: The user made the Rust server the top priority. Server phases S1–S6
+  written under Immediate next steps; S1 (foundation) started.
 
 - 2026-12-01: Automatic sign-in implemented: sign in once, connect on launch,
   Sign out to forget. Server token renewal and 30-day tokens are in the reference
