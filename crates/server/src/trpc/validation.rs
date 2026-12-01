@@ -1,0 +1,73 @@
+//! zod's validation errors, which the reference sends as the error message: a
+//! pretty-printed JSON array of issues. Clients show `message` from the first issue.
+
+use super::TrpcError;
+use serde_json::{Value, json};
+
+type Result<T> = std::result::Result<T, TrpcError>;
+
+/// one issue, as zod reports it
+pub fn issue_error(issue: Value) -> TrpcError {
+    TrpcError::new(
+        "BAD_REQUEST",
+        &serde_json::to_string_pretty(&[issue]).expect("JSON issue"),
+    )
+}
+
+/// `z.string().regex(pattern, message)`
+pub fn regex_error(field: &str, pattern: &str, message: &str) -> TrpcError {
+    issue_error(json!({
+        "origin": "string", "code": "invalid_format", "format": "regex",
+        "pattern": pattern, "path": [field], "message": message
+    }))
+}
+
+/// `z.enum(values)` failing at `path`
+pub fn enum_error(path: Value, values: &[&str]) -> TrpcError {
+    let expected = values
+        .iter()
+        .map(|v| format!("\"{v}\""))
+        .collect::<Vec<_>>()
+        .join("|");
+
+    issue_error(json!({
+        "code": "invalid_value", "values": values, "path": path,
+        "message": format!("Invalid option: expected one of {expected}")
+    }))
+}
+
+pub fn size_error(origin: &str, field: &str, minimum: bool, bound: usize) -> TrpcError {
+    let (code, key, direction, relation) = if minimum {
+        ("too_small", "minimum", "Too small", ">=")
+    } else {
+        ("too_big", "maximum", "Too big", "<=")
+    };
+    let description = match origin {
+        "string" => format!("{direction}: expected string to have {relation}{bound} characters"),
+        "array" => format!("{direction}: expected array to have {relation}{bound} items"),
+        _ => format!("{direction}: expected number to be {relation}{bound}"),
+    };
+    let issue = json!({
+        "origin": origin, "code": code, (key): bound, "inclusive": true,
+        "path": [field], "message": description
+    });
+    issue_error(issue)
+}
+
+pub fn string_length(field: &str, value: &str, min: usize, max: usize) -> Result<()> {
+    let length = value.encode_utf16().count();
+    if length < min {
+        return Err(size_error("string", field, true, min));
+    }
+    if length > max {
+        return Err(size_error("string", field, false, max));
+    }
+    Ok(())
+}
+
+pub fn positive_id(field: &str, id: i64) -> Result<()> {
+    if id < 1 {
+        return Err(size_error("number", field, true, 1));
+    }
+    Ok(())
+}

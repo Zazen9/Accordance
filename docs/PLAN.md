@@ -157,18 +157,29 @@ Mark the step being worked on with **(in progress)**.
       matched the reference on grants, user-deny precedence, restored role
       access, revocation, DM rejection and live channel/permission events.
       Revoking active voice streams remains part of S3.
-    - **Resume here in S2**: channel and category management through permission
-      overrides is implemented and checked. `cargo test --locked -p server`
-      passed all 17 tests. The `channels` comparison in
-      `tools/server-compare/compare.ts` passed with owner and ordinary member
-      accounts on disposable copies of one database. The server changes are
-      in the working tree.
-      - First action: read the reference role routes and member role assignment
-        path, then port role lookup and creation. Compare owner and ordinary
-        member responses and role events before porting updates, deletion,
-        default role selection and assignment. When assignment lands, verify
-        that it immediately updates private-channel access and live events.
-      - After roles, port emojis;
+    - Roles (2026-12-01): `roles.getAll/add/update/delete/setDefault` and
+      `users.addRole/removeRole` in `crates/server/src/trpc/roles.rs`. The
+      `roles` comparison (owner and member accounts, 47 calls plus both
+      accounts' role, user, channel and capability events) is identical to the
+      reference. It covers:
+      - validation and authorization errors;
+      - the owner-role and act-on-owner guards;
+      - default-role changes, and members falling back on deletion;
+      - assignment granting, then removal revoking, a member's private-channel
+        access, with live `channels.onCreate/onDelete/onPermissionsUpdate`.
+      One deliberate difference: the reference fails with a duplicate key when
+      `roles.update` lists a permission twice (after saving name and colour);
+      Rust stores each permission once. zod-style validation messages are now
+      shared in `trpc/validation.rs`. The user-update event no longer carries
+      presence `status`, matching `getPublicUserById`. Stopping voice streams a
+      role change revokes is S3; the activity log is S4.
+    - **Resume here in S2**: run comparisons on fresh copies. Stop both
+      comparison servers, then run the scratchpad `reset-compare.sh`. Make test
+      account 1 (user 3) an owner on both copies with
+      `INSERT OR IGNORE INTO user_roles VALUES (3, 1, 0)`, then start them.
+      - First action: port emojis (`routers/emojis`: add, update, delete,
+        getAll, and the emoji upload and storage path). Compare with an owner and
+        a member, including the events and emoji reactions that use them.
       - user profile updates, avatars and banners.
       Uploads are kept as sent: the optional WebP optimization is not ported.
     - Suggested first slice: use the same channel visibility rules for
@@ -1708,6 +1719,9 @@ let users select supported resolution and frame rate combinations, and show the 
 quality if the stream falls back to 1080p30.
 
 ## Status log
+
+- 2026-12-01: S2 roles: management and assignment on the Rust server, identical
+  to the reference in the owner/member comparison. Next: emojis.
 
 - 2026-12-01: Recorded the S2 resume point at role lookup and creation,
   with channel management and permission overrides verified.

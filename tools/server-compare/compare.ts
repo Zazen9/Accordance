@@ -9,6 +9,8 @@
 //   deletes, and every event the account received meanwhile (writes, as chat)
 // - search: matches, literal wildcard characters, attachments and DM exclusion (writes)
 // - channels: management as owner and visibility as a member (writes; set the first account's owner role)
+// - roles: role management as owner, assignment changing a member's private-channel
+//   access, and both accounts' role, user and channel events (writes; owner as channels)
 // values that legitimately differ per call (handshake hashes, versions, tokens, signed
 // link expiries, presence, timestamps of rows written during the run, temporary file
 // ids and paths) are normalized before comparing
@@ -216,6 +218,86 @@ const run = async (base: string) => {
           !member.events['categories.onDelete']?.includes(destinationId) ||
           !member.events['channels.onDelete']?.includes(siblingId)) {
         throw new Error('expected reordering to preserve omitted channels and deletion to cascade');
+      }
+    } finally {
+      member.ws.close();
+    }
+  }
+
+  if (scenario === 'roles') {
+    const member = await connect(base, env.ACCORDANCE_TEST_IDENTITY_2, env.ACCORDANCE_TEST_PASSWORD_2);
+    try {
+      const handshake = await member.call('query', 'others.handshake');
+      const memberJoin = await member.call('query', 'others.joinServer', { handshakeHash: handshake.result.data.handshakeHash });
+      const memberId = memberJoin.result.data.ownUserId;
+      const ownerId = joined.result.data.ownUserId;
+      const topics = ['roles.onCreate', 'roles.onUpdate', 'roles.onDelete', 'users.onUpdate', 'channels.onCreate', 'channels.onDelete', 'channels.onPermissionsUpdate', 'plugins.onCapabilityAccessChange'];
+      for (const topic of topics) {
+        results[`owner ${topic}`] = await subscribe(topic);
+        results[`member ${topic}`] = await member.subscribe(topic);
+      }
+
+      results.memberGetAll = await member.call('query', 'roles.getAll');
+      results.memberAdd = await member.call('mutation', 'roles.add');
+      results.getAll = await call('query', 'roles.getAll');
+      results.add = await call('mutation', 'roles.add');
+      const roleId = (results.add as any).result?.data;
+      if (typeof roleId !== 'number') throw new Error('roles comparison requires an owner test account');
+
+      const update = (input: object) => call('mutation', 'roles.update', {
+        roleId, name: 'Readers', color: '#3366ff', permissions: ['SEND_MESSAGES'],
+        storageQuotaOverrideEnabled: false, storageSpaceQuota: 0, ...input
+      });
+      results.badColor = await update({ color: 'blue' });
+      results.longName = await update({ name: 'x'.repeat(27) });
+      results.badPermission = await update({ permissions: ['FLY'] });
+      results.missingRole = await update({ roleId: 9999 });
+      results.update = await update({ permissions: ['SEND_MESSAGES', 'MANAGE_CHANNELS'], storageQuotaOverrideEnabled: true, storageSpaceQuota: 1048576 });
+      results.memberUpdate = await member.call('mutation', 'roles.update', {
+        roleId, name: 'x', color: '#ffffff', permissions: [], storageQuotaOverrideEnabled: false, storageSpaceQuota: 0
+      });
+
+      const channel = await call('mutation', 'channels.add', { categoryId: 1, type: 'TEXT', name: 'Role gated' });
+      const channelId = channel.result.data;
+      await call('mutation', 'channels.update', { channelId, private: true });
+      await call('mutation', 'channels.updatePermissions', { channelId, roleId, permissions: ['VIEW_CHANNEL', 'SEND_MESSAGES'] });
+      results.hiddenBefore = await member.call('query', 'messages.get', { channelId });
+
+      results.memberAssigns = await member.call('mutation', 'users.addRole', { userId: memberId, roleId });
+      results.assignMissingUser = await call('mutation', 'users.addRole', { userId: 99999, roleId });
+      results.assignMissingRole = await call('mutation', 'users.addRole', { userId: memberId, roleId: 99999 });
+      results.assign = await call('mutation', 'users.addRole', { userId: memberId, roleId });
+      results.assignAgain = await call('mutation', 'users.addRole', { userId: memberId, roleId });
+      results.visibleAfterAssign = await member.call('query', 'messages.get', { channelId });
+      results.memberActsOnOwner = await member.call('mutation', 'users.removeRole', { userId: ownerId, roleId: 1 });
+      results.unassign = await call('mutation', 'users.removeRole', { userId: memberId, roleId });
+      results.unassignAgain = await call('mutation', 'users.removeRole', { userId: memberId, roleId });
+      results.hiddenAfterRemove = await member.call('query', 'messages.get', { channelId });
+
+      results.setDefault = await call('mutation', 'roles.setDefault', { roleId });
+      results.setDefaultSame = await call('mutation', 'roles.setDefault', { roleId });
+      results.deleteDefault = await call('mutation', 'roles.delete', { roleId });
+      results.setDefaultBack = await call('mutation', 'roles.setDefault', { roleId: 2 });
+      results.deletePersistent = await call('mutation', 'roles.delete', { roleId: 1 });
+      await call('mutation', 'users.addRole', { userId: memberId, roleId });
+      results.delete = await call('mutation', 'roles.delete', { roleId });
+      results.deleteMissing = await call('mutation', 'roles.delete', { roleId });
+      results.memberAfterDelete = await member.call('query', 'messages.get', { channelId });
+      results.getAllAfter = await call('query', 'roles.getAll');
+      results.memberJoinAfter = (await (async () => {
+        const again = await connect(base, env.ACCORDANCE_TEST_IDENTITY_2, env.ACCORDANCE_TEST_PASSWORD_2);
+        const h = await again.call('query', 'others.handshake');
+        const j = await again.call('query', 'others.joinServer', { handshakeHash: h.result.data.handshakeHash });
+        again.ws.close();
+        return j.result?.data?.users?.find((user: { id: number }) => user.id === memberId);
+      })());
+
+      await Bun.sleep(150);
+      results.ownerEvents = events;
+      results.memberEvents = member.events;
+      if ((results.visibleAfterAssign as any).error || !(results.hiddenAfterRemove as any).error ||
+          !member.events['channels.onCreate']?.length || !member.events['channels.onDelete']?.length) {
+        throw new Error('expected role assignment to grant and revoke private-channel access');
       }
     } finally {
       member.ws.close();

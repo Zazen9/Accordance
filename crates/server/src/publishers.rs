@@ -141,3 +141,60 @@ pub async fn publish_settings(state: &AppState) -> Result<(), sqlx::Error> {
     );
     Ok(())
 }
+
+/// `publishUser` (`getPublicUserById`): one member's public profile, without presence
+pub async fn publish_user(
+    state: &AppState,
+    user_id: i64,
+    topic: &'static str,
+) -> Result<(), sqlx::Error> {
+    let settings = crate::settings::get(state).await?;
+    let user = queries::get_public_users(state, &settings)
+        .await?
+        .into_iter()
+        .find(|user| user.get("id").and_then(Value::as_i64) == Some(user_id));
+
+    if let Some(mut user) = user {
+        user.remove("_identity");
+        state.pubsub.publish(topic, Value::Object(user));
+    }
+
+    Ok(())
+}
+
+/// `publishChannelListChange`: after a member's roles change, the channels they can now
+/// see appear, the ones they lost go away, and their channel permissions are resent
+pub async fn publish_channel_list_change(
+    state: &AppState,
+    user_id: i64,
+    before: Vec<i64>,
+) -> Result<(), sqlx::Error> {
+    let after = queries::get_channels_for_user(&state.pool, user_id).await?;
+    let before_set: HashSet<i64> = before.iter().copied().collect();
+    let after_ids: HashSet<i64> = after
+        .iter()
+        .filter_map(|c| c.get("id").and_then(Value::as_i64))
+        .collect();
+
+    for channel in after {
+        if channel
+            .get("id")
+            .and_then(Value::as_i64)
+            .is_some_and(|id| !before_set.contains(&id))
+        {
+            state
+                .pubsub
+                .publish_for(vec![user_id], events::CHANNEL_CREATE, channel);
+        }
+    }
+
+    for id in before {
+        if !after_ids.contains(&id) {
+            state
+                .pubsub
+                .publish_for(vec![user_id], events::CHANNEL_DELETE, Value::from(id));
+        }
+    }
+
+    publish_channel_permissions(state, &[user_id]).await
+}

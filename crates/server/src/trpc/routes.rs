@@ -93,6 +93,13 @@ pub async fn call(
             | ("query", "threads.getFollowed")
             | ("mutation", "threads.setFollow")
             | ("mutation", "threads.markAsRead")
+            | ("query", "roles.getAll")
+            | ("mutation", "roles.add")
+            | ("mutation", "roles.update")
+            | ("mutation", "roles.delete")
+            | ("mutation", "roles.setDefault")
+            | ("mutation", "users.addRole")
+            | ("mutation", "users.removeRole")
     );
 
     if !known {
@@ -175,6 +182,13 @@ pub async fn call(
         "threads.markAsRead" => {
             nothing(procedures::mark_thread_as_read(session, parse(input)?).await)
         }
+        "roles.getAll" => super::roles::get_all(session).await.map(Some),
+        "roles.add" => super::roles::add(session).await.map(Some),
+        "roles.update" => nothing(super::roles::update(session, parse(input)?).await),
+        "roles.delete" => nothing(super::roles::delete(session, parse(input)?).await),
+        "roles.setDefault" => nothing(super::roles::set_default(session, parse(input)?).await),
+        "users.addRole" => nothing(super::roles::assign(session, parse(input)?).await),
+        "users.removeRole" => nothing(super::roles::remove(session, parse(input)?).await),
         "dms.open" => procedures::open_direct_message(session, parse(input)?)
             .await
             .map(Some),

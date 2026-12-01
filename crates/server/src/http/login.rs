@@ -175,7 +175,11 @@ async fn sign_in(
             return Err("user registration failed".into());
         };
 
-        crate::trpc::publish_user(state, user_id, crate::state::events::USER_CREATE).await;
+        if let Err(error) =
+            crate::publishers::publish_user(state, user_id, crate::state::events::USER_CREATE).await
+        {
+            tracing::error!("publishing the new user: {error}");
+        }
         user = Some(created);
     }
 

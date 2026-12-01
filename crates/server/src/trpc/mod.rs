@@ -16,7 +16,9 @@
 mod channel_admin;
 mod error;
 mod procedures;
+mod roles;
 mod routes;
+mod validation;
 
 pub use error::TrpcError;
 
@@ -353,29 +355,5 @@ async fn on_close(session: &Session) {
             .pubsub
             .publish(crate::state::events::USER_LEAVE, json!(session.user.id));
         tracing::info!("{} left the server", session.user.name);
-    }
-}
-
-/// `publishUser`: one user's public shape on a user topic
-pub async fn publish_user(state: &AppState, user_id: i64, topic: &'static str) {
-    let Ok(settings) = crate::settings::get(state).await else {
-        return;
-    };
-    let Ok(users) = queries::get_public_users(state, &settings).await else {
-        return;
-    };
-
-    if let Some(mut user) = users
-        .into_iter()
-        .find(|user| user.get("id").and_then(Value::as_i64) == Some(user_id))
-    {
-        user.remove("_identity");
-        let status = if state.presence.is_online(user_id) {
-            "online"
-        } else {
-            "offline"
-        };
-        user.insert("status".into(), Value::from(status));
-        state.pubsub.publish(topic, Value::Object(user));
     }
 }

@@ -1,6 +1,10 @@
 //! Channel and category management using the reference permission and event rules.
 
-use super::{Session, TrpcError, error::invariant};
+use super::{
+    Session, TrpcError,
+    error::invariant,
+    validation::{positive_id, size_error, string_length},
+};
 use crate::{db::now_millis, permissions, schema, state::events};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
@@ -10,45 +14,6 @@ type Result<T> = std::result::Result<T, TrpcError>;
 
 const MANAGE_CATEGORIES: &str = "MANAGE_CATEGORIES";
 const MANAGE_CHANNELS: &str = "MANAGE_CHANNELS";
-
-fn size_error(origin: &str, field: &str, minimum: bool, bound: usize) -> TrpcError {
-    let (code, key, direction, relation) = if minimum {
-        ("too_small", "minimum", "Too small", ">=")
-    } else {
-        ("too_big", "maximum", "Too big", "<=")
-    };
-    let description = match origin {
-        "string" => format!("{direction}: expected string to have {relation}{bound} characters"),
-        "array" => format!("{direction}: expected array to have {relation}{bound} items"),
-        _ => format!("{direction}: expected number to be {relation}{bound}"),
-    };
-    let issue = json!({
-        "origin": origin, "code": code, (key): bound, "inclusive": true,
-        "path": [field], "message": description
-    });
-    TrpcError::new(
-        "BAD_REQUEST",
-        &serde_json::to_string_pretty(&[issue]).expect("JSON issue"),
-    )
-}
-
-fn string_length(field: &str, value: &str, min: usize, max: usize) -> Result<()> {
-    let length = value.encode_utf16().count();
-    if length < min {
-        return Err(size_error("string", field, true, min));
-    }
-    if length > max {
-        return Err(size_error("string", field, false, max));
-    }
-    Ok(())
-}
-
-fn positive_id(field: &str, id: i64) -> Result<()> {
-    if id < 1 {
-        return Err(size_error("number", field, true, 1));
-    }
-    Ok(())
-}
 
 async fn authorize(session: &Session, permission: &str) -> Result<()> {
     permissions::needs_permission(&session.state().pool, session.user.id, permission).await

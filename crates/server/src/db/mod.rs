@@ -11,7 +11,7 @@ use sqlx::{
 };
 use std::{str::FromStr, time::Duration};
 
-pub use seed::now_millis;
+pub use seed::{ALL_PERMISSIONS, now_millis};
 
 #[cfg(test)]
 pub fn seed_permission_count() -> usize {
