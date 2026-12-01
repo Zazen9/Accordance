@@ -7,7 +7,7 @@ use crate::{
     db::now_millis,
     files::{self, SaveType},
     messages::{self, Cursor, DEFAULT_MESSAGES_LIMIT},
-    permissions, publishers, sanitize, schema, settings,
+    permissions, publishers, queries, sanitize, schema, settings,
     state::events,
     threads,
 };
@@ -19,6 +19,51 @@ type Result<T> = std::result::Result<T, TrpcError>;
 
 const MESSAGE_MAX_LENGTH: usize = 10_000;
 const STORAGE_MAX_FILES_PER_MESSAGE: usize = 20;
+
+#[derive(Deserialize)]
+pub struct SearchMessagesInput {
+    query: String,
+}
+
+pub async fn search_messages(session: &Session, input: SearchMessagesInput) -> Result<Value> {
+    let term = input
+        .query
+        .trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}')
+        .to_lowercase();
+    let length_error = match term.encode_utf16().count() {
+        0..=1 => Some(json!({
+            "origin": "string", "code": "too_small", "minimum": 2,
+            "inclusive": true, "path": ["query"],
+            "message": "Too small: expected string to have >=2 characters"
+        })),
+        25.. => Some(json!({
+            "origin": "string", "code": "too_big", "maximum": 24,
+            "inclusive": true, "path": ["query"],
+            "message": "Too big: expected string to have <=24 characters"
+        })),
+        _ => None,
+    };
+    if let Some(issue) = length_error {
+        return Err(TrpcError::new(
+            "BAD_REQUEST",
+            &serde_json::to_string_pretty(&[issue]).expect("JSON issue"),
+        ));
+    }
+    let state = session.state();
+    let settings = settings::get(state).await?;
+    invariant(
+        settings["enableSearch"].as_bool() == Some(true),
+        "FORBIDDEN",
+        "Search is disabled on this server",
+    )?;
+    let channels: Vec<_> = queries::get_channels_for_user(&state.pool, session.user.id)
+        .await?
+        .iter()
+        .filter(|channel| channel["isDm"] == Value::Bool(false))
+        .filter_map(|channel| channel["id"].as_i64())
+        .collect();
+    Ok(messages::search(state, &settings, &channels, &term).await?)
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -265,6 +310,7 @@ pub async fn send_message(session: &Session, input: SendMessageInput) -> Result<
         threads::publish_reply_count(state, parent_id, input.channel_id).await?;
     }
 
+    crate::media_preview::enqueue(state, message_id, input.channel_id, content, None);
     Ok(Value::from(message_id))
 }
 
@@ -850,6 +896,13 @@ pub async fn edit_message(session: &Session, input: EditMessageInput) -> Result<
     }
 
     publishers::publish_message(state, message.id, message.channel_id, false).await?;
+    crate::media_preview::enqueue(
+        state,
+        message.id,
+        message.channel_id,
+        content,
+        Some(edited_at),
+    );
     Ok(())
 }
 

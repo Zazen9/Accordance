@@ -39,7 +39,7 @@ const MAX_FILE_NAME_BYTES: usize = 255;
 const MAX_EXTENSION_BYTES: usize = 32;
 
 /// `INLINE_MIME_TYPES`: shown in the browser; anything else downloads (SVG on purpose)
-const INLINE_MIME_TYPES: &[&str] = &[
+pub(crate) const INLINE_MIME_TYPES: &[&str] = &[
     "image/png",
     "image/jpeg",
     "image/gif",

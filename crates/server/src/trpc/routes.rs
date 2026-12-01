@@ -1,7 +1,7 @@
 //! The procedures ported so far, by path. Each is named after its reference file
 //! (`routers/<domain>/<name>.ts`). Unknown paths answer as tRPC does.
 
-use super::{Session, TrpcError, error::invariant, procedures};
+use super::{Session, TrpcError, channel_admin, error::invariant, procedures};
 use crate::{
     auth, queries, settings,
     state::{Event, events},
@@ -63,6 +63,7 @@ pub async fn call(
         (method, path),
         ("mutation", "users.renewToken")
             | ("query", "messages.get")
+            | ("query", "messages.search")
             | ("mutation", "messages.send")
             | ("mutation", "dms.open")
             | ("mutation", "others.updateSettings")
@@ -76,6 +77,19 @@ pub async fn call(
             | ("query", "messages.getPinned")
             | ("query", "messages.getThread")
             | ("mutation", "channels.markAsRead")
+            | ("mutation", "channels.add")
+            | ("mutation", "channels.update")
+            | ("mutation", "channels.delete")
+            | ("mutation", "channels.reorder")
+            | ("query", "channels.get")
+            | ("query", "channels.getPermissions")
+            | ("mutation", "channels.updatePermissions")
+            | ("mutation", "channels.deletePermissions")
+            | ("mutation", "categories.add")
+            | ("mutation", "categories.update")
+            | ("mutation", "categories.delete")
+            | ("mutation", "categories.reorder")
+            | ("query", "categories.get")
             | ("query", "threads.getFollowed")
             | ("mutation", "threads.setFollow")
             | ("mutation", "threads.markAsRead")
@@ -91,7 +105,45 @@ pub async fn call(
 
     match path {
         "users.renewToken" => renew_token(session).await.map(Some),
+        "channels.add" => channel_admin::add_channel(session, parse(input)?)
+            .await
+            .map(Some),
+        "channels.update" => nothing(channel_admin::update_channel(session, parse(input)?).await),
+        "channels.delete" => nothing(channel_admin::delete_channel(session, parse(input)?).await),
+        "channels.reorder" => {
+            nothing(channel_admin::reorder_channels(session, parse(input)?).await)
+        }
+        "channels.get" => channel_admin::get_channel(session, parse(input)?)
+            .await
+            .map(Some),
+        "channels.getPermissions" => channel_admin::get_permissions(session, parse(input)?)
+            .await
+            .map(Some),
+        "channels.updatePermissions" => {
+            nothing(channel_admin::update_permissions(session, parse(input)?).await)
+        }
+        "channels.deletePermissions" => {
+            nothing(channel_admin::delete_permissions(session, parse(input)?).await)
+        }
+        "categories.add" => channel_admin::add_category(session, parse(input)?)
+            .await
+            .map(Some),
+        "categories.update" => {
+            nothing(channel_admin::update_category(session, parse(input)?).await)
+        }
+        "categories.delete" => {
+            nothing(channel_admin::delete_category(session, parse(input)?).await)
+        }
+        "categories.reorder" => {
+            nothing(channel_admin::reorder_categories(session, parse(input)?).await)
+        }
+        "categories.get" => channel_admin::get_category(session, parse(input)?)
+            .await
+            .map(Some),
         "messages.get" => procedures::get_messages(session, parse(input)?)
+            .await
+            .map(Some),
+        "messages.search" => procedures::search_messages(session, parse(input)?)
             .await
             .map(Some),
         "messages.send" => procedures::send_message(session, parse(input)?)

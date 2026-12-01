@@ -8,6 +8,7 @@ mod config;
 mod db;
 mod files;
 mod http;
+mod media_preview;
 mod messages;
 mod permissions;
 mod publishers;

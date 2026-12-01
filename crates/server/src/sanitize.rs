@@ -141,6 +141,18 @@ static BR_TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)<br[^<>]*>").
 static MEDIA_TAG: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)<(img|video|audio|iframe)\b").unwrap());
 static SPAN_TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)<span[^<>]*>").unwrap());
+static NON_SEARCH_TEXT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)<span[^<>]*data-type="(?:emoji|channel-reference)"[^<>]*>[^\r\n\u{2028}\u{2029}]*?</span>|<command\b[^>]*>[^\r\n\u{2028}\u{2029}]*?</command>|<img[^<>]*class="emoji-image"[^<>]*>"#).unwrap()
+});
+
+pub fn plain_message_text(html: &str) -> String {
+    let cleaned = remove_prose_mirror_artifacts(html);
+    strip_to_text(&remove_non_search_text(&cleaned))
+}
+
+pub fn remove_non_search_text(html: &str) -> std::borrow::Cow<'_, str> {
+    NON_SEARCH_TEXT.replace_all(html, "")
+}
 
 fn strip_to_text(html: &str) -> String {
     let text = TAG.replace_all(html, "");

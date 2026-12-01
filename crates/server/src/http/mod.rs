@@ -23,6 +23,7 @@ pub fn router(state: AppState) -> Router {
         .route("/login", post(login::login))
         .route("/upload", post(crate::files::upload))
         .route("/public/{*path}", get(crate::files::public))
+        .route("/media-proxy", get(crate::media_preview::proxy))
         .fallback(not_found)
         .layer(axum::middleware::map_response(common_headers))
         .with_state(state)

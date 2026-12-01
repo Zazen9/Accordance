@@ -54,12 +54,19 @@ pub fn public(state: &AppState, settings: &Map<String, Value>) -> Value {
 /// `signAsset` (`helpers/files-crypto.ts`): adds a time-limited access token to a public
 /// asset (avatar, banner, logo, emoji) when signed links cover assets
 pub fn sign_asset(state: &AppState, settings: &Map<String, Value>, file: Value) -> Value {
+    if field(settings, "storageSignedUrlsIncludeAssets").as_bool() == Some(true) {
+        sign_message_file(state, settings, file)
+    } else {
+        file
+    }
+}
+
+pub fn sign_message_file(state: &AppState, settings: &Map<String, Value>, file: Value) -> Value {
     let Value::Object(mut file) = file else {
         return file;
     };
 
-    let enabled = field(settings, "storageSignedUrlsEnabled").as_bool() == Some(true)
-        && field(settings, "storageSignedUrlsIncludeAssets").as_bool() == Some(true);
+    let enabled = field(settings, "storageSignedUrlsEnabled").as_bool() == Some(true);
 
     if enabled && let Some(id) = file.get("id").and_then(Value::as_i64) {
         let ttl = field(settings, "storageSignedUrlsTtlSeconds")

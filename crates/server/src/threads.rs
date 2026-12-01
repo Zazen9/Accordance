@@ -404,6 +404,9 @@ pub async fn follow_on_reply(state: &AppState, reply: &Reply<'_>) -> Result<()> 
     publish_followers(state, reply.parent_id, reply.channel_id).await
 }
 
+/// an unread reply that mentions someone: id, author, user and role mentions
+type MentioningReply = (i64, Option<i64>, Vec<i64>, Vec<i64>);
+
 /// `refreshThreadFollowers`: works out every follower's mention flag again from the
 /// replies they have not read, after a reply changed or went away
 pub async fn refresh_followers(state: &AppState, parent_id: i64, channel_id: i64) -> Result<()> {
@@ -434,7 +437,7 @@ pub async fn refresh_followers(state: &AppState, parent_id: i64, channel_id: i64
     .fetch_all(&mut *tx)
     .await?;
 
-    let mentioning: Vec<(i64, Option<i64>, Vec<i64>, Vec<i64>)> = unread
+    let mentioning: Vec<MentioningReply> = unread
         .into_iter()
         .filter_map(|(id, author, content)| {
             let (users, roles) = mentions(content.as_deref());

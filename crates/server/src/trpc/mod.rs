@@ -13,6 +13,7 @@
 //! - `PING` is answered with `PONG`; the server sends `PING` after 30 s of silence and
 //!   closes the socket when nothing arrives within 10 s
 
+mod channel_admin;
 mod error;
 mod procedures;
 mod routes;

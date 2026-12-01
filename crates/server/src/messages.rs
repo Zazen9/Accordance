@@ -2,8 +2,7 @@
 //! each with its files, reactions, reply preview and, for root messages, a thread
 //! summary; and pages of a conversation, newest first.
 
-use crate::{schema, settings, state::AppState};
-use hmac::{Hmac, Mac};
+use crate::{sanitize, schema, settings, state::AppState};
 use serde_json::{Map, Value, json};
 use sqlx::Row;
 use std::collections::HashMap;
@@ -20,11 +19,148 @@ fn placeholders(count: usize) -> String {
     vec!["?"; count].join(", ")
 }
 
+async fn attached_files(
+    state: &AppState,
+    settings: &Map<String, Value>,
+    ids: &[i64],
+) -> Result<HashMap<i64, Vec<Value>>> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let sql = format!(
+        "SELECT mf.message_id AS message_id_, f.* FROM message_files mf
+         JOIN files f ON mf.file_id = f.id WHERE mf.message_id IN ({})",
+        placeholders(ids.len())
+    );
+    let mut query = sqlx::query(&sql);
+    for id in ids {
+        query = query.bind(id);
+    }
+    let mut files: HashMap<i64, Vec<Value>> = HashMap::new();
+    for row in query.fetch_all(&state.pool).await? {
+        files
+            .entry(row.get("message_id_"))
+            .or_default()
+            .push(settings::sign_message_file(
+                state,
+                settings,
+                Value::Object(schema::row("files", &row)),
+            ));
+    }
+    Ok(files)
+}
+
+fn search_glob(term: &str) -> String {
+    let mut pattern = String::from("*");
+    for ch in term.chars() {
+        let mut uppercase = ch.to_uppercase();
+        let upper = uppercase
+            .next()
+            .expect("uppercase has at least one character");
+        if upper != ch && uppercase.next().is_none() {
+            pattern.extend(['[', ch, upper, ']']);
+        } else if matches!(ch, '*' | '?' | '[') {
+            pattern.extend(['[', ch, ']']);
+        } else {
+            pattern.push(ch);
+        }
+    }
+    pattern.push('*');
+    pattern
+}
+
+/// The reference searches a bounded set of recent HTML matches, then checks their plain text.
+pub async fn search(
+    state: &AppState,
+    settings: &Map<String, Value>,
+    channels: &[i64],
+    term: &str,
+) -> Result<Value> {
+    const RESULT_LIMIT: usize = 25;
+    const CANDIDATE_LIMIT: usize = 100;
+    if channels.is_empty() {
+        return Ok(json!({"messages": [], "files": [], "truncated": false}));
+    }
+    let list = placeholders(channels.len());
+    let message_sql = format!(
+        "SELECT m.*, c.name AS channel_name_ FROM messages m
+         JOIN channels c ON c.id = m.channel_id
+         WHERE c.is_dm_channel = 0 AND m.channel_id IN ({list}) AND m.content GLOB ?
+         ORDER BY m.created_at DESC LIMIT {CANDIDATE_LIMIT}"
+    );
+    let file_sql = format!(
+        "SELECT f.*, m.id AS message_id_, m.channel_id AS channel_id_,
+                m.content AS message_content_, m.created_at AS message_created_at_,
+                c.name AS channel_name_
+         FROM message_files mf JOIN files f ON f.id = mf.file_id
+         JOIN messages m ON m.id = mf.message_id JOIN channels c ON c.id = m.channel_id
+         WHERE c.is_dm_channel = 0 AND m.channel_id IN ({list}) AND f.original_name GLOB ?
+         ORDER BY m.created_at DESC LIMIT {RESULT_LIMIT}"
+    );
+    let mut message_query = sqlx::query(&message_sql);
+    let mut file_query = sqlx::query(&file_sql);
+    for id in channels {
+        message_query = message_query.bind(id);
+        file_query = file_query.bind(id);
+    }
+    let pattern = search_glob(term);
+    let (message_rows, file_rows) = tokio::try_join!(
+        message_query.bind(&pattern).fetch_all(&state.pool),
+        file_query.bind(&pattern).fetch_all(&state.pool)
+    )?;
+    let candidate_limit_reached = message_rows.len() == CANDIDATE_LIMIT;
+    let mut messages: Vec<_> = message_rows
+        .into_iter()
+        .filter_map(|row| {
+            let content: Option<String> = row.get("content");
+            let plain = sanitize::plain_message_text(content.as_deref().unwrap_or_default());
+            if !plain.to_lowercase().contains(term) {
+                return None;
+            }
+            let mut message = schema::row("messages", &row);
+            message.insert(
+                "channelName".into(),
+                Value::from(row.get::<String, _>("channel_name_")),
+            );
+            message.insert("channelIsDm".into(), Value::Bool(false));
+            message.insert("plainContent".into(), Value::from(plain));
+            Some((row.get::<i64, _>("id"), message))
+        })
+        .take(RESULT_LIMIT)
+        .collect();
+    let ids: Vec<_> = messages.iter().map(|(id, _)| *id).collect();
+    let mut attached = attached_files(state, settings, &ids).await?;
+    for (id, message) in &mut messages {
+        message.insert(
+            "files".into(),
+            Value::Array(attached.remove(id).unwrap_or_default()),
+        );
+        message.insert("reactions".into(), json!([]));
+    }
+    let files: Vec<_> = file_rows
+        .iter()
+        .map(|row| json!({
+            "file": settings::sign_message_file(state, settings, Value::Object(schema::row("files", row))),
+            "messageId": row.get::<i64, _>("message_id_"),
+            "channelId": row.get::<i64, _>("channel_id_"),
+            "messageContent": row.get::<Option<String>, _>("message_content_"),
+            "messageCreatedAt": row.get::<i64, _>("message_created_at_"),
+            "channelName": row.get::<String, _>("channel_name_"),
+            "channelIsDm": false,
+        }))
+        .collect();
+    let truncated =
+        candidate_limit_reached || files.len() == RESULT_LIMIT || messages.len() == RESULT_LIMIT;
+    Ok(json!({
+        "messages": messages.into_iter().map(|(_, row)| row).collect::<Vec<_>>(),
+        "files": files,
+        "truncated": truncated,
+    }))
+}
+
 /// `signMediaUrl` / `buildMediaProxyUrl`
 fn media_proxy_url(secret: &str, url: &str) -> String {
-    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).expect("any key length");
-    mac.update(format!("media-proxy:{url}").as_bytes());
-    let signature = hex::encode(mac.finalize().into_bytes());
+    let signature = crate::media_preview::sign(secret, url);
     let query = form_urlencoded::Serializer::new(String::new())
         .append_pair("url", url)
         .append_pair("signature", &signature)
@@ -160,10 +296,6 @@ pub async fn join_relations(
         .collect();
     let list = placeholders(ids.len());
 
-    let files_sql = format!(
-        "SELECT mf.message_id AS message_id_, f.* FROM message_files mf
-         JOIN files f ON mf.file_id = f.id WHERE mf.message_id IN ({list})"
-    );
     let reactions_sql = format!(
         "SELECT mr.message_id, mr.user_id, mr.plugin_id, mr.emoji, mr.created_at, mr.file_id, {}
          FROM message_reactions mr LEFT JOIN files f ON mr.file_id = f.id
@@ -171,39 +303,11 @@ pub async fn join_relations(
         schema::select_list("files", "f", "file_")
     );
 
-    let mut files_query = sqlx::query(&files_sql);
     let mut reactions_query = sqlx::query(&reactions_sql);
-
     for id in &ids {
-        files_query = files_query.bind(id);
         reactions_query = reactions_query.bind(id);
     }
-
-    let signed = flag("storageSignedUrlsEnabled");
-    let ttl = settings
-        .get("storageSignedUrlsTtlSeconds")
-        .and_then(Value::as_i64)
-        .unwrap_or(3600);
-    let mut files: HashMap<i64, Vec<Value>> = HashMap::new();
-
-    for row in files_query.fetch_all(&state.pool).await? {
-        let mut file = schema::row("files", &row);
-
-        // `attachFileToken`: message files follow signed links regardless of assets
-        if signed && let Some(id) = file.get("id").and_then(Value::as_i64) {
-            let expires_at = crate::db::now_millis() + ttl * 1000;
-            file.insert(
-                "_accessToken".into(),
-                Value::from(settings::file_token(&state.secret, id, expires_at)),
-            );
-            file.insert("_accessTokenExpiresAt".into(), Value::from(expires_at));
-        }
-
-        files
-            .entry(row.get("message_id_"))
-            .or_default()
-            .push(Value::Object(file));
-    }
+    let mut files = attached_files(state, &settings, &ids).await?;
 
     let mut reactions: HashMap<i64, Vec<Value>> = HashMap::new();
 

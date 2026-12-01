@@ -2,10 +2,11 @@
 //! users it concerns.
 
 use crate::{
-    messages, permissions, queries, settings,
+    messages, permissions, queries, schema, settings,
     state::{AppState, events},
 };
-use serde_json::json;
+use serde_json::{Value, json};
+use std::collections::HashSet;
 
 /// `publishMessage`: the message to everyone online who can see the channel, and for a
 /// root message, one more unread to everyone but its author
@@ -90,7 +91,48 @@ pub async fn publish_channel_permissions(
     Ok(())
 }
 
-/// `publishSettings`: the public settings, to everyone
+/// Publish visibility transitions and refreshed permissions to their recipients.
+pub async fn publish_channel_access_change(
+    state: &AppState,
+    channel_id: i64,
+    before: Vec<i64>,
+) -> Result<(), sqlx::Error> {
+    let after = permissions::affected_online_user_ids(state, channel_id, "VIEW_CHANNEL").await?;
+    let before_set: HashSet<_> = before.iter().copied().collect();
+    let after_set: HashSet<_> = after.iter().copied().collect();
+    let gained: Vec<_> = after
+        .iter()
+        .copied()
+        .filter(|id| !before_set.contains(id))
+        .collect();
+    let lost: Vec<_> = before
+        .iter()
+        .copied()
+        .filter(|id| !after_set.contains(id))
+        .collect();
+    if !gained.is_empty()
+        && let Some(row) = sqlx::query("SELECT * FROM channels WHERE id = ?")
+            .bind(channel_id)
+            .fetch_optional(&state.pool)
+            .await?
+    {
+        state.pubsub.publish_for(
+            gained,
+            events::CHANNEL_CREATE,
+            Value::Object(schema::row("channels", &row)),
+        );
+    }
+    if !lost.is_empty() {
+        state
+            .pubsub
+            .publish_for(lost, events::CHANNEL_DELETE, Value::from(channel_id));
+    }
+    let mut affected = before;
+    affected.extend(after.into_iter().filter(|id| !before_set.contains(id)));
+    publish_channel_permissions(state, &affected).await
+}
+
+/// `publishSettings`: the public settings, to everyone.
 pub async fn publish_settings(state: &AppState) -> Result<(), sqlx::Error> {
     let settings = settings::get(state).await?;
     state.pubsub.publish(

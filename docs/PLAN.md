@@ -122,11 +122,53 @@ Mark the step being worked on with **(in progress)**.
       `channels.markAsRead`. `compare.ts ... threads` (35 calls plus every live
       event received) is identical to the reference. Reset both comparison
       servers with the scratchpad `reset-compare.sh` before write scenarios.
-    - Next in S2:
-      - link previews plus `/media-proxy` (`enqueueProcessMetadata` fetches
-        linked pages; port its private-address safeguards); `messages.search`;
-      - channels and categories (create, update, delete, reorder,
-        permissions); roles; emojis;
+    - Message search done (2026-12-01): `messages.search` uses the existing
+      channel visibility rules, excludes DMs, and returns bounded message and
+      file results with signed attachments. `compare.ts ... search` matched
+      both servers on copied volumes with a private-channel fixture, HTML-only
+      matches, Unicode, literal GLOB characters, the 25-result cap and length
+      errors. Search rate limiting is still part of S4.
+    - Link previews and `/media-proxy` (2026-12-01): sends and edits generate
+      metadata in bounded background jobs and publish through the existing
+      channel audiences. The signed proxy streams inline media with MIME,
+      size, timeout and concurrency limits. Each outbound hop rejects
+      private destinations, rejects mixed public/private DNS answers and
+      pins the checked address while preserving TLS hostname verification.
+      The isolated Rust/TypeScript comparison matched Open Graph and direct
+      media metadata, range responses, relative redirects, invalid signatures,
+      oversized media and disallowed MIME types. Redirects to a private target
+      yielded no requests at the private listener. Rust currently recognizes
+      HTTP(S) and `www.` links, caps preview work per message, and does not
+      share the reference's preview cache. Preview extraction edge cases and
+      per-client proxy rate limits remain open.
+    - Channel and category management, first slice (2026-12-01):
+      `channels.add/get/update` and `categories.add/get/update` are live.
+      `compare.ts ... channels` matched the reference for an owner and an
+      ordinary member, including authorization errors, topic clearing,
+      public/private visibility transitions, and both accounts' live events.
+      Voice channel records can be managed. Voice runtimes are S3.
+    - Channel and category deletion and reordering (2026-12-01): the paired
+      owner/member comparison matched stored positions, moves across categories,
+      duplicate and unknown IDs, DM protection, and delete/update events.
+      Read-only checks on both test databases confirmed that deleting a category
+      removed its channel's message and left foreign keys valid.
+    - Channel permission overrides (2026-12-01): get, update and delete are
+      implemented for user and role targets. The owner/member comparison
+      matched the reference on grants, user-deny precedence, restored role
+      access, revocation, DM rejection and live channel/permission events.
+      Revoking active voice streams remains part of S3.
+    - **Resume here in S2**: channel and category management through permission
+      overrides is implemented and checked. `cargo test --locked -p server`
+      passed all 17 tests. The `channels` comparison in
+      `tools/server-compare/compare.ts` passed with owner and ordinary member
+      accounts on disposable copies of one database. The server changes are
+      in the working tree.
+      - First action: read the reference role routes and member role assignment
+        path, then port role lookup and creation. Compare owner and ordinary
+        member responses and role events before porting updates, deletion,
+        default role selection and assignment. When assignment lands, verify
+        that it immediately updates private-channel access and live events.
+      - After roles, port emojis;
       - user profile updates, avatars and banners.
       Uploads are kept as sent: the optional WebP optimization is not ported.
     - Suggested first slice: use the same channel visibility rules for
@@ -135,7 +177,7 @@ Mark the step being worked on with **(in progress)**.
       stays inaccessible to a third account before wiring message subscriptions.
   - **S3 Voice**: the mediasoup Rust crate, the `voice` router, voice runtimes.
   - **S4 Administration**: users, invites, emojis, settings, rate limits, OIDC,
-    metrics, crons, activity log, media proxy.
+    metrics, crons, activity log, media proxy rate limits.
   - **S5 Plugins**: evaluate a WebAssembly host and the JavaScript plugin path.
   - **S6 Ship**: the Docker image switches to the Rust server once the web and
     desktop clients pass against it.
@@ -1666,6 +1708,25 @@ let users select supported resolution and frame rate combinations, and show the 
 quality if the stream falls back to 1080p30.
 
 ## Status log
+
+- 2026-12-01: Recorded the S2 resume point at role lookup and creation,
+  with channel management and permission overrides verified.
+
+- 2026-12-01: Ported user and role channel overrides. The Rust/TypeScript
+  comparison matched access decisions and owner/member events.
+
+- 2026-12-01: Ported channel and category deletion and reordering. The Rust
+  and reference responses, live events and cascade checks matched.
+
+- 2026-12-01: Ported channel and category creation, lookup and updates. The
+  owner/member comparison matched the reference responses and live events.
+
+- 2026-12-01: Ported link previews and the signed media proxy. Matched core
+  responses against the reference and confirmed private redirect blocking.
+  Channel and category management is next in S2.
+
+- 2026-12-01: Ported `messages.search` and passed the paired Rust/TypeScript
+  search comparison. Link previews and media proxy are next in S2.
 
 - 2026-12-01: S2 slice 2: threads, edits, deletes, reactions, pins, typing and
   read markers; the threads comparison matches the reference exactly.

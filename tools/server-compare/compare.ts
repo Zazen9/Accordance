@@ -1,12 +1,14 @@
 // signs the same test account into two servers that share a copy of one database (the
 // reference TypeScript server and the Rust server), runs the same scenario on both and
 // diffs every answer.
-// usage: bun tools/server-compare/compare.ts <reference url> <rust url> [join|chat|threads]
+// usage: bun tools/server-compare/compare.ts <reference url> <rust url> [join|chat|threads|search|channels]
 // - join: handshake, joinServer, renewToken (read only)
 // - chat: also message history, an upload, sending a message with it, history again,
 //   opening a DM and a few rejected requests (writes: use a fresh copy each run)
 // - threads: a thread with a mention, edits, reactions, pins, typing, read markers and
 //   deletes, and every event the account received meanwhile (writes, as chat)
+// - search: matches, literal wildcard characters, attachments and DM exclusion (writes)
+// - channels: management as owner and visibility as a member (writes; set the first account's owner role)
 // values that legitimately differ per call (handshake hashes, versions, tokens, signed
 // link expiries, presence, timestamps of rows written during the run, temporary file
 // ids and paths) are normalized before comparing
@@ -14,7 +16,7 @@
 const [referenceUrl, rustUrl, scenario = 'join'] = process.argv.slice(2);
 
 if (!referenceUrl || !rustUrl) {
-  console.error('usage: compare.ts <reference url> <rust url> [join|chat]');
+  console.error('usage: compare.ts <reference url> <rust url> [join|chat|threads|search|channels]');
   process.exit(2);
 }
 
@@ -32,11 +34,11 @@ const password = process.env.COMPARE_PASSWORD ?? env.ACCORDANCE_TEST_PASSWORD_1;
 
 type TCall = (method: string, path: string, input?: unknown) => Promise<any>;
 
-const connect = async (base: string) => {
+const connect = async (base: string, loginIdentity = identity, loginPassword = password) => {
   const response = await fetch(`${base}/login`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ identity, password })
+    body: JSON.stringify({ identity: loginIdentity, password: loginPassword })
   });
   const { token } = (await response.json()) as { token: string };
   const ws = new WebSocket(`${base.replace(/^http/, 'ws')}/?connectionParams=1`);
@@ -107,6 +109,152 @@ const run = async (base: string) => {
   });
   results.joinServer = joined;
   results.renewToken = await call('mutation', 'users.renewToken');
+
+  if (scenario === 'channels') {
+    const member = await connect(base, env.ACCORDANCE_TEST_IDENTITY_2, env.ACCORDANCE_TEST_PASSWORD_2);
+    try {
+      const handshake = await member.call('query', 'others.handshake');
+      await member.call('query', 'others.joinServer', { handshakeHash: handshake.result.data.handshakeHash });
+      for (const topic of ['categories.onCreate', 'categories.onUpdate', 'categories.onDelete', 'channels.onCreate', 'channels.onUpdate', 'channels.onDelete', 'channels.onPermissionsUpdate']) {
+        results[`owner ${topic}`] = await subscribe(topic);
+        results[`member ${topic}`] = await member.subscribe(topic);
+      }
+      results.deniedCategoryAdd = await member.call('mutation', 'categories.add', { name: 'Denied' });
+      results.categoryAdd = await call('mutation', 'categories.add', { name: 'Comparison category' });
+      const categoryId = (results.categoryAdd as any).result?.data;
+      if (typeof categoryId !== 'number') throw new Error('channels comparison requires an owner test account');
+      results.categoryRename = await call('mutation', 'categories.update', { categoryId, name: 'Renamed category' });
+      results.categoryGet = await call('query', 'categories.get', { categoryId });
+      results.deniedChannelAdd = await member.call('mutation', 'channels.add', { categoryId, type: 'TEXT', name: 'Denied' });
+      results.channelAdd = await call('mutation', 'channels.add', { categoryId, type: 'TEXT', name: 'Fixture channel' });
+      const channelId = (results.channelAdd as any).result?.data;
+      if (typeof channelId !== 'number') throw new Error('channel creation failed');
+      results.voiceAdd = await call('mutation', 'channels.add', { categoryId, type: 'VOICE', name: 'Fixture voice' });
+      results.deniedChannelGet = await member.call('query', 'channels.get', { channelId });
+      results.deniedChannelUpdate = await member.call('mutation', 'channels.update', { channelId, name: 'Denied' });
+      results.channelRename = await call('mutation', 'channels.update', { channelId, name: 'Renamed channel', topic: 'Temporary topic' });
+      results.channelPrivate = await call('mutation', 'channels.update', { channelId, private: true, topic: null });
+      results.hiddenHistory = await member.call('query', 'messages.get', { channelId });
+      results.channelClear = await call('query', 'channels.get', { channelId });
+      results.channelPublic = await call('mutation', 'channels.update', { channelId, private: false });
+      results.visibleHistory = await member.call('query', 'messages.get', { channelId });
+      results.emptyUpdate = await call('mutation', 'channels.update', { channelId });
+      results.missingCategory = await call('mutation', 'channels.add', { categoryId: 99999, type: 'TEXT', name: 'Missing' });
+      results.shortChannelName = await call('mutation', 'channels.update', { channelId, name: 'x' });
+      results.longCategoryName = await call('mutation', 'categories.add', { name: 'a'.repeat(33) });
+      results.invalidCategoryId = await call('query', 'categories.get', { categoryId: 0 });
+      for (const denied of ['deniedCategoryAdd', 'deniedChannelAdd', 'deniedChannelGet', 'deniedChannelUpdate']) {
+        if ((results[denied] as any).error?.data.code !== 'FORBIDDEN') {
+          throw new Error(`expected owner-only operation to be denied: ${denied}`);
+        }
+      }
+      await Bun.sleep(150);
+      results.ownerEvents = events;
+      results.memberEvents = member.events;
+      if (member.events['channels.onDelete']?.[0] !== channelId ||
+          member.events['channels.onUpdate']?.length !== 2 ||
+          (results.hiddenHistory as any).error?.data.code !== 'FORBIDDEN' ||
+          !(results.visibleHistory as any).result ||
+          (results.channelClear as any).result?.data?.topic !== null) {
+        throw new Error('expected a private access transition and topic clearing');
+      }
+
+      const destination = await call('mutation', 'categories.add', { name: 'Destination category' });
+      const destinationId = destination.result.data;
+      const sibling = await call('mutation', 'channels.add', { categoryId: destinationId, type: 'TEXT', name: 'Destination sibling' });
+      const siblingId = sibling.result.data;
+      const voiceId = (results.voiceAdd as any).result.data;
+      const dmTarget = joined.result.data.users.find((user: { id: number }) =>
+        user.id !== joined.result.data.ownUserId && user.id !== 1);
+      const dm = await call('mutation', 'dms.open', { userId: dmTarget.id });
+      const dmId = dm.result.data.channelId;
+      const roleId = joined.result.data.roles.find((role: { isDefault: boolean }) => role.isDefault).id;
+      results.privateForOverrides = await call('mutation', 'channels.update', { channelId, private: true });
+      results.memberCannotManageOverrides = await member.call('query', 'channels.getPermissions', { channelId });
+      results.roleGrant = await call('mutation', 'channels.updatePermissions', { channelId, roleId, permissions: ['VIEW_CHANNEL', 'SEND_MESSAGES'] });
+      results.roleMayRead = await member.call('query', 'messages.get', { channelId });
+      results.createDenyUser = await call('mutation', 'channels.updatePermissions', { channelId, userId: dmTarget.id, isCreate: true, permissions: ['VIEW_CHANNEL'] });
+      results.userDenyBeatsRole = await member.call('query', 'messages.get', { channelId });
+      results.overrideDetails = await call('query', 'channels.getPermissions', { channelId });
+      results.clearUserOverride = await call('mutation', 'channels.deletePermissions', { channelId, userId: dmTarget.id });
+      results.roleAppliesAgain = await member.call('query', 'messages.get', { channelId });
+      results.clearRoleOverride = await call('mutation', 'channels.deletePermissions', { channelId, roleId });
+      results.revokedHistory = await member.call('query', 'messages.get', { channelId });
+      results.rejectDmOverrides = await call('query', 'channels.getPermissions', { channelId: dmId });
+      results.rejectBothTargets = await call('mutation', 'channels.updatePermissions', { channelId, roleId, userId: dmTarget.id });
+      results.publicAfterOverrides = await call('mutation', 'channels.update', { channelId, private: false });
+      if (!(results.roleMayRead as any).result ||
+          (results.userDenyBeatsRole as any).error?.data?.code !== 'FORBIDDEN' ||
+          !(results.roleAppliesAgain as any).result ||
+          (results.revokedHistory as any).error?.data?.code !== 'FORBIDDEN') {
+        throw new Error('channel override precedence or revocation did not take effect');
+      }
+      results.deniedReorderCategories = await member.call('mutation', 'categories.reorder', { categoryIds: [destinationId] });
+      results.deniedDeleteChannel = await member.call('mutation', 'channels.delete', { channelId });
+      results.reorderCategories = await call('mutation', 'categories.reorder', { categoryIds: [destinationId, 99999, destinationId, categoryId] });
+      results.firstCategory = await call('query', 'categories.get', { categoryId: destinationId });
+      results.secondCategory = await call('query', 'categories.get', { categoryId });
+      results.dmReorder = await call('mutation', 'channels.reorder', { categoryId: destinationId, channelIds: [dmId] });
+      results.dmDelete = await call('mutation', 'channels.delete', { channelId: dmId });
+      results.reorderChannels = await call('mutation', 'channels.reorder', {
+        categoryId: destinationId, channelIds: [channelId, 99999, channelId]
+      });
+      results.movedChannel = await call('query', 'channels.get', { channelId });
+      results.preservedSibling = await call('query', 'channels.get', { channelId: siblingId });
+      results.deleteChannel = await call('mutation', 'channels.delete', { channelId: voiceId });
+      results.deletedChannel = await call('query', 'channels.get', { channelId: voiceId });
+      await call('mutation', 'messages.send', { channelId, content: '<p>Category cascade fixture</p>' });
+      results.deleteCategory = await call('mutation', 'categories.delete', { categoryId: destinationId });
+      results.deletedCategory = await call('query', 'categories.get', { categoryId: destinationId });
+      results.cascadedChannel = await call('query', 'channels.get', { channelId });
+      results.oversizeReorder = await call('mutation', 'channels.reorder', { categoryId, channelIds: Array(501).fill(voiceId) });
+      await Bun.sleep(150);
+      if ((results.movedChannel as any).result?.data?.position !== 1 ||
+          (results.movedChannel as any).result?.data?.categoryId !== destinationId ||
+          (results.preservedSibling as any).result?.data?.position !== 2 ||
+          (results.cascadedChannel as any).error?.data?.code !== 'NOT_FOUND' ||
+          !member.events['categories.onDelete']?.includes(destinationId) ||
+          !member.events['channels.onDelete']?.includes(siblingId)) {
+        throw new Error('expected reordering to preserve omitted channels and deletion to cascade');
+      }
+    } finally {
+      member.ws.close();
+    }
+  }
+
+  if (scenario === 'search') {
+    const own = joined.result.data.ownUserId;
+    const other = joined.result.data.users.find(
+      (user: { id: number }) => user.id !== own && user.id !== 1
+    );
+    if (!other) throw new Error('search comparison requires a second test account');
+
+    const dm = await call('mutation', 'dms.open', { userId: other.id });
+    await call('mutation', 'messages.send', {
+      channelId: dm.result.data.channelId,
+      content: '<p>SearchNeedle private DM</p>'
+    });
+    const file = await upload(base, token, 'SearchNeedle [??].txt', new TextEncoder().encode('search comparison fixture'));
+    const sent = await call('mutation', 'messages.send', {
+      channelId: 1,
+      content: '<p>SearchNeedle [??] <strong>Ångström</strong></p>',
+      files: [file.body.id]
+    });
+    const messageId = sent.result.data;
+
+    for (const query of ['  sEaRcHnEeDlE  ', '[??]', 'ångström', 'overflowfixture', 'fixture-not-found', ' x ', 'a'.repeat(25)]) {
+      results[query] = await call('query', 'messages.search', { query });
+    }
+    const matches = (results['  sEaRcHnEeDlE  '] as any).result?.data;
+    if (matches?.messages.length !== 1 || matches.messages[0].id !== messageId ||
+        matches?.files.length !== 1 || matches.files[0].messageId !== messageId) {
+      throw new Error('expected one public message and its attachment, with DMs excluded');
+    }
+    if (joined.result.data.publicSettings.storageSignedUrlsEnabled &&
+        !(matches.files[0].file._accessToken && matches.messages[0].files[0]._accessToken)) {
+      throw new Error('expected signed tokens on both file results');
+    }
+  }
 
   if (scenario === 'chat') {
     const own = joined.result.data.ownUserId;
