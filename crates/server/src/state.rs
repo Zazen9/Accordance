@@ -8,7 +8,7 @@ use crate::{
 use serde_json::Value;
 use sqlx::SqlitePool;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     sync::{Arc, Mutex},
 };
 use tokio::sync::broadcast;
@@ -56,38 +56,61 @@ impl AppState {
 }
 
 /// signed-in WebSocket connections per user (`userSockets` in `utils/wss.ts`); a user is
-/// online while they have at least one
+/// online while they have at least one. Each connection keeps the sender of its outgoing
+/// queue, so the server can close a user's connections (`disconnectUser`)
 #[derive(Default)]
 pub struct Presence {
-    sockets: Mutex<HashMap<i64, HashSet<u64>>>,
+    sockets: Mutex<HashMap<i64, HashMap<u64, Outgoing>>>,
 }
 
+pub type Outgoing = tokio::sync::mpsc::UnboundedSender<axum::extract::ws::Message>;
+
 impl Presence {
-    pub fn add(&self, user_id: i64, connection: u64) {
+    pub fn add(&self, user_id: i64, connection: u64, outgoing: Outgoing) {
         self.sockets
             .lock()
             .unwrap()
             .entry(user_id)
             .or_default()
-            .insert(connection);
+            .insert(connection, outgoing);
     }
 
     /// true when that was the user's last connection
     pub fn remove(&self, user_id: i64, connection: u64) -> bool {
         let mut sockets = self.sockets.lock().unwrap();
 
-        let Some(set) = sockets.get_mut(&user_id) else {
+        let Some(connections) = sockets.get_mut(&user_id) else {
             return false;
         };
 
-        set.remove(&connection);
+        connections.remove(&connection);
 
-        if set.is_empty() {
+        if connections.is_empty() {
             sockets.remove(&user_id);
             return true;
         }
 
         false
+    }
+
+    /// closes every connection of the user with `code` (4000 kicked, 4001 banned)
+    pub fn disconnect_user(&self, user_id: i64, code: u16, reason: &str) {
+        use axum::extract::ws::{CloseFrame, Message};
+
+        let senders: Vec<Outgoing> = self
+            .sockets
+            .lock()
+            .unwrap()
+            .get(&user_id)
+            .map(|connections| connections.values().cloned().collect())
+            .unwrap_or_default();
+
+        for sender in senders {
+            let _ = sender.send(Message::Close(Some(CloseFrame {
+                code,
+                reason: reason.into(),
+            })));
+        }
     }
 
     pub fn online_user_ids(&self) -> Vec<i64> {

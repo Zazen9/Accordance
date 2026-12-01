@@ -93,6 +93,10 @@ pub async fn call(
             | ("query", "threads.getFollowed")
             | ("mutation", "threads.setFollow")
             | ("mutation", "threads.markAsRead")
+            | ("mutation", "users.update")
+            | ("mutation", "users.updatePassword")
+            | ("mutation", "users.changeAvatar")
+            | ("mutation", "users.changeBanner")
             | ("query", "emojis.getAll")
             | ("mutation", "emojis.add")
             | ("mutation", "emojis.update")
@@ -185,6 +189,16 @@ pub async fn call(
         "threads.setFollow" => nothing(procedures::set_thread_follow(session, parse(input)?).await),
         "threads.markAsRead" => {
             nothing(procedures::mark_thread_as_read(session, parse(input)?).await)
+        }
+        "users.update" => nothing(super::profile::update(session, parse(input)?).await),
+        "users.updatePassword" => {
+            nothing(super::profile::update_password(session, parse(input)?).await)
+        }
+        "users.changeAvatar" => {
+            nothing(super::profile::change_image(session, parse(input)?, false).await)
+        }
+        "users.changeBanner" => {
+            nothing(super::profile::change_image(session, parse(input)?, true).await)
         }
         "emojis.getAll" => super::emojis::get_all(session).await.map(Some),
         "emojis.add" => nothing(super::emojis::add(session, parse(input)?).await),
@@ -390,7 +404,9 @@ async fn join_server(session: &Session, input: Option<Value>) -> Result<Value> {
     invariant(!ask || password_matches, "FORBIDDEN", "Invalid password")?;
 
     session.mutable.lock().unwrap().authenticated = true;
-    state.presence.add(user_id, session.id);
+    state
+        .presence
+        .add(user_id, session.id, session.outgoing.clone());
 
     let pool = &state.pool;
     let (

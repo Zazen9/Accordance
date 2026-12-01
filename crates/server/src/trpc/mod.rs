@@ -17,6 +17,7 @@ mod channel_admin;
 mod emojis;
 mod error;
 mod procedures;
+mod profile;
 mod roles;
 mod routes;
 mod validation;

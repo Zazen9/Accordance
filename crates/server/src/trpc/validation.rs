@@ -94,3 +94,33 @@ pub fn positive_id(field: &str, id: i64) -> Result<()> {
     }
     Ok(())
 }
+
+/// every failing field at once, as zod reports a whole input
+#[derive(Default)]
+pub struct Issues(Vec<Value>);
+
+impl Issues {
+    /// adds the first issue of a failed check
+    pub fn check(&mut self, result: Result<()>) {
+        if let Err(error) = result
+            && let Ok(Value::Array(issues)) = serde_json::from_str::<Value>(&error.message)
+        {
+            self.0.extend(issues);
+        }
+    }
+
+    pub fn push(&mut self, issue: Value) {
+        self.0.push(issue);
+    }
+
+    pub fn finish(self) -> Result<()> {
+        if self.0.is_empty() {
+            return Ok(());
+        }
+
+        Err(TrpcError::new(
+            "BAD_REQUEST",
+            &serde_json::to_string_pretty(&self.0).expect("JSON issues"),
+        ))
+    }
+}

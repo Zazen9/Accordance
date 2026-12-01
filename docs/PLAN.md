@@ -98,7 +98,7 @@ Mark the step being worked on with **(in progress)**.
       45 hash/timestamp pairs, foreign keys and message relations on a reference
       upgrade. The fixture can be regenerated with
       `python /tmp/accordance-s1-pre0018.py` from the workspace root.
-  - **S2 Text (in progress)**: roles and permissions, channels, categories, messages, DMs,
+  - **S2 Text (done 2026-12-01)**: roles and permissions, channels, categories, messages, DMs,
     threads, uploads and `/public`, files, pub/sub events.
     - Slice 1 done (2026-12-01): what the Rust client uses. Ported:
       - every non-voice subscription, with the reference topics and targeting;
@@ -183,15 +183,32 @@ Mark the step being worked on with **(in progress)**.
       so two similar names in one `emojis.add` collide on the unique index
       after their files are saved; Rust avoids names chosen earlier in the
       batch. Zod issue paths for list items live in `trpc/validation.rs`.
-    - **Resume here in S2**: run comparisons on fresh copies. Stop both
-      comparison servers, then run the scratchpad `reset-compare.sh`. Make test
-      account 1 (user 3) an owner on both copies with
-      `INSERT OR IGNORE INTO user_roles VALUES (3, 1, 0)`, then start them.
-      - First action: port user profile updates, avatars and banners
-        (`users.update`, `users.changeAvatar`, `users.changeBanner`,
-        `users.updatePassword`), with the avatar and banner size limits and
-        `users.onUpdate`. Compare with the owner and member accounts. That
-        completes S2.
+    - Profiles (2026-12-01): `users.update`, `users.updatePassword`,
+      `users.changeAvatar`, `users.changeBanner` in
+      `crates/server/src/trpc/profile.rs`. The `profiles` comparison is
+      identical to the reference, covering:
+      - name trimming, every validation error (all failing fields reported at
+        once, as zod does), and avatar/banner set, clear and non-image rejection;
+      - password checks; on success the connection closes with 4000, the old
+        password stops working and the new one works.
+      Presence now keeps each connection's sender, so the server can close a
+      user's connections (password change now; kicks and bans in S4).
+    - **S2 done (2026-12-01).** Every text, file, channel, role, emoji and
+      profile procedure the clients use is on the Rust server, each checked
+      against the reference with `tools/server-compare/compare.ts` scenarios:
+      join, chat, threads, search, channels, roles, emojis, profiles.
+      Comparisons run on fresh copies: stop both comparison servers, run the
+      scratchpad `reset-compare.sh`, make test account 1 (user 3) an owner on
+      both copies with `INSERT OR IGNORE INTO user_roles VALUES (3, 1, 0)`,
+      then start them.
+    - **Resume here: S3 Voice.** First action: read the reference voice router
+      (`routers/voice`, 17 files), `runtimes/voice.ts` and
+      `utils/mediasoup.ts`. Check that the mediasoup Rust crate builds and
+      starts a worker here. Then plan the port: workers, routers, transports,
+      producers and consumers, and the `voice.*` procedures and events. The
+      existing native and web clients are the live checks: the
+      `joins_voice_and_others_are_told` client test currently fails against
+      the Rust server.
       Uploads are kept as sent: the optional WebP optimization is not ported.
     - Suggested first slice: use the same channel visibility rules for
       `others.joinServer` and `messages.get`. Compare history ordering and
@@ -1279,7 +1296,7 @@ is the latest stable; 0.8 is still alpha), Cargo workspace with the five crates.
 | Prototype A | Voice (audio only) on web and Linux desktop against the **existing** Accordance server | Complete; manual React-client interop deferred |
 | Prototype B | Display remote screen shares (1080p@30fps minimum) and webcams in Dioxus desktop | In progress |
 | Prototype C | Send screen shares from Linux desktop (PipeWire portal, optional system audio) | In progress: app share flow on web and Linux (`vaapi`); desktop check and system audio open |
-| Server rewrite | axum server reusing the existing SQLite schema and the 45 migrations, route by route | **Top priority** (2026-12-01): S1 foundation in progress |
+| Server rewrite | axum server reusing the existing SQLite schema and the 45 migrations, route by route | **Top priority** (2026-12-01): S1 and S2 done; S3 voice next |
 | Client rewrite | Chat UI, settings, etc. in Dioxus | In progress: workspace to the design, text and voice channels |
 | Video and screen share | Webcam sending, simulcast, quality switching, hardware-encoding preference, screen capture on Windows and macOS | Not started |
 | Windows and macOS | Desktop builds, screen capture, permissions, signing and notarisation | Not started |
@@ -1730,6 +1747,9 @@ let users select supported resolution and frame rate combinations, and show the 
 quality if the stream falls back to 1080p30.
 
 ## Status log
+
+- 2026-12-01: S2 done with profiles (update, password, avatar, banner), identical
+  to the reference. Next: S3 voice.
 
 - 2026-12-01: S2 emojis on the Rust server, identical to the reference in the
   owner/member comparison. Next: profiles, avatars and banners.

@@ -11,6 +11,8 @@
 // - channels: management as owner and visibility as a member (writes; set the first account's owner role)
 // - emojis: emoji management as owner, unique naming, a reaction with a server emoji,
 //   and both accounts' emoji events (writes; owner as channels)
+// - profiles: own profile, avatar and banner, and a password change that closes the
+//   connection and replaces the sign-in (writes; the password is changed back)
 // - roles: role management as owner, assignment changing a member's private-channel
 //   access, and both accounts' role, user and channel events (writes; owner as channels)
 // values that legitimately differ per call (handshake hashes, versions, tokens, signed
@@ -271,6 +273,67 @@ const run = async (base: string) => {
       results.messageAfterDelete = await call('query', 'messages.getOne', { messageId: 1 });
       results.getAllAfter = await call('query', 'emojis.getAll');
 
+      await Bun.sleep(150);
+      results.ownerEvents = events;
+      results.memberEvents = member.events;
+    } finally {
+      member.ws.close();
+    }
+  }
+
+  if (scenario === 'profiles') {
+    const member = await connect(base, env.ACCORDANCE_TEST_IDENTITY_2, env.ACCORDANCE_TEST_PASSWORD_2);
+    try {
+      const handshake = await member.call('query', 'others.handshake');
+      await member.call('query', 'others.joinServer', { handshakeHash: handshake.result.data.handshakeHash });
+      results['owner users.onUpdate'] = await subscribe('users.onUpdate');
+      results['member users.onUpdate'] = await member.subscribe('users.onUpdate');
+
+      const profile = (input: object) => call('mutation', 'users.update', { name: 'Profile One', profileColor: '#123456', ...input });
+      results.update = await profile({ name: '  Renamed One  ', bio: 'Hello there' });
+      results.updateNoBio = await profile({});
+      results.badColor = await profile({ profileColor: 'red' });
+      results.emptyName = await profile({ name: '   ' });
+      results.longName = await profile({ name: 'n'.repeat(25) });
+      results.protectedName = await profile({ name: '__deleted_user__' });
+      results.longBio = await profile({ bio: 'b'.repeat(161) });
+
+      const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
+      const avatar = (await upload(base, token, 'me.png', png)).body.id;
+      const banner = (await upload(base, token, 'wide.png', png)).body.id;
+      const text = (await upload(base, token, 'notes.txt', new TextEncoder().encode('not an image'))).body.id;
+      results.avatarText = await call('mutation', 'users.changeAvatar', { fileId: text });
+      results.avatarMissing = await call('mutation', 'users.changeAvatar', { fileId: 'not-a-temporary-file' });
+      results.avatar = await call('mutation', 'users.changeAvatar', { fileId: avatar });
+      results.banner = await call('mutation', 'users.changeBanner', { fileId: banner });
+      results.clearAvatar = await call('mutation', 'users.changeAvatar', {});
+      results.clearBanner = await call('mutation', 'users.changeBanner', {});
+
+      const passwordInput = (input: object) => call('mutation', 'users.updatePassword', {
+        currentPassword: password, newPassword: 'changed-password-1', confirmNewPassword: 'changed-password-1', ...input
+      });
+      results.wrongPassword = await passwordInput({ currentPassword: 'definitely wrong' });
+      results.mismatch = await passwordInput({ confirmNewPassword: 'something else' });
+      results.samePassword = await passwordInput({ newPassword: password, confirmNewPassword: password });
+      results.shortPassword = await passwordInput({ newPassword: 'abc', confirmNewPassword: 'abc' });
+
+      const closed = new Promise((resolve) => ws.addEventListener('close', (event) => resolve({ code: event.code, reason: event.reason })));
+      results.changePassword = await passwordInput({});
+      results.closedWith = await Promise.race([closed, Bun.sleep(3000).then(() => 'still open')]);
+
+      const login = async (secret: string) => (await fetch(`${base}/login`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ identity, password: secret })
+      })).status;
+      results.oldPasswordLogin = await login(password);
+      results.newPasswordLogin = await login('changed-password-1');
+
+      // back to the test password, so the account keeps working
+      const restored = await connect(base, identity, 'changed-password-1');
+      const h = await restored.call('query', 'others.handshake');
+      await restored.call('query', 'others.joinServer', { handshakeHash: h.result.data.handshakeHash });
+      results.restore = await restored.call('mutation', 'users.updatePassword', {
+        currentPassword: 'changed-password-1', newPassword: password, confirmNewPassword: password
+      });
       await Bun.sleep(150);
       results.ownerEvents = events;
       results.memberEvents = member.events;
