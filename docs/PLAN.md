@@ -201,19 +201,41 @@ Mark the step being worked on with **(in progress)**.
       scratchpad `reset-compare.sh`, make test account 1 (user 3) an owner on
       both copies with `INSERT OR IGNORE INTO user_roles VALUES (3, 1, 0)`,
       then start them.
-    - **Resume here: S3 Voice.** First action: read the reference voice router
-      (`routers/voice`, 17 files), `runtimes/voice.ts` and
-      `utils/mediasoup.ts`. Check that the mediasoup Rust crate builds and
-      starts a worker here. Then plan the port: workers, routers, transports,
-      producers and consumers, and the `voice.*` procedures and events. The
-      existing native and web clients are the live checks: the
-      `joins_voice_and_others_are_told` client test currently fails against
-      the Rust server.
-      Uploads are kept as sent: the optional WebP optimization is not ported.
-    - Suggested first slice: use the same channel visibility rules for
-      `others.joinServer` and `messages.get`. Compare history ordering and
-      pagination with the reference, then verify that a private channel or DM
-      stays inaccessible to a third account before wiring message subscriptions.
+    - **Resume here: S3 Voice (in progress 2026-12-01).** Reference read:
+      `runtimes/voice.ts` (1,264 lines), `utils/mediasoup.ts` and the 17
+      `routers/voice` files. Port in three slices:
+      - **V1 (in progress)**: one mediasoup worker and a `WebRtcServer` on
+        `webRtc.port` (UDP and TCP), with the announced address chosen as the
+        reference does:
+        - an explicit `webRtc.announcedAddress`;
+        - otherwise the public IP (ipify, then ifconfig.me, 3 s timeout);
+        - in development, the LAN address;
+        - an optional internal address added as extra ICE candidates.
+        A voice runtime per non-DM voice channel: a router with the reference
+        codec list (VP9, VP8, three H264 profiles, AV1, Opus) and its state.
+        Procedures: `voice.join/leave`, create and connect producer and
+        consumer transports, `produce`, `consume`, `getProducers`,
+        `closeProducer`, `updateState`, `setConsumerPaused`. Events: voice
+        presence to the room and channel viewers (`publishVoicePresence`), and
+        producer events to the room only (`publishForChannel`, subscribed with
+        the connection's current voice channel). Leaving or disconnecting
+        removes the user and closes their transports, producers and consumers.
+        Done when `joins_voice_and_others_are_told` passes against the Rust
+        server, and the native desktop app and the browser hear each other
+        through it.
+      - **V2**: `setConsumerQuality` (simulcast layers), `sendReaction`,
+        moderator moves and server mutes (`voice-moderation.ts`, move grants),
+        stopping revoked streams after role or channel permission changes,
+        runtimes created and destroyed with voice channels, and voice state
+        sent to members who gain or lose sight of a channel.
+      - **V3**: the Docker image and CI build the mediasoup worker. External
+        (plugin) streams wait for S5.
+      Build note: `mediasoup-sys` installs Python `invoke` with `pip`, which
+      the system Python here lacks. Build with
+      `PYTHON=<venv>/bin/python cargo build`, where the venv comes from
+      `python3 -m venv` (it brings its own pip). The scratchpad has one at
+      `mediasoup-venv`. The reference runs mediasoup 3.32.2; the Rust crate is
+      `mediasoup` 0.33.2 (`mediasoup-sys` 0.24.1).
   - **S3 Voice**: the mediasoup Rust crate, the `voice` router, voice runtimes.
   - **S4 Administration**: users, invites, emojis, settings, rate limits, OIDC,
     metrics, crons, activity log, media proxy rate limits.
@@ -1747,6 +1769,8 @@ let users select supported resolution and frame rate combinations, and show the 
 quality if the stream falls back to 1080p30.
 
 ## Status log
+
+- 2026-12-01: S3 voice started: reference read, port planned in slices V1 to V3.
 
 - 2026-12-01: S2 done with profiles (update, password, avatar, banner), identical
   to the reference. Next: S3 voice.
