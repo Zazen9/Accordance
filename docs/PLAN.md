@@ -201,7 +201,7 @@ Mark the step being worked on with **(in progress)**.
       scratchpad `reset-compare.sh`, make test account 1 (user 3) an owner on
       both copies with `INSERT OR IGNORE INTO user_roles VALUES (3, 1, 0)`,
       then start them.
-    - **Resume here: S3 Voice (in progress 2026-12-01).** Reference read:
+    - **S3 Voice (done 2026-12-01).** Reference read:
       `runtimes/voice.ts` (1,264 lines), `utils/mediasoup.ts` and the 17
       `routers/voice` files. Port in three slices:
       - **V1 (done 2026-12-01)**: one mediasoup worker and a `WebRtcServer` on
@@ -258,14 +258,41 @@ Mark the step being worked on with **(in progress)**.
         and consumer RTP header extensions always carry `parameters`. Server
         mutes and voice disconnects are only reachable from plugins in the
         reference, so they come with S5.
-      - **V3 (next)**: the Docker image and CI build the mediasoup worker. External
-        (plugin) streams wait for S5.
+      - **V3 (done 2026-12-01)**: `docker/server.Dockerfile` builds the server
+        with mediasoup's worker (a venv Python and `rustfmt` in the build stage)
+        into a 176 MB `debian:bookworm-slim` image. It is a drop-in for the
+        reference image:
+        - the same data path, `/home/bun/.config/accordance`, and UID 1000;
+        - `PUID`/`PGID` remapping, dropping root with `setpriv`
+          (`docker/entrypoint.sh`), or running directly as non-root;
+        - HTTP on 4991 and WebRTC on 40000 (UDP and TCP);
+        - a health check through `accordance-server healthcheck` (no curl).
+        Checked locally (amd64):
+        - the image opened a copied existing data volume unchanged (no
+          migrations, no seed), ran as UID 1000 via `PUID`/`PGID`, and
+          reported healthy;
+        - all three API and both native voice live tests passed through the
+          container's mapped ports, with WebRTC on 40500 and the same port
+          inside and out, so the announced candidates are right;
+        - run directly as non-root on an empty volume, it migrated, seeded and
+          was healthy.
+        CI's checks job now installs Python with `actions/setup-python` and
+        sets `PYTHON` for mediasoup. `.github/workflows/rust-server-docker.yml`
+        (manual) builds amd64 and arm64 on native runners, pushes by digest
+        and joins them as `zazen9/accordance-rs:rust-server-dev`, leaving the
+        reference image's `dev` tag alone until S6. Neither workflow has run on
+        GitHub yet; the first push will tell.
       Build note: `mediasoup-sys` installs Python `invoke` with `pip`, which
       the system Python here lacks. Build with
       `PYTHON=<venv>/bin/python cargo build`, where the venv comes from
       `python3 -m venv` (it brings its own pip). The scratchpad has one at
       `mediasoup-venv`. The reference runs mediasoup 3.32.2; the Rust crate is
       `mediasoup` 0.33.2 (`mediasoup-sys` 0.24.1).
+    - **Resume here: S4 Administration.** First action: list the remaining
+      reference procedures and HTTP routes the Rust server does not answer
+      (users, invites, settings, rate limits, OIDC, metrics, crons, activity
+      log, media proxy rate limits, serving the web interface at `/`), then
+      plan S4 in slices the way S3 was.
   - **S3 Voice**: the mediasoup Rust crate, the `voice` router, voice runtimes.
   - **S4 Administration**: users, invites, emojis, settings, rate limits, OIDC,
     metrics, crons, activity log, media proxy rate limits.
@@ -1348,7 +1375,7 @@ is the latest stable; 0.8 is still alpha), Cargo workspace with the five crates.
 | Prototype A | Voice (audio only) on web and Linux desktop against the **existing** Accordance server | Complete; manual React-client interop deferred |
 | Prototype B | Display remote screen shares (1080p@30fps minimum) and webcams in Dioxus desktop | In progress |
 | Prototype C | Send screen shares from Linux desktop (PipeWire portal, optional system audio) | In progress: app share flow on web and Linux (`vaapi`); desktop check and system audio open |
-| Server rewrite | axum server reusing the existing SQLite schema and the 45 migrations, route by route | **Top priority** (2026-12-01): S1 and S2 done; S3 voice next |
+| Server rewrite | axum server reusing the existing SQLite schema and the 45 migrations, route by route | **Top priority** (2026-12-01): S1, S2 and S3 done; S4 next |
 | Client rewrite | Chat UI, settings, etc. in Dioxus | In progress: workspace to the design, text and voice channels |
 | Video and screen share | Webcam sending, simulcast, quality switching, hardware-encoding preference, screen capture on Windows and macOS | Not started |
 | Windows and macOS | Desktop builds, screen capture, permissions, signing and notarisation | Not started |
@@ -1799,6 +1826,10 @@ let users select supported resolution and frame rate combinations, and show the 
 quality if the stream falls back to 1080p30.
 
 ## Status log
+
+- 2026-12-01: S3 done with V3: Rust server Docker image (drop-in for the reference
+  image, checked with live voice through the container), mediasoup in CI, and a
+  multi-arch publish workflow. Next: S4.
 
 - 2026-12-01: S3 V2 done: quality layers, reactions, moves, revoked streams,
   rooms following channels; voice comparison identical to the reference.

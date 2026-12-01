@@ -41,6 +41,17 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang pkg-config libasound2-dev libwebkit2gtk-4.1-dev libxdo-dev
 
+      # mediasoup-sys (the server's voice) installs its build tools with pip; the
+      # runner's system Python is externally managed
+      - name: Install Python for the mediasoup build
+        id: python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Point the mediasoup build at it
+        run: echo "PYTHON=${{ steps.python.outputs.python-path }}" >> "$GITHUB_ENV"
+
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
 

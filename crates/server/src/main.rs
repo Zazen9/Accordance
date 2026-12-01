@@ -34,6 +34,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let paths = config::Paths::resolve()?;
     let config = config::load(&paths)?;
+
+    // `accordance-server healthcheck`: exits 0 while this server answers `/healthz`, for
+    // the container health check (the image has no curl)
+    if std::env::args().nth(1).as_deref() == Some("healthcheck") {
+        let url = format!("http://127.0.0.1:{}/healthz", config.server.port);
+        let healthy = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(3))
+            .build()?
+            .get(&url)
+            .send()
+            .await
+            .is_ok_and(|response| response.status().is_success());
+
+        std::process::exit(if healthy { 0 } else { 1 });
+    }
     let pool = db::open(&paths, &config).await?;
 
     // `accordance-server migrate`: bring the database up to date (and seed it when new),
