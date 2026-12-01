@@ -31,8 +31,17 @@ jobs:
           shared-key: linux-x64-appimage
 
       - name: Install Dioxus CLI
-        # 0.7.11 is a CLI-only patch for Dioxus 0.7.10.
-        run: cargo install dioxus-cli --version 0.7.11 --locked
+        # Match the Dioxus version in Cargo.lock.
+        run: |
+          cli_dir="${RUNNER_TEMP}/dioxus-cli"
+          mkdir -p "$cli_dir"
+          archive="$cli_dir/dx.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/DioxusLabs/dioxus/releases/download/v0.7.10/dx-x86_64-unknown-linux-gnu.tar.gz \
+            --output "$archive"
+          printf '%s  %s\n' 4363e4ed2a3f1eb7f4d38d2d59aed59ce43271c44c16b425e92c89a64761fbe7 "$archive" | sha256sum --check
+          tar -xzf "$archive" -C "$cli_dir" dx
+          echo "$cli_dir" >> "$GITHUB_PATH"
 
       - name: Build AppImage
         working-directory: crates/app

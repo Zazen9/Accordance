@@ -10,7 +10,44 @@ concurrency:
   group: docker-backend-dev
 
 jobs:
+  web-client:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: docker-web-client
+
+      - name: Install Dioxus CLI
+        run: |
+          cli_dir="$RUNNER_TEMP/dioxus-cli"
+          mkdir -p "$cli_dir"
+          archive="$cli_dir/dx.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/DioxusLabs/dioxus/releases/download/v0.7.10/dx-x86_64-unknown-linux-gnu.tar.gz \
+            --output "$archive"
+          printf '%s  %s\n' 4363e4ed2a3f1eb7f4d38d2d59aed59ce43271c44c16b425e92c89a64761fbe7 "$archive" | sha256sum --check
+          tar -xzf "$archive" -C "$cli_dir" dx
+          echo "$cli_dir" >> "$GITHUB_PATH"
+
+      - name: Build Rust web client
+        working-directory: crates/app
+        run: dx build --locked --release --platform web --base-path /rust
+
+      - name: Upload web bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-web-client
+          path: target/dx/app/release/web/public/
+          if-no-files-found: error
+
   publish:
+    needs: web-client
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -24,6 +61,29 @@ jobs:
           ref: c56c9a0242f53339f41cfbc5cdc54694cddc8c75
           token: ${{ secrets.ACCORDANCE_SOURCE_TOKEN || github.token }}
           persist-credentials: false
+
+      - name: Download Rust web bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: rust-web-client
+          path: ${{ runner.temp }}/rust-web-client
+
+      - name: Include the Rust client in the embedded interface
+        run: |
+          test -s "$RUNNER_TEMP/rust-web-client/index.html"
+          python3 - <<'PY'
+          from pathlib import Path
+
+          build = Path("apps/server/build/build.ts")
+          source = build.read_text()
+          marker = "await precompressDirectory(viteDistPath);"
+          if source.count(marker) != 1:
+              raise SystemExit("Reference server interface build has changed")
+          copy_bundle = """const rustWebBundle = process.env.RUNNER_TEMP + '/rust-web-client';
+          await fs.cp(rustWebBundle, path.join(viteDistPath, 'rust'), { recursive: true });
+          """
+          build.write_text(source.replace(marker, copy_bundle + marker))
+          PY
 
       - name: Build backend artifacts
         uses: ./.github/actions/build-accordance
