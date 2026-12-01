@@ -1,1 +1,3 @@
 target/
+# local post-deployment checklist, kept off GitHub
+docs/POST_DEPLOY_TESTING.md

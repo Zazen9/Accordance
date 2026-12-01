@@ -25,19 +25,358 @@ Always current: updated after every completed step, so work can resume from here
 session ends without warning (usage limits, crashes). Each step names what "done" means.
 Mark the step being worked on with **(in progress)**.
 
+- First client MVP (2026-11-30): follow [the prioritized checklist](../CHECKLIST.md).
+  Use the existing TypeScript server in Docker for the first web and Linux desktop
+  milestone. Finish packaged screen sharing first, then validate voice calling and
+  text chat, and verify the existing customization and core settings. Aim for
+  readable 1920×1080 at 60 fps in the web and Linux desktop clients on supported
+  systems, with readable 1080p30 as the minimum and fallback. Keep the stricter
+  native-to-native prototype criterion and validate each shipped path using a
+  true 1080p60 source. Windows and macOS remain product targets.
+- **Next screen-share validation**: the user observed the picture slowing down and
+  speeding up in the desktop stage. The previous frame-rate samples measured GPU
+  submissions, so they cannot establish whether media time drifted or frames arrived
+  unevenly. Run a timestamped moving pattern and matching flash/beep from the same
+  source in `tools/video-sender`. First reproduce on a clean connection, then
+  reduce and restore the available video bandwidth while the call stays active.
+  Compare source time, RTP timing, frame arrival, GPU submission and presentation,
+  bitrate, audio continuity, and the relative flash/beep offset through each change.
+  System audio with a share is still deferred. Use a paired test audio track for
+  the sync check and verify that WebRTC associates it with its video through the
+  SFU. Check separately that a live microphone remains continuous.
+- **Screen-share timing policy**: audio is the playout reference when video has
+  corresponding audio. Preserve capture timestamps and real-time pacing through
+  bitrate changes or encoder reopens. Adjust the video bitrate to WebRTC's available
+  bandwidth first. Reduce video frame rate or resolution when bitrate alone cannot
+  keep text readable or the path cannot sustain the work. Keep video buffering
+  bounded and skip stale frames to return to the live point. Avoid speeding up or
+  slowing down the video timeline to recover from congestion. Keep audio continuous
+  and give it priority under load. Retain readable 1080p30 as the supported fallback
+  from 1080p60. Measure before changing the playout or encoder policy.
+- Browser screen playback is implemented and live-checked. The call stage takes
+  screen producers through the browser WebRTC connection and renders them as video
+  elements. A viewer can join an active share, and its player goes away on stop or
+  sender leave. No video frames pass through the Dioxus render loop.
+  - Local release WASM bundle (`dx build --locked --release --platform web --package app`),
+    headless Chromium 158.0.8127.18, reference server on loopback, Ryzen 7 8840U /
+    Radeon 780M on CachyOS Linux 7.3.6-3-cachyos. The sender used H.264 with a
+    1920×1080 canvas test pattern paced at 60 fps. In a five-second window the viewer
+    decoded 1920×1080 at about 59 fps with zero inbound RTP frame drops, delivered about
+    56 video frame callbacks per second, and reported 14 playback drops out of 299
+    frames. Browser process groups averaged 1.05 sender and 0.94 receiver CPU cores.
+    Summed RSS was about 620 MiB and 618 MiB respectively, with shared pages counted
+    in each process. Capture-to-display timestamps were unavailable. Real picker
+    capture, readable desktop text, latency and the packaged paths remain open.
+  - The live check exposed a player remount every 100 ms. The binding named
+    `MediaStream::clone()` was creating a fresh stream and fresh tracks on each poll.
+    Cloning the Rust handle keeps the stream ID stable. The retest saw one attachment
+    during the sample and clean late join, stop, restart and leave.
+  - Native-to-web check on the same machine and backend. Rebuilt with
+    `cargo build --locked --release -p voice-engine --features vaapi --example video_send`
+    and ran `video_send --account 2 --input pattern --kind screen --width 1920
+    --height 1080 --fps 60 --encoder hardware --seconds 15` against the disposable backend.
+    VA-API sent 60 fps. After warm-up the browser counted 302 playback frames and 9
+    drops over about five seconds at 1920×1080. The page received 41 frame callbacks
+    per second in that window. The player's tile was removed on sender leave.
+    CPU, RSS and added latency were not captured for this cross-client run.
+    An older cached sender aborted on H.264 in both encoder modes. The fresh VA-API
+    build passed the hardware check. The software fallback still needs its own test.
+  - The same release WASM bundle also passed the browser text-chat regression check
+    through the local proxy, covering history, pagination, literal text escaping,
+    attachment upload and download, and a live reference-client reply.
+- Experimental Blitz desktop screen playback is implemented. The call stage and
+  standalone viewer share the same I420-to-wgpu renderer. The stage shows one
+  remote share at a time, selects a presenter by user ID, and consumes screen tracks
+  without subscribing to cameras. It keeps the latest frame and reuses a single
+  window paint source. A stopped consumer cannot publish a frame to a replacement
+  consumer for the same sender.
+  - Build with `cargo build --locked --release -p app --no-default-features --features
+    native`. Optional `ACCORDANCE_BLITZ_VIDEO_STATS=1` logs upload rates, skipped
+    decoded frames and decoded-frame receipt to GPU submission. The release build
+    remains on WebView.
+  - Local desktop check used the experimental app with a temporary test-only sign-in
+    and voice auto-join, a disposable reference backend, Vulkan via KDE XWayland
+    on CachyOS Linux 7.3.6-3-cachyos, Ryzen 7 8840U / Radeon 780M, and the
+    `video_send` VA-API H.264 synthetic 1920×1080@60 sender described above.
+    Three share/leave cycles passed after the consumer cleanup fix. The 701×431
+    canvas received 1080p frames. After warm-up, most samples submitted about
+    54–62 unique frames/s, with dips to 44–50 in the third cycle. Typical samples
+    skipped 0–3 decoded frames/s, with a worst measured 14 in the third cycle.
+    Decode receipt to GPU submission averaged about 6 ms in steady samples and
+    reached 16.5 ms in a slower sample. Viewer CPU averaged 0.85–0.98 cores, and
+    peak sampled RSS was 241, 370 and 475 MiB across the three cycles. This
+    measures GPU submission. End-to-end capture-to-display latency, full-size
+    text readability, and repeat-cycle memory behavior remain open.
+  - The command-line `video_receive --account 1 --seconds 55` comparison used the
+    same backend and three VA-API sender cycles with silent playout and no GUI.
+    It used 0.19–0.20 CPU cores and peaked at 109, 122 and 134 MiB RSS. This narrows
+    the larger growth to the desktop path but leaves its cause open. Next action:
+    run the shared paint source through repeated synthetic stream starts and
+    stops without WebRTC, and measure idle as well as peak RSS at fixed window size.
+- **(in progress)** Clear the Blitz release blockers. The renderer spike is a no-go
+  for changing the default build today. Device and share-quality pickers have a
+  Blitz implementation, and mute and screen-share handlers enforce their disabled
+  conditions. The pinned Blitz renderer still renders passwords in clear text,
+  and chat and branding need a native file picker. Next action: implement password
+  masking in the renderer and verify it with dummy input before signing in. Keep
+  the WebView desktop build as the release default while the blockers are open.
+- MVP client implementation and verification notes (2026-11-30):
+  - Done: the mediasoup fixture test now skips non-signaling fixtures, so the chat
+    capture in `tools/fixtures` no longer fails `cargo test --workspace`.
+  - Done: voice channel chat. While connected, the app shows the joined voice channel's
+    messages under the voice list with the same `Chat` component, as the React client's
+    voice chat sidebar does (the voice channel id is the message channel).
+  - Done: deafen. `Voice::set_state` applies mute and deafen locally and sends one
+    `voice.updateState`. Native disables received audio tracks (libwebrtc plays them at
+    volume 0); web mutes the audio elements. As in the React client, deafening mutes an
+    unmuted mic and undeafening restores it unless server muted; mute is disabled while
+    deafened. The ignored live test (`ACCORDANCE_TEST_URL=http://127.0.0.1:4998 cargo
+    test -p voice-engine --test live -- --ignored`) passed with a deafen round trip. The
+    level meter keeps reading while deafened (0.210 RMS), so speaking dots stay live;
+    audible silence on real speakers is not yet checked by a person.
+  - Done: audio device selection. `voice_engine::audio_devices()` lists microphones and
+    speakers (native: a throwaway factory on a blocking thread; web:
+    `enumerateDevices`, labels empty until mic permission). `VoiceOptions::input_device`
+    and `output_device` pick them at join (native: by GUID, or by name where Linux has only
+    `index:N` placeholders; web: `deviceId` preference and `setSinkId`). A missing device
+    falls back to the default. The footer shows Microphone and Speakers pickers before
+    joining. `mic_check -- --devices --input "Ryzen HD Audio Controller Analog Stereo"`
+    listed devices, then joined and sent 223 packets at -4 to -19 dBFS; an unknown name
+    fell back to the default and recorded. Choices are not persisted between runs yet.
+    On the web, devices are listed only after mic permission (join once, then Refresh).
+  - Done: auto-reconnect, matching the React client: after an unexpected close the app
+    shows a Reconnecting card and retries at 1, 2, 4, 8 and 8 s with the same token
+    (`Session::reconnect`, then the handshake and `joinServer` again through
+    `login::join`). Kick (4000) and ban (4001) go straight to sign in with a message; an
+    UNAUTHORIZED or FORBIDDEN reply stops retrying. Cancel returns to sign in. The server
+    view remounts on success, so a voice session is dropped and not rejoined
+    automatically (the server removes the user from voice on disconnect anyway).
+  - Browser check (Chromium pane, release WASM bundle at `/rust/` behind a same-origin
+    Bun proxy to the disposable backend on 4998): sign in, device pickers on System
+    default, join General Voice with the test tone, voice chat send and live receive,
+    deafen (server shows muted and deafened, Mute disabled), undeafen restoring the mic,
+    and killing the proxy for about 3 s: the Reconnecting card appeared and the app
+    recovered to the server view on its own. The proxy script lived in the session
+    scratchpad; recreate it as needed (serve `target/dx/app/release/web/public` at
+    `/rust`, forward other HTTP and WebSocket traffic to the backend).
+  - Not checked: the desktop app UI for these changes (WebKitGTK ignores synthetic
+    input), and deafen silencing real speakers by ear.
+  - Done: voice grid and user cards (`crates/app/src/voice.rs`), after the React
+    client's `VoiceGrid`/`VoiceUserCard`: while connected, an "In voice" grid shows one
+    card per participant (you first, then by name) with initials on a per-user hue, a
+    green speaking border, and Muted (red when a moderator muted), Deafened, Camera and
+    Sharing screen badges. A muted user never shows as speaking. This first grid
+    used badges for media. The browser and experimental Blitz stage now display
+    remote screen shares. Unit tests cover initials
+    and ordering. Browser check with a second tone participant
+    (`cargo run -p voice-engine --example join -- --account 2 --tone`, new `--tone`
+    option): both cards lit while sending, and muting dropped your border and showed the
+    badge. Not done: avatars (initials only), per-user volume, pinning, video in cards.
+  - Done: device choices persist (`crates/app/src/prefs.rs`). Desktop writes
+    `<config dir>/accordance-rs/preferences.json` (`dirs` 6.0, already in the desktop
+    build through dioxus-desktop's tray-icon, now a direct dependency; the lockfile gained
+    only the two `app` dependency edges) through a temporary file and rename; the web
+    uses `localStorage` key `accordance-rs.preferences`. Only non-secret device ids are
+    stored. A missing, broken or blocked store gives the defaults and a failed save only
+    logs. A unit test covers saved, partial and broken JSON. Not checked: a real save and
+    reload in the desktop app or the browser (the browser pane lists no devices without
+    mic permission).
+  - Done: voice comes back after a reconnect. On a drop, `ServerView` hands `App` a
+    `VoiceResume` (channel, mute, deafen, the pending undeafen restore, test tone); the
+    new view rejoins that channel on mount if it still exists. `VoiceOptions::sound_muted`
+    joins deafened (engine and server state). Kick, ban, cancel and a fresh sign in clear
+    it. Browser check: joined General Voice 2 with the tone, deafened, killed the proxy
+    for about 3 s; the app reconnected and rejoined General Voice 2 muted and deafened,
+    and Undeafen then restored the mic. The live engine test still passes.
+  - Done: a voice join retries twice (after 1 s and 2 s) when `Error::is_transient()`
+    (dropped connection, transport failure); server refusals, signaling mismatches and
+    denied or missing devices fail at once. Unit test covers the classification. The
+    retry path itself was not triggered in a live run.
+  - Done (user's choice): screen share sending from the app, and the workspace rebuilt
+    to the `docs/design` concepts (the user asked that designs follow those images):
+    - Layout and theme: Archsage Sapphire tokens from `accordance-workspace.html`
+      (Ink and Parchment kept under `data-theme` for the future appearance picker); a
+      sidebar with the server, text channels, voice channels with members (speaking
+      ring, share, mute and deafen icons) and a voice dock ("<channel> · Connected" with
+      mic, headphones and hang up); the main pane shows the text channel (chronological
+      timeline, avatars, file cards, paperclip composer) or the voice stage (share tile,
+      participant tiles with a sage "Speaking" line, controls Mute, Deafen, Camera
+      (disabled until webcam sending), Share screen, Devices | Leave). Voice chat opens
+      beside the stage from the header's Chat button. Devices and Share open dialogs.
+      Line icons are inline SVG in `crates/app/src/icons.rs`. Not built yet from the
+      concepts: the appearance picker, Search/Pins/Members, DMs, settings screens,
+      message times and reactions.
+    - Engine: `Voice::stop_video(kind)` (Chrome111 `stopSending` then `closeProducer`)
+      and `video_sending()` on both engines; the web engine shares through
+      `getDisplayMedia` (ideal size and rate, `detail` hint, max bitrate and Google
+      bitrate codec options as the React client) and stops the capture on leave.
+      `SendHandler::stop_send` closes the media section. `VoiceStateUpdate` gained
+      `webcam_enabled` and `sharing_screen`. `SCREEN_SHARE_SUPPORTED` is true on the web
+      and on Linux desktop with the new `app` feature `vaapi`; otherwise Share is
+      disabled with a tooltip. Shares use H264 (`SCREEN_SHARE_CODEC`).
+    - App: Share opens resolution (720/1080/1440p), frame rate (30/60) and bitrate
+      (2.5 to 16 Mb/s) choices, saved in preferences (defaults 1080p30, 6 Mb/s as the
+      React client), then starts the share and sets `sharingScreen`. A share that ends
+      outside the app (portal, browser stop button, capture error) is noticed within
+      500 ms, cleaned up and reported. A dismissed browser picker stays quiet.
+    - libwebrtc 0.4.2 bug: `RtpSender::set_track(None)` dereferences a null track
+      (SIGSEGV); `stop_video` skips it since `remove_track` detaches the track.
+    - Verified: new ignored live test `a_screen_share_starts_stops_and_starts_again`
+      (native test pattern, two start/stop rounds, viewer decodes 1280x720 at 30 fps
+      and drops the stream after each stop; live tests must run with
+      `--test-threads=1`). Headless Chromium (Playwright from the reference repo's e2e
+      package, `--auto-select-tab-capture-source-by-title`) drove the web build: join,
+      Share screen, stop, share again, stop; `video_receive` on account 2 decoded both
+      rounds at 1920x1080 about 20 fps (headless tab capture rate, not representative).
+      The browser pane refuses `getDisplayMedia`, so it cannot test sharing. Layout
+      checked in the pane at 1440x900 and phone width.
+    - Verified by the user, 2026-11-30, CachyOS Wayland, Ryzen 7 8840U / Radeon 780M:
+      release desktop app with `--features vaapi`, Share screen at 60 fps, portal
+      picker worked inside the app (the GLib/GTK main context concern did not bite).
+      Capture 2560x1533 at 60 fps, every frame encoded (VA-API H264); `video_receive`
+      on account 2 decoded 1804x1080 at 59-61 fps for over 5 minutes. The app process
+      used 0.25 cores and 318 MiB RSS while sharing (10 s sample; WebKit's web process
+      not included). Desktop window fixes found on the way: the stylesheet is embedded
+      (`asset!` only resolves under `dx`, so `cargo run` showed no styles), the window
+      is titled Accordance without the default menu bar, and `ACCORDANCE_SERVER` sets
+      the desktop sign in address. The browser pane blocks the microphone and screen
+      capture; the web app now says so instead of "webrtc: Permission denied".
+      Also open: the AppImage workflow does not enable `vaapi` (needs FFmpeg dev files
+      at build time and FFmpeg/libva libraries in the image), system audio with a
+      share, Windows and macOS capture, and showing video inside the app.
+  - Verified: Stop sharing on the desktop. The viewer's stream ended after 9127 frames
+    at 1804x1080/60 and did not return; the app's capture thread stopped while its
+    voice session carried on.
+  - Done: the Appearance panel from `archsage-sapphire.png`
+    (`crates/app/src/appearance.rs`). A palette button in the sidebar's server card opens
+    it as a right-hand column (an overlay below 1100 px): a card per theme with a
+    thumbnail in that palette, a check on the chosen one, and a live preview. A choice
+    applies at once through `data-theme` on the root element and is saved as
+    `Preferences::theme` (unknown values fall back to the defaults). System uses Ink, or
+    Parchment when the OS prefers light, and follows changes live. Preferences are now
+    one `Signal` in context shared by every view, so views no longer save stale copies.
+    Browser check at 1440x860: panel matches the concept; Parchment applied instantly
+    and survived a reload (sign in screen already Parchment); System gave
+    rgb(25,29,37) in dark and rgb(250,248,243) in light emulation. Not checked: the
+    panel in the desktop window (same `document::eval` path).
+  - Deferred by the user (2026-11-30): webcam sending waits until the app is in
+    production use; the audience for now is gamers. What exists stays as it is: the
+    voice-engine `camera` feature (`src/camera.rs`: Video4Linux capture, MJPEG decoded
+    with zune-jpeg straight to Y'CbCr, YUYV fallback, both converted to I420; `v4l`
+    =0.14.0 and `zune-jpeg` =0.5.15, optional, Linux only) and `video_send --input
+    camera --kind video`. Verified once on the USB FHD UVC camera: 1280x720 MJPEG at
+    30 fps through the local SFU, decoded by `video_receive` at 1280x720 30 fps. Open
+    when it resumes: the send ramp took about 25 s from 320x180 to 720p (libvpx,
+    "limited by bandwidth" while the estimate climbed), the app UI, and other OSes. The
+    app's Camera control stays disabled.
+  - Done: the app icon from `docs/design/archsage-saphire-icon.png`: transparent-corner
+    sizes in `crates/app/assets/icons` (32 to 512 px) for the desktop window and the
+    `dx` bundle (`Dioxus.toml`), and a 96 px embedded copy for the favicon, the sign in
+    card and the sidebar brand row.
+  - Done: emblem and per-server branding. The user found the glossy icon did not blend
+    in the UI and picked concept 4 ("chord": three rings meeting in a gold point) from
+    four flat studies "for now until something better". It is `icons::BrandMark`,
+    drawn with the theme's `--accent` and a new `--brand-gold` token, and the SVG
+    favicon. The glossy `archsage-saphire-icon.png` stays the window and bundle icon.
+    Branding is modular per server, as the user asked: `brand::ServerEmblem` shows the
+    server's logo (reference `settings.logoId`, served at `/public/<name>`, read from
+    `GET /info`) or the default emblem when there is none or it fails to load, beside
+    the server's name, in the sidebar card and on the sign in screen (previewed from
+    the typed address). Names update live from `others.onServerSettingsUpdate`, which
+    also triggers a logo re-read. Owners and admins (`JoinedServer::can("MANAGE_SETTINGS")`,
+    owner role 1 or a role with the permission, as the React `rolesCan`) get a Server
+    branding dialog: name (2 to 24 characters, `others.updateSettings`), upload an
+    emblem image (`/upload`, then `others.changeLogo`) or return to the default. The
+    server still authorizes every change. Checked in the browser: sign in preview and
+    sidebar show "Accordance Server" with the default emblem; the editor stays hidden
+    for the non-owner test account. Not checked live: saving a name or logo, which
+    needs an account with MANAGE_SETTINGS on the test server (claiming owner with the
+    server's secret token was refused by the session's permission policy).
+  - Hand checks after deployment (branding saves, the deferred webcam, deafen by ear,
+    React interop, AppImage sharing) are listed in `docs/POST_DEPLOY_TESTING.md`, a
+    local file kept out of git (`.gitignore`) for the user to work through once the
+    server and app are running. Add new deploy-only checks there, not here.
+  - Decision (user, 2026-11-30): the desktop app moves to Dioxus's native renderer
+    (Blitz) so shared video can be drawn as a GPU texture inside the stage tiles, the
+    path measured best in Prototype B (Vulkan Blitz 1080p ~30 fps at 0.89 cores and
+    173 MiB against WebGL in the webview at 1.78 cores and 584 MiB). A Blitz window
+    beside the webview app was ruled out: wry/tao and winit cannot share a process, and
+    a second process cannot join voice for the same user. The web build stays on the
+    browser (a `<video>` element in the tile). Known gaps in Blitz 0.2.4: no `<select>`
+    and no file input (plan: a small shared dropdown component and a native file dialog
+    on desktop, likely `rfd`), less mature text editing, IME, clipboard and
+    accessibility, partial CSS, and the Wayland GLES shutdown crash (Vulkan closed
+    cleanly in Prototype B).
+  - Blitz spike: build the current `app` with Dioxus `native` instead of
+    `desktop`, launch it, list what renders wrong or fails (sign in, sidebar, chat,
+    dialogs, appearance, voice), and measure CPU and memory. Done means a written list
+    with a go or no-go for the switch.
+    Spike findings so far (2026-11-30, `cargo build --release -p app
+    --no-default-features --features native`, Vulkan, KDE Wayland via XWayland):
+    - Builds with no code changes (new `native` feature). Sign in, sidebar, text chat
+      (timeline, avatars, file cards, composer), line icons, the Sapphire theme and the
+      voice stage (join, speaking ring, dock, control row) render close to the design.
+      Joining voice and the speaking indicator work. About 160 MiB RSS and 3% CPU idle
+      in voice (90 s sample of the app process).
+    - Fixed in the spike: form `onsubmit` never fires in Blitz 0.2.4 (a submit runs an
+      HTML form navigation; its keyboard code has "TODO: Generate submit event"). Sign in
+      and the chat composer now act on the button click and on Enter instead (Enter
+      sends, Shift+Enter is a new line, as in the React client), on every platform.
+    - Must fix before switching: `type="password"` is ignored, so the password shows
+      in plain text; `disabled` on buttons is not honoured (Camera and Share were
+      clickable in a build that cannot share); no `<select>` and no file input (known).
+    - Should fix: SVG `var(--...)` colours are not resolved (the emblem renders as a
+      dot; `currentColor` icons are fine); `100vh` keeps the first window height after a
+      resize; the server address field's box collapses with its text below it; faint
+      hairlines under some text; grid `justify-content: center` with `auto-fit` leaves a
+      lone tile off centre; the window opens at 800x600 with a generic icon (the
+      webview-only `Config` does not apply).
+    - Testing: synthetic input (xdotool) does not reach the window under KDE Wayland,
+      even through XWayland, so UI checks still need a person or a test hook.
+    - Release decision: keep Blitz as the preferred path to a GPU-backed 1080p60
+      stage. Switching the default build is gated on password masking, a desktop
+      file picker, and a pass through chat editing, attachments and device controls.
+      The pinned `blitz-dom` 0.2.4 sends password values to the same clear-text editor
+      as ordinary inputs. The Blitz-specific settings picker uses buttons for
+      microphone, speakers, resolution, frame rate and bitrate. Web and the existing
+      desktop renderer retain HTML selects. The experimental in-app video surface
+      now works. Interactive checks of the release blockers still need work.
+    - Validation passed: `cargo check --locked -p app`, `cargo check --locked -p app
+      --no-default-features --features native`, `cargo check --locked -p app --target
+      wasm32-unknown-unknown --no-default-features --features web`, and `cargo test
+      --locked -p app --bin app` (3 tests).
+  - After that: AppImage `vaapi` packaging with a software encode fallback for machines
+    without VA-API (most NVIDIA). Packaging: enable `vaapi` in the AppImage (FFmpeg and libva in the
+    image) so release builds can share.
+
+- Client parity design is recorded under [Client feature parity](#client-feature-parity).
+  The first Dioxus text-channel slice uses reference history and live-message fixtures.
+  Native and WASM checks pass. A Chromium smoke test against an isolated TypeScript backend
+  verified sign-in, history, message send, attachment upload/download and a live reply from
+  a separate tRPC client. That smoke test used a local proxy before subscription startup
+  was synchronized with history loading. The updated client builds for both targets.
+  Next: start the local amd64 backend image once its build succeeds and repeat the chat
+  flow at `/rust/index.html`, then run the same flow in the rebuilt AppImage.
+
 - Linux x64 packaging: the manual **Linux x64 AppImage** workflow builds the current
   Dioxus desktop client on Ubuntu 24.04 and uploads the AppImage and its SHA-256 checksum
   as a run artifact. The prototype VA-API screen sender is an opt-in voice-engine feature
   and is outside this client build. On CachyOS x64, `dx bundle --locked --release
   --platform desktop --package-types appimage` with the pinned runtime produced an image
   that passed the runtime and checksum checks. Extraction confirmed the desktop binary
-  and stylesheet. Next: dispatch the workflow on GitHub and launch the downloaded
-  AppImage on Linux.
+  and stylesheet. The workflow now downloads the checksum-verified Dioxus CLI 0.7.10 to
+  match `Cargo.lock`. The rebuilt chat AppImage at
+  `/tmp/accordance-chat-appimage/accordance-linux-x64.AppImage` passed the runtime and
+  checksum checks. The desktop chat flow and a fresh GitHub Actions run remain open.
 
 - Prototype backend packaging: **Publish Backend Docker Image** manually builds the
   existing TypeScript server from a pinned `Zazen9/accordance` revision and pushes the
-  amd64/arm64 image to Docker Hub as `zazen9/accordance-rs:dev`. Set Actions
-  secrets `DOCKER_USERNAME` and `DOCKER_PASSWORD` (a Docker Hub token with write access).
+  amd64/arm64 image to Docker Hub as `zazen9/accordance-rs:dev`. The image build includes
+  the Dioxus bundle at `/rust/index.html` alongside the reference React client at `/`.
+  The local pinned backend checkout and dependency install succeeded. The production
+  WASM bundle is ready, and the local Docker build and container smoke test remain
+  unverified. Set Actions secrets `DOCKER_USERNAME` and `DOCKER_PASSWORD` (a Docker Hub
+  token with write access).
   For private source access, set `ACCORDANCE_SOURCE_TOKEN` with read access to that
   repository. Next: dispatch, pull the published image, and verify AppImage sign-in and
   voice against a container started from it.
@@ -56,6 +395,12 @@ Mark the step being worked on with **(in progress)**.
      250 kb/s floor, a lower frame rate or size would be better than the encoder
      overshooting.
    - b. **(in progress)** Real screen sharing works end to end (see "Already done"). Left:
+     - 2026-11-30 regression check on the CachyOS Ryzen 7 8840U/Radeon 780M host:
+       the native VA-API H.264 synthetic screen stream decoded 584 frames at 1920×1080 in
+       10 s over the local TypeScript SFU (57–65 fps after the first startup sample,
+       with one 55 fps sample). The sender reported 956 encoded and sent frames in 16 s.
+       Receiver drop counts, CPU, memory and latency were not measured in this smoke test.
+       The interactive portal capture and clock check remain open.
      - lowering the sender's 0.42 cores with real capture: each 2560x1533 frame comes
        through CPU memory (about 15.7 MB at 60 fps) before the GPU upload; PipeWire can
        hand over GPU buffers (DMA-BUF) for a zero-copy path, which WebRTC's capturer does
@@ -165,9 +510,9 @@ Mark the step being worked on with **(in progress)**.
      throughput for the sample. Next, verify that the live WebRTC sender selects
      hardware encoding and negotiates compatible H.264 parameters, then measure
      sent, decoded, and displayed rates. Actual native screen capture is Prototype C.
-   - Later: measure audio/video sync with a flash and beep in `tools/video-sender`; check
-     that `screen` and `screen_audio` share a sync group, and adjust playout only if the
-     measurement shows drift.
+   - Measure audio/video sync with a flash and beep in `tools/video-sender`. Follow the
+     timing validation in Immediate next steps. When system audio support lands, verify
+     that `screen` and `screen_audio` share a sync group.
 3. **(deferred validation)** Manual check of the desktop engine with people on the React web
    client (done criterion 1): run
    `cargo run -p voice-engine --example join -- --account 1` while someone is in the same
@@ -423,6 +768,8 @@ is the latest stable; 0.8 is still alpha), Cargo workspace with the five crates.
 | Dioxus over Tauri for the new client | Shared Rust UI for web and desktop, and Rust code runs in-process on desktop. Note Dioxus desktop still renders through the system webview (wry), so the UI is HTML; only media moves native. |
 | Native WebRTC through LiveKit's `libwebrtc` crate (desktop) | Wraps Google's WebRTC (Chrome's engine): echo cancellation, noise suppression and every codec Accordance uses. webrtc-rs was the alternative but lacks audio processing and codecs. Confirm in Prototype A. |
 | Browser WebRTC through `web-sys` (web) | The only option in a browser. |
+| First client MVP uses the existing Dockerized TypeScript server | Ship screen sharing, voice calls, channel chat, customization and core settings on web and Linux first. Camera sharing and Spotify server music are follow-up work. |
+| Audio leads screen-share timing | Keep video on the live clock with adaptive video bitrate, quality fallback and bounded late-frame handling. Verify sync through bandwidth changes. |
 | Screen sharing is a must have, both viewing and sending | User requirement. Any video display approach that cannot handle 1080p screen shares is rejected. |
 | Camera and screen share quality targets | Target 1920×1080 at 30 fps for cameras. Let users select screen share resolution and frame rate, with 1920×1080 at 30 fps as the default and fallback. Target selectable 1920×1080 at 60 fps and 3840×2160 at 30 fps on supported systems. |
 | Outgoing video has a hardware-encoding preference setting | Default to automatic hardware preference when a compatible encoder is available; the setting can force software encoding. Surface the selected backend accurately, because hardware support varies by device, OS, build and codec. |
@@ -441,12 +788,56 @@ is the latest stable; 0.8 is still alpha), Cargo workspace with the five crates.
 |---|---|---|
 | Prototype A | Voice (audio only) on web and Linux desktop against the **existing** Accordance server | Complete; manual React-client interop deferred |
 | Prototype B | Display remote screen shares (1080p@30fps minimum) and webcams in Dioxus desktop | In progress |
-| Prototype C | Send screen shares from Linux desktop (PipeWire portal, optional system audio) | Not started |
+| Prototype C | Send screen shares from Linux desktop (PipeWire portal, optional system audio) | In progress: app share flow on web and Linux (`vaapi`); desktop check and system audio open |
 | Server rewrite | axum server reusing the existing SQLite schema and the 45 migrations, route by route | Not started |
-| Client rewrite | Chat UI, settings, etc. in Dioxus | Not started |
+| Client rewrite | Chat UI, settings, etc. in Dioxus | In progress: workspace to the design, text and voice channels |
 | Video and screen share | Webcam sending, simulcast, quality switching, hardware-encoding preference, screen capture on Windows and macOS | Not started |
 | Windows and macOS | Desktop builds, screen capture, permissions, signing and notarisation | Not started |
-| Plugins | New plugin system (likely WebAssembly); existing JavaScript plugins will not carry over | Not started |
+| Spotify server music | Evaluate supported Spotify playback options for music in servers after the first client MVP | Deferred |
+| Plugins | Evaluate a WebAssembly plugin host and define a path for existing JavaScript plugins | Not started |
+
+## Client feature parity
+
+Use `../accordance` as the behavioral reference. Build the Dioxus client against the
+existing TypeScript server through `trpc-client` and `accordance-api`. Keep the Rust
+server migration independent and preserve the tRPC contracts while both clients are in use.
+
+| Reference features | Rust implementation direction |
+|---|---|
+| Categories, text channels, DMs, unread counts, typing, reconnect | Use typed queries and subscriptions with Dioxus signals, bounded rendered history, and reconciliation on reconnect. |
+| Rich messages, edits, replies, threads, pins, reactions, mentions, custom emoji, channel references, slash commands | Render in Dioxus. Initially keep a small Tiptap composer bridge for paste, IME, selection and autocomplete. Preserve the reference message format and test cross-client rendering. |
+| Search, uploads, previews, quotas, signed links | Reuse reference endpoints first. Later stream uploads through axum, account for quotas using SQLx, and preserve permission filters and substring-search behavior. Measure before adopting SQLite FTS5. |
+| Voice, cameras, screen sharing, device and quality selection, mute, deafen, volume, push-to-talk | Extend native libwebrtc and browser `web-sys` through shared Rust UI state. Keep supported native capture platform-specific and retain the existing media quality targets. |
+| Profiles, roles, channel overrides, invites, bans, sessions, OIDC | Use existing APIs in the client. On the Rust server use axum, SQLx, RustCrypto `argon2` and `openidconnect` candidates. Test authorization precedence, existing hashes, migrations and data-volume upgrades. |
+| Saved servers, tray, desktop notifications, `accordance://` links, global hotkeys, updates | Use small Dioxus Desktop OS adapters. Evaluate `tray-icon`, `notify-rust` and Linux Wayland `ashpd`. Store credentials separately from server preferences, verify push-to-talk press and release, and handle updates by packaging format. |
+| Themes, languages, user and server settings, moderation, metrics, storage and rate limits | Share CSS tokens, typed preferences, translation catalogues and a Dioxus settings shell. Surface administrative controls through settings and contextual views. |
+| Plugin commands, actions, UI slots and custom routes | Preserve existing endpoints during the client transition. Evaluate capability-scoped Wasmtime components with resource limits for the Rust server. Define a migration or compatibility path for existing JavaScript plugins separately. |
+
+Start with one complete text channel: sign in, open a channel, page through history,
+send a message or attachment, and receive a live reply from the reference client. Follow
+with DMs, threads, reactions, pins and search using the same timeline and composer.
+
+The first slice shows root messages as escaped plain text and supports one attachment
+up to 10 MiB per message. It keeps the last 500 messages in memory. The captured fixture
+in `tools/fixtures/reference-chat.json` covers three cursor pages and a live reply with a
+file. Recreate it with `bun tools/fixtures/capture-chat.ts` against a fresh disposable
+reference backend on HTTP port 4998. The local Chromium verification used the production
+WASM bundle under `/rust/index.html` and a same-origin proxy to that backend.
+
+The sidebar holds categories, channels and DMs, and the main pane switches between text
+and voice. Threads and member details open on demand. Keep call controls visible while
+chatting. Preserve the current sign-in fields, voice presence and speaking indicators,
+mute, leave and pre-join test tone as the workspace fills out.
+
+[Interactive workspace mockup](design/accordance-workspace.html),
+[Archsage Sapphire workspace concept](design/archsage-sapphire.png), and
+[voice and settings concepts](design/archsage-sapphire-voice-settings.png). The recommended
+Archsage Sapphire preset uses a deep navy canvas, sapphire panels and selection, and
+muted sage for connected and speaking states. Appearance offers Archsage Sapphire,
+Ink, Parchment and System with immediate preview. Persist the theme locally and preserve
+legible focus, mute and error states across palettes. The HTML mockup's four theme
+choices, live system preference, reload persistence, keyboard dismissal and narrow
+layout were verified in Chromium.
 
 ## Prototype A: scope
 
@@ -836,6 +1227,56 @@ quality if the stream falls back to 1080p30.
 ## Status log
 
 Newest first. One line per meaningful change: date, what changed, why.
+
+- 2026-11-30: Prioritized investigation of uneven screen-share motion. Set audio-led
+  playout and adaptive video quality as requirements, with a flash/beep test under
+  changing bandwidth.
+
+- 2026-11-30: Integrated GPU screen-share playback into the experimental Blitz desktop
+  call stage. Verified three share/leave cycles and measured playback near 60 fps
+  after warm-up. Later cycles retained more resident memory and need investigation.
+
+- 2026-11-30: Added browser-native screen playback in the call stage and verified the
+  share lifecycle. Local H.264 1080p60 canvas test reached about 59 fps decoded and
+  56 presentation callbacks/s in Chromium. The rebuilt VA-API sender also reached
+  Chromium at 1920×1080 and removed its player on leave.
+
+- 2026-11-30: Completed the Blitz go/no-go review. Added Blitz settings pickers and
+  guarded call handlers. Kept the release renderer pending masked password entry,
+  native file selection, and interactive checks.
+
+- 2026-11-30: Set 1080p60 as the client screen-share target on supported systems, with readable 1080p30 as the minimum and fallback.
+
+- 2026-11-30: Reordered the first client MVP around packaged screen sharing, voice calling, channel chat, customization and settings. Deferred camera sharing and Spotify server music.
+
+- 2026-11-30: MVP client pass: voice channel chat, deafen with mic restore, microphone and
+  speaker selection on desktop and web, auto-reconnect with the React client's schedule,
+  a voice grid with participant cards, saved device choices, voice rejoin after a
+  reconnect, transient voice join retries, and the fixture test fixed for the chat
+  capture.
+
+- 2026-11-30: Screen share sending from the app (web via getDisplayMedia, Linux desktop
+  with the `vaapi` feature), stop and restart in both engines, and the workspace rebuilt
+  to the Archsage Sapphire concepts in `docs/design`.
+
+- 2026-11-30: Decided to move the desktop app to the Blitz native renderer for in-app
+  video; a spike comes first.
+
+- 2026-11-30: Default "chord" emblem and per-server branding (logo and name from the
+  server, live updates, an owner editor); camera deferred until production.
+
+- 2026-11-30: Appearance panel with Archsage Sapphire, Ink, Parchment and System themes,
+  live preview and a saved choice; desktop sharing verified by the user at 1080p60.
+  Verified in Chromium against 4998.
+
+- 2026-11-30: Captured reference chat fixtures, added the first Dioxus text-channel slice,
+  and wired the WASM bundle into the backend Docker workflow for browser and AppImage parity.
+
+- 2026-11-30: Recorded reference-client feature parity, a first text-channel milestone,
+  and the Archsage Sapphire workspace and theme picker mockup.
+
+- 2026-11-30: Matched the AppImage workflow's Dioxus CLI to the locked Dioxus 0.7.10
+  and verified packaging locally after GitHub Actions reported a version mismatch.
 
 - 2026-11-30: Added a manual Docker Hub workflow for the existing Accordance backend
   under `zazen9/accordance-rs` so the prototype AppImage can connect to a containerized server.
