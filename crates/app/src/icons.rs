@@ -115,19 +115,25 @@ pub fn Svg(icon: Icon, #[props(default = 18)] size: u32) -> Element {
 /// (`brand::ServerEmblem`)
 #[component]
 pub fn BrandMark(#[props(default = 32)] size: u32) -> Element {
+    // the rings take `currentColor` (the accent, from CSS) and the centre point is a
+    // positioned circle in `--brand-gold`: Blitz, the desktop renderer, does not resolve
+    // `var()` inside SVG, but it does resolve `currentColor`
     rsx! {
-        svg {
+        span {
             class: "brand-mark",
-            width: "{size}",
-            height: "{size}",
-            view_box: "0 0 64 64",
+            style: "width: {size}px; height: {size}px",
             "aria-hidden": "true",
-            g { fill: "none", stroke: "var(--accent)", stroke_width: "3.4",
-                circle { cx: "32", cy: "22", r: "12" }
-                circle { cx: "23", cy: "38", r: "12" }
-                circle { cx: "41", cy: "38", r: "12" }
+            svg {
+                width: "{size}",
+                height: "{size}",
+                view_box: "0 0 64 64",
+                g { fill: "none", stroke: "currentColor", stroke_width: "3.4",
+                    circle { cx: "32", cy: "22", r: "12" }
+                    circle { cx: "23", cy: "38", r: "12" }
+                    circle { cx: "41", cy: "38", r: "12" }
+                }
             }
-            circle { cx: "32", cy: "32.7", r: "4.6", fill: "var(--brand-gold)" }
+            span { class: "brand-mark-point" }
         }
     }
 }

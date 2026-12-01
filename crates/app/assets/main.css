@@ -73,6 +73,18 @@
   box-sizing: border-box;
 }
 
+/* the app's root is pinned to the window and scrolls inside, and heights below it are
+   percentages, never viewport units: Blitz (the native desktop renderer) does not
+   restyle elements on resize, so `vh` keeps the first window height, and it does not
+   resolve `height: 100%` down from <html>. A fixed box is sized by layout against the
+   window, which reruns on every resize */
+#main {
+  position: fixed;
+  inset: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
 html,
 body {
   margin: 0;
@@ -224,6 +236,13 @@ textarea {
   padding: 7px 10px;
 }
 
+/* even spacing, so a masked password (dots in the desktop renderer) does not hint at
+   which characters are narrow or wide */
+input[type="password"] {
+  font-family: monospace, "DejaVu Sans Mono", "Noto Sans Mono";
+  letter-spacing: 0.08em;
+}
+
 input[type="checkbox"] {
   accent-color: var(--accent);
 }
@@ -297,7 +316,36 @@ input[type="checkbox"] {
 }
 
 .brand-mark {
+  position: relative;
+  display: inline-block;
   flex: none;
+  color: var(--accent);
+}
+
+.brand-mark svg {
+  display: block;
+}
+
+/* the gold point where the three rings meet: (32, 32.7) of 64, radius 4.6 */
+.brand-mark-point {
+  position: absolute;
+  left: 42.8%;
+  top: 43.9%;
+  width: 14.4%;
+  height: 14.4%;
+  border-radius: 50%;
+  background: var(--brand-gold);
+}
+
+/* the sign in card's emblem and server name, centred as one group */
+.card .brand {
+  justify-content: center;
+  text-align: left;
+}
+
+.card .brand h1 {
+  margin: 0;
+  line-height: 1.2;
 }
 
 .server-logo {
@@ -308,6 +356,32 @@ input[type="checkbox"] {
 
 .server-name {
   align-items: center;
+}
+
+/* a file picker shown as a button (the emblem image); the input itself is hidden */
+.file-button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 8px;
+  padding: 6px 12px;
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.file-button input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.file-button:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .branding-preview {
@@ -329,7 +403,9 @@ input[type="checkbox"] {
 /* sign in and reconnecting */
 
 .login {
-  min-height: 100vh;
+  /* `height`, not `min-height`: Blitz does not resolve a percentage `min-height`; a
+     card taller than the window still scrolls inside #main */
+  height: 100%;
   display: grid;
   place-items: center;
   padding: 16px;
@@ -384,7 +460,10 @@ input[type="checkbox"] {
 .workspace {
   display: grid;
   grid-template-columns: minmax(230px, 300px) minmax(0, 1fr);
-  height: 100vh;
+  /* an explicit row: Blitz sizes an implicit `auto` row to its content instead of
+     stretching it to the grid's height, which left the sidebar and main pane short */
+  grid-template-rows: minmax(0, 1fr);
+  height: 100%;
 }
 
 .sidebar {
@@ -552,6 +631,8 @@ input[type="checkbox"] {
 }
 
 .banner {
+  /* server errors can carry long unbroken names */
+  overflow-wrap: anywhere;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -741,7 +822,8 @@ input[type="checkbox"] {
 
 .stage {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 250px));
+  /* the column count comes from the tile count (`stage_columns` in voice.rs) */
+  grid-template-columns: minmax(0, 250px);
   justify-content: center;
   grid-auto-rows: minmax(150px, auto);
   gap: 14px;
@@ -1073,7 +1155,7 @@ input[type="checkbox"] {
   flex-direction: column;
   gap: 14px;
   width: min(420px, 100%);
-  max-height: calc(100vh - 32px);
+  max-height: calc(100% - 32px);
   overflow-y: auto;
   padding: 20px;
   background: var(--panel);
@@ -1213,6 +1295,7 @@ input[type="checkbox"] {
 .screen-share .blitz-screen {
   display: block;
   width: 100%;
+  /* Blitz gives a canvas with only an aspect ratio zero height in this layout. */
   height: min(56vw, 48vh);
   background: #000;
 }

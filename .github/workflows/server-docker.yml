@@ -43,7 +43,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: rust-web-client
-          path: target/dx/app/release/web/public/
+          path: target/dx/accordance/release/web/public/
           if-no-files-found: error
 
   publish:

@@ -13,11 +13,14 @@ mod appearance;
 mod blitz_screen_stage;
 mod brand;
 mod chat;
+mod file_picker;
 mod icons;
 mod login;
 mod prefs;
 mod server;
 mod voice;
+#[cfg(not(target_arch = "wasm32"))]
+mod window_state;
 
 use accordance_api::{CloseInfo, Session, types::JoinedServer};
 use dioxus::prelude::*;
@@ -84,16 +87,31 @@ pub async fn sleep(duration: Duration) {
 }
 
 fn main() {
-    #[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
+    #[cfg(all(
+        feature = "desktop",
+        not(feature = "native"),
+        not(target_arch = "wasm32")
+    ))]
     {
         use dioxus::desktop::{Config, LogicalSize, WindowBuilder, icon_from_memory, tao};
+
+        // as it was closed: maximized or the last size (first run: see `App`)
+        let saved = window_state::load();
+        let (width, height) = saved
+            .map(|state| (state.width, state.height))
+            .unwrap_or(window_state::FALLBACK_SIZE);
 
         // the design has no menu bar; the canvas colour avoids a white flash on start
         let config = Config::new()
             .with_window(
                 WindowBuilder::new()
                     .with_title("Accordance")
-                    .with_inner_size(LogicalSize::new(1280.0, 800.0)),
+                    .with_inner_size(LogicalSize::new(width, height))
+                    .with_min_inner_size(LogicalSize::new(
+                        window_state::MIN_SIZE.0,
+                        window_state::MIN_SIZE.1,
+                    ))
+                    .with_maximized(saved.is_some_and(|state| state.maximized)),
             )
             .with_menu(None)
             .with_background_color((0x0e, 0x17, 0x30, 0xff));
@@ -107,12 +125,93 @@ fn main() {
         dioxus::LaunchBuilder::new().with_cfg(config).launch(App);
     }
 
-    #[cfg(not(all(feature = "desktop", not(target_arch = "wasm32"))))]
+    // Blitz, the native renderer: the webview's window settings above do not apply, and
+    // without these it opens at winit's 800x600 titled "Dioxus App". The taskbar icon on
+    // Wayland comes from the packaged .desktop entry, not from the window
+    #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+    {
+        use blitz_shell::{LogicalPosition, WindowEvent};
+        use dioxus_native::{Config, LogicalSize, WindowAttributes};
+
+        // as it was closed: maximized or the last size; on first run the hook below
+        // resizes it to a share of the screen once the monitor is known
+        let saved = window_state::load();
+        let (width, height) = saved
+            .map(|state| (state.width, state.height))
+            .unwrap_or(window_state::FALLBACK_SIZE);
+        let window = WindowAttributes::default()
+            .with_title("Accordance")
+            .with_inner_size(LogicalSize::new(width, height))
+            .with_min_inner_size(LogicalSize::new(
+                window_state::MIN_SIZE.0,
+                window_state::MIN_SIZE.1,
+            ))
+            .with_maximized(saved.is_some_and(|state| state.maximized));
+
+        #[cfg(target_os = "linux")]
+        let window = {
+            use blitz_shell::WindowAttributesExtWayland;
+
+            // Match the AppImage desktop entry on Wayland and the X11 window class.
+            window.with_name(env!("CARGO_BIN_NAME"), env!("CARGO_BIN_NAME"))
+        };
+
+        blitz_shell::set_window_event_hook(Box::new(move |window, event| match event {
+            WindowEvent::Resized(size) => {
+                let logical = size.to_logical::<f64>(window.scale_factor());
+                let monitor = window.current_monitor();
+                let screen = monitor.as_ref().map(|monitor| {
+                    let size = monitor.size().to_logical::<f64>(monitor.scale_factor());
+                    (size.width, size.height)
+                });
+
+                if let Some(first) = window_state::on_resized(
+                    (logical.width, logical.height),
+                    window.is_maximized(),
+                    screen,
+                    saved,
+                ) {
+                    let _ = window.request_inner_size(LogicalSize::new(first.0, first.1));
+
+                    if let (Some(monitor), Some(screen)) = (monitor, screen) {
+                        let origin = monitor.position().to_logical::<f64>(monitor.scale_factor());
+                        let (x, y) = window_state::centred((origin.x, origin.y), screen, first);
+
+                        window.set_outer_position(LogicalPosition::new(x, y));
+                    }
+                }
+            }
+            WindowEvent::CloseRequested => {
+                let logical = window.inner_size().to_logical::<f64>(window.scale_factor());
+
+                window_state::on_close((logical.width, logical.height), window.is_maximized());
+            }
+            _ => {}
+        }));
+
+        dioxus_native::launch_cfg(
+            App,
+            Vec::new(),
+            vec![Box::new(Config::new().with_window_attributes(window))],
+        );
+    }
+
+    #[cfg(any(
+        target_arch = "wasm32",
+        not(any(feature = "desktop", feature = "native"))
+    ))]
     dioxus::launch(App);
 }
 
 #[component]
 fn App() -> Element {
+    #[cfg(all(
+        feature = "desktop",
+        not(feature = "native"),
+        not(target_arch = "wasm32")
+    ))]
+    use_remembered_window();
+
     #[cfg(all(
         feature = "native",
         not(feature = "desktop"),
@@ -253,4 +352,73 @@ fn App() -> Element {
         document::Link { rel: "icon", r#type: "image/svg+xml", href: FAVICON }
         {view}
     }
+}
+
+/// the WebView desktop build's side of `window_state`: size a first window to the screen
+/// and remember the size and maximized state on close
+#[cfg(all(
+    feature = "desktop",
+    not(feature = "native"),
+    not(target_arch = "wasm32")
+))]
+fn use_remembered_window() {
+    use dioxus::desktop::{
+        LogicalPosition, LogicalSize,
+        tao::event::{Event, WindowEvent},
+        use_wry_event_handler, window,
+    };
+
+    // the opening resize can come before any handler exists, so settle the first-run
+    // size here, once
+    use_hook(|| {
+        let desktop = window();
+        let window = &desktop.window;
+        let saved = window_state::load();
+        let logical = window.inner_size().to_logical::<f64>(window.scale_factor());
+        let monitor = window.current_monitor();
+        let screen = monitor.as_ref().map(|monitor| {
+            let size = monitor.size().to_logical::<f64>(monitor.scale_factor());
+            (size.width, size.height)
+        });
+
+        if let Some(first) = window_state::on_resized(
+            (logical.width, logical.height),
+            window.is_maximized(),
+            screen,
+            saved,
+        ) {
+            window.set_inner_size(LogicalSize::new(first.0, first.1));
+
+            if let (Some(monitor), Some(screen)) = (monitor, screen) {
+                let origin = monitor.position().to_logical::<f64>(monitor.scale_factor());
+                let (x, y) = window_state::centred((origin.x, origin.y), screen, first);
+
+                window.set_outer_position(LogicalPosition::new(x, y));
+            }
+        }
+    });
+
+    use_wry_event_handler(move |event, _| {
+        let Event::WindowEvent { event, .. } = event else {
+            return;
+        };
+        let desktop = window();
+        let window = &desktop.window;
+        let logical = window.inner_size().to_logical::<f64>(window.scale_factor());
+
+        match event {
+            WindowEvent::Resized(_) => {
+                window_state::on_resized(
+                    (logical.width, logical.height),
+                    window.is_maximized(),
+                    None,
+                    None,
+                );
+            }
+            WindowEvent::CloseRequested => {
+                window_state::on_close((logical.width, logical.height), window.is_maximized());
+            }
+            _ => {}
+        }
+    });
 }

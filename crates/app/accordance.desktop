@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Accordance
+Comment=Accordance voice, screen sharing and text chat
+Exec={{exec}}
+Icon={{icon}}
+StartupWMClass=accordance
+Categories=Network;
+Terminal=false

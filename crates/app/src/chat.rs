@@ -4,18 +4,25 @@
 
 use crate::{
     Connection,
+    file_picker::{ANY_FILE, FilePicker, PickedFile},
     icons::{Icon, Svg},
     voice::{hue, initials},
 };
 use accordance_api::types::{Message, MessageCursor};
-use dioxus::{html::FileData, prelude::*};
+use dioxus::prelude::*;
 use std::collections::BTreeMap;
 
 const MAX_MESSAGES: usize = 500;
 const MAX_ATTACHMENT_BYTES: u64 = 10 * 1024 * 1024;
 
 #[component]
-pub fn Chat(connection: Connection, channel_id: i64, channel_name: String) -> Element {
+pub fn Chat(
+    connection: Connection,
+    channel_id: i64,
+    channel_name: String,
+    #[props(default)] direct_message: bool,
+    #[props(default = true)] allow_attachments: bool,
+) -> Element {
     let mut messages = use_signal(BTreeMap::<(i64, i64), Message>::new);
     let mut cursor = use_signal(|| None::<MessageCursor>);
     let history_busy = use_signal(|| true);
@@ -23,8 +30,7 @@ pub fn Chat(connection: Connection, channel_id: i64, channel_name: String) -> El
     let mut live_error = use_signal(|| None::<String>);
     let mut send_error = use_signal(|| None::<String>);
     let mut draft = use_signal(String::new);
-    let mut file = use_signal(|| None::<FileData>);
-    let mut file_picker_version = use_signal(|| 0_u64);
+    let mut file = use_signal(|| None::<PickedFile>);
     let mut sending = use_signal(|| false);
 
     let session = connection.session.clone();
@@ -87,7 +93,7 @@ pub fn Chat(connection: Connection, channel_id: i64, channel_name: String) -> El
     // a click or Enter rather than the form's submit event, which Blitz does not deliver
     let mut submit = move || {
         let text = draft().trim().to_owned();
-        let attachment = file();
+        let attachment = allow_attachments.then(|| file()).flatten();
         if sending() || (text.is_empty() && attachment.is_none()) {
             return;
         }
@@ -98,20 +104,11 @@ pub fn Chat(connection: Connection, channel_id: i64, channel_name: String) -> El
         spawn(async move {
             let result = async {
                 let mut uploaded = Vec::new();
+                // the picker read and size checked it when it was chosen
                 if let Some(file) = attachment {
-                    if file.size() > MAX_ATTACHMENT_BYTES {
-                        return Err("Choose an attachment up to 10 MiB.".to_string());
-                    }
-                    let bytes = file
-                        .read_bytes()
-                        .await
-                        .map_err(|_| "Could not read the attachment.".to_string())?;
-                    if bytes.len() as u64 > MAX_ATTACHMENT_BYTES {
-                        return Err("Choose an attachment up to 10 MiB.".to_string());
-                    }
                     uploaded.push(
                         session
-                            .upload_message_file(&file.name(), bytes.to_vec())
+                            .upload_message_file(&file.name, file.bytes)
                             .await
                             .map_err(|error| error.to_string())?,
                     );
@@ -131,7 +128,6 @@ pub fn Chat(connection: Connection, channel_id: i64, channel_name: String) -> El
                 Ok(()) => {
                     draft.set(String::new());
                     file.set(None);
-                    file_picker_version += 1;
                 }
                 Err(message) => send_error.set(Some(message)),
             }
@@ -139,7 +135,16 @@ pub fn Chat(connection: Connection, channel_id: i64, channel_name: String) -> El
         });
     };
 
-    let attachment_name = file.read().as_ref().map(|file| file.name());
+    let attachment_name = file
+        .read()
+        .as_ref()
+        .filter(|_| allow_attachments)
+        .map(|file| file.name.clone());
+    let composer_label = if direct_message {
+        format!("Message {channel_name}")
+    } else {
+        format!("Message #{channel_name}")
+    };
 
     rsx! {
         div { class: "chat",
@@ -200,15 +205,22 @@ pub fn Chat(connection: Connection, channel_id: i64, channel_name: String) -> El
                 }
             }
             div { class: "composer", role: "form",
-                label { class: "attach", title: "Attach a file (up to 10 MiB)",
+                if allow_attachments {
+                  FilePicker {
+                    class: "attach",
+                    title: "Attach a file (up to 10 MiB)",
+                    kind: ANY_FILE,
+                    max_bytes: MAX_ATTACHMENT_BYTES,
+                    disabled: sending(),
+                    on_pick: move |picked: Result<PickedFile, String>| match picked {
+                        Ok(picked) => {
+                            send_error.set(None);
+                            file.set(Some(picked));
+                        }
+                        Err(message) => send_error.set(Some(message)),
+                    },
                     Svg { icon: Icon::Paperclip }
-                    span { class: "visually-hidden", "Attach a file" }
-                    input {
-                        key: "{file_picker_version}",
-                        r#type: "file",
-                        disabled: sending(),
-                        onchange: move |event| file.set(event.files().into_iter().next()),
-                    }
+                  }
                 }
                 div { class: "composer-input",
                     if let Some(name) = attachment_name {
@@ -218,10 +230,7 @@ pub fn Chat(connection: Connection, channel_id: i64, channel_name: String) -> El
                                 r#type: "button",
                                 class: "icon-button",
                                 aria_label: "Remove attachment",
-                                onclick: move |_| {
-                                    file.set(None);
-                                    file_picker_version += 1;
-                                },
+                                onclick: move |_| file.set(None),
                                 Svg { icon: Icon::Close, size: 14 }
                             }
                         }
@@ -238,8 +247,8 @@ pub fn Chat(connection: Connection, channel_id: i64, channel_name: String) -> El
                                 }
                             }
                         },
-                        aria_label: "Message #{channel_name}",
-                        placeholder: "Message #{channel_name}",
+                        aria_label: "{composer_label}",
+                        placeholder: "{composer_label}",
                         rows: "1",
                         disabled: sending(),
                         value: "{draft}",

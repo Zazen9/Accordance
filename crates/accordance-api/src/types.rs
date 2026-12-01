@@ -77,10 +77,12 @@ pub struct ServerInfo {
 }
 
 /// `others.onServerSettingsUpdate` (the public settings); only what the client uses
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PublicSettings {
     pub name: String,
+    pub direct_messages_enabled: Option<bool>,
+    pub storage_file_sharing_in_direct_messages: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -113,11 +115,24 @@ pub struct JoinedServer {
     pub own_user_id: i64,
     pub channels: Vec<Channel>,
     pub users: Vec<PublicUser>,
+    #[serde(default)]
+    pub direct_messages: Vec<DirectMessage>,
+    #[serde(default)]
+    pub public_settings: PublicSettings,
     /// keyed by channel id
     #[serde(default)]
     pub voice_map: BTreeMap<String, VoiceChannelState>,
     #[serde(default)]
     pub roles: Vec<Role>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DirectMessage {
+    pub channel_id: i64,
+    pub user_id: i64,
+    pub last_message_at: i64,
+    pub closed_at: Option<i64>,
 }
 
 impl JoinedServer {

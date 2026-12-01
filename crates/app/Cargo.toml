@@ -6,6 +6,10 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[[bin]]
+name = "accordance"
+path = "src/main.rs"
+
 [dependencies]
 accordance-api.workspace = true
 dioxus = "0.7.10"
@@ -17,6 +21,11 @@ voice-engine.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 blitz-screen = { path = "../blitz-screen", optional = true }
+# the system file dialog for the Blitz build, whose file inputs never reach the app;
+# the same version and portal-only features blitz-shell already uses
+rfd = { version = "=0.17.2", default-features = false, features = ["xdg-portal"], optional = true }
+# patched in vendor/blitz-shell: window events for remembering the window's size
+blitz-shell = { version = "=0.2.3", default-features = false, optional = true }
 dioxus-native = { version = "0.7.10", optional = true }
 tokio = { workspace = true, features = ["time"] }
 # already in the desktop build through dioxus-desktop's tray-icon; the OS config folder
@@ -34,7 +43,12 @@ web = ["dioxus/web"]
 desktop = ["dioxus/desktop"]
 # spike (2026-11-30): the desktop app on Dioxus's native renderer (Blitz) instead of the
 # webview; `cargo run -p app --no-default-features --features native`
-native = ["dioxus/native", "dep:blitz-screen", "dep:dioxus-native"]
+native = ["dioxus/native", "dep:blitz-screen", "dep:dioxus-native", "dep:rfd", "dep:blitz-shell"]
 # screen sharing from the Linux desktop: portal capture and FFmpeg's VA-API H264 encoder
 # (needs FFmpeg's development files to build); the web build shares without it
 vaapi = ["voice-engine/vaapi"]
+
+# a webview window around the native video path; not built for the Blitz renderer
+[[example]]
+name = "video_view"
+required-features = ["desktop"]

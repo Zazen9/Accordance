@@ -1,4 +1,4 @@
-//! Hardware H264 encoding with FFmpeg's VA-API encoder (`h264_vaapi`), for the `vaapi`
+//! H264 encoding with FFmpeg's VA-API encoder (`h264_vaapi`), for the `vaapi`
 //! feature on Linux. LiveKit's own VA-API H264 encoder crashes Mesa's radeonsi driver
 //! (see the plan), so the engine encodes here and hands the access units to libwebrtc's
 //! pass-through encoder.
@@ -7,6 +7,7 @@
 //! generated test pattern); [`ScreenEncoder`] takes captured BGRA frames of any size,
 //! uploads them to the GPU and converts and scales them there with VA-API video processing
 //! (`scale_vaapi`), so the CPU never touches the pixels beyond the upload.
+//! [`SoftwareScreenEncoder`] supplies the libx264 fallback for desktop capture.
 //!
 //! Settings for real-time sending: Constrained Baseline (what browsers and libwebrtc both
 //! decode), no B-frames, one frame in flight, constant bitrate, the H264 level chosen by
@@ -22,6 +23,8 @@ use std::{
 
 /// `EAGAIN` on Linux
 const EAGAIN: c_int = 11;
+// libswscale's SWS_BILINEAR flag, a macro in older FFmpeg and an enum in newer versions.
+const BILINEAR: c_int = 2;
 
 /// one encoded access unit
 pub(crate) struct Packet {
@@ -109,12 +112,11 @@ unsafe fn surface_pool(
     }
 }
 
-/// `h264_vaapi` for frames from `frames` (a VA-API frames context), with the real-time
-/// settings in the module notes
+/// Opens hardware H264 for VA-API frames, or libx264 when `frames` is null.
 ///
 /// # Safety
-/// `frames` must be a valid VA-API frames context reference; the result must be freed with
-/// `avcodec_free_context`
+/// `frames` must be null or a valid VA-API frames context. The result must be freed
+/// with `avcodec_free_context`.
 unsafe fn open_h264(
     frames: *mut ff::AVBufferRef,
     width: u32,
@@ -124,10 +126,12 @@ unsafe fn open_h264(
 ) -> Result<*mut ff::AVCodecContext, String> {
     // SAFETY: plain FFmpeg setup on a context this function owns until it returns it
     unsafe {
-        let codec = ff::avcodec_find_encoder_by_name(c"h264_vaapi".as_ptr());
+        let software = frames.is_null();
+        let name = if software { c"libx264" } else { c"h264_vaapi" };
+        let codec = ff::avcodec_find_encoder_by_name(name.as_ptr());
 
         if codec.is_null() {
-            return Err("FFmpeg has no h264_vaapi encoder".into());
+            return Err(format!("FFmpeg has no {} encoder", name.to_string_lossy()));
         }
 
         let mut context = ff::avcodec_alloc_context3(codec);
@@ -151,7 +155,11 @@ unsafe fn open_h264(
                 num: fps as c_int,
                 den: 1,
             };
-            c.pix_fmt = ff::AVPixelFormat::AV_PIX_FMT_VAAPI;
+            c.pix_fmt = if software {
+                ff::AVPixelFormat::AV_PIX_FMT_YUV420P
+            } else {
+                ff::AVPixelFormat::AV_PIX_FMT_VAAPI
+            };
             c.bit_rate = bitrate;
             c.rc_max_rate = bitrate;
             // about half a second of buffer: steady enough for CBR, short enough for calls
@@ -159,21 +167,34 @@ unsafe fn open_h264(
             c.gop_size = (fps * 10) as c_int;
             c.max_b_frames = 0;
 
-            for (key, value) in [
-                (c"profile", c"constrained_baseline"),
-                (c"rc_mode", c"CBR"),
-                (c"async_depth", c"1"),
-            ] {
+            let options = if software {
+                &[
+                    (c"profile", c"baseline"),
+                    (c"preset", c"ultrafast"),
+                    (c"tune", c"zerolatency"),
+                    (c"x264-params", c"annexb=1:repeat-headers=1:scenecut=0"),
+                ][..]
+            } else {
+                &[
+                    (c"profile", c"constrained_baseline"),
+                    (c"rc_mode", c"CBR"),
+                    (c"async_depth", c"1"),
+                ][..]
+            };
+
+            for &(key, value) in options {
                 check(
                     ff::av_opt_set(c.priv_data, key.as_ptr(), value.as_ptr(), 0),
                     &format!("setting {}", key.to_string_lossy()),
                 )?;
             }
 
-            c.hw_frames_ctx = ff::av_buffer_ref(frames);
+            if !software {
+                c.hw_frames_ctx = ff::av_buffer_ref(frames);
+            }
             check(
                 ff::avcodec_open2(context, codec, ptr::null_mut()),
-                "opening h264_vaapi",
+                "opening the H264 encoder",
             )?;
 
             Ok::<(), String>(())
@@ -189,7 +210,7 @@ unsafe fn open_h264(
     }
 }
 
-/// sends `picture` (a VA-API frame) to the encoder and collects what comes out
+/// Sends `picture` to the encoder and collects the access units.
 ///
 /// # Safety
 /// `context` must be an open encoder and `packet` an allocated packet
@@ -207,6 +228,9 @@ unsafe fn encode_surface(
         if keyframe {
             (*picture).pict_type = ff::AVPictureType::AV_PICTURE_TYPE_I;
             (*picture).flags |= ff::AV_FRAME_FLAG_KEY;
+        } else {
+            (*picture).pict_type = ff::AVPictureType::AV_PICTURE_TYPE_NONE;
+            (*picture).flags &= !ff::AV_FRAME_FLAG_KEY;
         }
 
         check(ff::avcodec_send_frame(context, picture), "encoding")?;
@@ -621,6 +645,141 @@ impl Drop for ScreenEncoder {
     }
 }
 
+/// Software fallback for the same H264 stream. Reuses padded conversion buffers.
+pub(crate) struct SoftwareScreenEncoder {
+    context: *mut ff::AVCodecContext,
+    packet: *mut ff::AVPacket,
+    scaler: *mut ff::SwsContext,
+    input: Frame,
+    output: Frame,
+    source_size: (u32, u32),
+}
+
+// As for ScreenEncoder, the capture thread exclusively owns the FFmpeg objects.
+unsafe impl Send for SoftwareScreenEncoder {}
+
+impl SoftwareScreenEncoder {
+    pub fn new(
+        source_size: (u32, u32),
+        size: (u32, u32),
+        fps: u32,
+        bitrate: u64,
+    ) -> Result<Self, String> {
+        let mut encoder = Self {
+            context: ptr::null_mut(),
+            packet: ptr::null_mut(),
+            scaler: ptr::null_mut(),
+            input: Frame::new()?,
+            output: Frame::new()?,
+            source_size,
+        };
+        let bgra = ff::AVPixelFormat::AV_PIX_FMT_BGRA;
+        let yuv = ff::AVPixelFormat::AV_PIX_FMT_YUV420P;
+        // SAFETY: all pointers are owned by encoder. Drop handles partial initialization.
+        unsafe {
+            for (frame, (width, height), format) in [
+                (encoder.input.0, source_size, bgra),
+                (encoder.output.0, size, yuv),
+            ] {
+                (*frame).format = format as c_int;
+                (*frame).width = width as c_int;
+                (*frame).height = height as c_int;
+                check(
+                    ff::av_frame_get_buffer(frame, 32),
+                    "allocating conversion buffers",
+                )?;
+            }
+            encoder.scaler = ff::sws_getContext(
+                source_size.0 as c_int,
+                source_size.1 as c_int,
+                bgra,
+                size.0 as c_int,
+                size.1 as c_int,
+                yuv,
+                BILINEAR,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                ptr::null(),
+            );
+            encoder.packet = ff::av_packet_alloc();
+            if encoder.scaler.is_null() || encoder.packet.is_null() {
+                return Err("could not allocate software encoder resources".into());
+            }
+            encoder.context = open_h264(ptr::null_mut(), size.0, size.1, fps, bitrate)?;
+        }
+        Ok(encoder)
+    }
+
+    pub fn source_size(&self) -> (u32, u32) {
+        self.source_size
+    }
+
+    pub fn encode(
+        &mut self,
+        timestamp_us: i64,
+        keyframe: bool,
+        bgra: &[u8],
+        stride: usize,
+    ) -> Result<Vec<Packet>, String> {
+        let (width, height) = self.source_size;
+        let row_bytes = width as usize * 4;
+        if stride < row_bytes || bgra.len() < stride * (height as usize - 1) + row_bytes {
+            return Err("invalid captured BGRA frame or stride".into());
+        }
+        // SAFETY: the allocated frames match the scaler. Each input row is in bounds
+        // and gets copied into FFmpeg-owned storage with the padding swscale requires.
+        unsafe {
+            check(
+                ff::av_frame_make_writable(self.output.0),
+                "writing a software frame",
+            )?;
+            let input = &*self.input.0;
+            let output = &*self.output.0;
+            for row in 0..height as usize {
+                ptr::copy_nonoverlapping(
+                    bgra.as_ptr().add(row * stride),
+                    input.data[0].add(row * input.linesize[0] as usize),
+                    row_bytes,
+                );
+            }
+            let input_data = input.data.map(|plane| plane.cast_const());
+            let rows = check(
+                ff::sws_scale(
+                    self.scaler,
+                    input_data.as_ptr(),
+                    input.linesize.as_ptr(),
+                    0,
+                    height as c_int,
+                    output.data.as_ptr(),
+                    output.linesize.as_ptr(),
+                ),
+                "converting the captured frame",
+            )?;
+            if rows != output.height {
+                return Err("software scaler returned a partial frame".into());
+            }
+            encode_surface(
+                self.context,
+                self.packet,
+                self.output.0,
+                timestamp_us,
+                keyframe,
+            )
+        }
+    }
+}
+
+impl Drop for SoftwareScreenEncoder {
+    fn drop(&mut self) {
+        // SAFETY: each resource belongs to this encoder and may be null.
+        unsafe {
+            ff::sws_freeContext(self.scaler);
+            ff::av_packet_free(&mut self.packet);
+            ff::avcodec_free_context(&mut self.context);
+        }
+    }
+}
+
 /// decides when to follow libwebrtc's bitrate target by opening a new encoder (FFmpeg's
 /// VA-API encoder cannot change its bitrate mid-stream; a reopen costs about 4 ms and a
 /// keyframe). Drops are followed quickly, since they mean congestion; rises slowly, so a
@@ -683,6 +842,27 @@ impl RateFollower {
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn software_screen_encoder_scales_padded_capture_and_emits_key_then_delta() {
+        let stride = 257 * 4 + 12;
+        let pixels = vec![128; stride * 145];
+        let mut encoder = SoftwareScreenEncoder::new((257, 145), (192, 108), 30, 500_000).unwrap();
+
+        let key = encoder.encode(0, true, &pixels, stride).unwrap();
+        let delta = encoder.encode(33_333, false, &pixels, stride).unwrap();
+
+        assert_eq!(key.len(), 1);
+        assert!(key[0].key);
+        assert!(key[0].data.starts_with(&[0, 0, 0, 1]));
+        assert_eq!(delta.len(), 1);
+        assert!(!delta[0].key);
+        assert!(
+            encoder
+                .encode(66_666, false, &pixels[..10], stride)
+                .is_err()
+        );
+    }
 
     #[test]
     fn follows_drops_quickly_and_rises_slowly() {

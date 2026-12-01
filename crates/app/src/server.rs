@@ -10,7 +10,10 @@ use crate::{
 };
 use accordance_api::{
     CloseInfo,
-    types::{StreamKind, UserLeftVoice, UserVoiceState, VoiceStateUpdate, VoiceUserState},
+    types::{
+        DirectMessage, Message, PublicUser, StreamKind, UserLeftVoice, UserVoiceState,
+        VoiceStateUpdate, VoiceUserState,
+    },
 };
 use dioxus::prelude::*;
 use futures::{StreamExt, future::ready};
@@ -41,6 +44,7 @@ const SHARE_CHECK_EVERY: u32 = 5;
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum View {
     Text(i64),
+    DirectMessage(i64, i64),
     Voice,
 }
 
@@ -123,6 +127,26 @@ pub fn ServerView(
         text.first().map(|channel| channel.id)
     };
     let mut view = use_signal(move || first_text.map_or(View::Voice, View::Text));
+    let mut show_members = use_signal(|| false);
+    let mut members = use_signal(|| {
+        connection
+            .server
+            .users
+            .iter()
+            .cloned()
+            .map(|member| (member.id, member))
+            .collect::<BTreeMap<_, _>>()
+    });
+    let mut conversations = use_signal(|| {
+        connection
+            .server
+            .direct_messages
+            .iter()
+            .cloned()
+            .map(|conversation| (conversation.channel_id, conversation))
+            .collect::<BTreeMap<_, _>>()
+    });
+    let dms_enabled = connection.server.public_settings.direct_messages_enabled == Some(true);
     let mut dialog = use_signal(|| None::<Dialog>);
     // this client's own screen share is running in the engine
     let mut sharing = use_signal(|| false);
@@ -138,6 +162,97 @@ pub fn ServerView(
 
     let own_id = connection.server.own_user_id;
     let session = connection.session.clone();
+
+    use_future({
+        let session = session.clone();
+        move || {
+            let session = session.clone();
+            async move {
+                let (Ok(created), Ok(updated)) =
+                    (session.on_member_created(), session.on_member_updated())
+                else {
+                    return;
+                };
+                let mut events = futures::stream::select(created, updated);
+                while let Some(Ok(value)) = events.next().await {
+                    if let Ok(member) = serde_json::from_value::<PublicUser>(value) {
+                        members.write().insert(member.id, member);
+                    }
+                }
+            }
+        }
+    });
+    use_future({
+        let session = session.clone();
+        move || {
+            let session = session.clone();
+            async move {
+                if !dms_enabled {
+                    return;
+                }
+                let (Ok(updates), Ok(messages)) =
+                    (session.on_direct_message(), session.on_new_message())
+                else {
+                    return;
+                };
+                let updates = updates.map(|value| (true, value));
+                let messages = messages.map(|value| (false, value));
+                let mut events = futures::stream::select(updates, messages);
+                while let Some((is_update, Ok(value))) = events.next().await {
+                    if is_update {
+                        if let Ok(conversation) = serde_json::from_value::<DirectMessage>(value) {
+                            conversations
+                                .write()
+                                .insert(conversation.channel_id, conversation);
+                        }
+                    } else if let Ok(message) = serde_json::from_value::<Message>(value) {
+                        let advances = conversations
+                            .peek()
+                            .get(&message.channel_id)
+                            .is_some_and(|dm| message.created_at > dm.last_message_at);
+                        if advances
+                            && let Some(conversation) =
+                                conversations.write().get_mut(&message.channel_id)
+                        {
+                            conversation.last_message_at = message.created_at;
+                        }
+                    }
+                }
+            }
+        }
+    });
+    let mut opening_dm = use_signal(|| false);
+    let open_dm = {
+        let session = session.clone();
+        move |user_id: i64| {
+            if opening_dm() {
+                return;
+            }
+            opening_dm.set(true);
+            let session = session.clone();
+            spawn(async move {
+                match session.open_direct_message(user_id).await {
+                    Ok(channel_id) => {
+                        conversations
+                            .write()
+                            .entry(channel_id)
+                            .or_insert(DirectMessage {
+                                channel_id,
+                                user_id,
+                                last_message_at: 0,
+                                closed_at: None,
+                            })
+                            .closed_at = None;
+                        view.set(View::DirectMessage(channel_id, user_id));
+                    }
+                    Err(failure) => {
+                        error.set(Some(format!("Could not open direct message: {failure}")))
+                    }
+                }
+                opening_dm.set(false);
+            });
+        }
+    };
 
     // presence for every voice channel, from the server wide voice events
     use_future(move || {
@@ -624,6 +739,30 @@ pub fn ServerView(
         "This desktop build cannot share the screen (build with the vaapi feature on Linux)"
     };
 
+    let member_name = |user_id: i64| {
+        members
+            .read()
+            .get(&user_id)
+            .map_or_else(|| format!("User {user_id}"), |member| member.name.clone())
+    };
+    let mut member_list = members.read().values().cloned().collect::<Vec<_>>();
+    member_list.sort_by(|a, b| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then(a.id.cmp(&b.id))
+    });
+    let mut dm_list = conversations
+        .read()
+        .values()
+        .filter(|dm| {
+            dm.closed_at
+                .is_none_or(|closed_at| dm.last_message_at > closed_at)
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    dm_list.sort_by_key(|dm| std::cmp::Reverse((dm.last_message_at, dm.channel_id)));
+
     rsx! {
         div { class: if appearance_open() { "workspace with-panel" } else { "workspace" },
             aside { class: "sidebar", aria_label: "Server navigation",
@@ -662,6 +801,46 @@ pub fn ServerView(
                                 onclick: move |_| view.set(View::Text(channel.id)),
                                 Svg { icon: Icon::Hash }
                                 span { "{channel.name}" }
+                            }
+                        }
+                    }
+                }
+                if dms_enabled && !dm_list.is_empty() {
+                    section {
+                        h3 { "Direct messages" }
+                        for dm in dm_list {
+                            button {
+                                key: "{dm.channel_id}",
+                                class: if view() == View::DirectMessage(dm.channel_id, dm.user_id) { "row selected" } else { "row" },
+                                onclick: move |_| view.set(View::DirectMessage(dm.channel_id, dm.user_id)),
+                                {member_name(dm.user_id)}
+                            }
+                        }
+                    }
+                }
+                section {
+                    button {
+                        class: "row",
+                        aria_expanded: show_members(),
+                        onclick: move |_| show_members.toggle(),
+                        "Server members"
+                    }
+                    if show_members() {
+                        for member in member_list {
+                            if dms_enabled && member.id != own_id {
+                                button {
+                                    key: "{member.id}",
+                                    class: "row",
+                                    disabled: opening_dm(),
+                                    title: "Open direct message",
+                                    onclick: {
+                                        let mut open_dm = open_dm.clone();
+                                        move |_| open_dm(member.id)
+                                    },
+                                    "{member.name}"
+                                }
+                            } else {
+                                div { key: "{member.id}", class: "row", "{member.name}" }
                             }
                         }
                     }
@@ -789,6 +968,20 @@ pub fn ServerView(
                                 connection: connection.clone(),
                                 channel_id,
                                 channel_name: channel_name(channel_id),
+                            }
+                        }
+                    },
+                    View::DirectMessage(channel_id, user_id) => rsx! {
+                        div { key: "dm-{channel_id}", class: "pane",
+                            header { class: "toolbar",
+                                h1 { {member_name(user_id)} }
+                            }
+                            crate::chat::Chat {
+                                connection: connection.clone(),
+                                channel_id,
+                                channel_name: member_name(user_id),
+                                direct_message: true,
+                                allow_attachments: connection.server.public_settings.storage_file_sharing_in_direct_messages == Some(true),
                             }
                         }
                     },

@@ -4,10 +4,13 @@ name = "Accordance"
 [bundle]
 identifier = "io.accordance.desktop"
 publisher = "Accordance"
-# docs/design/archsage-saphire-icon.png with transparent corners
+# PNG exports of assets/icons/accordance.svg for desktop bundling.
 icon = [
     "assets/icons/32x32.png",
     "assets/icons/128x128.png",
     "assets/icons/256x256.png",
     "assets/icons/512x512.png",
 ]
+
+[bundle.deb]
+desktop_template = "accordance.desktop"

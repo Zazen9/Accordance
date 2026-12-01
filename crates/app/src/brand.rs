@@ -4,11 +4,12 @@
 //! default Accordance emblem stands in.
 
 use crate::{
+    file_picker::{FilePicker, IMAGE, PickedFile},
     icons::{BrandMark, Icon, Svg},
     sleep,
 };
 use accordance_api::Session;
-use dioxus::{html::FileData, prelude::*};
+use dioxus::prelude::*;
 use std::time::Duration;
 
 /// the server's name and logo as shown in the workspace
@@ -123,11 +124,10 @@ pub fn BrandingDialog(
 ) -> Element {
     let original_name = branding.name.clone();
     let mut name = use_signal(|| branding.name.clone());
-    let mut file = use_signal(|| None::<FileData>);
+    let mut file = use_signal(|| None::<PickedFile>);
     let mut remove_logo = use_signal(|| false);
     let mut saving = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
-    let mut picker_version = use_signal(|| 0_u64);
 
     let trimmed = name.read().trim().to_owned();
     let name_valid = NAME_LENGTH.contains(&trimmed.chars().count());
@@ -161,17 +161,10 @@ pub fn BrandingDialog(
                         .map_err(|e| e.to_string())?;
                 }
 
+                // the picker read and size checked it when it was chosen
                 if let Some(logo) = logo {
-                    if logo.size() > MAX_LOGO_BYTES {
-                        return Err("Choose an image up to 5 MiB.".to_string());
-                    }
-
-                    let bytes = logo
-                        .read_bytes()
-                        .await
-                        .map_err(|_| "Could not read the image.".to_string())?;
                     let id = session
-                        .upload_file(&logo.name(), bytes.to_vec())
+                        .upload_file(&logo.name, logo.bytes)
                         .await
                         .map_err(|e| e.to_string())?;
 
@@ -217,7 +210,7 @@ pub fn BrandingDialog(
                 p { class: "secondary", "The name and emblem everyone sees for this server." }
                 div { class: "branding-preview",
                     if file.read().is_some() {
-                        span { class: "chip", "New image: {file.read().as_ref().map(|f| f.name()).unwrap_or_default()}" }
+                        span { class: "chip", "New image: {file.read().as_ref().map(|f| f.name.clone()).unwrap_or_default()}" }
                     } else {
                         ServerEmblem { logo_url: preview, size: 56 }
                     }
@@ -234,16 +227,24 @@ pub fn BrandingDialog(
                 if !name_valid {
                     p { class: "error", "Use 2 to 24 characters." }
                 }
-                label { class: "field",
+                div { class: "field",
                     "Emblem image"
-                    input {
-                        key: "{picker_version}",
-                        r#type: "file",
-                        accept: "image/png,image/jpeg,image/webp,image/gif,image/svg+xml",
-                        onchange: move |event| {
-                            remove_logo.set(false);
-                            file.set(event.files().into_iter().next());
+                    FilePicker {
+                        class: "quiet file-button",
+                        title: "Choose an emblem image (up to 5 MiB)",
+                        kind: IMAGE,
+                        max_bytes: MAX_LOGO_BYTES,
+                        disabled: saving(),
+                        on_pick: move |picked: Result<PickedFile, String>| match picked {
+                            Ok(picked) => {
+                                error.set(None);
+                                remove_logo.set(false);
+                                file.set(Some(picked));
+                            }
+                            Err(message) => error.set(Some(message)),
                         },
+                        Svg { icon: Icon::Paperclip }
+                        "Choose image…"
                     }
                 }
                 if branding.logo_url.is_some() || file.read().is_some() {
@@ -255,7 +256,6 @@ pub fn BrandingDialog(
                                 remove_logo.set(event.checked());
                                 if event.checked() {
                                     file.set(None);
-                                    picker_version += 1;
                                 }
                             },
                         }

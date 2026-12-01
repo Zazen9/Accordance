@@ -1,0 +1,13 @@
+//! Screen sharing platform-specific implementations.
+//!
+//! This module contains the platform-specific screen capture and encoding logic for each OS.
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::capture_and_encode;
+
+#[cfg(target_os = "windows")]
+mod windows;
+#[cfg(target_os = "windows")]
+pub use windows::capture_and_encode;

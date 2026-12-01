@@ -140,7 +140,12 @@ pub fn Login(notice: Option<String>, on_connected: EventHandler<Connection>) -> 
                 label {
                     "Server"
                     input {
-                        r#type: "url",
+                        // text with a URL keyboard: Blitz (the desktop renderer) does
+                        // not size `type="url"` inputs and draws the text outside them
+                        r#type: "text",
+                        inputmode: "url",
+                        autocapitalize: "off",
+                        spellcheck: "false",
                         value: "{address}",
                         oninput: move |event| address.set(event.value()),
                     }
@@ -160,6 +165,7 @@ pub fn Login(notice: Option<String>, on_connected: EventHandler<Connection>) -> 
                         autocomplete: "current-password",
                         value: "{password}",
                         oninput: move |event| password.set(event.value()),
+                        onkeydown: block_password_copy,
                     }
                 }
                 if let Some(message) = message {
@@ -178,5 +184,22 @@ pub fn Login(notice: Option<String>, on_connected: EventHandler<Connection>) -> 
                 }
             }
         }
+    }
+}
+
+/// cancels copy and cut (Ctrl or Cmd with C or X) in a password field. Browsers refuse
+/// these already; Blitz, the native desktop renderer, would put the selected password on
+/// the clipboard. Its key handling runs after the app's and is skipped when the event is
+/// cancelled. Paste stays allowed, for password managers
+fn block_password_copy(event: KeyboardEvent) {
+    let modifiers = event.modifiers();
+    let command = modifiers.ctrl() || modifiers.meta();
+    let copies = matches!(
+        event.key(),
+        Key::Character(ref c) if c.eq_ignore_ascii_case("c") || c.eq_ignore_ascii_case("x")
+    );
+
+    if command && copies {
+        event.prevent_default();
     }
 }

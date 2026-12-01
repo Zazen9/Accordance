@@ -75,6 +75,24 @@ pub fn participants(
     list
 }
 
+/// the most tile columns on the stage
+const MAX_STAGE_COLUMNS: usize = 4;
+
+/// how many columns the stage needs, so its tiles sit centred: one per participant,
+/// or two per share tile with the participants stacked two high beside them, as in
+/// `docs/design/archsage-sapphire-voice-settings.png`. Counted here rather than with
+/// `repeat(auto-fit, ...)`, which Blitz (taffy 0.9) centres off by the width of the
+/// empty columns it collapses
+fn stage_columns(participants: usize, shares: usize) -> usize {
+    let wanted = if shares == 0 {
+        participants
+    } else {
+        shares * 2 + participants.div_ceil(2)
+    };
+
+    wanted.clamp(1, MAX_STAGE_COLUMNS)
+}
+
 #[component]
 pub fn VoiceGrid(participants: Vec<Participant>) -> Element {
     if participants.is_empty() {
@@ -89,8 +107,13 @@ pub fn VoiceGrid(participants: Vec<Participant>) -> Element {
         .cloned()
         .collect();
 
+    let columns = stage_columns(participants.len(), sharing.len());
+
     rsx! {
-        ul { class: "stage", aria_label: "Participants",
+        ul {
+            class: "stage",
+            aria_label: "Participants",
+            style: "grid-template-columns: repeat({columns}, minmax(0, 250px))",
             for participant in sharing {
                 ScreenShareTile { key: "share-{participant.user_id}", participant }
             }
@@ -188,6 +211,17 @@ fn VoiceUserCard(participant: Participant) -> Element {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stage_columns_fit_the_tiles() {
+        assert_eq!(stage_columns(1, 0), 1);
+        assert_eq!(stage_columns(3, 0), 3);
+        assert_eq!(stage_columns(9, 0), 4);
+        // a share beside two participants stacked in one column, as in the design
+        assert_eq!(stage_columns(2, 1), 3);
+        assert_eq!(stage_columns(5, 1), 4);
+        assert_eq!(stage_columns(0, 0), 1);
+    }
 
     #[test]
     fn initials_from_one_or_more_words() {

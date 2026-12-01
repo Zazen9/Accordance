@@ -80,6 +80,12 @@ Bun.serve({
       });
     }
 
+    if (url.pathname === '/av-timing.webm' && process.env.ACCORDANCE_AV_TIMING_FIXTURE) {
+      return new Response(Bun.file(process.env.ACCORDANCE_AV_TIMING_FIXTURE), {
+        headers: { 'content-type': 'video/webm', 'cache-control': 'no-store' }
+      });
+    }
+
     if (url.pathname === '/report' && req.method === 'POST') {
       const report = await req.json().catch(() => null);
       if (!report || !Array.isArray(report.layers)) return new Response('bad report', { status: 400 });

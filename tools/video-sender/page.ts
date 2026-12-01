@@ -53,14 +53,16 @@ const startCanvas = () => {
   return { track: canvas.captureStream(fps).getVideoTracks()[0], stop: () => ticker.terminate() };
 };
 
-const startVideoFile = async () => {
+const startVideoFile = async (timing = false) => {
   const video = document.getElementById('video-source') as HTMLVideoElement & {
     captureStream?: () => MediaStream;
     webkitCaptureStream?: () => MediaStream;
   };
   const capture = video.captureStream ?? video.webkitCaptureStream;
   if (!capture) throw new Error('HTMLVideoElement.captureStream is unavailable');
-  if (width === 3840 && height === 2160 && fps === 30) {
+  if (timing) {
+    video.src = '/av-timing.webm';
+  } else if (width === 3840 && height === 2160 && fps === 30) {
     video.src = '/test-pattern-4k.webm';
   } else {
     video.src = fps >= 60 ? '/test-pattern-60.webm' : '/test-pattern.webm';
@@ -78,17 +80,19 @@ const startVideoFile = async () => {
 
   const stream = capture.call(video);
   const track = stream.getVideoTracks()[0];
-  if (!track) throw new Error('test video produced no capture track');
-
-  return {
-    track,
-    stop: () => {
-      video.pause();
-      stream.getTracks().forEach((streamTrack) => streamTrack.stop());
-      video.removeAttribute('src');
-      video.load();
-    }
+  const audio = timing ? stream.getAudioTracks()[0] : undefined;
+  const stop = () => {
+    video.pause();
+    stream.getTracks().forEach((streamTrack) => streamTrack.stop());
+    video.removeAttribute('src');
+    video.load();
   };
+  if (!track || (timing && !audio)) {
+    stop();
+    throw new Error(timing ? 'timing fixture requires video and audio tracks' : 'test video produced no capture track');
+  }
+
+  return { track, audio, stop };
 };
 
 // An experimental source that draws and creates VideoFrames in a dedicated worker. The
@@ -156,6 +160,10 @@ const startWorkerTrack = async () => {
 let stopAll: (() => Promise<void>) | undefined;
 
 const start = async () => {
+  const timing = source === 'timing';
+  if (timing && (mode !== 'single' || streamKind !== 'screen')) {
+    throw new Error('timing source requires mode=single and kind=screen');
+  }
   // Select the capture path before joining so an unsupported experimental source cannot
   // leave a voice session behind when initialization fails.
   let picture:
@@ -172,6 +180,8 @@ const start = async () => {
       activeSource = 'canvas fallback';
       picture = startCanvas();
     }
+  } else if (timing) {
+    picture = await startVideoFile(true);
   } else if (source === 'file') {
     try {
       picture = await startVideoFile();
@@ -256,7 +266,28 @@ const start = async () => {
   }
   if (params.get('hint') === 'detail') picture.track.contentHint = 'detail';
 
-  const producer = await transport.produce(options);
+  const audio = 'audio' in picture ? picture.audio : undefined;
+  const streamId = audio ? crypto.randomUUID() : undefined;
+  const { producer, audioProducer } = await (async () => {
+    try {
+      const producer = await transport.produce({ ...options, streamId });
+      const audioProducer = audio
+        ? await transport.produce({ track: audio, streamId, appData: { kind: 'audio' } })
+        : undefined;
+      if (timing) await trpc.mutation('voice.updateState', { sharingScreen: true, micMuted: false });
+      return { producer, audioProducer };
+    } catch (error) {
+      picture.stop();
+      transport.close();
+      trpc.close();
+      throw error;
+    }
+  })();
+  if (audioProducer) {
+    const videoStream = producer.rtpParameters.msid?.split(' ')[0];
+    const audioStream = audioProducer.rtpParameters.msid?.split(' ')[0];
+    log(`timing pair produced, shared RTP stream ID: ${Boolean(videoStream && videoStream === audioStream)}`);
+  }
   const sent = producer.rtpParameters.codecs[0];
 
   log(
@@ -298,6 +329,7 @@ const start = async () => {
 
   stopAll = async () => {
     clearInterval(stats);
+    audioProducer?.close();
     producer.close();
     picture.stop();
     picture.track.stop();

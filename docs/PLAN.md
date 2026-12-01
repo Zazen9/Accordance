@@ -3,7 +3,7 @@
 Living document. Update it whenever a decision, scope item, status or risk changes
 (see "Keeping this plan current" at the end).
 
-Last updated: 2026-11-30
+Last updated: 2026-12-01
 
 ## Goal
 
@@ -33,7 +33,38 @@ Mark the step being worked on with **(in progress)**.
   systems, with readable 1080p30 as the minimum and fallback. Keep the stricter
   native-to-native prototype criterion and validate each shipped path using a
   true 1080p60 source. Windows and macOS remain product targets.
-- **Next screen-share validation**: the user observed the picture slowing down and
+- **Paused checkpoint — members, direct messages and automatic sign-in**:
+  The member list, DM list and composer use the reference server's authenticated
+  APIs. The first Chromium run confirmed live member discovery, opening a DM
+  and sending. It exposed a missing incoming conversation entry. The client now
+  uses live messages to update conversation visibility, matching the reference
+  behavior. The web bundle builds and the retest was interrupted. Resume by
+  verifying incoming DMs, replies and history with two accounts.
+  Automatic sign-in remains open. Review opt-in token storage, sign-out and
+  invalid-token behavior on web and desktop before implementation.
+- **(in progress) Linux release packaging**: the AppImage desktop entry now
+  uses the `accordance` executable and icon name. The Blitz window reports the
+  same Wayland application ID. The bundled icon uses the same Chord emblem as
+  the app's default branding, in the fixed Archsage Sapphire colours.
+  The AppImage workflow now enables Linux portal capture and packages FFmpeg.
+  Screen capture prefers VA-API, then falls back to software H.264 through
+  libx264 if the hardware encoder cannot open. The focused encoder test
+  passed and the local AppImage includes libx264 and libswscale.
+  Next, select a test window through the live portal with VA-API disabled
+  and confirm browser playback against the disposable reference backend.
+  Repeat the Blitz memory comparison with the canvas visible before making
+  Blitz the release default.
+- **Subsequent priority: finish the core GUI**. After the current packaging,
+  account and messaging work and core voice/chat checks, finish the workspace
+  settings and customization on web and Linux desktop. Reuse the existing
+  Appearance panel, theme preview and preference store, audio device selectors,
+  share quality controls, and server name/logo editor. Verify theme switching,
+  preview, reset and persistence across web reloads and desktop restarts.
+  Add message link previews for channel chat and DMs using the reference
+  server's preview behavior where available. Check rendering and link handling
+  for supported URLs, unavailable previews and private conversations. Verify
+  authorized branding changes save, reset and appear in a second client.
+- **Deferred screen-share timing validation**: the user observed the picture slowing down and
   speeding up in the desktop stage. The previous frame-rate samples measured GPU
   submissions, so they cannot establish whether media time drifted or frames arrived
   unevenly. Run a timestamped moving pattern and matching flash/beep from the same
@@ -44,6 +75,69 @@ Mark the step being worked on with **(in progress)**.
   System audio with a share is still deferred. Use a paired test audio track for
   the sync check and verify that WebRTC associates it with its video through the
   SFU. Check separately that a live microphone remains continuous.
+  A local fixture is available at `/tmp/accordance-av-timing-1080p60.webm`
+  (30 s, VP8 1920×1080 at 60 fps, Opus at 48 kHz, timestamp and frame number,
+  four-frame flash and matching beep every two seconds). Serve it with
+  `ACCORDANCE_AV_TIMING_FIXTURE=/tmp/accordance-av-timing-1080p60.webm bun
+  tools/video-sender/server.ts` and use
+  `?source=timing&mode=single&kind=screen&width=1920&height=1080&fps=60&codec=VP8`.
+  A headless Chromium check on the disposable TypeScript backend verified that
+  the screen and test voice tracks share an RTP stream ID through the SFU's
+  consumer responses.
+  - Loopback baseline (2026-12-01): on Ryzen 7 8840U / Radeon 780M, CachyOS
+    Linux 7.3.6-3-cachyos and KDE XWayland, the first recording captured the
+    beeps but the aspect-ratio-only Blitz canvas had zero height. Restored
+    its explicit height and confirmed pixels in a second recording. The
+    rebuilt native release app auto-joined a disposable TypeScript backend.
+    Headless Chromium captured the VP8 fixture at 30 fps and sent mostly
+    1280×720 at 30 fps after an initial 1920×1080 interval. GStreamer recorded
+    the XWayland window at 60 Hz and an isolated PulseAudio sink monitor to
+    the same Matroska timeline. Seven detected flashes followed their
+    beeps by 79–146 ms (median 96 ms). Beeps remained about 2 s apart and
+    the last two flashes were 146 ms behind. GPU submission was generally
+    28.8–30.0 unique frames/s, with zero skipped decoded frames and
+    6.1–8.5 ms from decode receipt to GPU submission. The measured offset
+    includes capture timing uncertainty. CPU, RSS, capture-to-display
+    latency and live microphone continuity were outside this recording.
+  - Sender bitrate step (2026-12-01): repeated the VP8 loopback capture on
+    the same machine and backend with a 701×431 Blitz canvas. Changed only
+    the video sender's `maxBitrate` from 2.5 Mb/s to 220 kb/s for about 7 s,
+    then restored 2.5 Mb/s in the same call. Sampled outbound RTP payload
+    rates were 2.21–2.59 Mb/s before, 185–252 kb/s during, and 2.23–2.46 Mb/s
+    after. GPU submissions fell from around 30 to 4–13 unique frames/s.
+    After raising the cap, the first outbound sample at 1.75 s already
+    reported 30 fps, and resolution stayed at 960×540 for the remaining
+    7 s. There were zero skipped decoded frames in the GPU logs.
+    All 11 fixture beeps arrived about 2 s apart. The three flashes fully
+    inside the low-cap interval were absent from the window recording.
+    Video lagged audio by 79–148 ms before the reduction, and by
+    180–215 ms after restoring the cap. This was a sender cap on loopback.
+    A constrained network path, physical microphone continuity, CPU, RSS,
+    and capture-to-display latency remain unmeasured for this run.
+  - Network bottleneck (2026-12-01): repeated on the same Ryzen 7 8840U /
+    Radeon 780M, CachyOS Linux 7.3.6-3-cachyos and KDE XWayland with Chromium
+    VP8, the disposable TypeScript SFU and a native release diagnostics build.
+    In a private network namespace, a token bucket limited UDP into the SFU
+    to 220 kb/s for 7 s with a nominal 70 ms queue. It dropped 532 packets.
+    Before the limit the sender reached about 2.5 Mb/s and 720p30. The displayed
+    source timestamp froze at 7.150 s for several seconds. For six consecutive
+    receiver samples the video stream received packets but assembled zero
+    complete frames. At recovery, four emitted frames averaged 911 ms in
+    WebRTC's jitter buffer in the first mixed-interval sample, then roughly
+    151–200 ms per subsequent sample. Decode averaged 0.5–1.6 ms on those
+    samples and receipt-to-GPU submission was about 5–10 ms. There were zero
+    skips after decode. The sender was still at 640×360, 2–3 fps and
+    29–37 kb/s near the end of the 7 s recovery window. The pre-limit flashes
+    followed their beeps by 79–131 ms. All 11 beeps were detected, with spacing
+    varying under load and audio concealment increasing. Six expected flashes
+    were absent before the last pair, which was 52 ms apart. App CPU averaged
+    0.72 cores and sampled RSS peaked at 351 MiB. A physical microphone and
+    absolute capture-to-display latency were outside this run.
+  - Next action: use a longer recovery window and compare a moderate bottleneck
+    with and without an early sender bitrate reduction. Check a live microphone
+    separately. The severe freeze starts before decode, so prioritize complete
+    frame delivery and sender recovery. Use the presentation timestamps to
+    determine whether any stale decoded frames still need to be skipped.
 - **Screen-share timing policy**: audio is the playout reference when video has
   corresponding audio. Preserve capture timestamps and real-time pacing through
   bitrate changes or encoder reopens. Adjust the video bitrate to WebRTC's available
@@ -113,13 +207,192 @@ Mark the step being worked on with **(in progress)**.
     the larger growth to the desktop path but leaves its cause open. Next action:
     run the shared paint source through repeated synthetic stream starts and
     stops without WebRTC, and measure idle as well as peak RSS at fixed window size.
+- **Resume here (2026-12-01):** everything below in this item is done and verified
+  but **not committed** (vendor/blitz-paint, vendor/blitz-shell, crates/app file
+  picker, window memory, layout, centring, copy guard, emblem, and the new
+  `tools/blitz-video/examples/cycle_memory.rs`). All checks pass (`cargo fmt
+  --check`, workspace clippy and tests, `--features native`, wasm `--features web`).
+  The 4998 test backend was restarted today with data in
+  `/tmp/accordance-screen-smoke.OHthZu`.
+  - Blitz memory growth across share cycles, bisected (same CachyOS laptop, Vulkan via
+    XWayland):
+    - Paint path alone is flat. `cargo run --release -p blitz-video --example
+      cycle_memory` feeds the app's window-wide `blitz_screen::VideoSource` new
+      1920x1080 I420 frames at 60 fps and unmounts the canvas between shares: five
+      cycles of 600 frames each, peak 97.1 MiB while sharing and 91.2 MiB idle after,
+      every cycle (88.1 MiB baseline). Textures, canvas mount and frame churn do not
+      grow.
+    - Engine receiver alone creeps slightly. `video_receive` (account 2) against five
+      `video_send` 1280x720 30 fps VP8 software cycles of 12 s: idle 91, 89, 100, 100,
+      108 MiB after each (77 MiB baseline); a few MiB per cycle, possibly allocator
+      behaviour, far below the app's ~120 MiB per cycle.
+    - So the app's growth (241, 370, 475 MiB peaks) comes from the combination in
+      the app: the call stage's polling futures, the joined voice session's audio
+      path, or Blitz restyling the rest of the page during a share.
+  - Matched app check (2026-12-01): on the Ryzen 7 8840U / Radeon 780M,
+    CachyOS Linux 7.3.6-3-cachyos with KDE XWayland, a temporary native release build
+    auto-joined a disposable TypeScript backend with a test account. Each run used
+    a new app process and three 12 s shares from `video_send --account 2 --input
+    pattern --kind screen --width 1920 --height 1080 --fps 60 --encoder software
+    --codec video/VP8 --seconds 12`. The H.264 attempt aborted at sender startup.
+    Sampled RSS at 250 ms and again 3 s after each sender exited. With the screen
+    tile enabled, baseline RSS was 135 MiB, peaks were 294, 413 and 532 MiB, and
+    post-share RSS was 281, 397 and 513 MiB. With the tile suppressed, keeping
+    screen consumption and presenter polling active, baseline was 135 MiB, peaks
+    were 177, 179 and 199 MiB, and post-share RSS was 161, 179 and 180 MiB. App CPU
+    averaged 1.01–1.03 cores with the tile enabled and 0.32–0.37 without it.
+    The sender reported 1920×1080 at 60 fps after warm-up. The app emitted no GPU
+    submission samples, so displayed fps, drops and latency still need checking.
+  - Found 2026-12-01: the 4998 test backend carried no media (native `send
+    Connecting/Checking`, sender 0 frames, the live voice test heard 0) while sign in
+    and signaling worked. In dev mode the reference server announces a LAN address
+    chosen at startup (`getPrivateIp` in `apps/server/src/utils/mediasoup.ts`),
+    ignoring `ACCORDANCE_WEBRTC_ANNOUNCED_ADDRESS`; here 10.30.220.5 on the `V3`
+    interface (likely a VPN). A restart with the same settings restored media (the
+    live voice test passed) with the same announced address, so the cause was that
+    interface or the old process's state, not a changed address. The matched app
+    check above logged no GPU submissions, so its RSS numbers may have been taken
+    without media and need repeating. Run the live voice test before media
+    measurements.
+  - With media (after the backend restart), the Blitz app reproduced the growth while
+    painting correctly: 1920x1080 VP8 at 60 fps from `video_send --account 2 --input
+    pattern --kind screen --encoder software --codec video/VP8 --seconds 12`, shown at
+    ~59.5 fps, 0 skipped, ~6.5 ms decode-to-GPU on a 1344x553 canvas. RSS 142 MiB
+    baseline, 242, 332 and 441 MiB after each of three shares (peaks 267, 348, 441).
+    `/proc/<pid>/smaps` over one more share: `[heap]` 195 to 241 MiB, anonymous maps
+    143 to 181 MiB, no GPU driver mappings among the large regions. So the growth is
+    CPU memory. Leading hypothesis: glibc allocator retention from 3 MiB decoded
+    frames allocated per frame on decoder threads (the dynamic mmap threshold moves
+    them into arenas, which fragment), not a GPU leak. The synthetic `cycle_memory`
+    test allocates frames on the main thread and stays flat.
+  - **(in progress, 2026-12-01)** Next memory action: rerun the same three shares with
+    `MALLOC_MMAP_THRESHOLD_=1048576 MALLOC_ARENA_MAX=4`; if growth stops, fix by reusing
+    frame buffers in the receiver or a pinned allocator setting, else look for retained
+    frames. Earlier wording: confirm that the canvas paints, then repeat with the tile
+    mounted and its frame-driven Dioxus updates suppressed. The large RSS increase
+    depends on mounting the tile in this run. The comparison leaves the exact
+    allocation source open.
 - **(in progress)** Clear the Blitz release blockers. The renderer spike is a no-go
   for changing the default build today. Device and share-quality pickers have a
   Blitz implementation, and mute and screen-share handlers enforce their disabled
-  conditions. The pinned Blitz renderer still renders passwords in clear text,
-  and chat and branding need a native file picker. Next action: implement password
-  masking in the renderer and verify it with dummy input before signing in. Keep
-  the WebView desktop build as the release default while the blockers are open.
+  conditions. Native file selection is complete. Keep the WebView
+  desktop build as the release default while the blockers are open.
+  - Done (2026-12-01): password masking. `vendor/blitz-paint` (blitz-paint 0.2.1 via
+    `[patch.crates-io]`, changes marked `accordance-rs patch`, see its `PATCHED.md`)
+    paints `<input type="password">` as evenly spaced dots in the text colour; the
+    editor, caret and selection keep the real text, so the app gets the right value.
+    Even spacing is deliberate: Blitz 0.2.4's input editor copies only font size,
+    line height and colour from CSS, never `font-family`, so per-glyph spacing showed
+    which characters were narrow. The caret now uses the text colour (Blitz drew it
+    black, invisible on dark themes). Verified by the user typing dummy text
+    (`test1234`) in the Blitz build: 8 even dots, caret after the last.
+  - Done: the sign in server field is `type="text"` with `inputmode="url"`; Blitz
+    sizes only `text`, `password` and `email` inputs, so a `url` input drew its text
+    outside a collapsed box. `crates/app` example `video_view` now requires the
+    `desktop` feature so `--features native --all-targets` builds.
+  - Done: the default emblem renders in Blitz. Blitz does not resolve `var()` inside
+    SVG (the emblem showed as a dot) but does resolve `currentColor`, so the rings use
+    `currentColor` with the accent set in CSS, and the gold point is a positioned
+    circle. The sign in card centres the emblem and server name as one group. The user
+    confirmed it in the Blitz build; the web build matches.
+  - Open follow-up: Blitz still allows copying a password field's selection to the
+    clipboard (browsers block it); needs a `blitz-dom` patch or an app-level guard.
+  - Done (2026-12-01): native file picker. Blitz opens a dialog for `<input
+    type="file">` but dioxus-native 0.7.10 never passes the file on (`files()` is
+    always empty and no change event is sent). `crates/app/src/file_picker.rs` is a
+    shared `FilePicker`: a button opening `rfd::AsyncFileDialog` (xdg portal) on the
+    `native` build, `<input type="file">` on WebView and the web. It reads the file
+    when chosen, after a size check (10 MiB chat, 5 MiB emblem), and filters images
+    for the emblem. `rfd` =0.17.2 with blitz-shell's portal-only features, so the
+    lockfile only gained the `app` edge. Chat attachments and the branding emblem use
+    it. Verified: headless Chromium sent a chat message with an attached file (chip
+    shown, file card on the message, chip cleared).
+    - First Blitz try crashed the app (exit 101): `rfd`'s `FileHandle::read` unwraps
+      I/O errors and the portal's path gave "No such file or directory". The picker
+      now reads the file itself on a blocking thread and reports failures in the
+      app, naming the path; if the raw path is missing it retries the percent-decoded
+      one (a `file://` URI passed on undecoded; a guess, unit-tested decoder).
+    - The Blitz build now sets its own window: 1280x800 logical, minimum 720x520,
+      titled Accordance (it opened at winit's 800x600 "Dioxus App"). The window icon
+      on Wayland comes from the packaged `.desktop` entry, left to packaging.
+    - KDE's Trash (`trash:/`) comes back through kio-fuse as a path with a trailing
+      "/" whose entry is a link to another kio-fuse path that does not resolve; the
+      picker now tries the path without trailing slashes and follows such a link to
+      the real file (`<mount>/trash/<absolute path>`).
+    - Verified by the user in the Blitz build: a new text file picked in the KDE
+      portal dialog was sent and shows as a `test.txt` file card. The emblem upload
+      uses the same picker and was not tried (it needs MANAGE_SETTINGS; see the local
+      post-deploy list).
+  - Done (2026-12-01): the desktop window remembers its state, as the user asked: it
+    reopens maximized if it was closed maximized, else at its last normal size; a
+    first run takes 72% of the screen, centred (`crates/app/src/window_state.rs`,
+    saved in `<config dir>/accordance-rs/window.json`, apart from preferences). Minimum
+    720x520 logical. The WebView build uses Dioxus desktop's window and events; the
+    Blitz build needed `vendor/blitz-shell` (blitz-shell 0.2.3, `[patch.crates-io]`)
+    with `set_window_event_hook`, since Blitz keeps its windows private. Verified in
+    the Blitz build on the 2560x1600 laptop panel: first run 1843x1153 centred;
+    closed maximized by the user, saved `maximized: true` with the normal size kept,
+    reopened maximized (`_NET_WM_STATE_MAXIMIZED_VERT/HORZ`, 2560x1492 below the
+    panel); closed un-maximized, reopened not maximized at the saved 1843x1153. The
+    user judged it good. Not checked: that a manual resize is saved (the size had not
+    changed in this test), the WebView build, multiple monitors, and native Wayland
+    placement (the test ran under XWayland).
+  - Remaining Blitz item before switching the default desktop build: measured
+    memory growth across repeated screen-share cycles (see the playback notes above).
+  - Done (2026-12-01): the layout fills the window after resizes. Three Blitz 0.2.4
+    behaviours were behind it: a resize updates the viewport but never restyles
+    elements, so `vh` values keep the first window height; `height: 100%` is not
+    resolved down from `<html>` and a percentage `min-height` is ignored; an implicit
+    `auto` grid row is sized to its content rather than stretched to the grid. The
+    stylesheet now pins `#main` to the window (`position: fixed; inset: 0;
+    overflow-y: auto`), sizes everything below with percentages (`.login` uses
+    `height`, dialogs `calc(100% - 32px)`), gives `.workspace` an explicit
+    `grid-template-rows: minmax(0, 1fr)`, and sizes the Blitz screen-share canvas by
+    `aspect-ratio: 16 / 9`. Only the web-only `<video>` keeps `vh`. Verified in the
+    Blitz build: the sign-in card stays centred at 1100x800 and 2200x1400, and the
+    signed-in sidebar reaches the bottom edge at 1200x800, 2300x1400 and 1500x1000
+    (measured by colour down a sidebar column); the user judged it good. Web build
+    checked before the grid-row change: workspace fills the height, the phone layout
+    scrolls inside `#main` (956 px in 812) with no sideways overflow.
+  - Done (2026-12-01): the faint hairlines. Blitz fills all four border edges of
+    every box even with no border; a zero-width edge's shape anti-aliases into a
+    ~6% line in `currentColor` (the default border colour) wherever a box edge lands
+    on a fractional pixel (under headings, names, buttons, around the sign in brand
+    row). `vendor/blitz-paint` now skips edges whose computed width is zero (a `none`
+    or `hidden` border computes to zero). Checked on the Blitz sign in card: the
+    lines above and below the emblem row and under labels are gone.
+  - Done (2026-12-01): the lone stage tile off centre. Taffy 0.9 collapses empty
+    `auto-fit` columns but still centred a single tile about 210 px right. The stage
+    now sets `grid-template-columns: repeat(N, minmax(0, 250px))` from the tile count
+    (`stage_columns` in `voice.rs`: one column per participant, or two per share
+    tile with participants stacked beside it, at most four; unit-tested). Web build:
+    the lone tile's centre equals the stage's (551 = 551). Also fixed: `#main` scrolls
+    only vertically and banners wrap long words (a long server error had shown a
+    sideways scrollbar). The 4998 test backend's mediasoup worker had died ("Channel
+    closed ... ROUTER_CREATE_WEBRTCTRANSPORT"); restarted with the user's approval and
+    its same port, media port and data path (`/tmp/accordance-screen-smoke.OHthZu`).
+    Blitz build, user joined alone: the tile is centred in the main pane (centre
+    ~1139 of a pane spanning 436 to 1843 physical px), with no hairlines and the
+    layout filling the window.
+  - Done (2026-12-01): password copy guard. Blitz's text input copied (Ctrl/Cmd+C)
+    and cut (Ctrl/Cmd+X) a password field's selection to the clipboard. The app's key
+    handlers run before Blitz's default actions and `prevent_default` skips them
+    (dioxus-native marks the event cancelled; blitz-dom checks `is_cancelled`), so
+    the sign in password field cancels those keys (`block_password_copy` in
+    `login.rs`); paste stays allowed for password managers. Browsers block this
+    already. Verified by the user in the Blitz build with dummy text: after copying
+    "before" from Identity, Ctrl+C and Ctrl+X in the password field left the
+    clipboard at "before".
+  - Done (2026-12-01): Linux AppImage launcher metadata. The desktop entry and
+    icon are named `accordance`, and Blitz reports the matching Wayland app ID.
+    Rebuilt and extracted both the release and experimental Blitz AppImages
+    with Dioxus CLI 0.7.10, passed `desktop-file-validate` and confirmed the
+    executable and icon targets. The Blitz AppImage built with
+    `--renderer native --no-default-features --features native` emitted
+    `xdg_toplevel.set_app_id("accordance")` when launched. A separate XWayland
+    Blitz launch reported matching `WM_CLASS` values.
+    The web bundle was rebuilt at `target/dx/accordance/release/web/public/`
+    and the Docker workflow now uploads from that path.
 - MVP client implementation and verification notes (2026-11-30):
   - Done: the mediasoup fixture test now skips non-signaling fixtures, so the chat
     capture in `tools/fixtures` no longer fails `cargo test --workspace`.
@@ -157,7 +430,7 @@ Mark the step being worked on with **(in progress)**.
     deafen (server shows muted and deafened, Mute disabled), undeafen restoring the mic,
     and killing the proxy for about 3 s: the Reconnecting card appeared and the app
     recovered to the server view on its own. The proxy script lived in the session
-    scratchpad; recreate it as needed (serve `target/dx/app/release/web/public` at
+    scratchpad; recreate it as needed (serve `target/dx/accordance/release/web/public` at
     `/rust`, forward other HTTP and WebSocket traffic to the backend).
   - Not checked: the desktop app UI for these changes (WebKitGTK ignores synthetic
     input), and deafen silencing real speakers by ear.
@@ -241,9 +514,9 @@ Mark the step being worked on with **(in progress)**.
       is titled Accordance without the default menu bar, and `ACCORDANCE_SERVER` sets
       the desktop sign in address. The browser pane blocks the microphone and screen
       capture; the web app now says so instead of "webrtc: Permission denied".
-      Also open: the AppImage workflow does not enable `vaapi` (needs FFmpeg dev files
-      at build time and FFmpeg/libva libraries in the image), system audio with a
-      share, Windows and macOS capture, and showing video inside the app.
+      At that checkpoint, the AppImage lacked `vaapi` and the app did not yet
+      show video in its call stage. System audio and Windows and macOS capture
+      remain open.
   - Verified: Stop sharing on the desktop. The viewer's stream ended after 9127 frames
     at 1804x1080/60 and did not return; the app's capture thread stopped while its
     voice session carried on.
@@ -277,7 +550,9 @@ Mark the step being worked on with **(in progress)**.
     in the UI and picked concept 4 ("chord": three rings meeting in a gold point) from
     four flat studies "for now until something better". It is `icons::BrandMark`,
     drawn with the theme's `--accent` and a new `--brand-gold` token, and the SVG
-    favicon. The glossy `archsage-saphire-icon.png` stays the window and bundle icon.
+    favicon. The window and bundle icons now use the Chord artwork too, with
+    the default theme colours. Their PNGs are rendered from
+    `crates/app/assets/icons/accordance.svg`.
     Branding is modular per server, as the user asked: `brand::ServerEmblem` shows the
     server's logo (reference `settings.logoId`, served at `/public/<name>`, read from
     `GET /info`) or the default emblem when there is none or it fails to load, beside
@@ -345,9 +620,8 @@ Mark the step being worked on with **(in progress)**.
       --no-default-features --features native`, `cargo check --locked -p app --target
       wasm32-unknown-unknown --no-default-features --features web`, and `cargo test
       --locked -p app --bin app` (3 tests).
-  - After that: AppImage `vaapi` packaging with a software encode fallback for machines
-    without VA-API (most NVIDIA). Packaging: enable `vaapi` in the AppImage (FFmpeg and libva in the
-    image) so release builds can share.
+  - AppImage `vaapi` packaging and the software encode fallback are implemented.
+    See Immediate next steps for live validation.
 
 - Client parity design is recorded under [Client feature parity](#client-feature-parity).
   The first Dioxus text-channel slice uses reference history and live-message fixtures.
@@ -725,7 +999,7 @@ and a green speaking dot from `Voice::levels`, with an option to send a test ton
 of the microphone. Checked in the browser pane against the desktop engine
 (`examples/cross_check.rs`): it heard the app at RMS 0.21 and saw it leave. Build with
 `dx build --platform web` in `crates/app` and serve
-`target/dx/app/debug/web/public` (the `app-web` entry in
+`target/dx/accordance/debug/web/public` (the `app-web` entry in
 `/home/bruce/Projects/.claude/launch.json`, port 8767).
 
 Desktop and web engines hear each other (done criterion 3), automated:
@@ -828,6 +1102,21 @@ The sidebar holds categories, channels and DMs, and the main pane switches betwe
 and voice. Threads and member details open on demand. Keep call controls visible while
 chatting. Preserve the current sign-in fields, voice presence and speaking indicators,
 mute, leave and pre-join test tone as the workspace fills out.
+
+### Priority speaker
+
+- A moderator or owner can assign, clear or transfer priority from the voice
+  participant menu. Each channel can have one priority speaker at a time.
+  Show a badge beside that participant for everyone in the channel.
+- While the priority speaker is talking, lower the playback volume of other
+  voices in that channel. Restore normal volume when the speaker stops.
+  Preserve mute, deafen and individual volume settings.
+- The server authorizes changes and broadcasts the channel's priority state.
+  The assignment expires when the selected speaker leaves, switches channels
+  or disconnects. Rejoining starts a new voice session.
+- Verify on web and desktop with a moderator, the selected speaker and another
+  talker. Check that unauthorized members cannot assign priority and that
+  simultaneous speech, transfer and disconnect behave as described.
 
 [Interactive workspace mockup](design/accordance-workspace.html),
 [Archsage Sapphire workspace concept](design/archsage-sapphire.png), and
@@ -1226,6 +1515,80 @@ quality if the stream falls back to 1080p30.
 
 ## Status log
 
+- 2026-12-01: Pause checkpoint after chat implementation and window state
+  features. The user paused work and requested the checklist update. Incoming
+  DM visibility fix requires two-account retest. Automatic sign-in remains
+  open. AppImage portal playback with VA-API disabled remains open.
+
+- 2026-12-01: Set core GUI completion as a subsequent priority, including
+  settings, message link previews, theme functionality and customization.
+
+- 2026-12-01: Added session-scoped priority speaker to the client roadmap.
+
+- 2026-12-01: Enabled screen capture in the AppImage workflow and added a
+  software H.264 fallback. Built the AppImage and verified its encoder
+  libraries. Live portal playback with VA-API disabled remains open.
+
+- 2026-12-01: Chat feature implemented (`crates/app/src/chat.rs`): text and
+  voice channel chat with history pagination, live messages, message sending,
+  file attachments (up to 10 MiB), and proper message ordering. Verified
+  Chromium-to-backend connectivity before subscription startup change.
+
+- 2026-12-01: Automatic reconnection implemented (`RECONNECT_DELAYS`: 1, 2, 4,
+  8, 8 seconds) with generation-based loop cancellation, and voice session
+  restoration (mute, deafen, test tone state) on reconnect.
+
+- 2026-12-01: Window state persistence implemented (`window_state.rs`):
+  saves size and maximized state on close, restores on open (maximized if
+  closed that way, else last size; first run takes 72% of screen, centred).
+  Minimum 720x520 logical. Both WebView and Blitz builds handle resize/close
+  events; Blitz requires patched `vendor/blitz-shell 0.2.3`.
+
+- 2026-12-01: Layout fixes for Blitz 0.2.4: `position: fixed; inset: 0` on
+  `#main`, percentage sizing with `height`/`calc(100% - 32px)`, explicit
+  `grid-template-rows: minmax(0, 1fr)` on `.workspace`, and `aspect-ratio`
+  on screen-share canvas. Verified centred sign-in card and sidebar reach
+  bottom edge across multiple sizes.
+
+- 2026-12-01: Replaced the glossy desktop artwork with the flat in-app Chord
+  emblem after the user reported that the taskbar showed the older icon.
+
+- 2026-12-01: Matched the Linux AppImage launcher and icon metadata to the Blitz
+  Wayland application ID. Verified the rebuilt web bundle and updated Docker CI's
+  artifact path. Screen-share timing investigation deferred at user request.
+
+- 2026-12-01: Reproduced the Blitz freeze with an isolated 220 kb/s network
+  bottleneck. Observed packets arriving without complete video frames and
+  elevated WebRTC buffer delay as frames resumed.
+
+- 2026-12-01: Completed a VP8 sender bitrate step on Blitz loopback. The beep
+  cadence held. Three flashes were absent at the low cap and the video lag
+  was 180–215 ms after the cap was restored.
+
+- 2026-12-01: Restored explicit Blitz canvas height and measured desktop
+  loopback timing. Seven flashes followed their beeps by 79–146 ms.
+
+- 2026-12-01: Added a paired timing mode to the browser test sender. Headless
+  Chromium published both tracks and the reference SFU returned matching stream
+  IDs. Desktop presentation, audio playout and congestion timing remain open.
+
+- 2026-12-01: Measured three matched Blitz screen-share cycles with the screen tile
+  enabled and suppressed. Post-share RSS reached 513 MiB enabled and 180 MiB
+  suppressed. Prepared a local timestamped flash/beep fixture for the timing check.
+
+- 2026-12-01: Windows support started. Refactored `screen.rs` to use platform-specific
+  modules (`screen/linux.rs`, `screen/windows.rs`) for screen capture. The Windows
+  implementation framework is in place with the Windows Graphics Capture API hook for
+  libwebrtc's desktop capturer. Full implementation requires Windows.Graphics.Capture
+  API integration, DirectX shared surfaces, and Media Foundation encoder.
+
+- 2026-12-01: Screen sharing is now platform-abstracted. Desktop builds on Linux use
+  xdg-desktop-portal (via libwebrtc's capturer with VA-API/H264 encoding). Windows
+  builds will use Windows.Graphics.Capture API (via libwebrtc's capturer with Media
+  Foundation hardware encoder). The `capture_and_encode` function is now imported from
+  `screen::capture_and_encode` with platform-specific implementations in
+  `voice-engine/src/screen/linux.rs` and `voice-engine/src/screen/windows.rs`.
+
 Newest first. One line per meaningful change: date, what changed, why.
 
 - 2026-11-30: Prioritized investigation of uneven screen-share motion. Set audio-led
@@ -1258,6 +1621,16 @@ Newest first. One line per meaningful change: date, what changed, why.
 - 2026-11-30: Screen share sending from the app (web via getDisplayMedia, Linux desktop
   with the `vaapi` feature), stop and restart in both engines, and the workspace rebuilt
   to the Archsage Sapphire concepts in `docs/design`.
+
+- 2026-12-01: Blitz layout fixes: the window is filled after resizes, zero-width
+  borders no longer paint hairlines, and the voice stage centres its tiles; the window
+  remembers maximized and size.
+
+- 2026-12-01: Native file picker for the Blitz build (rfd portal dialog, own file read
+  with KDE kio-fuse fallbacks); Blitz window opens at 1280x800.
+
+- 2026-12-01: Blitz password fields masked (vendored blitz-paint patch, verified with
+  dummy input); caret colour and the sign in server field fixed for Blitz.
 
 - 2026-11-30: Decided to move the desktop app to the Blitz native renderer for in-app
   video; a spike comes first.

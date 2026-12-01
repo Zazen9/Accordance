@@ -128,6 +128,31 @@ impl Session {
             .await
     }
 
+    pub async fn open_direct_message(&self, user_id: i64) -> Result<i64, Error> {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Opened {
+            channel_id: i64,
+        }
+        let opened: Opened = self
+            .client
+            .mutation("dms.open", Some(json!({ "userId": user_id })))
+            .await?;
+        Ok(opened.channel_id)
+    }
+
+    pub fn on_direct_message(&self) -> Result<Subscription, Error> {
+        self.client.subscribe("dms.onConversationUpdate", NO_INPUT)
+    }
+
+    pub fn on_member_created(&self) -> Result<Subscription, Error> {
+        self.client.subscribe("users.onCreate", NO_INPUT)
+    }
+
+    pub fn on_member_updated(&self) -> Result<Subscription, Error> {
+        self.client.subscribe("users.onUpdate", NO_INPUT)
+    }
+
     pub async fn messages(
         &self,
         channel_id: i64,

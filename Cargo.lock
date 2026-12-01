@@ -277,12 +277,14 @@ version = "0.1.0"
 dependencies = [
  "accordance-api",
  "blitz-screen",
+ "blitz-shell",
  "dioxus",
  "dioxus-native",
  "dirs",
  "futures",
  "gloo-timers",
  "html-escape",
+ "rfd",
  "serde",
  "serde_json",
  "tokio",
@@ -913,8 +915,6 @@ dependencies = [
 [[package]]
 name = "blitz-paint"
 version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "027aa42b3795589c9d7ae0238ac3087f9f22b58f9643fc22c4dc1ef1ef3413b2"
 dependencies = [
  "anyrender",
  "anyrender_svg",
@@ -942,8 +942,6 @@ dependencies = [
 [[package]]
 name = "blitz-shell"
 version = "0.2.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "61ecda230035f39b13383f08e0cfc7159c92d194650ac8d57871a207ea0e52b7"
 dependencies = [
  "accesskit",
  "accesskit_winit",

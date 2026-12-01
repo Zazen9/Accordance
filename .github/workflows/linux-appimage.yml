@@ -23,7 +23,7 @@ jobs:
       - name: Install Linux dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang pkg-config libasound2-dev libwebkit2gtk-4.1-dev libxdo-dev libfuse2t64
+          sudo apt-get install -y clang pkg-config libasound2-dev libwebkit2gtk-4.1-dev libxdo-dev libfuse2t64 libavcodec-dev libavfilter-dev libavutil-dev libswscale-dev
 
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
@@ -53,7 +53,7 @@ jobs:
           printf '%s  %s\n' 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d "$runtime" | sha256sum --check
 
           LDAI_RUNTIME_FILE="$runtime" \
-          dx bundle --locked --release --platform desktop --package-types appimage \
+          dx bundle --locked --release --platform desktop --features vaapi --package-types appimage \
             --out-dir "${RUNNER_TEMP}/accordance-appimage"
 
       - name: Verify AppImage and generate checksum

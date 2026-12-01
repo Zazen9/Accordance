@@ -952,7 +952,7 @@ async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
         ));
     }
 
-    // the screen is captured and encoded on the GPU (ours), so it needs that path for now
+    // The Linux capture path encodes H264 before handing packets to libwebrtc.
     if options.input == VideoInput::Screen
         && !(cfg!(all(target_os = "linux", feature = "vaapi")) && h264)
     {
@@ -1096,12 +1096,13 @@ async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
         (_, VideoInput::Screen) => {
             let stop = Arc::clone(&stop);
             let fps = options.fps;
+            let encoder = options.encoder;
             let errors = Arc::clone(&inner.video_errors);
 
             tokio::task::spawn_blocking(move || {
-                if let Err(error) =
-                    crate::screen::capture_and_encode(source, resolution, fps, ceiling, &stop)
-                {
+                if let Err(error) = crate::screen::capture_and_encode(
+                    source, resolution, fps, ceiling, encoder, &stop,
+                ) {
                     tracing::error!(%error, "screen sharing stopped");
                     errors
                         .lock()
