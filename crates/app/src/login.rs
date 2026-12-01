@@ -73,6 +73,37 @@ pub async fn join(session: Session) -> Result<Connection, JoinError> {
     })
 }
 
+/// signs in again with a saved token, at launch. A refused token is `fatal`; an
+/// unreachable server is not, so the saved sign-in is kept for a retry
+pub async fn resume(saved: &crate::saved_sign_in::SavedSignIn) -> Result<Connection, JoinError> {
+    let server = ServerUrl::parse(&saved.address).map_err(|message| JoinError {
+        message,
+        fatal: true,
+    })?;
+    let session = Session::connect(&server, &saved.token).await?;
+
+    join(session).await
+}
+
+/// renews the token (`users.renewToken`) and saves it with the address, after every
+/// sign-in and reconnect. A server without renewal keeps the token it has, which then
+/// lasts until it expires
+pub async fn remember(session: Session) {
+    let token = match session.renew_token().await {
+        Ok(token) => token,
+        Err(error) => {
+            eprintln!("token not renewed: {error}");
+            session.token()
+        }
+    };
+
+    crate::saved_sign_in::save(crate::saved_sign_in::SavedSignIn {
+        address: session.server().as_str().to_owned(),
+        token: token.to_string(),
+    })
+    .await;
+}
+
 async fn connect(address: &str, identity: &str, password: &str) -> Result<Connection, String> {
     let server = ServerUrl::parse(address)?;
     let token = accordance_api::login(&server, identity, password)

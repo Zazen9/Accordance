@@ -17,6 +17,7 @@ mod file_picker;
 mod icons;
 mod login;
 mod prefs;
+mod saved_sign_in;
 mod server;
 mod voice;
 #[cfg(not(target_arch = "wasm32"))]
@@ -75,6 +76,21 @@ struct Reconnect {
     attempt: usize,
     /// false while waiting for the attempt's delay
     connecting: bool,
+}
+
+/// signing in with the saved sign-in at launch (`saved_sign_in`)
+#[derive(Clone, PartialEq)]
+enum Startup {
+    /// reading the saved sign-in
+    Loading,
+    Connecting,
+    /// the server could not be reached; the saved sign-in is kept for a retry
+    Unreachable {
+        saved: saved_sign_in::SavedSignIn,
+        message: String,
+    },
+    /// signed in, or showing the sign-in card
+    Done,
 }
 
 /// waits on whichever timer the platform has
@@ -234,6 +250,10 @@ fn App() -> Element {
 
     let mut connection = use_signal(|| None::<Connection>);
     let mut notice = use_signal(|| None::<String>);
+    let mut startup = use_signal(|| Startup::Loading);
+    // the renew-and-save after a sign-in, cancelled on sign-out so it cannot save the
+    // sign-in again after it was cleared
+    let mut remembering = use_signal(|| None::<dioxus::core::Task>);
     let mut reconnect = use_signal(|| None::<Reconnect>);
     // the voice session to rejoin once reconnected
     let mut resume = use_signal(|| None::<server::VoiceResume>);
@@ -253,6 +273,7 @@ fn App() -> Element {
         if matches!(info.code, KICKED | BANNED) {
             resume.set(None);
             notice.set(Some(close_message(&info)));
+            spawn(saved_sign_in::clear());
             return;
         }
 
@@ -288,12 +309,14 @@ fn App() -> Element {
                 match result {
                     Ok(restored) => {
                         reconnect.set(None);
+                        remembering.set(Some(spawn(login::remember(restored.session.clone()))));
                         connection.set(Some(restored));
                         return;
                     }
                     Err(error) if error.fatal => {
                         reconnect.set(None);
                         notice.set(Some(format!("Could not reconnect: {}", error.message)));
+                        saved_sign_in::clear().await;
                         return;
                     }
                     Err(_) => {}
@@ -305,9 +328,61 @@ fn App() -> Element {
         });
     };
 
+    // every way in (sign in, the saved sign-in, a reconnect) renews and saves the token
+    let mut signed_in = move |current: Connection| {
+        notice.set(None);
+        resume.set(None);
+        startup.set(Startup::Done);
+        remembering.set(Some(spawn(login::remember(current.session.clone()))));
+        connection.set(Some(current));
+    };
+
+    let mut sign_in_saved = move |saved: saved_sign_in::SavedSignIn| {
+        startup.set(Startup::Connecting);
+
+        spawn(async move {
+            match login::resume(&saved).await {
+                Ok(current) => signed_in(current),
+                Err(error) if error.fatal => {
+                    saved_sign_in::clear().await;
+                    notice.set(Some(format!("Please sign in again: {}", error.message)));
+                    startup.set(Startup::Done);
+                }
+                Err(error) => startup.set(Startup::Unreachable {
+                    saved,
+                    message: error.message,
+                }),
+            }
+        });
+    };
+
+    use_hook(move || {
+        spawn(async move {
+            match saved_sign_in::load().await {
+                Some(saved) => sign_in_saved(saved),
+                None => startup.set(Startup::Done),
+            }
+        });
+    });
+
+    let on_sign_out = move |()| {
+        // stops a reconnect loop, then unmounts the server view, which drops the voice
+        // session and the connection
+        generation += 1;
+        if let Some(task) = remembering.take() {
+            task.cancel();
+        }
+        reconnect.set(None);
+        resume.set(None);
+        notice.set(None);
+        connection.set(None);
+        startup.set(Startup::Done);
+        spawn(saved_sign_in::clear());
+    };
+
     let view = match (connection(), reconnect()) {
         (Some(current), _) => rsx! {
-            server::ServerView { connection: current, resume: resume(), on_disconnected }
+            server::ServerView { connection: current, resume: resume(), on_disconnected, on_sign_out }
         },
         (None, Some(state)) => rsx! {
             main { class: "login",
@@ -334,15 +409,44 @@ fn App() -> Element {
                 }
             }
         },
-        (None, None) => rsx! {
-            login::Login {
-                notice: notice(),
-                on_connected: move |signed_in: Connection| {
-                    notice.set(None);
-                    resume.set(None);
-                    connection.set(Some(signed_in));
-                },
-            }
+        (None, None) => match startup() {
+            // a blank page for the moment it takes to read the saved sign-in, rather
+            // than flashing the sign-in card
+            Startup::Loading => rsx! { main { class: "login" } },
+            Startup::Connecting => rsx! {
+                main { class: "login",
+                    div { class: "card reconnecting", role: "status", aria_live: "polite",
+                        icons::BrandMark { size: 56 }
+                        h1 { "Signing in…" }
+                        p { class: "muted", "Connecting to your server." }
+                    }
+                }
+            },
+            Startup::Unreachable { saved, message } => rsx! {
+                main { class: "login",
+                    div { class: "card reconnecting", role: "alertdialog", aria_live: "polite",
+                        icons::BrandMark { size: 56 }
+                        h1 { "Could not connect" }
+                        p { "{saved.address} is not reachable right now." }
+                        p { class: "muted", "{message}" }
+                        button {
+                            class: "primary",
+                            onclick: move |_| sign_in_saved(saved.clone()),
+                            "Retry"
+                        }
+                        button {
+                            onclick: move |_| startup.set(Startup::Done),
+                            "Sign in manually"
+                        }
+                    }
+                }
+            },
+            Startup::Done => rsx! {
+                login::Login {
+                    notice: notice(),
+                    on_connected: move |current: Connection| signed_in(current),
+                }
+            },
         },
     };
 

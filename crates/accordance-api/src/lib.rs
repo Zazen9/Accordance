@@ -11,7 +11,7 @@ pub use trpc_client::{CloseInfo, Error, Subscription};
 
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use types::*;
 
 /// a server address as the user types it (`http://host:port` or `https://host`)
@@ -35,6 +35,11 @@ impl ServerUrl {
         })
     }
 
+    /// the address as entered, without a trailing `/`, for saving and parsing again
+    pub fn as_str(&self) -> &str {
+        &self.http
+    }
+
     pub fn http(&self, path: &str) -> String {
         format!("{}{path}", self.http)
     }
@@ -56,7 +61,8 @@ impl ServerUrl {
 pub struct Session {
     client: trpc_client::Client,
     server: ServerUrl,
-    token: Arc<str>,
+    /// shared by every clone, so a renewed token also serves reconnects and uploads
+    token: Arc<RwLock<Arc<str>>>,
 }
 
 const NO_INPUT: Option<()> = None;
@@ -69,14 +75,52 @@ impl Session {
         Ok(Self {
             client,
             server: server.clone(),
-            token: Arc::from(token),
+            token: Arc::new(RwLock::new(Arc::from(token))),
         })
+    }
+
+    pub fn server(&self) -> &ServerUrl {
+        &self.server
+    }
+
+    /// the token this session signs in with, the latest renewal if there was one
+    pub fn token(&self) -> Arc<str> {
+        // a poisoned lock still holds a whole `Arc`
+        self.token
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    /// asks the server for a fresh token (`users.renewToken`, full lifetime from now) and
+    /// uses it from here on. Servers without the procedure answer NOT_FOUND
+    pub async fn renew_token(&self) -> Result<Arc<str>, Error> {
+        #[derive(serde::Deserialize)]
+        struct Renewed {
+            token: String,
+        }
+
+        let renewed: Renewed = self.client.mutation("users.renewToken", NO_INPUT).await?;
+        let token: Arc<str> = Arc::from(renewed.token);
+
+        *self
+            .token
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = token.clone();
+
+        Ok(token)
     }
 
     /// a new connection to the same server with the same token, for recovering a dropped
     /// one. It starts unauthenticated: run the handshake and `join_server` again
     pub async fn reconnect(&self) -> Result<Self, Error> {
-        Self::connect(&self.server, &self.token).await
+        let session = Self::connect(&self.server, &self.token()).await?;
+
+        // keep sharing the token, so a renewal on either side reaches both
+        Ok(Self {
+            token: self.token.clone(),
+            ..session
+        })
     }
 
     /// resolves when the server closes the connection (kicks and bans have their own codes)
@@ -230,7 +274,7 @@ impl Session {
         name: &str,
         bytes: Vec<u8>,
     ) -> Result<String, LoginError> {
-        http::upload(&self.server, &self.token, &encode_component(name), bytes).await
+        http::upload(&self.server, &self.token(), &encode_component(name), bytes).await
     }
 
     /// where a `/public` file such as the logo is served; the logo is never behind

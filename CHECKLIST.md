@@ -85,11 +85,15 @@ reference backend before the latest subscription startup change.
 **Status:** The member list and DMs work against the reference server. On
 2026-12-01, two accounts in Chromium (release web bundle) checked sending, the
 incoming conversation appearing live, replies both ways and history after a fresh
-sign-in. Live member list updates and opt-in automatic sign-in remain open.
+sign-in. Automatic sign-in works: sign in once, the app connects on launch until
+Sign out. Live member list updates remain open.
 
 - [x] Verify private message sending, live receipt, replies and history.
 - [ ] Verify member list updates live when members join, leave or are renamed.
-- [ ] Add opt-in automatic sign-in and validate sign-out and invalid-token recovery.
+- [x] Sign in once and connect automatically on launch (no opt-in). Sign out,
+  invalid-token and unreachable-server recovery verified on web. Tokens last 30 days
+  and renew on each connect (reference server change, not yet committed there).
+- [ ] Click through automatic sign-in and Sign out in the desktop build.
 
 ## 5. Core GUI, settings and customization
 

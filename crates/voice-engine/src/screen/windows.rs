@@ -139,10 +139,7 @@ pub(crate) fn capture_and_encode(
             if debug && second.elapsed() >= Duration::from_secs(1) {
                 eprintln!(
                     "capture: {} frames, {} without a frame, source {}x{}",
-                    state.captured,
-                    state.waiting,
-                    state.limit.0,
-                    state.limit.1
+                    state.captured, state.waiting, state.limit.0, state.limit.1
                 );
                 state.captured = 0;
                 state.waiting = 0;

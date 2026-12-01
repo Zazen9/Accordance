@@ -107,6 +107,8 @@ pub fn ServerView(
     /// rejoin this voice channel on mount (after a reconnect)
     resume: Option<VoiceResume>,
     on_disconnected: EventHandler<(CloseInfo, Option<VoiceResume>)>,
+    /// forget the saved sign-in and return to the sign-in card
+    on_sign_out: EventHandler<()>,
 ) -> Element {
     let mut presence = use_signal(|| initial_presence(&connection));
     let mut voice = use_signal(|| None::<Rc<Voice>>);
@@ -788,6 +790,13 @@ pub fn ServerView(
                         aria_pressed: appearance_open(),
                         onclick: move |_| appearance_open.toggle(),
                         Svg { icon: Icon::Palette }
+                    }
+                    button {
+                        class: "icon-button",
+                        aria_label: "Sign out",
+                        title: "Sign out",
+                        onclick: move |_| on_sign_out.call(()),
+                        Svg { icon: Icon::SignOut }
                     }
                 }
                 if !text_channels.is_empty() {

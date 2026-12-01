@@ -22,6 +22,7 @@ pub enum Icon {
     Close,
     Check,
     Palette,
+    SignOut,
 }
 
 impl Icon {
@@ -83,6 +84,11 @@ impl Icon {
                 "M7.5 11.5h.01",
                 "M10 7.5h.01",
                 "M14.5 7.5h.01",
+            ],
+            Icon::SignOut => &[
+                "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4",
+                "M16 17l5-5-5-5",
+                "M21 12H9",
             ],
         }
     }

@@ -39,42 +39,42 @@ Mark the step being worked on with **(in progress)**.
   sending, the incoming conversation appearing live in the recipient's list,
   replies both ways and history after a fresh sign-in, with no console errors.
   Not yet checked: live member list updates, and DMs in the desktop build.
-  Automatic sign-in reviewed 2026-12-01; proposal below awaits the user's
-  confirmation before implementation.
-  - Reference behavior (`apps/client/src`): an opt-in "auto login" switch on
-    the connect screen stores the JWT in `localStorage`
-    (`sharkord-auto-login-token`). On start, `AutoLoginController` connects with
-    it once. Any failure clears the token and the switch. `cleanup()` in
-    `lib/trpc.ts` clears the token on every disconnect except page navigation.
-    Turning the switch off also clears it. The desktop (Tauri) app reuses this
-    webview storage. The server signs tokens for 7 days with no refresh, and
-    rejects them when the user's `tokenVersion` changes. Passwords are never
-    stored.
-  - Rust client today: the token lives only in memory (`Session`); there is
-    no sign-out control and no saved sign-in. `prefs.rs` explicitly excludes
-    credentials.
-  - Proposal:
-    1. A "Stay signed in" checkbox on the sign-in card, default off. It saves
-       the server address, identity and token only, never the password.
-    2. Storage: web uses `localStorage` under an `accordance-rs-` key so it
-       does not collide with the React client on the same origin. Desktop
-       uses the OS credential store through the `keyring` crate (Secret
-       Service on Linux, Credential Manager, Keychain). If no credential store
-       is available, the checkbox is disabled with a short explanation; no
-       plaintext fallback.
-    3. Start-up: with a saved token, show a "Signing in…" card and run the
-       normal `Session::connect` + `login::join`. UNAUTHORIZED/FORBIDDEN
-       (expired, revoked, banned) clears it and opens sign-in with a notice.
-       A network failure keeps the token and offers Retry or Sign in manually,
-       unlike the reference, which clears on any failure.
-    4. Sign out: a control on the server header card ("Signed in as …")
-       leaves voice, closes the session, clears the saved token and returns to
-       sign-in. Kick (4000) and ban (4001) also clear it.
-    5. Expiry: the saved sign-in lasts up to 7 days from the last password
-       sign-in; afterwards the user signs in again.
-  - Verify: web reload and desktop restart sign in automatically; sign-out
-    clears; an edited/expired token falls back to sign-in with a notice;
-    the backend stopped at start-up keeps the token and offers Retry.
+  - Automatic sign-in done (2026-12-01). The user asked for sign-in once,
+    then connecting automatically on launch until Sign out; no opt-in switch.
+    Tokens last 30 days (the user's choice) and are renewed on every connect.
+    - Server (`../accordance/apps/server`, not yet committed there):
+      `users.renewToken` returns a fresh token with the same `tokenVersion`.
+      Password and OIDC sign-in share `helpers/sign-token.ts`, which now signs
+      for 30 days instead of 7. Tests cover renewal and invalidation after a
+      password change; all 490 user and HTTP tests pass.
+    - Client: `saved_sign_in.rs` keeps the address and token (never the
+      password). The web uses `localStorage` (`accordance-rs-sign-in`).
+      Desktop uses the OS credential store through `keyring` 3.6.3 (pure-Rust
+      Secret Service over the zbus 4 already in the Blitz build; Credential
+      Manager; Keychain). Without one, it falls back to an owner-only (0600)
+      `<config dir>/accordance-rs/sign-in.json`.
+      `Session` shares one renewable token across clones and reconnects.
+      Launch shows "Signing in…". A refused token is cleared and the sign-in
+      card explains why. An unreachable server keeps the saved sign-in and
+      offers Retry or Sign in manually. Sign out sits on the server header
+      card. Sign out, kick and ban clear the saved sign-in.
+      Servers without `renewToken` keep the old token until it expires.
+    - Verified in Chromium against the reference server:
+      - sign-in saved a 30-day token, and reload signed in without the card;
+      - the token was re-issued on that launch;
+      - Sign out cleared it, and reload then showed the card;
+      - a tampered token showed "Please sign in again" and was cleared;
+      - with the backend stopped, launch showed Retry, which then connected.
+      Desktop store tests pass on KDE (KWallet's Secret Service), plus the
+      0600 fallback file.
+    - Not checked: the desktop UI click-through, Windows and macOS stores, and
+      a token renewal while a session stays connected for longer than 30
+      days.
+  - Deploy note: the Docker image needs the updated reference server for
+    renewal and 30-day tokens.
+  - Fixed in passing: `21bdc25` committed both `voice-engine/src/screen.rs`
+    (an unfinished stub) and `screen/mod.rs`, which broke the `vaapi` build.
+    Removed the stub; the `vaapi` lint now passes.
 - **(in progress) Linux release packaging**: the AppImage desktop entry now
   uses the `accordance` executable and icon name. The Blitz window reports the
   same Wayland application ID. The bundled icon uses the same Chord emblem as
@@ -1547,6 +1547,11 @@ let users select supported resolution and frame rate combinations, and show the 
 quality if the stream falls back to 1080p30.
 
 ## Status log
+
+- 2026-12-01: Automatic sign-in implemented: sign in once, connect on launch,
+  Sign out to forget. Server token renewal and 30-day tokens are in the reference
+  server's working tree, not yet committed. Fixed the duplicate `screen` module
+  that broke the `vaapi` build.
 
 - 2026-12-01: Reviewed automatic sign-in against the reference client and
   wrote a proposal under Immediate next steps; awaiting confirmation.

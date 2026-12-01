@@ -5,9 +5,9 @@
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub use linux::capture_and_encode;
+pub(crate) use linux::capture_and_encode;
 
 #[cfg(target_os = "windows")]
 mod windows;
 #[cfg(target_os = "windows")]
-pub use windows::capture_and_encode;
+pub(crate) use windows::capture_and_encode;
