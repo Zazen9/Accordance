@@ -117,15 +117,19 @@ pub async fn publish_channel_access_change(
             .await?
     {
         state.pubsub.publish_for(
-            gained,
+            gained.clone(),
             events::CHANNEL_CREATE,
             Value::Object(schema::row("channels", &row)),
         );
+        sync_voice_state_for_viewers(state, channel_id, &gained, true);
     }
     if !lost.is_empty() {
-        state
-            .pubsub
-            .publish_for(lost, events::CHANNEL_DELETE, Value::from(channel_id));
+        state.pubsub.publish_for(
+            lost.clone(),
+            events::CHANNEL_DELETE,
+            Value::from(channel_id),
+        );
+        sync_voice_state_for_viewers(state, channel_id, &lost, false);
     }
     let mut affected = before;
     affected.extend(after.into_iter().filter(|id| !before_set.contains(id)));
@@ -177,14 +181,15 @@ pub async fn publish_channel_list_change(
         .collect();
 
     for channel in after {
-        if channel
+        if let Some(id) = channel
             .get("id")
             .and_then(Value::as_i64)
-            .is_some_and(|id| !before_set.contains(&id))
+            .filter(|id| !before_set.contains(id))
         {
             state
                 .pubsub
                 .publish_for(vec![user_id], events::CHANNEL_CREATE, channel);
+            sync_voice_state_for_viewers(state, id, &[user_id], true);
         }
     }
 
@@ -193,8 +198,57 @@ pub async fn publish_channel_list_change(
             state
                 .pubsub
                 .publish_for(vec![user_id], events::CHANNEL_DELETE, Value::from(id));
+            sync_voice_state_for_viewers(state, id, &[user_id], false);
         }
     }
 
     publish_channel_permissions(state, &[user_id]).await
+}
+
+/// `syncVoiceStateForViewers`: someone who gains sight of a channel is told who is in
+/// its call; someone who loses it is told they all left. Members are left alone
+pub fn sync_voice_state_for_viewers(
+    state: &AppState,
+    channel_id: i64,
+    user_ids: &[i64],
+    can_view: bool,
+) {
+    let Some(runtime) = state.voice.runtime(channel_id) else {
+        return;
+    };
+
+    let members = runtime.user_ids();
+    let targets: Vec<i64> = user_ids
+        .iter()
+        .copied()
+        .filter(|id| !members.contains(id))
+        .collect();
+
+    if targets.is_empty() {
+        return;
+    }
+
+    if can_view {
+        state.pubsub.publish_for(
+            targets.clone(),
+            events::VOICE_CHANNEL_STATE_UPDATE,
+            json!({ "channelId": channel_id, "state": { "activeSince": runtime.voice_map_entry()["activeSince"] } }),
+        );
+    }
+
+    for member in members {
+        if can_view {
+            state.pubsub.publish_for(
+                targets.clone(),
+                events::USER_JOIN_VOICE,
+                json!({ "channelId": channel_id, "userId": member, "state": runtime.user_state(member) }),
+            );
+        } else {
+            state.pubsub.publish_for(
+                targets.clone(),
+                events::USER_LEAVE_VOICE,
+                json!({ "channelId": channel_id, "userId": member }),
+            );
+        }
+    }
 }

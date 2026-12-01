@@ -291,6 +291,7 @@ pub async fn update(session: &Session, input: UpdateInput) -> Result<()> {
             }
         }
         sync_permissions(state, input.role_id, &unique).await?;
+        super::voice::stop_revoked_streams(state).await?;
     }
 
     publish_role(state, input.role_id, events::ROLE_UPDATE).await?;
@@ -359,6 +360,7 @@ pub async fn delete(session: &Session, input: RoleIdInput) -> Result<()> {
     tx.commit().await?;
 
     publish_role(state, input.role_id, events::ROLE_DELETE).await?;
+    super::voice::stop_revoked_streams(state).await?;
     Ok(())
 }
 
@@ -516,5 +518,6 @@ pub async fn remove(session: &Session, input: AssignInput) -> Result<()> {
 
     publishers::publish_user(state, input.user_id, events::USER_UPDATE).await?;
     publishers::publish_channel_list_change(state, input.user_id, before).await?;
+    super::voice::stop_revoked_streams(state).await?;
     Ok(())
 }

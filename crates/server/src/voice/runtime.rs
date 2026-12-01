@@ -114,7 +114,12 @@ fn transport_params(transport: &WebRtcTransport, internal: Option<&str>) -> Valu
     let mut candidates: Vec<Value> = transport
         .ice_candidates()
         .iter()
-        .map(|candidate| serde_json::to_value(candidate).unwrap_or(Value::Null))
+        .map(|candidate| {
+            let mut candidate = serde_json::to_value(candidate).unwrap_or(Value::Null);
+            // mediasoup for Node still sends the deprecated `ip` beside `address`
+            candidate["ip"] = candidate["address"].clone();
+            candidate
+        })
         .collect();
 
     // `addInternalIceCandidates`: each candidate again on the internal address, ranked
@@ -444,20 +449,83 @@ impl VoiceRuntime {
         map.get(&user_id).cloned()
     }
 
-    /// `addProducer`: replaces the user's previous producer of that kind
-    pub fn add_producer(
-        &self,
-        user_id: i64,
-        kind: StreamKind,
-        producer: Producer,
-        layers: Option<Value>,
-    ) {
+    /// `validateProducerQualityLayers`: simulcast video needs a labelled layer per
+    /// encoding; anything else takes none. Answers the layers sorted by spatial layer
+    pub fn validate_quality_layers(
+        producer: &Producer,
+        layers: Option<&Value>,
+    ) -> Result<Value, String> {
+        if producer.kind() != MediaKind::Video {
+            return match layers {
+                Some(_) => Err("Quality layers can only be set for video producers".into()),
+                None => Ok(json!([])),
+            };
+        }
+
+        if producer.r#type() != mediasoup::producer::ProducerType::Simulcast {
+            return match layers {
+                Some(_) => Err("Quality layers can only be set for simulcast producers".into()),
+                None => Ok(json!([])),
+            };
+        }
+
+        let expected = producer.rtp_parameters().encodings.len();
+        let Some(Value::Array(layers)) =
+            layers.filter(|l| l.as_array().is_some_and(|a| !a.is_empty()))
+        else {
+            return Err("Simulcast video producers require quality layer labels".into());
+        };
+
+        if layers.len() != expected {
+            return Err("Quality layer count must match simulcast encoding count".into());
+        }
+
+        let mut seen = std::collections::HashSet::new();
+        let mut normalized = Vec::new();
+
+        for layer in layers {
+            let label = layer["label"].as_str().unwrap_or("").trim().to_owned();
+
+            if label.is_empty() {
+                return Err("Quality layer labels cannot be empty".into());
+            }
+
+            let Some(spatial) = layer["spatialLayer"].as_u64() else {
+                return Err("Quality layer spatialLayer must be a non-negative integer".into());
+            };
+
+            if !seen.insert(spatial) {
+                return Err("Quality layer spatialLayer values must be unique".into());
+            }
+
+            normalized.push((spatial, label));
+        }
+
+        if (0..expected as u64).any(|layer| !seen.contains(&layer)) {
+            return Err("Quality layer spatialLayer values must match encoding indexes".into());
+        }
+
+        normalized.sort_by_key(|(spatial, _)| *spatial);
+        Ok(Value::Array(
+            normalized
+                .into_iter()
+                .map(|(spatial, label)| json!({ "spatialLayer": spatial, "label": label }))
+                .collect(),
+        ))
+    }
+
+    /// `addProducer`: replaces the user's previous producer of that kind, with its
+    /// validated quality layers (an empty list keeps none)
+    pub fn add_producer(&self, user_id: i64, kind: StreamKind, producer: Producer, layers: Value) {
         let previous = {
             let mut room = self.room.lock().unwrap();
-            match layers {
-                Some(layers) => room.quality_layers.insert((user_id, kind), layers),
-                None => room.quality_layers.remove(&(user_id, kind)),
-            };
+
+            if layers.as_array().is_some_and(|l| !l.is_empty()) {
+                room.quality_layers.insert((user_id, kind), layers);
+            } else {
+                room.quality_layers.remove(&(user_id, kind));
+            }
+
             room.producers.insert((user_id, kind), producer)
         };
 
@@ -566,4 +634,23 @@ impl VoiceRuntime {
     pub fn can_consume(&self, producer_id: &ProducerId, capabilities: &RtpCapabilities) -> bool {
         self.router.can_consume(producer_id, capabilities)
     }
+}
+
+/// RTP parameters as mediasoup for Node sends them: header extensions always carry a
+/// `parameters` object, which the Rust types leave out when it is empty
+pub fn rtp_parameters_json(parameters: &RtpParameters) -> Value {
+    let mut value = serde_json::to_value(parameters).unwrap_or(Value::Null);
+
+    if let Some(extensions) = value
+        .get_mut("headerExtensions")
+        .and_then(Value::as_array_mut)
+    {
+        for extension in extensions {
+            if extension.get("parameters").is_none() {
+                extension["parameters"] = json!({});
+            }
+        }
+    }
+
+    value
 }

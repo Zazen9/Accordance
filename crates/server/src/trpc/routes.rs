@@ -105,6 +105,9 @@ pub async fn call(
             | ("mutation", "voice.closeProducer")
             | ("mutation", "voice.updateState")
             | ("mutation", "voice.setConsumerPaused")
+            | ("mutation", "voice.setConsumerQuality")
+            | ("mutation", "voice.sendReaction")
+            | ("mutation", "voice.moveUser")
             | ("mutation", "users.update")
             | ("mutation", "users.updatePassword")
             | ("mutation", "users.changeAvatar")
@@ -232,6 +235,11 @@ pub async fn call(
         "voice.setConsumerPaused" => {
             nothing(super::voice::set_consumer_paused(session, parse(input)?).await)
         }
+        "voice.setConsumerQuality" => {
+            nothing(super::voice::set_consumer_quality(session, parse(input)?).await)
+        }
+        "voice.sendReaction" => nothing(super::voice::send_reaction(session, parse(input)?).await),
+        "voice.moveUser" => nothing(super::voice::move_user(session, parse(input)?).await),
         "users.update" => nothing(super::profile::update(session, parse(input)?).await),
         "users.updatePassword" => {
             nothing(super::profile::update_password(session, parse(input)?).await)

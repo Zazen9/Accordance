@@ -9,7 +9,7 @@
 mod address;
 mod runtime;
 
-pub use runtime::{StreamKind, UserState, UserStateUpdate, VoiceRuntime};
+pub use runtime::{StreamKind, UserState, UserStateUpdate, VoiceRuntime, rtp_parameters_json};
 
 use crate::{config::Config, state::PubSub};
 use mediasoup::prelude::*;
@@ -68,7 +68,11 @@ pub struct Voice {
     max_bitrate: u64,
     pubsub: PubSub,
     runtimes: Mutex<HashMap<i64, Arc<VoiceRuntime>>>,
+    /// `voice-move-grants.ts`: a moderator moved this user to this channel until then
+    move_grants: Mutex<HashMap<i64, (i64, i64)>>,
 }
+
+const MOVE_GRANT_TTL_MS: i64 = 30_000;
 
 impl Voice {
     /// the worker and the shared `WebRtcServer`, announcing the configured or public
@@ -126,6 +130,7 @@ impl Voice {
             max_bitrate: config.web_rtc.max_bitrate,
             pubsub,
             runtimes: Mutex::new(HashMap::new()),
+            move_grants: Mutex::new(HashMap::new()),
         })
     }
 
@@ -154,6 +159,48 @@ impl Voice {
 
     pub fn runtime(&self, channel_id: i64) -> Option<Arc<VoiceRuntime>> {
         self.runtimes.lock().unwrap().get(&channel_id).cloned()
+    }
+
+    /// a deleted voice channel's room; dropping it closes its router and everything in it
+    pub fn remove_runtime(&self, channel_id: i64) -> Option<Arc<VoiceRuntime>> {
+        self.runtimes.lock().unwrap().remove(&channel_id)
+    }
+
+    pub fn runtimes(&self) -> Vec<Arc<VoiceRuntime>> {
+        self.runtimes.lock().unwrap().values().cloned().collect()
+    }
+
+    /// `grantVoiceMove`: the user may join that channel without `JOIN` for 30 s
+    pub fn grant_move(&self, user_id: i64, channel_id: i64) {
+        let now = crate::db::now_millis();
+        let mut grants = self.move_grants.lock().unwrap();
+
+        grants.retain(|_, (_, expires)| *expires > now);
+        grants.insert(user_id, (channel_id, now + MOVE_GRANT_TTL_MS));
+    }
+
+    /// `hasVoiceMoveGrant`
+    pub fn has_move_grant(&self, user_id: i64, channel_id: i64) -> bool {
+        let mut grants = self.move_grants.lock().unwrap();
+        let Some((channel, expires)) = grants.get(&user_id).copied() else {
+            return false;
+        };
+
+        if channel != channel_id {
+            return false;
+        }
+
+        if expires <= crate::db::now_millis() {
+            grants.remove(&user_id);
+            return false;
+        }
+
+        true
+    }
+
+    /// `consumeVoiceMoveGrant`
+    pub fn consume_move_grant(&self, user_id: i64) {
+        self.move_grants.lock().unwrap().remove(&user_id);
     }
 
     /// `findRuntimeByUserId`

@@ -238,12 +238,27 @@ Mark the step being worked on with **(in progress)**.
           rooms (external stream maps are `{}` objects, as the reference's).
         The server now answers `OPTIONS` preflights with 204, as the reference
         does, so browsers on another origin can sign in.
-      - **V2 (next)**: `setConsumerQuality` (simulcast layers), `sendReaction`,
-        moderator moves and server mutes (`voice-moderation.ts`, move grants),
-        stopping revoked streams after role or channel permission changes,
-        runtimes created and destroyed with voice channels, and voice state
-        sent to members who gain or lose sight of a channel.
-      - **V3**: the Docker image and CI build the mediasoup worker. External
+      - **V2 (done 2026-12-01)**: `voice.setConsumerQuality` (with the
+        reference's quality layer validation on `produce`), `voice.sendReaction`,
+        `voice.moveUser` with 30 s move grants that let the moved user join
+        without `JOIN`, and stopping cameras and screen shares whose senders
+        lose the right. Revocation runs after role updates and deletions, role
+        removal, channel permission changes, and public/private toggles. Rooms
+        are created with new voice channels and closed (members told they
+        left) when a channel or its category is deleted. Voice state goes to
+        members who gain or lose sight of a channel. Checks:
+        - the new `voice` comparison (owner and member) is identical to the
+          reference. It covers join errors, router capabilities, transports,
+          produce and consume, quality and pause errors, state, reactions, a
+          move and the join it allows, a camera revoked by a role change (and
+          asserted to stop), leaving, and both accounts' voice events;
+        - the `channels` and `roles` comparisons still match;
+        - all API, native voice and browser voice checks still pass.
+        Matching Node's JSON: ICE candidates also carry the deprecated `ip`,
+        and consumer RTP header extensions always carry `parameters`. Server
+        mutes and voice disconnects are only reachable from plugins in the
+        reference, so they come with S5.
+      - **V3 (next)**: the Docker image and CI build the mediasoup worker. External
         (plugin) streams wait for S5.
       Build note: `mediasoup-sys` installs Python `invoke` with `pip`, which
       the system Python here lacks. Build with
@@ -1784,6 +1799,9 @@ let users select supported resolution and frame rate combinations, and show the 
 quality if the stream falls back to 1080p30.
 
 ## Status log
+
+- 2026-12-01: S3 V2 done: quality layers, reactions, moves, revoked streams,
+  rooms following channels; voice comparison identical to the reference.
 
 - 2026-12-01: S3 V1 done: mediasoup voice on the Rust server. Native and browser
   clients hear each other through it; all voice live tests pass. Next: V2.

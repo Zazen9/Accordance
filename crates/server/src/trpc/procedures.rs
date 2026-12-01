@@ -952,6 +952,26 @@ pub struct ReactionInput {
     emoji: String,
 }
 
+/// `resolveKnownEmojiFileId`: a server emoji (answering its file), a standard emoji
+/// character, or a standard emoji shortcode
+pub(super) async fn resolve_known_emoji(
+    pool: &sqlx::SqlitePool,
+    emoji: &str,
+) -> Result<Option<i64>> {
+    let file_id: Option<i64> = sqlx::query_scalar("SELECT file_id FROM emojis WHERE name = ?")
+        .bind(emoji)
+        .fetch_optional(pool)
+        .await?;
+
+    invariant(
+        file_id.is_some() || EMOJI_CHARACTER.is_match(emoji) || EMOJI_SHORTCODE.is_match(emoji),
+        "BAD_REQUEST",
+        "Unknown emoji",
+    )?;
+
+    Ok(file_id)
+}
+
 static EMOJI_CHARACTER: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new(r"^(?:\p{Extended_Pictographic}|\p{Emoji_Component})+$").unwrap()
 });
@@ -984,20 +1004,7 @@ pub async fn toggle_reaction(session: &Session, input: ReactionInput) -> Result<
     .await?;
 
     if existing.is_none() {
-        // `resolveKnownEmojiFileId`: a server emoji by name, a standard emoji character,
-        // or a standard emoji shortcode
-        let file_id: Option<i64> = sqlx::query_scalar("SELECT file_id FROM emojis WHERE name = ?")
-            .bind(&input.emoji)
-            .fetch_optional(pool)
-            .await?;
-
-        invariant(
-            file_id.is_some()
-                || EMOJI_CHARACTER.is_match(&input.emoji)
-                || EMOJI_SHORTCODE.is_match(&input.emoji),
-            "BAD_REQUEST",
-            "Unknown emoji",
-        )?;
+        let file_id = resolve_known_emoji(pool, &input.emoji).await?;
 
         sqlx::query(
             "INSERT INTO message_reactions (message_id, emoji, user_id, file_id, created_at) VALUES (?, ?, ?, ?, ?)",

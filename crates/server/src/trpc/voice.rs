@@ -2,9 +2,8 @@
 //! (`getCurrentVoiceRuntime`). Presence events go to the room and to everyone online who
 //! can see the channel (`publishVoicePresence`); producer events go to the room only.
 //!
-//! Not yet ported (S3 slice V2): `setConsumerQuality`, `sendReaction`, moderator moves
-//! and server mutes, quality layer validation, and stopping streams a permission change
-//! revokes. Plugin hooks and external streams are S5; per-route rate limits are S4.
+//! Not ported: server mutes and voice disconnects (only plugins reach them in the
+//! reference), plugin hooks and external streams (S5), and per-route rate limits (S4).
 
 use super::{Session, TrpcError, error::invariant};
 use crate::{
@@ -95,14 +94,7 @@ pub async fn remove_user_from_voice(state: &AppState, runtime: &Arc<VoiceRuntime
             events::CHANNEL_DELETE,
             Value::from(runtime.id),
         );
-
-        for member in runtime.user_ids() {
-            state.pubsub.publish_for(
-                vec![user_id],
-                events::USER_LEAVE_VOICE,
-                json!({ "channelId": runtime.id, "userId": member }),
-            );
-        }
+        crate::publishers::sync_voice_state_for_viewers(state, runtime.id, &[user_id], false);
     }
 }
 
@@ -159,7 +151,13 @@ pub async fn join(session: &Session, input: JoinInput) -> Result<Value> {
     let user_id = session.user.id;
 
     permissions::needs_permission(pool, user_id, "JOIN_VOICE_CHANNELS").await?;
-    permissions::needs_channel_permission(pool, input.channel_id, user_id, "JOIN").await?;
+
+    // a moderator move lets the user in without `JOIN`
+    let moved = state.voice.has_move_grant(user_id, input.channel_id);
+
+    if !moved {
+        permissions::needs_channel_permission(pool, input.channel_id, user_id, "JOIN").await?;
+    }
 
     let channel: Option<(String, i64, String)> =
         sqlx::query_as("SELECT type, is_dm_channel, name FROM channels WHERE id = ?")
@@ -202,6 +200,10 @@ pub async fn join(session: &Session, input: JoinInput) -> Result<Value> {
             ..Default::default()
         },
     );
+
+    if moved {
+        state.voice.consume_move_grant(user_id);
+    }
 
     if started {
         publish_channel_state(state, &runtime, runtime.user_ids()).await;
@@ -349,7 +351,12 @@ pub async fn produce(session: &Session, input: ProduceInput) -> Result<Value> {
         .map_err(|error| TrpcError::new("INTERNAL_SERVER_ERROR", &error.to_string()))?;
     let producer_id = producer.id().to_string();
 
-    runtime.add_producer(user_id, input.kind, producer, input.quality_layers);
+    // as the reference, which throws once the producer exists; dropping it here closes
+    // it instead of leaving it open
+    let layers = VoiceRuntime::validate_quality_layers(&producer, input.quality_layers.as_ref())
+        .map_err(|message| TrpcError::new("INTERNAL_SERVER_ERROR", &message))?;
+
+    runtime.add_producer(user_id, input.kind, producer, layers);
 
     state.pubsub.publish_for_channel(
         channel_id,
@@ -408,7 +415,7 @@ pub async fn consume(session: &Session, input: ConsumeInput) -> Result<Value> {
         "producerId": producer.id().to_string(),
         "consumerId": consumer.id().to_string(),
         "consumerKind": input.kind.as_str(),
-        "consumerRtpParameters": consumer.rtp_parameters(),
+        "consumerRtpParameters": crate::voice::rtp_parameters_json(consumer.rtp_parameters()),
         "consumerType": consumer.r#type(),
         "qualityLayers": runtime.quality_layers(input.remote_id, input.kind),
     });
@@ -528,4 +535,343 @@ pub async fn set_consumer_paused(session: &Session, input: PausedInput) -> Resul
         consumer.resume().await
     };
     result.map_err(|error| TrpcError::new("INTERNAL_SERVER_ERROR", &error.to_string()))
+}
+
+/// `runtime.destroy()` for a deleted voice channel: everyone in the call is told they
+/// left, then the room (and its media) closes
+pub async fn destroy_room(state: &AppState, channel_id: i64) {
+    let Some(runtime) = state.voice.remove_runtime(channel_id) else {
+        return;
+    };
+
+    let members = runtime.user_ids();
+
+    for member in &members {
+        publish_presence(
+            state,
+            &runtime,
+            members.clone(),
+            events::USER_LEAVE_VOICE,
+            json!({ "channelId": channel_id, "userId": member }),
+        )
+        .await;
+    }
+
+    for member in members {
+        runtime.remove_user(member);
+    }
+}
+
+/// `REVOCABLE_STREAMS`: the kinds a permission change can take away, whether they are
+/// the camera (else the screen share), and the channel and server permissions they need
+const REVOCABLE: &[(&[StreamKind], bool, &str, &str)] = &[
+    (&[StreamKind::Video], true, "WEBCAM", "ENABLE_WEBCAM"),
+    (
+        &[StreamKind::Screen, StreamKind::ScreenAudio],
+        false,
+        "SHARE_SCREEN",
+        "SHARE_SCREEN",
+    ),
+];
+
+/// `stopRevokedVoiceStreams`: after a role or channel permission change, cameras and
+/// screen shares whose senders lost the right stop, and everyone is told
+pub async fn stop_revoked_streams(state: &AppState) -> std::result::Result<(), sqlx::Error> {
+    for runtime in state.voice.runtimes() {
+        for (kinds, camera, channel_permission, server_permission) in REVOCABLE {
+            let streaming: Vec<i64> = runtime
+                .user_ids()
+                .into_iter()
+                .filter(|id| {
+                    let user_state = runtime.user_state(*id);
+                    let flagged = if *camera {
+                        user_state.webcam_enabled
+                    } else {
+                        user_state.sharing_screen
+                    };
+                    flagged
+                        || kinds
+                            .iter()
+                            .any(|kind| runtime.producer(*id, *kind).is_some())
+                })
+                .collect();
+
+            if streaming.is_empty() {
+                continue;
+            }
+
+            let channel_allowed =
+                permissions::affected_user_ids(&state.pool, runtime.id, channel_permission).await?;
+
+            for user_id in streaming {
+                let allowed = channel_allowed.contains(&user_id)
+                    && permissions::user_can(&state.pool, user_id, server_permission).await?;
+
+                if allowed {
+                    continue;
+                }
+
+                for kind in *kinds {
+                    if let Some(producer) = runtime.remove_producer(user_id, *kind) {
+                        let producer_id = producer.id().to_string();
+                        drop(producer);
+
+                        state.pubsub.publish_for_channel(
+                            runtime.id,
+                            events::VOICE_PRODUCER_CLOSED,
+                            json!({
+                                "channelId": runtime.id,
+                                "remoteId": user_id,
+                                "kind": kind.as_str(),
+                                "producerId": producer_id,
+                            }),
+                        );
+                    }
+                }
+
+                runtime.update_user_state(user_id, |user_state| {
+                    if *camera {
+                        user_state.webcam_enabled = false;
+                    } else {
+                        user_state.sharing_screen = false;
+                    }
+                });
+
+                publish_presence(
+                    state,
+                    &runtime,
+                    runtime.user_ids(),
+                    events::USER_VOICE_STATE_UPDATE,
+                    json!({ "channelId": runtime.id, "userId": user_id, "state": runtime.user_state(user_id) }),
+                )
+                .await;
+            }
+        }
+    }
+
+    Ok(())
+}
+
+#[derive(Deserialize)]
+pub struct ReactionInput {
+    emoji: String,
+}
+
+/// `voice.sendReaction`: a known emoji shown on the sender's card
+pub async fn send_reaction(session: &Session, input: ReactionInput) -> Result<()> {
+    let length = input.emoji.encode_utf16().count();
+    invariant(
+        (1..=32).contains(&length),
+        "BAD_REQUEST",
+        "emoji must be 1 to 32 characters",
+    )?;
+
+    let state = session.state();
+    permissions::needs_permission(&state.pool, session.user.id, "SEND_VOICE_REACTION").await?;
+
+    let (runtime, channel_id) = current_runtime(session).await?;
+    super::procedures::resolve_known_emoji(&state.pool, &input.emoji).await?;
+
+    publish_presence(
+        state,
+        &runtime,
+        runtime.user_ids(),
+        events::USER_VOICE_REACTION,
+        json!({ "channelId": channel_id, "userId": session.user.id, "emoji": input.emoji }),
+    )
+    .await;
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "mode", rename_all = "lowercase")]
+pub enum Quality {
+    Auto,
+    Layer {
+        #[serde(rename = "spatialLayer")]
+        spatial_layer: u8,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QualityInput {
+    remote_id: i64,
+    kind: StreamKind,
+    quality: Quality,
+}
+
+/// `voice.setConsumerQuality`: the simulcast layer to receive, or the best one (`auto`)
+pub async fn set_consumer_quality(session: &Session, input: QualityInput) -> Result<()> {
+    invariant(
+        matches!(
+            input.kind,
+            StreamKind::Video | StreamKind::Screen | StreamKind::ExternalVideo
+        ),
+        "BAD_REQUEST",
+        "Invalid stream kind",
+    )?;
+
+    let state = session.state();
+    let (runtime, _) = current_runtime(session).await?;
+    let settings = crate::settings::get(state).await?;
+
+    invariant(
+        settings
+            .get("webRtcSimulcastEnabled")
+            .and_then(Value::as_bool)
+            == Some(true),
+        "BAD_REQUEST",
+        "Simulcast is not enabled on this server",
+    )?;
+
+    let Some(consumer) = runtime.consumer(session.user.id, input.remote_id, input.kind) else {
+        return Err(TrpcError::new("NOT_FOUND", "Consumer not found"));
+    };
+
+    if consumer.r#type() != mediasoup::consumer::ConsumerType::Simulcast {
+        return Ok(());
+    }
+
+    let layers: Vec<u64> = runtime
+        .quality_layers(input.remote_id, input.kind)
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .filter_map(|layer| layer["spatialLayer"].as_u64())
+                .collect()
+        })
+        .unwrap_or_default();
+
+    invariant(
+        !layers.is_empty(),
+        "BAD_REQUEST",
+        "Consumer quality layers are not available",
+    )?;
+
+    let spatial = match input.quality {
+        Quality::Auto => *layers.last().unwrap_or(&0) as u8,
+        Quality::Layer { spatial_layer } => spatial_layer,
+    };
+
+    invariant(
+        layers.contains(&u64::from(spatial)),
+        "BAD_REQUEST",
+        "Invalid consumer quality layer",
+    )?;
+
+    consumer
+        .set_preferred_layers(ConsumerLayers {
+            spatial_layer: spatial,
+            temporal_layer: None,
+        })
+        .await
+        .map_err(|error| TrpcError::new("INTERNAL_SERVER_ERROR", &error.to_string()))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MoveInput {
+    user_id: i64,
+    channel_id: i64,
+}
+
+/// `voice.move`: a moderator sends someone in a call to another voice channel; their
+/// client then joins it, allowed by a 30 s grant even without `JOIN` there
+pub async fn move_user(session: &Session, input: MoveInput) -> Result<()> {
+    let state = session.state();
+    let pool = &state.pool;
+    permissions::needs_permission(pool, session.user.id, "MOVE_MEMBERS").await?;
+
+    // `loadVoiceMoveDestination`
+    let channel: Option<(String, i64)> =
+        sqlx::query_as("SELECT type, is_dm_channel FROM channels WHERE id = ? LIMIT 1")
+            .bind(input.channel_id)
+            .fetch_optional(pool)
+            .await?;
+    let Some((kind, is_dm)) = channel else {
+        return Err(TrpcError::new("NOT_FOUND", "Channel not found"));
+    };
+
+    invariant(
+        kind == "VOICE",
+        "BAD_REQUEST",
+        "Channel is not a voice channel",
+    )?;
+    invariant(
+        is_dm == 0,
+        "BAD_REQUEST",
+        "Cannot move a user into a direct message call",
+    )?;
+
+    // the mover must see the destination themselves; the target need not
+    permissions::assert_channel_access(state, input.channel_id, session.user.id).await?;
+    permissions::needs_channel_permission(pool, input.channel_id, session.user.id, "JOIN").await?;
+
+    // `moveVoiceUser`
+    invariant(
+        permissions::user_can(pool, input.user_id, "JOIN_VOICE_CHANNELS").await?,
+        "FORBIDDEN",
+        "Target user is not allowed to use voice channels",
+    )?;
+
+    let Some(runtime) = state.voice.runtime_of_user(input.user_id) else {
+        return Err(TrpcError::new(
+            "BAD_REQUEST",
+            "User is not in a voice channel",
+        ));
+    };
+
+    invariant(
+        runtime.id != input.channel_id,
+        "BAD_REQUEST",
+        "User is already in that channel",
+    )?;
+
+    state.voice.grant_move(input.user_id, input.channel_id);
+    publish_hidden_channel_to_user(state, input.user_id, input.channel_id).await?;
+
+    state.pubsub.publish_for(
+        vec![input.user_id],
+        events::USER_VOICE_MOVED,
+        json!({ "channelId": input.channel_id, "fromChannelId": runtime.id }),
+    );
+
+    tracing::info!(
+        "{} moved user {} to voice channel {}",
+        session.user.name,
+        input.user_id,
+        input.channel_id
+    );
+    Ok(())
+}
+
+/// `publishHiddenChannelToUser`: a channel the user cannot see appears for them, with
+/// its call
+async fn publish_hidden_channel_to_user(
+    state: &AppState,
+    user_id: i64,
+    channel_id: i64,
+) -> Result<()> {
+    if permissions::channel_user_can(&state.pool, channel_id, user_id, "VIEW_CHANNEL", false)
+        .await?
+    {
+        return Ok(());
+    }
+
+    let Some(row) = sqlx::query("SELECT * FROM channels WHERE id = ?")
+        .bind(channel_id)
+        .fetch_optional(&state.pool)
+        .await?
+    else {
+        return Ok(());
+    };
+
+    state.pubsub.publish_for(
+        vec![user_id],
+        events::CHANNEL_CREATE,
+        Value::Object(crate::schema::row("channels", &row)),
+    );
+    crate::publishers::sync_voice_state_for_viewers(state, channel_id, &[user_id], true);
+    Ok(())
 }

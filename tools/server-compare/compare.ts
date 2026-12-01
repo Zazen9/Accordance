@@ -13,6 +13,9 @@
 //   and both accounts' emoji events (writes; owner as channels)
 // - profiles: own profile, avatar and banner, and a password change that closes the
 //   connection and replaces the sign-in (writes; the password is changed back)
+// - voice: two accounts join a call, send and receive a stream (made-up RTP parameters),
+//   change state, react, move and leave, with both accounts' voice events (writes;
+//   owner as channels). Random media identifiers are normalized
 // - roles: role management as owner, assignment changing a member's private-channel
 //   access, and both accounts' role, user and channel events (writes; owner as channels)
 // values that legitimately differ per call (handshake hashes, versions, tokens, signed
@@ -342,6 +345,111 @@ const run = async (base: string) => {
     }
   }
 
+  if (scenario === 'voice') {
+    const member = await connect(base, env.ACCORDANCE_TEST_IDENTITY_2, env.ACCORDANCE_TEST_PASSWORD_2);
+    try {
+      const handshake = await member.call('query', 'others.handshake');
+      const memberJoin = await member.call('query', 'others.joinServer', { handshakeHash: handshake.result.data.handshakeHash });
+      const memberId = memberJoin.result.data.ownUserId;
+      const ownerId = joined.result.data.ownUserId;
+      const voiceTopics = ['voice.onJoin', 'voice.onLeave', 'voice.onUpdateState', 'voice.onReaction', 'voice.onMoved', 'voice.onChannelStateUpdate', 'channels.onCreate'];
+      for (const topic of voiceTopics) {
+        results[`owner ${topic}`] = await subscribe(topic);
+        results[`member ${topic}`] = await member.subscribe(topic);
+      }
+
+      results.notInVoice = await call('query', 'voice.getProducers');
+      results.joinText = await call('mutation', 'voice.join', { channelId: 1, state: { micMuted: false, soundMuted: false } });
+      results.joinMissing = await call('mutation', 'voice.join', { channelId: 9999, state: { micMuted: false, soundMuted: false } });
+      results.ownerJoin = await call('mutation', 'voice.join', { channelId: 3, state: { micMuted: false, soundMuted: true } });
+      const capabilities = (results.ownerJoin as any).result?.data?.routerRtpCapabilities;
+      if (!capabilities) throw new Error(`voice join failed on ${base}: ${JSON.stringify(results.ownerJoin)}`);
+      results.memberJoin = await member.call('mutation', 'voice.join', { channelId: 3, state: { micMuted: true, soundMuted: false } });
+
+      // producer events reach the room the connection was in when it subscribed
+      results['owner voice.onNewProducer'] = await subscribe('voice.onNewProducer');
+      results['member voice.onNewProducer'] = await member.subscribe('voice.onNewProducer');
+      results['member voice.onProducerClosed'] = await member.subscribe('voice.onProducerClosed');
+
+      results.produceNoTransport = await call('mutation', 'voice.produce', { transportId: 'x', kind: 'audio', rtpParameters: {} });
+      results.producerTransport = await call('mutation', 'voice.createProducerTransport');
+      const transportId = (results.producerTransport as any).result?.data?.id;
+      results.produce = await call('mutation', 'voice.produce', {
+        transportId,
+        kind: 'audio',
+        rtpParameters: {
+          mid: '0',
+          codecs: [{ mimeType: 'audio/opus', payloadType: 100, clockRate: 48000, channels: 2,
+            parameters: { minptime: 10, useinbandfec: 1 }, rtcpFeedback: [{ type: 'transport-cc', parameter: '' }] }],
+          headerExtensions: [{ uri: 'urn:ietf:params:rtp-hdrext:sdes:mid', id: 1, encrypt: false, parameters: {} }],
+          encodings: [{ ssrc: 11111111, dtx: false }],
+          rtcp: { cname: 'compare', reducedSize: true }
+        }
+      });
+      results.memberProducers = await member.call('query', 'voice.getProducers');
+      results.consumeNoTransport = await member.call('mutation', 'voice.consume', { kind: 'audio', remoteId: ownerId, rtpCapabilities: capabilities });
+      results.consumerTransport = await member.call('mutation', 'voice.createConsumerTransport');
+      results.consumeMissing = await member.call('mutation', 'voice.consume', { kind: 'video', remoteId: ownerId, rtpCapabilities: capabilities });
+      results.consume = await member.call('mutation', 'voice.consume', { kind: 'audio', remoteId: ownerId, rtpCapabilities: capabilities, paused: true });
+      results.pauseMissing = await member.call('mutation', 'voice.setConsumerPaused', { remoteId: ownerId, kind: 'video', paused: true });
+      results.qualityNoSimulcast = await member.call('mutation', 'voice.setConsumerQuality', { remoteId: ownerId, kind: 'video', quality: { mode: 'auto' } });
+      results.updateState = await call('mutation', 'voice.updateState', { micMuted: true, webcamEnabled: true });
+      results.react = await call('mutation', 'voice.sendReaction', { emoji: 'fox' });
+      results.reactUnknown = await call('mutation', 'voice.sendReaction', { emoji: 'Not An Emoji!' });
+
+      results.memberMoves = await member.call('mutation', 'voice.moveUser', { userId: ownerId, channelId: 4 });
+      results.moveToText = await call('mutation', 'voice.moveUser', { userId: memberId, channelId: 1 });
+      results.moveSame = await call('mutation', 'voice.moveUser', { userId: memberId, channelId: 3 });
+      results.move = await call('mutation', 'voice.moveUser', { userId: memberId, channelId: 4 });
+      results.memberJoinsMoved = await member.call('mutation', 'voice.join', { channelId: 4, state: { micMuted: false, soundMuted: false } });
+
+      // a camera whose sender loses ENABLE_WEBCAM stops (stopRevokedVoiceStreams)
+      results['owner voice.onProducerClosed'] = await subscribe('voice.onProducerClosed');
+      results.memberProducerTransport = await member.call('mutation', 'voice.createProducerTransport');
+      results.memberCamera = await member.call('mutation', 'voice.produce', {
+        transportId: (results.memberProducerTransport as any).result?.data?.id,
+        kind: 'video',
+        rtpParameters: {
+          mid: '1',
+          codecs: [{ mimeType: 'video/VP8', payloadType: 101, clockRate: 90000, parameters: {},
+            rtcpFeedback: [{ type: 'nack', parameter: '' }, { type: 'transport-cc', parameter: '' }] }],
+          headerExtensions: [{ uri: 'urn:ietf:params:rtp-hdrext:sdes:mid', id: 1, encrypt: false, parameters: {} }],
+          encodings: [{ ssrc: 22222222 }],
+          rtcp: { cname: 'compare-video', reducedSize: true }
+        }
+      });
+      results.memberCameraOn = await member.call('mutation', 'voice.updateState', { webcamEnabled: true });
+      results['member room 4 voice.onProducerClosed'] = await member.subscribe('voice.onProducerClosed');
+      const memberPermissions = ['JOIN_VOICE_CHANNELS', 'SEND_MESSAGES', 'UPLOAD_FILES', 'SET_PROFILE_IMAGE', 'SHARE_SCREEN', 'ENABLE_WEBCAM', 'SEND_VOICE_REACTION'];
+      const memberRole = (input: object) => call('mutation', 'roles.update', {
+        roleId: 2, name: 'Member', color: '#FFFFFF', permissions: memberPermissions,
+        storageQuotaOverrideEnabled: false, storageSpaceQuota: 0, ...input
+      });
+      results.revokeWebcam = await memberRole({ permissions: memberPermissions.filter((p) => p !== 'ENABLE_WEBCAM') });
+      await Bun.sleep(150);
+      results.cameraAfterRevoke = await call('query', 'voice.getProducers');
+      results.restoreWebcam = await memberRole({});
+      const closedVideo = (member.events['voice.onProducerClosed'] ?? []).some((event: any) => event.kind === 'video');
+      const cameraOff = (member.events['voice.onUpdateState'] ?? []).some(
+        (event: any) => event.userId === memberId && event.state?.webcamEnabled === false
+      );
+      if (!closedVideo || !cameraOff) {
+        throw new Error(`expected the revoked camera to stop on ${base}: closed ${closedVideo}, camera off ${cameraOff}`);
+      }
+
+      results.closeProducer = await call('mutation', 'voice.closeProducer', { kind: 'audio' });
+      results.closeAgain = await call('mutation', 'voice.closeProducer', { kind: 'audio' });
+      results.ownerLeave = await call('mutation', 'voice.leave');
+      results.ownerLeaveAgain = await call('mutation', 'voice.leave');
+      results.memberLeave = await member.call('mutation', 'voice.leave');
+      await Bun.sleep(200);
+      results.ownerEvents = events;
+      results.memberEvents = member.events;
+    } finally {
+      member.ws.close();
+    }
+  }
+
   if (scenario === 'roles') {
     const member = await connect(base, env.ACCORDANCE_TEST_IDENTITY_2, env.ACCORDANCE_TEST_PASSWORD_2);
     try {
@@ -598,8 +706,18 @@ const normalize = (value: unknown, key = ''): unknown => {
   if (key === 'id' && typeof value === 'string' && /^[0-9a-f-]{36}$/.test(value)) {
     return '<temporary id>';
   }
+  if (scenario === 'voice') {
+    if (typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value)) {
+      return '<media id>';
+    }
+    if (MEDIA_VOLATILE.has(key)) return '<per transport>';
+  }
   return value;
 };
+
+// fresh per transport, consumer or listener: ICE credentials, DTLS fingerprints, SSRCs,
+// candidate addresses and ports (each server listens on its own WebRTC port)
+const MEDIA_VOLATILE = new Set(['usernameFragment', 'password', 'value', 'ssrc', 'cname', 'port', 'address', 'ip', 'foundation', 'priority']);
 
 const differences: string[] = [];
 

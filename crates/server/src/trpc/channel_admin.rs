@@ -147,6 +147,18 @@ pub async fn add_channel(session: &Session, input: AddChannel) -> Result<Value> 
     .await?
     .ok_or_else(|| TrpcError::new("NOT_FOUND", "Category not found"))?;
     let id = row.get::<i64, _>("id");
+
+    // a voice channel gets its room before anyone hears of it; without one it goes again
+    if kind == "VOICE"
+        && let Err(error) = state.voice.create_runtime(id).await
+    {
+        sqlx::query("DELETE FROM channels WHERE id = ?")
+            .bind(id)
+            .execute(&state.pool)
+            .await?;
+        return Err(TrpcError::internal(error));
+    }
+
     let audience = permissions::affected_online_user_ids(state, id, "VIEW_CHANNEL").await?;
     state.pubsub.publish_for(
         audience,
@@ -231,6 +243,8 @@ pub async fn update_channel(session: &Session, input: UpdateChannel) -> Result<(
                 .pubsub
                 .publish_for(users, events::CHANNEL_CREATE, channel);
         }
+
+        super::voice::stop_revoked_streams(state).await?;
     }
     Ok(())
 }
@@ -256,6 +270,7 @@ pub async fn delete_channel(session: &Session, input: ChannelId) -> Result<()> {
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    super::voice::destroy_room(state, input.channel_id).await;
     state.pubsub.publish_for(
         all_users(state).await?,
         events::CHANNEL_DELETE,
@@ -285,6 +300,7 @@ pub async fn delete_category(session: &Session, input: CategoryId) -> Result<()>
     if !channels.is_empty() {
         let targets = all_users(state).await?;
         for id in channels {
+            super::voice::destroy_room(state, id).await;
             state
                 .pubsub
                 .publish_for(targets.clone(), events::CHANNEL_DELETE, Value::from(id));
@@ -602,5 +618,6 @@ async fn change_permissions(
     }
     tx.commit().await?;
     crate::publishers::publish_channel_access_change(state, channel_id, before).await?;
+    super::voice::stop_revoked_streams(state).await?;
     Ok(())
 }
