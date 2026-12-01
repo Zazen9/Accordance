@@ -82,12 +82,13 @@ reference backend before the latest subscription startup change.
 
 ## 4. Server members, direct messages and automatic sign-in
 
-**Status:** The working tree has the member list and DM UI wired to the reference
-server. Paused after fixing incoming conversation visibility. Retest receipt,
-replies and history with two accounts when work resumes. Opt-in automatic sign-in
-remains open.
+**Status:** The member list and DMs work against the reference server. On
+2026-12-01, two accounts in Chromium (release web bundle) checked sending, the
+incoming conversation appearing live, replies both ways and history after a fresh
+sign-in. Live member list updates and opt-in automatic sign-in remain open.
 
-- [ ] Verify member updates and private message sending, live receipt and history.
+- [x] Verify private message sending, live receipt, replies and history.
+- [ ] Verify member list updates live when members join, leave or are renamed.
 - [ ] Add opt-in automatic sign-in and validate sign-out and invalid-token recovery.
 
 ## 5. Core GUI, settings and customization

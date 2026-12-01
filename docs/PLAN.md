@@ -33,14 +33,13 @@ Mark the step being worked on with **(in progress)**.
   systems, with readable 1080p30 as the minimum and fallback. Keep the stricter
   native-to-native prototype criterion and validate each shipped path using a
   true 1080p60 source. Windows and macOS remain product targets.
-- **Paused checkpoint — members, direct messages and automatic sign-in**:
-  The member list, DM list and composer use the reference server's authenticated
-  APIs. The first Chromium run confirmed live member discovery, opening a DM
-  and sending. It exposed a missing incoming conversation entry. The client now
-  uses live messages to update conversation visibility, matching the reference
-  behavior. The web bundle builds and the retest was interrupted. Resume by
-  verifying incoming DMs, replies and history with two accounts.
-  Automatic sign-in remains open. Review opt-in token storage, sign-out and
+- **Members, direct messages and automatic sign-in**: DMs verified on
+  2026-12-01 with two accounts in Chromium (release web bundle at `/rust/`
+  behind a same-origin Bun proxy on 4998 to the reference server on 4995):
+  sending, the incoming conversation appearing live in the recipient's list,
+  replies both ways and history after a fresh sign-in, with no console errors.
+  Not yet checked: live member list updates, and DMs in the desktop build.
+  Next: automatic sign-in. Review opt-in token storage, sign-out and
   invalid-token behavior on web and desktop before implementation.
 - **(in progress) Linux release packaging**: the AppImage desktop entry now
   uses the `accordance` executable and icon name. The Blitz window reports the
@@ -1514,6 +1513,10 @@ let users select supported resolution and frame rate combinations, and show the 
 quality if the stream falls back to 1080p30.
 
 ## Status log
+
+- 2026-12-01: Committed the paused work (`21bdc25`). DM retest passed with two
+  accounts: live incoming conversation, replies both ways and history after
+  sign-in. Live member updates and automatic sign-in remain open.
 
 - 2026-12-01: Pause checkpoint after chat implementation and window state
   features. The user paused work and requested the checklist update. Incoming
