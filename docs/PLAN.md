@@ -39,8 +39,42 @@ Mark the step being worked on with **(in progress)**.
   sending, the incoming conversation appearing live in the recipient's list,
   replies both ways and history after a fresh sign-in, with no console errors.
   Not yet checked: live member list updates, and DMs in the desktop build.
-  Next: automatic sign-in. Review opt-in token storage, sign-out and
-  invalid-token behavior on web and desktop before implementation.
+  Automatic sign-in reviewed 2026-12-01; proposal below awaits the user's
+  confirmation before implementation.
+  - Reference behavior (`apps/client/src`): an opt-in "auto login" switch on
+    the connect screen stores the JWT in `localStorage`
+    (`sharkord-auto-login-token`). On start, `AutoLoginController` connects with
+    it once. Any failure clears the token and the switch. `cleanup()` in
+    `lib/trpc.ts` clears the token on every disconnect except page navigation.
+    Turning the switch off also clears it. The desktop (Tauri) app reuses this
+    webview storage. The server signs tokens for 7 days with no refresh, and
+    rejects them when the user's `tokenVersion` changes. Passwords are never
+    stored.
+  - Rust client today: the token lives only in memory (`Session`); there is
+    no sign-out control and no saved sign-in. `prefs.rs` explicitly excludes
+    credentials.
+  - Proposal:
+    1. A "Stay signed in" checkbox on the sign-in card, default off. It saves
+       the server address, identity and token only, never the password.
+    2. Storage: web uses `localStorage` under an `accordance-rs-` key so it
+       does not collide with the React client on the same origin. Desktop
+       uses the OS credential store through the `keyring` crate (Secret
+       Service on Linux, Credential Manager, Keychain). If no credential store
+       is available, the checkbox is disabled with a short explanation; no
+       plaintext fallback.
+    3. Start-up: with a saved token, show a "Signing in…" card and run the
+       normal `Session::connect` + `login::join`. UNAUTHORIZED/FORBIDDEN
+       (expired, revoked, banned) clears it and opens sign-in with a notice.
+       A network failure keeps the token and offers Retry or Sign in manually,
+       unlike the reference, which clears on any failure.
+    4. Sign out: a control on the server header card ("Signed in as …")
+       leaves voice, closes the session, clears the saved token and returns to
+       sign-in. Kick (4000) and ban (4001) also clear it.
+    5. Expiry: the saved sign-in lasts up to 7 days from the last password
+       sign-in; afterwards the user signs in again.
+  - Verify: web reload and desktop restart sign in automatically; sign-out
+    clears; an edited/expired token falls back to sign-in with a notice;
+    the backend stopped at start-up keeps the token and offers Retry.
 - **(in progress) Linux release packaging**: the AppImage desktop entry now
   uses the `accordance` executable and icon name. The Blitz window reports the
   same Wayland application ID. The bundled icon uses the same Chord emblem as
@@ -1513,6 +1547,9 @@ let users select supported resolution and frame rate combinations, and show the 
 quality if the stream falls back to 1080p30.
 
 ## Status log
+
+- 2026-12-01: Reviewed automatic sign-in against the reference client and
+  wrote a proposal under Immediate next steps; awaiting confirmation.
 
 - 2026-12-01: Committed the paused work (`21bdc25`). DM retest passed with two
   accounts: live incoming conversation, replies both ways and history after
