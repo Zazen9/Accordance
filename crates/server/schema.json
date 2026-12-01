@@ -1,0 +1,1223 @@
+{
+  "activity_log": [
+    {
+      "key": "id",
+      "column": "id",
+      "type": "number"
+    },
+    {
+      "key": "userId",
+      "column": "user_id",
+      "type": "number"
+    },
+    {
+      "key": "type",
+      "column": "type",
+      "type": "string"
+    },
+    {
+      "key": "details",
+      "column": "details",
+      "type": "json"
+    },
+    {
+      "key": "ip",
+      "column": "ip",
+      "type": "string"
+    },
+    {
+      "key": "createdAt",
+      "column": "created_at",
+      "type": "number"
+    }
+  ],
+  "categories": [
+    {
+      "key": "id",
+      "column": "id",
+      "type": "number"
+    },
+    {
+      "key": "name",
+      "column": "name",
+      "type": "string"
+    },
+    {
+      "key": "position",
+      "column": "position",
+      "type": "number"
+    },
+    {
+      "key": "createdAt",
+      "column": "created_at",
+      "type": "number"
+    },
+    {
+      "key": "updatedAt",
+      "column": "updated_at",
+      "type": "number"
+    }
+  ],
+  "channel_read_states": [
+    {
+      "key": "userId",
+      "column": "user_id",
+      "type": "number"
+    },
+    {
+      "key": "channelId",
+      "column": "channel_id",
+      "type": "number"
+    },
+    {
+      "key": "lastReadMessageId",
+      "column": "last_read_message_id",
+      "type": "number"
+    },
+    {
+      "key": "lastReadAt",
+      "column": "last_read_at",
+      "type": "number"
+    }
+  ],
+  "channel_role_permissions": [
+    {
+      "key": "channelId",
+      "column": "channel_id",
+      "type": "number"
+    },
+    {
+      "key": "roleId",
+      "column": "role_id",
+      "type": "number"
+    },
+    {
+      "key": "permission",
+      "column": "permission",
+      "type": "string"
+    },
+    {
+      "key": "allow",
+      "column": "allow",
+      "type": "boolean"
+    },
+    {
+      "key": "createdAt",
+      "column": "created_at",
+      "type": "number"
+    },
+    {
+      "key": "updatedAt",
+      "column": "updated_at",
+      "type": "number"
+    }
+  ],
+  "channel_user_permissions": [
+    {
+      "key": "channelId",
+      "column": "channel_id",
+      "type": "number"
+    },
+    {
+      "key": "userId",
+      "column": "user_id",
+      "type": "number"
+    },
+    {
+      "key": "permission",
+      "column": "permission",
+      "type": "string"
+    },
+    {
+      "key": "allow",
+      "column": "allow",
+      "type": "boolean"
+    },
+    {
+      "key": "createdAt",
+      "column": "created_at",
+      "type": "number"
+    },
+    {
+      "key": "updatedAt",
+      "column": "updated_at",
+      "type": "number"
+    }
+  ],
+  "channels": [
+    {
+      "key": "id",
+      "column": "id",
+      "type": "number"
+    },
+    {
+      "key": "type",
+      "column": "type",
+      "type": "string"
+    },
+    {
+      "key": "name",
+      "column": "name",
+      "type": "string"
+    },
+    {
+      "key": "topic",
+      "column": "topic",
+      "type": "string"
+    },
+    {
+      "key": "private",
+      "column": "private",
+      "type": "boolean"
+    },
+    {
+      "key": "isDm",
+      "column": "is_dm_channel",
+      "type": "boolean"
+    },
+    {
+      "key": "position",
+      "column": "position",
+      "type": "number"
+    },
+    {
+      "key": "categoryId",
+      "column": "category_id",
+      "type": "number"
+    },
+    {
+      "key": "createdAt",
+      "column": "created_at",
+      "type": "number"
+    },
+    {
+      "key": "updatedAt",
+      "column": "updated_at",
+      "type": "number"
+    }
+  ],
+  "direct_messages": [
+    {
+      "key": "channelId",
+      "column": "channel_id",
+      "type": "number"
+    },
+    {
+      "key": "userOneId",
+      "column": "user_one_id",
+      "type": "number"
+    },
+    {
+      "key": "userTwoId",
+      "column": "user_two_id",
+      "type": "number"
+    },
+    {
+      "key": "userOneClosedAt",
+      "column": "user_one_closed_at",
+      "type": "number"
+    },
+    {
+      "key": "userTwoClosedAt",
+      "column": "user_two_closed_at",
+      "type": "number"
+    },
+    {
+      "key": "createdAt",
+      "column": "created_at",
+      "type": "number"
+    }
+  ],
+  "emojis": [
+    {
+      "key": "id",
+      "column": "id",
+      "type": "number"
+    },
+    {
+      "key": "name",
+      "column": "name",
+      "type": "string"
+    },
+    {
+      "key": "fileId",
+      "column": "file_id",
+      "type": "number"
+    },
+    {
+      "key": "userId",
+      "column": "user_id",
+      "type": "number"
+    },
+    {
+      "key": "createdAt",
+      "column": "created_at",
+      "type": "number"
+    },
+    {
+      "key": "updatedAt",
+      "column": "updated_at",
+      "type": "number"
+    }
+  ],
+  "files": [
+    {
+      "key": "id",
+      "column": "id",
+      "type": "number"
+    },
+    {
+      "key": "name",
+      "column": "name",
+      "type": "string"
+    },
+    {
+      "key": "originalName",
+      "column": "original_name",
+      "type": "string"
+    },
+    {
+      "key": "md5",
+      "column": "md5",
+      "type": "string"
+    },
+    {
+      "key": "userId",
+      "column": "user_id",
+      "type": "number"
+    },
+    {
+      "key": "pluginId",
+      "column": "plugin_id",
+      "type": "string"
+    },
+    {
+      "key": "size",
+      "column": "size",
+      "type": "number"
+    },
+    {
+      "key": "mimeType",
+      "column": "mime_type",
+      "type": "string"
+    },
+    {
+      "key": "extension",
+      "column": "extension",
+      "type": "string"
+    },
+    {
+      "key": "createdAt",
+      "column": "created_at",
+      "type": "number"
+    },
+    {
+      "key": "updatedAt",
+      "column": "updated_at",
+      "type": "number"
+    }
+  ],
+  "invites": [
+    {
+      "key": "id",
+      "column": "id",
+      "type": "number"
+    },
+    {
+      "key": "code",
+      "column": "code",
+      "type": "string"
+    },
+    {
+      "key": "creatorId",
+      "column": "creator_id",
+      "type": "number"
+    },
+    {
+      "key": "roleId",
+      "column": "role_id",
+      "type": "number"
+    },
+    {
+      "key": "maxUses",
+      "column": "max_uses",
+      "type": "number"
+    },
+    {
+      "key": "uses",
+      "column": "uses",
+      "type": "number"
+    },
+    {
+      "key": "expiresAt",
+      "column": "expires_at",
+      "type": "number"
+    },
+    {
+      "key": "createdAt",
+      "column": "created_at",
+      "type": "number"
+    }
+  ],
+  "logins": [
+    {
+      "key": "id",
+      "column": "id",
+      "type": "number"
+    },
+    {
+      "key": "userId",
+      "column": "user_id",
+      "type": "number"
+    },
+    {
+      "key": "userAgent",
+      "column": "user_agent",
+      "type": "string"
+    },
+    {
+      "key": "os",
+      "column": "os",
+      "type": "string"
+    },
+    {
+      "key": "device",
+      "column": "device",
+      "type": "string"
+    },
+    {
+      "key": "ip",
+      "column": "ip",
+      "type": "string"
+    },
+    {
+      "key": "hostname",
+      "column": "hostname",
+      "type": "string"
+    },
+    {
+      "key": "city",
+      "column": "city",
+      "type": "string"
+    },
+    {
+      "key": "region",
+      "column": "region",
+      "type": "string"
+    },
+    {
+      "key": "country",
+      "column": "country",
+      "type": "string"
+    },
+    {
+      "key": "loc",
+      "column": "loc",
+      "type": "string"
+    },
+    {
+      "key": "org",
+      "column": "org",
+      "type": "string"
+    },
+    {
+      "key": "postal",
+      "column": "postal",
+      "type": "string"
+    },
+    {
+      "key": "timezone",
+      "column": "timezone",
+      "type": "string"
+    },
+    {
+      "key": "createdAt",
+      "column": "created_at",
+      "type": "number"
+    },
+    {
+      "key": "updatedAt",
+      "column": "updated_at",
+      "type": "number"
+    }
+  ],
+  "message_files": [
+    {
+      "key": "messageId",
+      "column": "message_id",
+      "type": "number"
+    },
+    {
+      "key": "fileId",
+      "column": "file_id",
+      "type": "number"
+    },
+    {
+      "key": "createdAt",
+      "column": "created_at",
+      "type": "number"
+    },
+    {
+      "key": "updatedAt",
+      "column": "updated_at",
+      "type": "number"
+    }
+  ],
+  "message_reactions": [
+    {
+      "key": "messageId",
+      "column": "message_id",
+      "type": "number"
+    },
+    {
+      "key": "userId",
+      "column": "user_id",
+      "type": "number"
+    },
+    {
+      "key": "pluginId",
+      "column": "plugin_id",
+      "type": "string"
+    },
+    {
+      "key": "emoji",
+      "column": "emoji",
+      "type": "string"
+    },
+    {
+      "key": "fileId",
+      "column": "file_id",
+      "type": "number"
+    },
+    {
+      "key": "createdAt",
+      "column": "created_at",
+      "type": "number"
+    }
+  ],
+  "messages": [
+    {
+      "key": "id",
+      "column": "id",
+      "type": "number"
+    },
+    {
+      "key": "content",
+      "column": "content",
+      "type": "string"
+    },
+    {
+      "key": "userId",
+      "column": "user_id",
+      "type": "number"
+    },
+    {
+      "key": "pluginId",
+      "column": "plugin_id",
+      "type": "string"
+    },
+    {
+      "key": "pluginComponents",
+      "column": "plugin_components",
+      "type": "json"
+    },
+    {
+      "key": "channelId",
+      "column": "channel_id",
+      "type": "number"
+    },
+    {
+      "key": "parentMessageId",
+      "column": "parent_message_id",
+      "type": "number"
+    },
+    {
+      "key": "replyToMessageId",
+      "column": "reply_to_message_id",
+      "type": "number"
+    },
+    {
+      "key": "editable",
+      "column": "editable",
+      "type": "boolean"
+    },
+    {
+      "key": "metadata",
+      "column": "metadata",
+      "type": "json"
+    },
+    {
+      "key": "createdAt",
+      "column": "created_at",
+      "type": "number"
+    },
+    {
+      "key": "updatedAt",
+      "column": "updated_at",
+      "type": "number"
+    },
+    {
+      "key": "pinned",
+      "column": "pinned",
+      "type": "boolean"
+    },
+    {
+      "key": "pinnedAt",
+      "column": "pinned_at",
+      "type": "number"
+    },
+    {
+      "key": "pinnedBy",
+      "column": "pinned_by",
+      "type": "number"
+    },
+    {
+      "key": "editedAt",
+      "column": "edited_at",
+      "type": "number"
+    },
+    {
+      "key": "editedBy",
+      "column": "edited_by",
+      "type": "number"
+    }
+  ],
+  "metrics_samples": [
+    {
+      "key": "timestamp",
+      "column": "timestamp",
+      "type": "number"
+    },
+    {
+      "key": "cpu",
+      "column": "cpu",
+      "type": "number"
+    },
+    {
+      "key": "memory",
+      "column": "memory",
+      "type": "number"
+    },
+    {
+      "key": "systemCpu",
+      "column": "system_cpu",
+      "type": "number"
+    },
+    {
+      "key": "systemMemoryUsed",
+      "column": "system_memory_used",
+      "type": "number"
+    },
+    {
+      "key": "systemMemoryTotal",
+      "column": "system_memory_total",
+      "type": "number"
+    },
+    {
+      "key": "workerCpu",
+      "column": "worker_cpu",
+      "type": "number"
+    },
+    {
+      "key": "workerMemory",
+      "column": "worker_memory",
+      "type": "number"
+    },
+    {
+      "key": "voiceRx",
+      "column": "voice_rx",
+      "type": "number"
+    },
+    {
+      "key": "voiceTx",
+      "column": "voice_tx",
+      "type": "number"
+    },
+    {
+      "key": "onlineUsers",
+      "column": "online_users",
+      "type": "number"
+    },
+    {
+      "key": "voiceUsers",
+      "column": "voice_users",
+      "type": "number"
+    },
+    {
+      "key": "voiceProducers",
+      "column": "voice_producers",
+      "type": "number"
+    },
+    {
+      "key": "voiceConsumers",
+      "column": "voice_consumers",
+      "type": "number"
+    },
+    {
+      "key": "eventLoopLag",
+      "column": "event_loop_lag",
+      "type": "number"
+    }
+  ],
+  "oidc_handoffs": [
+    {
+      "key": "code",
+      "column": "code",
+      "type": "string"
+    },
+    {
+      "key": "token",
+      "column": "token",
+      "type": "string"
+    },
+    {
+      "key": "state",
+      "column": "state",
+      "type": "string"
+    },
+    {
+      "key": "expiresAt",
+      "column": "expires_at",
+      "type": "number"
+    }
+  ],
+  "oidc_transactions": [
+    {
+      "key": "state",
+      "column": "state",
+      "type": "string"
+    },
+    {
+      "key": "nonce",
+      "column": "nonce",
+      "type": "string"
+    },
+    {
+      "key": "codeVerifier",
+      "column": "code_verifier",
+      "type": "string"
+    },
+    {
+      "key": "redirectUri",
+      "column": "redirect_uri",
+      "type": "string"
+    },
+    {
+      "key": "expiresAt",
+      "column": "expires_at",
+      "type": "number"
+    }
+  ],
+  "plugin_capabilities": [
+    {
+      "key": "pluginId",
+      "column": "plugin_id",
+      "type": "string"
+    },
+    {
+      "key": "type",
+      "column": "type",
+      "type": "string"
+    },
+    {
+      "key": "name",
+      "column": "name",
+      "type": "string"
+    },
+    {
+      "key": "mode",
+      "column": "mode",
+      "type": "string"
+    },
+    {
+      "key": "updatedAt",
+      "column": "updated_at",
+      "type": "number"
+    }
+  ],
+  "plugin_capability_roles": [
+    {
+      "key": "pluginId",
+      "column": "plugin_id",
+      "type": "string"
+    },
+    {
+      "key": "type",
+      "column": "type",
+      "type": "string"
+    },
+    {
+      "key": "name",
+      "column": "name",
+      "type": "string"
+    },
+    {
+      "key": "roleId",
+      "column": "role_id",
+      "type": "number"
+    },
+    {
+      "key": "createdAt",
+      "column": "created_at",
+      "type": "number"
+    }
+  ],
+  "plugin_data": [
+    {
+      "key": "pluginId",
+      "column": "plugin_id",
+      "type": "string"
+    },
+    {
+      "key": "enabled",
+      "column": "enabled",
+      "type": "boolean"
+    },
+    {
+      "key": "settings",
+      "column": "settings",
+      "type": "json"
+    },
+    {
+      "key": "version",
+      "column": "version",
+      "type": "string"
+    }
+  ],
+  "plugin_storage": [
+    {
+      "key": "pluginId",
+      "column": "plugin_id",
+      "type": "string"
+    },
+    {
+      "key": "key",
+      "column": "key",
+      "type": "string"
+    },
+    {
+      "key": "value",
+      "column": "value",
+      "type": "json"
+    },
+    {
+      "key": "updatedAt",
+      "column": "updated_at",
+      "type": "number"
+    }
+  ],
+  "plugin_user_data": [
+    {
+      "key": "pluginId",
+      "column": "plugin_id",
+      "type": "string"
+    },
+    {
+      "key": "userId",
+      "column": "user_id",
+      "type": "number"
+    },
+    {
+      "key": "data",
+      "column": "data",
+      "type": "json"
+    },
+    {
+      "key": "updatedAt",
+      "column": "updated_at",
+      "type": "number"
+    }
+  ],
+  "role_permissions": [
+    {
+      "key": "roleId",
+      "column": "role_id",
+      "type": "number"
+    },
+    {
+      "key": "permission",
+      "column": "permission",
+      "type": "string"
+    },
+    {
+      "key": "createdAt",
+      "column": "created_at",
+      "type": "number"
+    },
+    {
+      "key": "updatedAt",
+      "column": "updated_at",
+      "type": "number"
+    }
+  ],
+  "roles": [
+    {
+      "key": "id",
+      "column": "id",
+      "type": "number"
+    },
+    {
+      "key": "name",
+      "column": "name",
+      "type": "string"
+    },
+    {
+      "key": "color",
+      "column": "color",
+      "type": "string"
+    },
+    {
+      "key": "isPersistent",
+      "column": "is_persistent",
+      "type": "boolean"
+    },
+    {
+      "key": "isDefault",
+      "column": "is_default",
+      "type": "boolean"
+    },
+    {
+      "key": "storageQuotaOverrideEnabled",
+      "column": "storage_quota_override_enabled",
+      "type": "boolean"
+    },
+    {
+      "key": "storageSpaceQuota",
+      "column": "storage_space_quota",
+      "type": "number"
+    },
+    {
+      "key": "createdAt",
+      "column": "created_at",
+      "type": "number"
+    },
+    {
+      "key": "updatedAt",
+      "column": "updated_at",
+      "type": "number"
+    }
+  ],
+  "settings": [
+    {
+      "key": "name",
+      "column": "name",
+      "type": "string"
+    },
+    {
+      "key": "description",
+      "column": "description",
+      "type": "string"
+    },
+    {
+      "key": "password",
+      "column": "password",
+      "type": "string"
+    },
+    {
+      "key": "onlyAskForPasswordOnFirstJoin",
+      "column": "only_ask_for_password_on_first_join",
+      "type": "boolean"
+    },
+    {
+      "key": "serverId",
+      "column": "server_id",
+      "type": "string"
+    },
+    {
+      "key": "secretToken",
+      "column": "secret_token",
+      "type": "string"
+    },
+    {
+      "key": "logoId",
+      "column": "logo_id",
+      "type": "number"
+    },
+    {
+      "key": "allowNewUsers",
+      "column": "allow_new_users",
+      "type": "boolean"
+    },
+    {
+      "key": "directMessagesEnabled",
+      "column": "direct_messages_enabled",
+      "type": "boolean"
+    },
+    {
+      "key": "storageUploadEnabled",
+      "column": "storage_uploads_enabled",
+      "type": "boolean"
+    },
+    {
+      "key": "storageQuota",
+      "column": "storage_quota",
+      "type": "number"
+    },
+    {
+      "key": "storageUploadMaxFileSize",
+      "column": "storage_upload_max_file_size",
+      "type": "number"
+    },
+    {
+      "key": "storageMaxAvatarSize",
+      "column": "storage_max_avatar_size",
+      "type": "number"
+    },
+    {
+      "key": "storageMaxBannerSize",
+      "column": "storage_max_banner_size",
+      "type": "number"
+    },
+    {
+      "key": "storageMaxFilesPerMessage",
+      "column": "storage_max_files_per_message",
+      "type": "number"
+    },
+    {
+      "key": "storageFileSharingInDirectMessages",
+      "column": "storage_file_sharing_in_direct_messages",
+      "type": "boolean"
+    },
+    {
+      "key": "storageSpaceQuotaByUser",
+      "column": "storage_space_quota_by_user",
+      "type": "number"
+    },
+    {
+      "key": "storageOverflowAction",
+      "column": "storage_overflow_action",
+      "type": "string"
+    },
+    {
+      "key": "enablePlugins",
+      "column": "enable_plugins",
+      "type": "boolean"
+    },
+    {
+      "key": "enableSearch",
+      "column": "enable_search",
+      "type": "boolean"
+    },
+    {
+      "key": "enableLinkPreviews",
+      "column": "enable_link_previews",
+      "type": "boolean"
+    },
+    {
+      "key": "metricsEnabled",
+      "column": "metrics_enabled",
+      "type": "boolean"
+    },
+    {
+      "key": "webRtcSimulcastEnabled",
+      "column": "web_rtc_simulcast_enabled",
+      "type": "boolean"
+    },
+    {
+      "key": "showWelcomeDialog",
+      "column": "show_welcome_dialog",
+      "type": "boolean"
+    },
+    {
+      "key": "storageSignedUrlsEnabled",
+      "column": "storage_signed_urls_enabled",
+      "type": "boolean"
+    },
+    {
+      "key": "storageSignedUrlsTtlSeconds",
+      "column": "storage_signed_urls_ttl_seconds",
+      "type": "number"
+    },
+    {
+      "key": "storageSignedUrlsIncludeAssets",
+      "column": "storage_signed_urls_include_assets",
+      "type": "boolean"
+    },
+    {
+      "key": "storageImageOptimizationEnabled",
+      "column": "storage_image_optimization_enabled",
+      "type": "boolean"
+    },
+    {
+      "key": "storageImageOptimizationQuality",
+      "column": "storage_image_optimization_quality",
+      "type": "number"
+    },
+    {
+      "key": "storageMediaProxyEnabled",
+      "column": "storage_media_proxy_enabled",
+      "type": "boolean"
+    },
+    {
+      "key": "storageMediaProxyMaxSize",
+      "column": "storage_media_proxy_max_size",
+      "type": "number"
+    },
+    {
+      "key": "storageMediaProxyTimeoutSeconds",
+      "column": "storage_media_proxy_timeout_seconds",
+      "type": "number"
+    },
+    {
+      "key": "storageMediaProxyCacheSeconds",
+      "column": "storage_media_proxy_cache_seconds",
+      "type": "number"
+    },
+    {
+      "key": "storageMediaProxyMaxRedirects",
+      "column": "storage_media_proxy_max_redirects",
+      "type": "number"
+    },
+    {
+      "key": "rateLimiters",
+      "column": "rate_limiters",
+      "type": "json"
+    },
+    {
+      "key": "serverWizardCompleted",
+      "column": "server_wizard_completed",
+      "type": "boolean"
+    }
+  ],
+  "thread_followers": [
+    {
+      "key": "userId",
+      "column": "user_id",
+      "type": "number"
+    },
+    {
+      "key": "parentMessageId",
+      "column": "parent_message_id",
+      "type": "number"
+    },
+    {
+      "key": "lastReadMessageId",
+      "column": "last_read_message_id",
+      "type": "number"
+    },
+    {
+      "key": "hasUnreadMention",
+      "column": "has_unread_mention",
+      "type": "boolean"
+    },
+    {
+      "key": "lastReplyAt",
+      "column": "last_reply_at",
+      "type": "number"
+    },
+    {
+      "key": "createdAt",
+      "column": "created_at",
+      "type": "number"
+    }
+  ],
+  "user_roles": [
+    {
+      "key": "userId",
+      "column": "user_id",
+      "type": "number"
+    },
+    {
+      "key": "roleId",
+      "column": "role_id",
+      "type": "number"
+    },
+    {
+      "key": "createdAt",
+      "column": "created_at",
+      "type": "number"
+    }
+  ],
+  "users": [
+    {
+      "key": "id",
+      "column": "id",
+      "type": "number"
+    },
+    {
+      "key": "identity",
+      "column": "identity",
+      "type": "string"
+    },
+    {
+      "key": "password",
+      "column": "password",
+      "type": "string"
+    },
+    {
+      "key": "name",
+      "column": "name",
+      "type": "string"
+    },
+    {
+      "key": "avatarId",
+      "column": "avatar_id",
+      "type": "number"
+    },
+    {
+      "key": "bannerId",
+      "column": "banner_id",
+      "type": "number"
+    },
+    {
+      "key": "bio",
+      "column": "bio",
+      "type": "string"
+    },
+    {
+      "key": "banned",
+      "column": "banned",
+      "type": "boolean"
+    },
+    {
+      "key": "banReason",
+      "column": "ban_reason",
+      "type": "string"
+    },
+    {
+      "key": "bannedAt",
+      "column": "banned_at",
+      "type": "number"
+    },
+    {
+      "key": "tokenVersion",
+      "column": "token_version",
+      "type": "number"
+    },
+    {
+      "key": "oidcSub",
+      "column": "oidc_sub",
+      "type": "string"
+    },
+    {
+      "key": "oidcIssuer",
+      "column": "oidc_issuer",
+      "type": "string"
+    },
+    {
+      "key": "passwordSet",
+      "column": "password_set",
+      "type": "boolean"
+    },
+    {
+      "key": "profileColor",
+      "column": "profile_color",
+      "type": "string"
+    },
+    {
+      "key": "lastLoginAt",
+      "column": "last_login_at",
+      "type": "number"
+    },
+    {
+      "key": "createdAt",
+      "column": "created_at",
+      "type": "number"
+    },
+    {
+      "key": "updatedAt",
+      "column": "updated_at",
+      "type": "number"
+    }
+  ]
+}

@@ -1,0 +1,631 @@
+//! Reads ported from the reference server's `db/queries`, one function per query there,
+//! returning the same JSON. Named after their originals so they can be compared.
+
+use crate::{schema, settings, state::AppState};
+use serde_json::{Map, Value, json};
+use sqlx::{Row, SqlitePool};
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+pub const OWNER_ROLE_ID: i64 = 1;
+
+/// `ChannelPermission`, in declaration order
+pub const CHANNEL_PERMISSIONS: &[&str] = &[
+    "VIEW_CHANNEL",
+    "SEND_MESSAGES",
+    "JOIN",
+    "SPEAK",
+    "SHARE_SCREEN",
+    "WEBCAM",
+];
+
+type Result<T> = std::result::Result<T, sqlx::Error>;
+
+/// the columns of a signed-in user the server itself needs
+#[derive(Debug, Clone)]
+pub struct User {
+    pub id: i64,
+    pub name: String,
+    pub password: String,
+    pub banned: bool,
+    pub token_version: i64,
+    pub password_set: bool,
+}
+
+fn user_from_row(row: &sqlx::sqlite::SqliteRow) -> User {
+    User {
+        id: row.get("id"),
+        name: row.get("name"),
+        password: row.get("password"),
+        banned: row.get::<i64, _>("banned") != 0,
+        token_version: row.get("token_version"),
+        password_set: row.get::<i64, _>("password_set") != 0,
+    }
+}
+
+const USER_COLUMNS: &str = "id, name, password, banned, token_version, password_set";
+
+pub async fn get_user_by_id(pool: &SqlitePool, id: i64) -> Result<Option<User>> {
+    let row = sqlx::query(&format!(
+        "SELECT {USER_COLUMNS} FROM users WHERE id = ? LIMIT 1"
+    ))
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
+
+    Ok(row.as_ref().map(user_from_row))
+}
+
+pub async fn get_user_by_identity(pool: &SqlitePool, identity: &str) -> Result<Option<User>> {
+    let row = sqlx::query(&format!(
+        "SELECT {USER_COLUMNS} FROM users WHERE identity = ? LIMIT 1"
+    ))
+    .bind(identity)
+    .fetch_optional(pool)
+    .await?;
+
+    Ok(row.as_ref().map(user_from_row))
+}
+
+/// `getUserByToken`: the token's user while the token is valid, the user exists, is not
+/// banned, and the token carries the user's current `tokenVersion`
+pub async fn get_user_by_token(state: &AppState, token: &str) -> Result<Option<User>> {
+    let Some(claims) = crate::auth::verify_token(&state.secret, token) else {
+        return Ok(None);
+    };
+
+    let Some(user) = get_user_by_id(&state.pool, claims.user_id).await? else {
+        return Ok(None);
+    };
+
+    if user.banned || claims.token_version != user.token_version {
+        return Ok(None);
+    }
+
+    Ok(Some(user))
+}
+
+pub async fn get_user_role_ids(pool: &SqlitePool, user_id: i64) -> Result<Vec<i64>> {
+    sqlx::query_scalar("SELECT role_id FROM user_roles WHERE user_id = ?")
+        .bind(user_id)
+        .fetch_all(pool)
+        .await
+}
+
+/// `getDirectMessageChannelIdsForUser`
+pub async fn get_dm_channel_ids_for_user(pool: &SqlitePool, user_id: i64) -> Result<Vec<i64>> {
+    sqlx::query_scalar(
+        "SELECT channel_id FROM direct_messages WHERE user_one_id = ? OR user_two_id = ?",
+    )
+    .bind(user_id)
+    .bind(user_id)
+    .fetch_all(pool)
+    .await
+}
+
+fn placeholders(count: usize) -> String {
+    vec!["?"; count].join(", ")
+}
+
+/// `getChannelsForUser`: public channels, the user's DMs, and private channels where the
+/// user's own `VIEW_CHANNEL` override, else any of their roles', allows it. The owner
+/// sees every channel but other people's DMs.
+pub async fn get_channels_for_user(pool: &SqlitePool, user_id: i64) -> Result<Vec<Value>> {
+    let role_ids = get_user_role_ids(pool, user_id).await?;
+    let dm_ids: HashSet<i64> = get_dm_channel_ids_for_user(pool, user_id)
+        .await?
+        .into_iter()
+        .collect();
+    let channels = sqlx::query("SELECT * FROM channels")
+        .fetch_all(pool)
+        .await?;
+
+    if role_ids.contains(&OWNER_ROLE_ID) {
+        return Ok(channels
+            .iter()
+            .filter(|row| {
+                row.get::<i64, _>("is_dm_channel") == 0 || dm_ids.contains(&row.get("id"))
+            })
+            .map(|row| Value::Object(schema::row("channels", row)))
+            .collect());
+    }
+
+    let (user_map, role_map) = view_permissions(pool, user_id, &role_ids).await?;
+
+    Ok(channels
+        .iter()
+        .filter(|row| {
+            let id: i64 = row.get("id");
+
+            if row.get::<i64, _>("private") == 0 || dm_ids.contains(&id) {
+                return true;
+            }
+
+            user_map
+                .get(&id)
+                .copied()
+                .unwrap_or_else(|| role_map.get(&id).copied().unwrap_or(false))
+        })
+        .map(|row| Value::Object(schema::row("channels", row)))
+        .collect())
+}
+
+/// `getPermissions` for `VIEW_CHANNEL` over every channel: the user's overrides, and the
+/// roles' grants OR-ed together
+async fn view_permissions(
+    pool: &SqlitePool,
+    user_id: i64,
+    role_ids: &[i64],
+) -> Result<(HashMap<i64, bool>, HashMap<i64, bool>)> {
+    let user_rows = sqlx::query(
+        "SELECT channel_id, allow FROM channel_user_permissions
+         WHERE user_id = ? AND permission = 'VIEW_CHANNEL'",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await?;
+
+    let user_map = user_rows
+        .iter()
+        .map(|row| (row.get("channel_id"), row.get::<i64, _>("allow") != 0))
+        .collect();
+
+    let mut role_map = HashMap::new();
+
+    if !role_ids.is_empty() {
+        let sql = format!(
+            "SELECT channel_id, allow FROM channel_role_permissions
+             WHERE role_id IN ({}) AND permission = 'VIEW_CHANNEL'",
+            placeholders(role_ids.len())
+        );
+        let mut query = sqlx::query(&sql);
+
+        for id in role_ids {
+            query = query.bind(id);
+        }
+
+        for row in query.fetch_all(pool).await? {
+            let entry = role_map
+                .entry(row.get::<i64, _>("channel_id"))
+                .or_insert(false);
+            *entry = *entry || row.get::<i64, _>("allow") != 0;
+        }
+    }
+
+    Ok((user_map, role_map))
+}
+
+/// `getAllChannelUserPermissions`: every channel's resolved channel permissions for the
+/// user (user override, else roles OR-ed, else false; all true in the user's DMs)
+pub async fn get_all_channel_user_permissions(pool: &SqlitePool, user_id: i64) -> Result<Value> {
+    let role_ids = get_user_role_ids(pool, user_id).await?;
+    let dm_ids: HashSet<i64> = get_dm_channel_ids_for_user(pool, user_id)
+        .await?
+        .into_iter()
+        .collect();
+    let channels = sqlx::query("SELECT id, is_dm_channel FROM channels")
+        .fetch_all(pool)
+        .await?;
+
+    let mut user_map: HashMap<(i64, String), bool> = HashMap::new();
+
+    for row in sqlx::query(
+        "SELECT channel_id, permission, allow FROM channel_user_permissions WHERE user_id = ?",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await?
+    {
+        user_map.insert(
+            (row.get("channel_id"), row.get("permission")),
+            row.get::<i64, _>("allow") != 0,
+        );
+    }
+
+    let mut role_map: HashMap<(i64, String), bool> = HashMap::new();
+
+    if !role_ids.is_empty() {
+        let sql = format!(
+            "SELECT channel_id, permission, allow FROM channel_role_permissions WHERE role_id IN ({})",
+            placeholders(role_ids.len())
+        );
+        let mut query = sqlx::query(&sql);
+
+        for id in &role_ids {
+            query = query.bind(id);
+        }
+
+        for row in query.fetch_all(pool).await? {
+            let entry = role_map
+                .entry((row.get("channel_id"), row.get("permission")))
+                .or_insert(false);
+            *entry = *entry || row.get::<i64, _>("allow") != 0;
+        }
+    }
+
+    let mut result = Map::new();
+
+    for row in channels {
+        let id: i64 = row.get("id");
+        let dm_member = row.get::<i64, _>("is_dm_channel") != 0 && dm_ids.contains(&id);
+        let mut permissions = Map::new();
+
+        for permission in CHANNEL_PERMISSIONS {
+            let key = (id, (*permission).to_owned());
+            let allowed = dm_member
+                || user_map
+                    .get(&key)
+                    .or_else(|| role_map.get(&key))
+                    .copied()
+                    .unwrap_or(false);
+
+            permissions.insert((*permission).to_owned(), Value::Bool(allowed));
+        }
+
+        result.insert(
+            id.to_string(),
+            json!({ "channelId": id, "permissions": permissions }),
+        );
+    }
+
+    Ok(Value::Object(result))
+}
+
+/// `getChannelsReadStatesForUser`: unread top-level messages from others per channel that
+/// has any message, leaving out DMs the user is not part of
+pub async fn get_channels_read_states_for_user(pool: &SqlitePool, user_id: i64) -> Result<Value> {
+    let dm_ids = get_dm_channel_ids_for_user(pool, user_id).await?;
+    let dm_filter = if dm_ids.is_empty() {
+        "c.is_dm_channel = 0".to_owned()
+    } else {
+        format!(
+            "(c.is_dm_channel = 0 OR c.id IN ({}))",
+            placeholders(dm_ids.len())
+        )
+    };
+    let sql = format!(
+        "SELECT c.id AS channel_id, COUNT(m.id) AS unread_count
+         FROM channels c
+         LEFT JOIN channel_read_states rs ON rs.channel_id = c.id AND rs.user_id = ?
+         LEFT JOIN messages m ON m.channel_id = c.id
+             AND (m.user_id IS NULL OR m.user_id <> ?)
+             AND m.parent_message_id IS NULL
+             AND (rs.last_read_message_id IS NULL OR m.id > rs.last_read_message_id)
+         WHERE EXISTS (SELECT 1 FROM messages mm WHERE mm.channel_id = c.id) AND {dm_filter}
+         GROUP BY c.id"
+    );
+    let mut query = sqlx::query(&sql).bind(user_id).bind(user_id);
+
+    for id in &dm_ids {
+        query = query.bind(id);
+    }
+
+    let mut map = Map::new();
+
+    for row in query.fetch_all(pool).await? {
+        map.insert(
+            row.get::<i64, _>("channel_id").to_string(),
+            Value::from(row.get::<i64, _>("unread_count")),
+        );
+    }
+
+    Ok(Value::Object(map))
+}
+
+/// `getPublicUsers(true)`: everyone, with avatar, banner, role ids and (for status) the
+/// identity under `_identity`
+pub async fn get_public_users(
+    state: &AppState,
+    settings: &Map<String, Value>,
+) -> Result<Vec<Map<String, Value>>> {
+    let sql = format!(
+        "SELECT u.id, u.name, u.profile_color, u.bio, u.banned, u.avatar_id, u.banner_id,
+                u.created_at, u.identity, {}, {}
+         FROM users u
+         LEFT JOIN files a ON a.id = u.avatar_id
+         LEFT JOIN files b ON b.id = u.banner_id",
+        schema::select_list("files", "a", "avatar_"),
+        schema::select_list("files", "b", "banner_")
+    );
+    let rows = sqlx::query(&sql).fetch_all(&state.pool).await?;
+
+    let mut roles_by_user: HashMap<i64, Vec<i64>> = HashMap::new();
+
+    for row in sqlx::query("SELECT user_id, role_id FROM user_roles")
+        .fetch_all(&state.pool)
+        .await?
+    {
+        roles_by_user
+            .entry(row.get("user_id"))
+            .or_default()
+            .push(row.get("role_id"));
+    }
+
+    Ok(rows
+        .iter()
+        .map(|row| {
+            let id: i64 = row.get("id");
+            let mut user = Map::new();
+
+            user.insert("id".into(), Value::from(id));
+            user.insert("name".into(), Value::from(row.get::<String, _>("name")));
+            user.insert(
+                "profileColor".into(),
+                Value::from(row.get::<String, _>("profile_color")),
+            );
+            user.insert(
+                "bio".into(),
+                row.get::<Option<String>, _>("bio")
+                    .map_or(Value::Null, Value::from),
+            );
+            user.insert(
+                "banned".into(),
+                Value::Bool(row.get::<i64, _>("banned") != 0),
+            );
+            user.insert(
+                "avatarId".into(),
+                row.get::<Option<i64>, _>("avatar_id")
+                    .map_or(Value::Null, Value::from),
+            );
+            user.insert(
+                "bannerId".into(),
+                row.get::<Option<i64>, _>("banner_id")
+                    .map_or(Value::Null, Value::from),
+            );
+            user.insert(
+                "avatar".into(),
+                settings::sign_asset(state, settings, schema::joined("files", row, "avatar_")),
+            );
+            user.insert(
+                "banner".into(),
+                settings::sign_asset(state, settings, schema::joined("files", row, "banner_")),
+            );
+            user.insert(
+                "createdAt".into(),
+                Value::from(row.get::<i64, _>("created_at")),
+            );
+            user.insert(
+                "_identity".into(),
+                Value::from(row.get::<String, _>("identity")),
+            );
+            user.insert(
+                "roleIds".into(),
+                json!(roles_by_user.get(&id).cloned().unwrap_or_default()),
+            );
+            user
+        })
+        .collect())
+}
+
+/// `getRoles`: every role with its permissions as a list
+pub async fn get_roles(pool: &SqlitePool) -> Result<Vec<Value>> {
+    let rows = sqlx::query(
+        "SELECT r.*, group_concat(rp.permission, ',') AS permissions
+         FROM roles r LEFT JOIN role_permissions rp ON r.id = rp.role_id
+         GROUP BY r.id",
+    )
+    .fetch_all(pool)
+    .await?;
+
+    Ok(rows
+        .iter()
+        .map(|row| {
+            let mut role = schema::row("roles", row);
+            let permissions: Vec<String> = row
+                .get::<Option<String>, _>("permissions")
+                .map(|list| list.split(',').map(str::to_owned).collect())
+                .unwrap_or_default();
+
+            role.insert("permissions".into(), json!(permissions));
+            Value::Object(role)
+        })
+        .collect())
+}
+
+/// `getEmojis`: each emoji with its file and a short form of its creator
+pub async fn get_emojis(state: &AppState, settings: &Map<String, Value>) -> Result<Vec<Value>> {
+    let sql = format!(
+        "SELECT e.*, {}, u.id AS user_id_, u.name AS user_name, u.profile_color AS user_profile_color,
+                u.bio AS user_bio, u.created_at AS user_created_at, u.banned AS user_banned,
+                u.avatar_id AS user_avatar_id, u.banner_id AS user_banner_id
+         FROM emojis e
+         JOIN files f ON e.file_id = f.id
+         JOIN users u ON e.user_id = u.id",
+        schema::select_list("files", "f", "file_")
+    );
+    let rows = sqlx::query(&sql).fetch_all(&state.pool).await?;
+
+    Ok(rows
+        .iter()
+        .map(|row| {
+            let mut emoji = schema::row("emojis", row);
+
+            emoji.insert(
+                "file".into(),
+                settings::sign_asset(
+                    state,
+                    settings,
+                    Value::Object(schema::row_prefixed("files", row, "file_")),
+                ),
+            );
+            emoji.insert(
+                "user".into(),
+                json!({
+                    "id": row.get::<i64, _>("user_id_"),
+                    "name": row.get::<String, _>("user_name"),
+                    "profileColor": row.get::<String, _>("user_profile_color"),
+                    "bio": row.get::<Option<String>, _>("user_bio"),
+                    "createdAt": row.get::<i64, _>("user_created_at"),
+                    "banned": row.get::<i64, _>("user_banned") != 0,
+                    "avatarId": row.get::<Option<i64>, _>("user_avatar_id"),
+                    "bannerId": row.get::<Option<i64>, _>("user_banner_id"),
+                    "avatar": null,
+                    "banner": null,
+                }),
+            );
+            Value::Object(emoji)
+        })
+        .collect())
+}
+
+/// `getFollowedThreadsForUser`: unread replies (capped at 100) and mention flag per
+/// followed thread in the given channels
+pub async fn get_followed_threads_for_user(
+    pool: &SqlitePool,
+    user_id: i64,
+    channel_ids: &[i64],
+) -> Result<Value> {
+    if channel_ids.is_empty() {
+        return Ok(json!({}));
+    }
+
+    let sql = format!(
+        "SELECT thread_followers.parent_message_id,
+                (SELECT count(*) FROM (
+                    SELECT 1 FROM messages AS unread_replies
+                    WHERE unread_replies.parent_message_id = thread_followers.parent_message_id
+                      AND unread_replies.id > coalesce(thread_followers.last_read_message_id, 0)
+                      AND (unread_replies.user_id IS NULL
+                           OR unread_replies.user_id <> thread_followers.user_id)
+                    LIMIT 100)) AS unread_count,
+                thread_followers.has_unread_mention
+         FROM thread_followers
+         JOIN messages ON messages.id = thread_followers.parent_message_id
+             AND messages.channel_id IN ({})
+         WHERE thread_followers.user_id = ?",
+        placeholders(channel_ids.len())
+    );
+    let mut query = sqlx::query(&sql);
+
+    for id in channel_ids {
+        query = query.bind(id);
+    }
+
+    let mut map = Map::new();
+
+    for row in query.bind(user_id).fetch_all(pool).await? {
+        map.insert(
+            row.get::<i64, _>("parent_message_id").to_string(),
+            json!({
+                "unreadCount": row.get::<i64, _>("unread_count"),
+                "hasUnreadMention": row.get::<i64, _>("has_unread_mention") != 0,
+            }),
+        );
+    }
+
+    Ok(Value::Object(map))
+}
+
+/// `getDirectMessageConversations`: the user's DMs, most recent first
+pub async fn get_direct_message_conversations(
+    pool: &SqlitePool,
+    user_id: i64,
+) -> Result<Vec<Value>> {
+    let rows =
+        sqlx::query("SELECT * FROM direct_messages WHERE user_one_id = ? OR user_two_id = ?")
+            .bind(user_id)
+            .bind(user_id)
+            .fetch_all(pool)
+            .await?;
+
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let channel_ids: Vec<i64> = rows.iter().map(|row| row.get("channel_id")).collect();
+    let sql = format!(
+        "SELECT channel_id, max(created_at) AS last FROM messages
+         WHERE channel_id IN ({}) GROUP BY channel_id",
+        placeholders(channel_ids.len())
+    );
+    let mut query = sqlx::query(&sql);
+
+    for id in &channel_ids {
+        query = query.bind(id);
+    }
+
+    let last: HashMap<i64, i64> = query
+        .fetch_all(pool)
+        .await?
+        .iter()
+        .map(|row| {
+            (
+                row.get("channel_id"),
+                row.get::<Option<i64>, _>("last").unwrap_or(0),
+            )
+        })
+        .collect();
+
+    let mut conversations: Vec<(i64, Value)> = rows
+        .iter()
+        .map(|row| {
+            let channel_id: i64 = row.get("channel_id");
+            let one: i64 = row.get("user_one_id");
+            let two: i64 = row.get("user_two_id");
+            let (other, closed) = if one == user_id {
+                (two, "user_one_closed_at")
+            } else {
+                (one, "user_two_closed_at")
+            };
+            let last_message_at = last
+                .get(&channel_id)
+                .copied()
+                .unwrap_or_else(|| row.get("created_at"));
+
+            (
+                last_message_at,
+                json!({
+                    "channelId": channel_id,
+                    "userId": other,
+                    "lastMessageAt": last_message_at,
+                    "closedAt": row.get::<Option<i64>, _>(closed),
+                }),
+            )
+        })
+        .collect();
+
+    // stable, like Array.prototype.sort
+    conversations.sort_by_key(|(last, _)| std::cmp::Reverse(*last));
+    Ok(conversations.into_iter().map(|(_, value)| value).collect())
+}
+
+/// `hasUserJoinedBefore`
+pub async fn has_user_joined_before(pool: &SqlitePool, user_id: i64) -> Result<bool> {
+    Ok(
+        sqlx::query("SELECT id FROM logins WHERE user_id = ? LIMIT 1")
+            .bind(user_id)
+            .fetch_optional(pool)
+            .await?
+            .is_some(),
+    )
+}
+
+/// `getCapabilityAccessRules` without plugins loaded: the stored restricted rules
+pub async fn get_capability_access_rules(pool: &SqlitePool) -> Result<Vec<Value>> {
+    let modes = sqlx::query("SELECT plugin_id, type, name, mode FROM plugin_capabilities")
+        .fetch_all(pool)
+        .await?;
+    let grants = sqlx::query("SELECT plugin_id, type, name, role_id FROM plugin_capability_roles")
+        .fetch_all(pool)
+        .await?;
+
+    let mut by_capability: BTreeMap<(String, String, String), Vec<i64>> = BTreeMap::new();
+
+    for grant in &grants {
+        by_capability
+            .entry((grant.get("plugin_id"), grant.get("type"), grant.get("name")))
+            .or_default()
+            .push(grant.get("role_id"));
+    }
+
+    Ok(modes
+        .iter()
+        .filter(|row| row.get::<String, _>("mode") == "restricted")
+        .map(|row| {
+            let key: (String, String, String) =
+                (row.get("plugin_id"), row.get("type"), row.get("name"));
+            let role_ids = by_capability.get(&key).cloned().unwrap_or_default();
+
+            json!({ "pluginId": key.0, "type": key.1, "name": key.2, "roleIds": role_ids })
+        })
+        .collect())
+}

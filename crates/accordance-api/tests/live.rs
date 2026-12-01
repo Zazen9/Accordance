@@ -55,14 +55,35 @@ async fn signed_in(account: u8) -> (Session, accordance_api::types::JoinedServer
 #[tokio::test]
 #[ignore = "needs the local Accordance dev server"]
 async fn logs_in_and_joins_the_server() {
-    let (_session, joined) = signed_in(1).await;
+    let (session, joined) = signed_in(1).await;
+    let info = session.server_info().await.expect("GET /info");
 
+    assert_eq!(info.name, joined.server_name);
     assert!(joined.own_user_id > 0);
     assert!(joined.user_name(joined.own_user_id).is_some());
     assert!(
         joined.voice_channels().next().is_some(),
         "the default server has a voice channel"
     );
+}
+
+#[tokio::test]
+#[ignore = "needs a local Accordance server with users.renewToken"]
+async fn renewed_token_can_join_a_fresh_connection() {
+    let (session, joined) = signed_in(1).await;
+
+    session.renew_token().await.expect("users.renewToken");
+    let renewed = session
+        .reconnect()
+        .await
+        .expect("connect with renewed token");
+    let handshake = renewed.handshake().await.expect("renewed handshake");
+    let rejoined = renewed
+        .join_server(&handshake.handshake_hash, None)
+        .await
+        .expect("joinServer with renewed token");
+
+    assert_eq!(rejoined.own_user_id, joined.own_user_id);
 }
 
 #[tokio::test]

@@ -1,0 +1,202 @@
+//! Where the data lives and `config.ini`, with the reference server's rules
+//! (`helpers/paths.ts`, `config.ts`): `ACCORDANCE_DATA_PATH` (or the legacy
+//! `SHARKORD_DATA_PATH`), else `<app data>/accordance`, keeping an existing
+//! `<app data>/sharkord`. `config.ini` is read over the defaults (and created when
+//! missing), and `ACCORDANCE_*` environment variables override it. S1 uses `server` and `webRtc`;
+//! the other sections are kept as they are so the TypeScript server still reads them.
+
+use ini::Ini;
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+};
+
+#[derive(Debug, Clone)]
+pub struct Paths {
+    pub data: PathBuf,
+    pub db: PathBuf,
+    pub backups: PathBuf,
+    pub config_ini: PathBuf,
+}
+
+impl Paths {
+    pub fn resolve() -> Result<Self, String> {
+        let data = data_path()?;
+
+        for dir in ["", "backups", "logs", "public", "tmp", "uploads"] {
+            fs::create_dir_all(data.join(dir))
+                .map_err(|error| format!("cannot create {}: {error}", data.join(dir).display()))?;
+        }
+
+        Ok(Self::in_dir(data))
+    }
+
+    pub fn in_dir(data: PathBuf) -> Self {
+        Self {
+            db: data.join("db.sqlite"),
+            backups: data.join("backups"),
+            config_ini: data.join("config.ini"),
+            data,
+        }
+    }
+}
+
+fn data_path() -> Result<PathBuf, String> {
+    for name in ["ACCORDANCE_DATA_PATH", "SHARKORD_DATA_PATH"] {
+        if let Ok(path) = env::var(name)
+            && !path.is_empty()
+        {
+            return Ok(PathBuf::from(path));
+        }
+    }
+
+    // the reference server's getAppDataPath: %APPDATA%, ~/Library/Application Support,
+    // or $XDG_CONFIG_HOME / ~/.config
+    let app_data = dirs::config_dir().ok_or("no application data directory")?;
+    let data = app_data.join("accordance");
+    let legacy = app_data.join("sharkord");
+
+    if !data.exists() && legacy.exists() {
+        return Ok(legacy);
+    }
+
+    Ok(data)
+}
+
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub server: ServerConfig,
+    pub web_rtc: WebRtcConfig,
+}
+
+#[derive(Debug, Clone)]
+pub struct ServerConfig {
+    pub host: String,
+    pub port: u16,
+    pub backup_database: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct WebRtcConfig {
+    pub max_bitrate: u64,
+}
+
+/// the reference defaults (`defaultConfig` in `config.ts`), in its section and key names
+const DEFAULTS: &[(&str, &str, &str)] = &[
+    ("server", "host", ""),
+    ("server", "port", "4991"),
+    ("server", "debug", "false"),
+    ("server", "autoupdate", "false"),
+    ("server", "backupDatabase", "true"),
+    ("server", "maxRequestBodyBytes", "262144"),
+    ("server", "rateLimitersEnabled", "true"),
+    ("oidc", "enabled", "false"),
+    ("oidc", "issuer", ""),
+    ("oidc", "clientId", ""),
+    ("oidc", "clientSecret", ""),
+    ("oidc", "redirectUri", ""),
+    ("oidc", "disableLocalLogin", "false"),
+    ("webRtc", "port", "40000"),
+    ("webRtc", "announcedAddress", ""),
+    ("webRtc", "announcedAddressV6", ""),
+    ("webRtc", "internalAnnouncedAddress", ""),
+    ("webRtc", "maxBitrate", "30000000"),
+];
+
+/// `applyEnvOverrides` in the reference server
+const ENV_OVERRIDES: &[(&str, &str, &str)] = &[
+    ("server", "host", "ACCORDANCE_HOST"),
+    ("server", "port", "ACCORDANCE_PORT"),
+    ("server", "debug", "ACCORDANCE_DEBUG"),
+    ("server", "backupDatabase", "ACCORDANCE_BACKUP_DATABASE"),
+    ("webRtc", "port", "ACCORDANCE_WEBRTC_PORT"),
+    ("webRtc", "maxBitrate", "ACCORDANCE_WEBRTC_MAX_BITRATE"),
+];
+
+pub fn load(paths: &Paths) -> Result<Config, String> {
+    let mut ini = read_ini(&paths.config_ini);
+
+    // a missing file is created with the defaults, in the `ini` package's format. An
+    // existing one is read but not rewritten: the TypeScript server merges and rewrites
+    // it, and keeping it byte for byte here keeps both servers able to share a volume
+    if !paths.config_ini.exists() {
+        for (section, key, value) in DEFAULTS {
+            ini.with_section(Some(*section)).set(*key, *value);
+        }
+
+        let list = |ini: &mut Ini, key: &str, values: &[&str]| {
+            let section = ini
+                .entry(Some("server".to_owned()))
+                .or_insert_with(Default::default);
+
+            for value in values {
+                section.append(key, *value);
+            }
+        };
+        list(&mut ini, "allowedOrigins[]", &["*"]);
+        list(
+            &mut ini,
+            "trustedProxies[]",
+            &[
+                "127.0.0.1",
+                "::1",
+                "10.0.0.0/8",
+                "172.16.0.0/12",
+                "192.168.0.0/16",
+                "fc00::/7",
+            ],
+        );
+
+        if let Err(error) = ini.write_to_file(&paths.config_ini) {
+            tracing::warn!("config.ini not written: {error}");
+        }
+    }
+
+    for (section, key, value) in DEFAULTS {
+        if ini.get_from(Some(*section), key).is_none() {
+            ini.with_section(Some(*section)).set(*key, *value);
+        }
+    }
+
+    for (section, key, variable) in ENV_OVERRIDES {
+        if let Ok(value) = env::var(variable)
+            && !value.is_empty()
+        {
+            ini.with_section(Some(*section)).set(*key, value);
+        }
+    }
+
+    let get = |section: &str, key: &str| ini.get_from(Some(section), key).unwrap_or("");
+    let number = |section: &str, key: &str| -> Result<u64, String> {
+        get(section, key)
+            .trim()
+            .parse()
+            .map_err(|_| format!("config: {section}.{key} must be a number"))
+    };
+    let port = |section: &str, key: &str| -> Result<u16, String> {
+        u16::try_from(number(section, key)?)
+            .map_err(|_| format!("config: {section}.{key} is not a valid port"))
+    };
+
+    Ok(Config {
+        server: ServerConfig {
+            host: get("server", "host").to_owned(),
+            port: port("server", "port")?,
+            backup_database: get("server", "backupDatabase") != "false",
+        },
+        web_rtc: WebRtcConfig {
+            max_bitrate: number("webRtc", "maxBitrate")?,
+        },
+    })
+}
+
+fn read_ini(path: &Path) -> Ini {
+    match Ini::load_from_file(path) {
+        Ok(ini) => ini,
+        Err(ini::Error::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => Ini::new(),
+        Err(error) => {
+            tracing::error!("config.ini unreadable, using the defaults: {error}");
+            Ini::new()
+        }
+    }
+}

@@ -1,0 +1,87 @@
+//! The server settings row (`db/queries/server.ts`): the full joined settings for the
+//! server's own use, and the public subset sent to clients.
+
+use crate::{schema, state::AppState};
+use serde_json::{Map, Value, json};
+
+/// `getSettings`: the settings row with its `logo` file (or null)
+pub async fn get(state: &AppState) -> Result<Map<String, Value>, sqlx::Error> {
+    let sql = format!(
+        "SELECT s.*, {} FROM settings s LEFT JOIN files f ON f.id = s.logo_id LIMIT 1",
+        schema::select_list("files", "f", "logo_")
+    );
+    let row = sqlx::query(&sql).fetch_one(&state.pool).await?;
+    let mut settings = schema::row("settings", &row);
+
+    settings.insert("logo".into(), schema::joined("files", &row, "logo_"));
+    Ok(settings)
+}
+
+fn field<'a>(settings: &'a Map<String, Value>, key: &str) -> &'a Value {
+    settings.get(key).unwrap_or(&Value::Null)
+}
+
+/// `getPublicSettings`
+pub fn public(state: &AppState, settings: &Map<String, Value>) -> Value {
+    let description = match field(settings, "description") {
+        Value::Null => Value::from(""),
+        other => other.clone(),
+    };
+
+    json!({
+        "description": description,
+        "name": field(settings, "name"),
+        "serverId": field(settings, "serverId"),
+        "storageUploadEnabled": field(settings, "storageUploadEnabled"),
+        "directMessagesEnabled": field(settings, "directMessagesEnabled"),
+        "storageQuota": field(settings, "storageQuota"),
+        "storageUploadMaxFileSize": field(settings, "storageUploadMaxFileSize"),
+        "storageFileSharingInDirectMessages": field(settings, "storageFileSharingInDirectMessages"),
+        "storageMaxAvatarSize": field(settings, "storageMaxAvatarSize"),
+        "storageMaxBannerSize": field(settings, "storageMaxBannerSize"),
+        "storageMaxFilesPerMessage": field(settings, "storageMaxFilesPerMessage"),
+        "storageSpaceQuotaByUser": field(settings, "storageSpaceQuotaByUser"),
+        "storageOverflowAction": field(settings, "storageOverflowAction"),
+        "enablePlugins": field(settings, "enablePlugins"),
+        "webRtcSimulcastEnabled": field(settings, "webRtcSimulcastEnabled"),
+        "webRtcMaxBitrate": state.config.web_rtc.max_bitrate,
+        "enableSearch": field(settings, "enableSearch"),
+        "showWelcomeDialog": field(settings, "showWelcomeDialog"),
+        "storageSignedUrlsEnabled": field(settings, "storageSignedUrlsEnabled"),
+    })
+}
+
+/// `signAsset` (`helpers/files-crypto.ts`): adds a time-limited access token to a public
+/// asset (avatar, banner, logo, emoji) when signed links cover assets
+pub fn sign_asset(state: &AppState, settings: &Map<String, Value>, file: Value) -> Value {
+    let Value::Object(mut file) = file else {
+        return file;
+    };
+
+    let enabled = field(settings, "storageSignedUrlsEnabled").as_bool() == Some(true)
+        && field(settings, "storageSignedUrlsIncludeAssets").as_bool() == Some(true);
+
+    if enabled && let Some(id) = file.get("id").and_then(Value::as_i64) {
+        let ttl = field(settings, "storageSignedUrlsTtlSeconds")
+            .as_i64()
+            .unwrap_or(3600);
+        let expires_at = crate::db::now_millis() + ttl * 1000;
+
+        file.insert(
+            "_accessToken".into(),
+            Value::from(file_token(&state.secret, id, expires_at)),
+        );
+        file.insert("_accessTokenExpiresAt".into(), Value::from(expires_at));
+    }
+
+    Value::Object(file)
+}
+
+/// `generateFileToken`: HMAC-SHA256 of `"<fileId>:<expiresAt>"` with the server secret
+pub fn file_token(secret: &str, file_id: i64, expires_at: i64) -> String {
+    use hmac::{Hmac, Mac};
+
+    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).expect("any key length");
+    mac.update(format!("{file_id}:{expires_at}").as_bytes());
+    hex::encode(mac.finalize().into_bytes())
+}
