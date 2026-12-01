@@ -173,14 +173,25 @@ Mark the step being worked on with **(in progress)**.
       shared in `trpc/validation.rs`. The user-update event no longer carries
       presence `status`, matching `getPublicUserById`. Stopping voice streams a
       role change revokes is S3; the activity log is S4.
+    - Emojis (2026-12-01): `emojis.getAll/add/update/delete` in
+      `crates/server/src/trpc/emojis.rs`. The `emojis` comparison (owner and
+      member, both accounts' emoji and message events) is identical to the
+      reference. It covers unique `_1` names, 24-character trimming, the
+      array and name validation errors, missing uploads, rename conflicts, a
+      reaction using a server emoji, and deletion with its file. One deliberate
+      difference: the reference picks every name in a batch before inserting,
+      so two similar names in one `emojis.add` collide on the unique index
+      after their files are saved; Rust avoids names chosen earlier in the
+      batch. Zod issue paths for list items live in `trpc/validation.rs`.
     - **Resume here in S2**: run comparisons on fresh copies. Stop both
       comparison servers, then run the scratchpad `reset-compare.sh`. Make test
       account 1 (user 3) an owner on both copies with
       `INSERT OR IGNORE INTO user_roles VALUES (3, 1, 0)`, then start them.
-      - First action: port emojis (`routers/emojis`: add, update, delete,
-        getAll, and the emoji upload and storage path). Compare with an owner and
-        a member, including the events and emoji reactions that use them.
-      - user profile updates, avatars and banners.
+      - First action: port user profile updates, avatars and banners
+        (`users.update`, `users.changeAvatar`, `users.changeBanner`,
+        `users.updatePassword`), with the avatar and banner size limits and
+        `users.onUpdate`. Compare with the owner and member accounts. That
+        completes S2.
       Uploads are kept as sent: the optional WebP optimization is not ported.
     - Suggested first slice: use the same channel visibility rules for
       `others.joinServer` and `messages.get`. Compare history ordering and
@@ -1719,6 +1730,9 @@ let users select supported resolution and frame rate combinations, and show the 
 quality if the stream falls back to 1080p30.
 
 ## Status log
+
+- 2026-12-01: S2 emojis on the Rust server, identical to the reference in the
+  owner/member comparison. Next: profiles, avatars and banners.
 
 - 2026-12-01: S2 roles: management and assignment on the Rust server, identical
   to the reference in the owner/member comparison. Next: emojis.

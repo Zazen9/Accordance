@@ -1,0 +1,257 @@
+//! Server emojis (`routers/emojis`, `helpers/emojis.ts`): uploads saved as emoji
+//! files under unique names, renames that keep names unique, and deletes that remove
+//! the file. All of it needs `MANAGE_EMOJIS`. Not ported: plugin events and the
+//! activity log (S4).
+
+use super::{
+    Session, TrpcError,
+    validation::{positive_id, size_error_at, string_length, string_length_at},
+};
+use crate::{
+    db::now_millis,
+    files::{self, SaveType},
+    permissions, queries, settings,
+    state::{AppState, events},
+};
+use regex::Regex;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::sync::LazyLock;
+
+type Result<T> = std::result::Result<T, TrpcError>;
+
+const MAX_EMOJIS_PER_CALL: usize = 20;
+const MAX_NAME_LENGTH: usize = 24;
+
+static WHITESPACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").unwrap());
+
+/// `String.prototype.substring(0, end)`, counted in UTF-16 units as JavaScript does
+fn js_prefix(value: &str, end: usize) -> String {
+    let mut units = 0;
+    let mut out = String::new();
+
+    for c in value.chars() {
+        units += c.len_utf16();
+        if units > end {
+            break;
+        }
+        out.push(c);
+    }
+
+    out
+}
+
+async fn name_taken(
+    state: &AppState,
+    name: &str,
+    except: Option<i64>,
+) -> std::result::Result<bool, sqlx::Error> {
+    Ok(
+        sqlx::query("SELECT id FROM emojis WHERE name = ? AND (? IS NULL OR id <> ?) LIMIT 1")
+            .bind(name)
+            .bind(except)
+            .bind(except)
+            .fetch_optional(&state.pool)
+            .await?
+            .is_some(),
+    )
+}
+
+/// `getUniqueEmojiName`: lowercase, spaces to underscores, at most 24 characters, with
+/// `_1`, `_2`, ... until free
+/// `chosen` holds names picked earlier in the same request: the reference only checks the
+/// table, so two similar names in one batch both pick the same name and the insert fails
+async fn unique_name(
+    state: &AppState,
+    base: &str,
+    chosen: &[String],
+) -> std::result::Result<String, sqlx::Error> {
+    let mut base = WHITESPACE
+        .replace_all(&base.to_lowercase(), "_")
+        .into_owned();
+
+    if base.encode_utf16().count() > MAX_NAME_LENGTH - 3 {
+        base = js_prefix(&base, MAX_NAME_LENGTH - 3);
+    }
+
+    let mut name = js_prefix(&base, MAX_NAME_LENGTH);
+    let mut counter = 1;
+
+    while chosen.contains(&name) || name_taken(state, &name, None).await? {
+        let suffix = format!("_{counter}");
+        name = format!(
+            "{}{suffix}",
+            js_prefix(&base, MAX_NAME_LENGTH - suffix.len())
+        );
+        counter += 1;
+    }
+
+    Ok(name)
+}
+
+/// `getEmojiById`: as `emojis.getAll` lists it
+async fn get_emoji(
+    state: &AppState,
+    emoji_id: i64,
+) -> std::result::Result<Option<Value>, sqlx::Error> {
+    let settings = settings::get(state).await?;
+
+    Ok(queries::get_emojis(state, &settings)
+        .await?
+        .into_iter()
+        .find(|emoji| emoji.get("id").and_then(Value::as_i64) == Some(emoji_id)))
+}
+
+/// `publishEmoji`
+async fn publish(
+    state: &AppState,
+    emoji_id: i64,
+    topic: &'static str,
+) -> std::result::Result<(), sqlx::Error> {
+    if topic == events::EMOJI_DELETE {
+        state.pubsub.publish(topic, Value::from(emoji_id));
+    } else if let Some(emoji) = get_emoji(state, emoji_id).await? {
+        state.pubsub.publish(topic, emoji);
+    }
+
+    Ok(())
+}
+
+async fn authorize(session: &Session) -> Result<()> {
+    permissions::needs_permission(&session.state().pool, session.user.id, "MANAGE_EMOJIS").await
+}
+
+/// `emojis.getAll`
+pub async fn get_all(session: &Session) -> Result<Value> {
+    authorize(session).await?;
+
+    let state = session.state();
+    let settings = settings::get(state).await?;
+    Ok(Value::Array(queries::get_emojis(state, &settings).await?))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewEmoji {
+    file_id: String,
+    name: String,
+}
+
+/// `emojis.add`: up to 20 uploaded files at once, each under a unique name
+pub async fn add(session: &Session, input: Vec<NewEmoji>) -> Result<()> {
+    if input.is_empty() {
+        return Err(size_error_at("array", json!([]), true, 1));
+    }
+    if input.len() > MAX_EMOJIS_PER_CALL {
+        return Err(size_error_at(
+            "array",
+            json!([]),
+            false,
+            MAX_EMOJIS_PER_CALL,
+        ));
+    }
+    for (index, emoji) in input.iter().enumerate() {
+        string_length_at(index, "name", &emoji.name, 1, 32)?;
+    }
+
+    authorize(session).await?;
+
+    let state = session.state();
+    let mut prepared: Vec<(String, i64)> = Vec::new();
+
+    for emoji in &input {
+        let file =
+            files::save_file(state, &emoji.file_id, session.user.id, SaveType::Emoji).await?;
+        let file_id = file.get("id").and_then(Value::as_i64).unwrap_or_default();
+        let chosen: Vec<String> = prepared.iter().map(|(name, _)| name.clone()).collect();
+        prepared.push((unique_name(state, &emoji.name, &chosen).await?, file_id));
+    }
+
+    let mut tx = state.pool.begin().await?;
+    let mut created = Vec::new();
+
+    for (name, file_id) in &prepared {
+        let id: i64 = sqlx::query_scalar(
+            "INSERT INTO emojis (name, file_id, user_id, created_at) VALUES (?, ?, ?, ?) RETURNING id",
+        )
+        .bind(name)
+        .bind(file_id)
+        .bind(session.user.id)
+        .bind(now_millis())
+        .fetch_one(&mut *tx)
+        .await?;
+        created.push(id);
+    }
+
+    tx.commit().await?;
+
+    for id in created {
+        publish(state, id, events::EMOJI_CREATE).await?;
+    }
+
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateEmoji {
+    emoji_id: i64,
+    name: String,
+}
+
+/// `emojis.update`: a rename; the name must be free
+pub async fn update(session: &Session, input: UpdateEmoji) -> Result<()> {
+    positive_id("emojiId", input.emoji_id)?;
+    string_length("name", &input.name, 1, 32)?;
+    authorize(session).await?;
+
+    let state = session.state();
+
+    if get_emoji(state, input.emoji_id).await?.is_none() {
+        return Err(TrpcError::new("NOT_FOUND", "Emoji not found"));
+    }
+
+    if name_taken(state, &input.name, Some(input.emoji_id)).await? {
+        // `ctx.throwValidationError`: one custom issue, compact JSON
+        return Err(TrpcError::new(
+            "BAD_REQUEST",
+            &json!([{ "code": "custom", "path": ["name"], "message": "An emoji with this name already exists." }])
+                .to_string(),
+        ));
+    }
+
+    sqlx::query("UPDATE emojis SET name = ?, updated_at = ? WHERE id = ?")
+        .bind(&input.name)
+        .bind(now_millis())
+        .bind(input.emoji_id)
+        .execute(&state.pool)
+        .await?;
+
+    publish(state, input.emoji_id, events::EMOJI_UPDATE).await?;
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EmojiId {
+    emoji_id: i64,
+}
+
+/// `emojis.delete` (`deleteEmoji`): the emoji, then its file
+pub async fn delete(session: &Session, input: EmojiId) -> Result<()> {
+    authorize(session).await?;
+
+    let state = session.state();
+    let file_id: Option<i64> =
+        sqlx::query_scalar("DELETE FROM emojis WHERE id = ? RETURNING file_id")
+            .bind(input.emoji_id)
+            .fetch_optional(&state.pool)
+            .await?;
+    let Some(file_id) = file_id else {
+        return Err(TrpcError::new("NOT_FOUND", "Emoji not found"));
+    };
+
+    files::remove_file(state, file_id).await?;
+    publish(state, input.emoji_id, events::EMOJI_DELETE).await?;
+    Ok(())
+}

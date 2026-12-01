@@ -93,6 +93,10 @@ pub async fn call(
             | ("query", "threads.getFollowed")
             | ("mutation", "threads.setFollow")
             | ("mutation", "threads.markAsRead")
+            | ("query", "emojis.getAll")
+            | ("mutation", "emojis.add")
+            | ("mutation", "emojis.update")
+            | ("mutation", "emojis.delete")
             | ("query", "roles.getAll")
             | ("mutation", "roles.add")
             | ("mutation", "roles.update")
@@ -182,6 +186,10 @@ pub async fn call(
         "threads.markAsRead" => {
             nothing(procedures::mark_thread_as_read(session, parse(input)?).await)
         }
+        "emojis.getAll" => super::emojis::get_all(session).await.map(Some),
+        "emojis.add" => nothing(super::emojis::add(session, parse(input)?).await),
+        "emojis.update" => nothing(super::emojis::update(session, parse(input)?).await),
+        "emojis.delete" => nothing(super::emojis::delete(session, parse(input)?).await),
         "roles.getAll" => super::roles::get_all(session).await.map(Some),
         "roles.add" => super::roles::add(session).await.map(Some),
         "roles.update" => nothing(super::roles::update(session, parse(input)?).await),

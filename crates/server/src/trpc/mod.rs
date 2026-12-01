@@ -14,6 +14,7 @@
 //!   closes the socket when nothing arrives within 10 s
 
 mod channel_admin;
+mod emojis;
 mod error;
 mod procedures;
 mod roles;

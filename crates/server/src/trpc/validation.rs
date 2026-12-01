@@ -37,6 +37,11 @@ pub fn enum_error(path: Value, values: &[&str]) -> TrpcError {
 }
 
 pub fn size_error(origin: &str, field: &str, minimum: bool, bound: usize) -> TrpcError {
+    size_error_at(origin, json!([field]), minimum, bound)
+}
+
+/// `size_error` at any path: `[]` for the input itself, `[index, "field"]` in a list
+pub fn size_error_at(origin: &str, path: Value, minimum: bool, bound: usize) -> TrpcError {
     let (code, key, direction, relation) = if minimum {
         ("too_small", "minimum", "Too small", ">=")
     } else {
@@ -49,9 +54,27 @@ pub fn size_error(origin: &str, field: &str, minimum: bool, bound: usize) -> Trp
     };
     let issue = json!({
         "origin": origin, "code": code, (key): bound, "inclusive": true,
-        "path": [field], "message": description
+        "path": path, "message": description
     });
     issue_error(issue)
+}
+
+/// `string_length` for a field of the list item at `index`
+pub fn string_length_at(
+    index: usize,
+    field: &str,
+    value: &str,
+    min: usize,
+    max: usize,
+) -> Result<()> {
+    let length = value.encode_utf16().count();
+    if length < min {
+        return Err(size_error_at("string", json!([index, field]), true, min));
+    }
+    if length > max {
+        return Err(size_error_at("string", json!([index, field]), false, max));
+    }
+    Ok(())
 }
 
 pub fn string_length(field: &str, value: &str, min: usize, max: usize) -> Result<()> {

@@ -9,6 +9,8 @@
 //   deletes, and every event the account received meanwhile (writes, as chat)
 // - search: matches, literal wildcard characters, attachments and DM exclusion (writes)
 // - channels: management as owner and visibility as a member (writes; set the first account's owner role)
+// - emojis: emoji management as owner, unique naming, a reaction with a server emoji,
+//   and both accounts' emoji events (writes; owner as channels)
 // - roles: role management as owner, assignment changing a member's private-channel
 //   access, and both accounts' role, user and channel events (writes; owner as channels)
 // values that legitimately differ per call (handshake hashes, versions, tokens, signed
@@ -219,6 +221,59 @@ const run = async (base: string) => {
           !member.events['channels.onDelete']?.includes(siblingId)) {
         throw new Error('expected reordering to preserve omitted channels and deletion to cascade');
       }
+    } finally {
+      member.ws.close();
+    }
+  }
+
+  if (scenario === 'emojis') {
+    const member = await connect(base, env.ACCORDANCE_TEST_IDENTITY_2, env.ACCORDANCE_TEST_PASSWORD_2);
+    try {
+      const handshake = await member.call('query', 'others.handshake');
+      await member.call('query', 'others.joinServer', { handshakeHash: handshake.result.data.handshakeHash });
+      for (const topic of ['emojis.onCreate', 'emojis.onUpdate', 'emojis.onDelete', 'messages.onUpdate']) {
+        results[`owner ${topic}`] = await subscribe(topic);
+        results[`member ${topic}`] = await member.subscribe(topic);
+      }
+
+      // a 1×1 PNG
+      const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
+      const uploadOne = async () => (await upload(base, token, 'party.png', png)).body.id;
+
+      results.memberGetAll = await member.call('query', 'emojis.getAll');
+      results.memberAdd = await member.call('mutation', 'emojis.add', [{ fileId: 'x', name: 'nope' }]);
+      results.addEmpty = await call('mutation', 'emojis.add', []);
+      results.addLongName = await call('mutation', 'emojis.add', [{ fileId: 'x', name: 'ok' }, { fileId: 'x', name: 'y'.repeat(33) }]);
+      results.addMissingFile = await call('mutation', 'emojis.add', [{ fileId: 'not-a-temporary-file', name: 'missing' }]);
+      // separate calls: the reference picks every name in a batch before inserting, so
+      // two similar names in one call collide on the unique index there
+      results.add = await call('mutation', 'emojis.add', [
+        { fileId: await uploadOne(), name: 'Party Time' },
+        { fileId: await uploadOne(), name: 'A Very Long Emoji Name To Trim' }
+      ]);
+      results.addSameName = await call('mutation', 'emojis.add', [{ fileId: await uploadOne(), name: 'party time' }]);
+      results.getAll = await call('query', 'emojis.getAll');
+      const list = (results.getAll as any).result?.data ?? [];
+      const first = list.find((emoji: { name: string }) => emoji.name === 'party_time');
+      const second = list.find((emoji: { name: string }) => emoji.name === 'party_time_1');
+      if (!first || !second) throw new Error(`emoji setup failed on ${base}: ${JSON.stringify(results.add)} ${JSON.stringify(list.map((e: { name: string }) => e.name))}`);
+
+      results.renameTaken = await call('mutation', 'emojis.update', { emojiId: second.id, name: 'party_time' });
+      results.renameMissing = await call('mutation', 'emojis.update', { emojiId: 99999, name: 'gone' });
+      results.renameZero = await call('mutation', 'emojis.update', { emojiId: 0, name: 'zero' });
+      results.memberRename = await member.call('mutation', 'emojis.update', { emojiId: second.id, name: 'mine' });
+      results.rename = await call('mutation', 'emojis.update', { emojiId: second.id, name: 'confetti' });
+      results.react = await call('mutation', 'messages.toggleReaction', { messageId: 1, emoji: 'confetti' });
+      results.reactedMessage = await call('query', 'messages.getOne', { messageId: 1 });
+      results.memberDelete = await member.call('mutation', 'emojis.delete', { emojiId: first.id });
+      results.delete = await call('mutation', 'emojis.delete', { emojiId: second.id });
+      results.deleteAgain = await call('mutation', 'emojis.delete', { emojiId: second.id });
+      results.messageAfterDelete = await call('query', 'messages.getOne', { messageId: 1 });
+      results.getAllAfter = await call('query', 'emojis.getAll');
+
+      await Bun.sleep(150);
+      results.ownerEvents = events;
+      results.memberEvents = member.events;
     } finally {
       member.ws.close();
     }
