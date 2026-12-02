@@ -288,15 +288,65 @@ Mark the step being worked on with **(in progress)**.
       `python3 -m venv` (it brings its own pip). The scratchpad has one at
       `mediasoup-venv`. The reference runs mediasoup 3.32.2; the Rust crate is
       `mediasoup` 0.33.2 (`mediasoup-sys` 0.24.1).
-    - **Resume here: S4 Administration.** First action: list the remaining
-      reference procedures and HTTP routes the Rust server does not answer
-      (users, invites, settings, rate limits, OIDC, metrics, crons, activity
-      log, media proxy rate limits, serving the web interface at `/`), then
-      plan S4 in slices the way S3 was.
+    - **Resume here: S4 Administration (planned 2026-12-01).** What the Rust
+      server still lacks, from the reference's 152 procedures: 42 procedures,
+      16 of them plugins (S5), plus the HTTP and background work below. Slices,
+      most security-relevant first, each checked with a `compare.ts` scenario
+      like S2 and S3:
+      - **A. Limits and client addresses (first)**: the global per-procedure
+        limit and the `RateLimiter` overrides, stored in the settings:
+        - procedure overrides: `login`, `joinServer`, `useSecretToken`,
+          `password`, `sendMessage`, `search`, `signalTyping`,
+          `joinVoiceChannel`, `voiceReaction`, `voiceState`, `voiceStream`;
+        - HTTP limits on `/login`, `/upload` and `mediaProxy`;
+        - the failed-login lockout;
+        - `others.getRateLimits` and `others.updateRateLimits`;
+        - trusted proxy client addresses (`server.trustedProxies`, the
+          forwarded-for headers), which the limits key on.
+        Done when the reference's limit and lockout behaviour matches over the
+        same request bursts.
+      - **B. Users and sessions**: session details per connection (id,
+        connected and last-active times, address, device and OS from the user
+        agent, client and desktop versions, voice channel), and the users
+        procedures:
+        - user lists: `users.getAll`, `getInfo`;
+        - sessions: `getSessions`, `getOwnSessions`, `disconnectSession`,
+          `disconnectOwnSession`;
+        - moderation: `kick`, `ban`, `unban`, which close connections with
+          4000/4001 and remove the user from voice;
+        - account removal: `delete`, `deleteOwn`, with the Deleted User
+          placeholder and the reference's data handling.
+      - **C. Server administration**: invites (`invites.add/delete/getAll`, used
+        by sign-up already), `others.getSettings`, `getStorageSettings`,
+        `updateServer`, `useSecretToken` (claiming the server with the first-run
+        token), `dms.close`, `files.delete`, `files.deleteTemporary`,
+        `files.refreshTokens`.
+      - **D. Background work**: the activity log (every event the reference
+        queues), the scheduled jobs (orphaned file cleanup, metrics sampling and
+        rollup), `others.getMetrics`, and login history details.
+      - **E. Web and identity**: serving the web interface at `/` with
+        `/manifest.json`, and OIDC sign-in (`/oidc/login`, `/oidc/callback`,
+        `/oidc/exchange`, `/oidc/backchannel-logout`) through the
+        `openidconnect` crate.
+      Decisions to settle before the slices that need them:
+      - which client `/` serves: the React client as the reference does, the
+        Rust web client, or both (React at `/`, Rust at `/rust/` as the current
+        image does) (E);
+      - login location lookups: the reference asks an external IP information
+        service for each sign-in's city and country; keep, make optional, or
+        drop (D);
+      - `others.getUpdate` and autoupdate: the reference updates its own
+        binary, which does not apply to a Docker image; likely answer "no
+        update" until releases exist (C).
+      Not yet run on GitHub: the CI change for mediasoup and the
+      `rust-server-docker.yml` publish workflow (nothing is pushed).
   - **S3 Voice**: the mediasoup Rust crate, the `voice` router, voice runtimes.
-  - **S4 Administration**: users, invites, emojis, settings, rate limits, OIDC,
-    metrics, crons, activity log, media proxy rate limits.
-  - **S5 Plugins**: evaluate a WebAssembly host and the JavaScript plugin path.
+  - **S4 Administration**: slices A to E above (limits, users and sessions,
+    server administration, background work, web and identity).
+  - **S5 Plugins**: evaluate a WebAssembly host and the JavaScript plugin path. Covers
+    the 16 `plugins.*` procedures and `plugins.onLog`, the plugin HTTP routes
+    (`/plugin-components`, `/plugin-bundle`, `/plugin-upload`, `/plugins/...`),
+    server mutes and voice disconnects, external streams, and plugin hooks.
   - **S6 Ship**: the Docker image switches to the Rust server once the web and
     desktop clients pass against it.
   Comparison method: run the same requests against both servers and compare the
@@ -1826,6 +1876,8 @@ let users select supported resolution and frame rate combinations, and show the 
 quality if the stream falls back to 1080p30.
 
 ## Status log
+
+- 2026-12-01: S4 planned in slices A to E (limits first); three decisions noted.
 
 - 2026-12-01: S3 done with V3: Rust server Docker image (drop-in for the reference
   image, checked with live voice through the container), mediasoup in CI, and a
