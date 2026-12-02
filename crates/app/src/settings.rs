@@ -2905,11 +2905,15 @@ fn ChannelPermissionsEditor(
                     Svg { icon: channel_icon(channel.kind) }
                     " {channel.name}"
                 }
-                p { class: "secondary",
-                    if channel.private {
-                        "Private: only the roles and members below with \"See the channel\" can find it."
-                    } else {
-                        "Overrides here replace a role's or member's usual rights in this channel."
+                if channel.private {
+                    p { class: "secondary",
+                        "Private: only the owner and the roles and members below with \"See the channel\" can find it, and they can do only what is ticked."
+                    }
+                } else {
+                    // the server applies overrides to private channels only (as the
+                    // reference does); a public channel follows everyone's role rights
+                    p { class: "warning",
+                        "This channel is public, so these settings do not apply yet: everyone uses it with their usual role rights. Make it private (Edit on the Channels page) for them to take effect."
                     }
                 }
             }

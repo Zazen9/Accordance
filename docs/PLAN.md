@@ -40,19 +40,16 @@ Always current: updated after every completed step, so work can resume from here
 session ends without warning (usage limits, crashes). Each step names what "done" means.
 Mark the step being worked on with **(in progress)**.
 
-- **Resume here (2026-12-02): the admin screens are built (S6 blocker 1).** All seven
-  slices are in the Rust client's Settings view (Overview, Channels with channel
-  permissions, Roles, Invites, Moderation, Emojis, Storage). Left: a browser check of
-  channel permissions (open a channel's Permissions, add the Member role, untick "Send
-  messages", save, confirm a member cannot post, remove the override), and the
-  category actions on the Channels page. Then the remaining S6 blockers: plugins (S5),
-  the user's manual ship checks, and the first GitHub workflow run. Another Claude
-  session is working on a separate storage folder (`ACCORDANCE_STORAGE_PATH`) in
-  `crates/server`, `docker/` and `templates/`, and on the sign-in card and server
-  name in `crates/app/src/login.rs` and `crates/app/src/brand.rs`; leave those files
-  to it (uncommitted as of 2026-12-02).
-  **(in progress, 2026-12-02)** The browser checks above, on the test copy served
-  at 4802 (owner test account 1; test account 2 is a plain member).
+- **Resume here (2026-12-02): the admin screens are done and checked (S6 blocker 1).**
+  All seven slices are in the Rust client's Settings view (Overview, Channels with
+  channel permissions, Roles, Invites, Moderation, Emojis, Storage). Not exercised in
+  the browser: Kick, Remove account, the role editor's make default and quota, and
+  adding an emoji through the page (file chooser). Next: the remaining S6 blockers,
+  plugins (S5), the user's manual ship checks, and the first GitHub workflow run.
+  Another Claude session is working on a separate storage folder
+  (`ACCORDANCE_STORAGE_PATH`) in `crates/server`, `docker/` and `templates/`, and on
+  the sign-in card and server name in `crates/app/src/login.rs` and
+  `crates/app/src/brand.rs`; leave those files to it.
 - **Session handoff (2026-12-01, end of day)**:
   - Git: `main` is ahead of `origin/main` (not pushed; the user pushes). Two changes
     from another Claude session were committed at the user's request: CI frees
@@ -721,7 +718,7 @@ Mark the step being worked on with **(in progress)**.
             upload limit as 2048 MiB), changes to 100 MiB and 5 files per message
             were stored, written to `config.ini` and logged, and "Saved." stays
             after the form reloads.
-         7. **(done 2026-12-02; 7b not yet checked in the browser)** Channels.
+         7. **(done 2026-12-02)** Channels.
             7a: the workspace now keeps channels and categories live from
             `channels.on*` and `categories.on*` (the sidebar used the sign-in
             snapshot, so admin changes would not have shown), ordered by category
@@ -735,7 +732,8 @@ Mark the step being worked on with **(in progress)**.
             voice) per category, and "Create category". Checked in the browser:
             a new channel appeared on the page and in the sidebar at once, moved
             up, took a topic and became private, then was deleted; database and
-            activity log agree. Not exercised: the category actions. The 7a
+            activity log agree. Category create, move, rename and delete (with
+            its confirm) were checked too. The 7a
             commit also carries two small CSS rules another Claude session had
             written in `main.css` (a `.field-label` padding and the server name's
             wrapping); that session's matching `login.rs` change is left to it.
@@ -745,8 +743,16 @@ Mark the step being worked on with **(in progress)**.
             lists each role's or member's override with a tick box per
             permission (text channels show only "See the channel" and "Send
             messages"; voice channels all six), Save and Remove, and adds a role
-            or member with nothing allowed (`isCreate`). Built, linted and unit
-            tested; not checked in the browser (the user was using the pane).
+            or member with nothing allowed (`isCreate`). Checked in the browser:
+            the Roles page button leads to Channels; on General Text an override
+            for the Member role was added (stored with nothing allowed), "See the
+            channel" ticked and saved; test account 2 could still post while the
+            channel was public and was refused ("Insufficient channel
+            permissions") once it was private; Remove cleared it; all logged.
+            As in the reference, **overrides apply to private channels only**; a
+            public channel follows everyone's role rights. The editor says so on
+            a public channel. Hiding a channel from members without access is
+            Private plus "See the channel" for the roles that should see it.
          Plugins stay hidden until S5; the Personal group (Account, Voice & Video,
          Appearance, Notifications, Hotkeys) comes after the server pages.
       2. Plugins (S5) are not ported: servers using plugins cannot switch.
@@ -2358,6 +2364,8 @@ quality if the stream falls back to 1080p30.
 
 ## Status log
 
+- 2026-12-02: Channel permissions and the Channels page's category actions checked in
+  the browser; overrides apply to private channels only, and the editor says so.
 - 2026-12-02: Admin screens slice 7b (channel permissions) done; all admin screens
   built. 7b not yet checked in the browser.
 - 2026-12-02: Admin screens slice 7a (live channels in the workspace, the Channels
