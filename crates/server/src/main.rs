@@ -10,6 +10,7 @@ mod config;
 mod db;
 mod files;
 mod http;
+mod jobs;
 mod login_limits;
 mod media_preview;
 mod messages;
@@ -67,6 +68,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     state
         .activity
         .log("SERVER_STARTED", None, activity_log::empty());
+    jobs::start(state.clone());
     let app = http::router(state);
     let host = if config.server.host.is_empty() {
         "0.0.0.0"

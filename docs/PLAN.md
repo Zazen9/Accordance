@@ -434,9 +434,20 @@ Mark the step being worked on with **(in progress)**.
           (the run that keeps them was stopped). `profiles` now sends its
           wrong-password attempt from the member, since one account gets five
           password attempts a minute and the development reference never limits.
-        - **Next in D**: the scheduled jobs (`crons/cleanup-files.ts`,
-          `sample-metrics.ts`, `rollup-metrics.ts`) and `others.getMetrics`.
-          Login history details wait for the location lookup decision.
+        - **Orphaned file cleanup done (2026-12-01)**: `jobs.rs` runs
+          `cleanupFiles` at start and on every quarter hour: up to 500 files older
+          than 15 minutes that no message, avatar, banner, emoji, reaction or logo
+          uses, removed from the database and disk. Checked on a test copy: an
+          hour-old unused file went, a new one and the attachments stayed.
+        - **Metrics deferred (the user's call, 2026-12-01)**: the 5-second
+          sampler, the per-minute rollup into `metrics_samples` and
+          `others.getMetrics` are not ported (the procedure answers NOT_FOUND).
+          Notes for later: the Rust mediasoup crate runs the worker inside the
+          server process, so the worker CPU and memory fields would be null (the
+          reference's value when it cannot read the worker); process and system
+          figures would come from `/proc` on Linux.
+        - **Next in D: login history details**, which needs the user's decision
+          on login location lookups (below) first. Then slice E or F.
       - **F. Transport encryption behind a reverse proxy (ship gate for S6)**:
         TLS is terminated by the user's reverse proxy (Caddy, Traefik, nginx);
         the server keeps serving HTTP and WS behind it. Requests count as secure
@@ -2044,6 +2055,8 @@ quality if the stream falls back to 1080p30.
 
 ## Status log
 
+- 2026-12-01: S4.D: orphaned file cleanup ported; metrics deferred (the user's
+  call).
 - 2026-12-01: S4.D: activity log ported and matched the reference across the
   comparison scenarios.
 - 2026-12-01: S4.C: `dms.close` and the `files` router ported and matched the
