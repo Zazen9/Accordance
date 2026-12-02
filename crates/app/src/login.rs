@@ -227,7 +227,7 @@ pub fn Login(notice: Option<String>, on_connected: EventHandler<Connection>) -> 
                     }
                 },
                 {
-                    let preview = server_preview.read().clone().flatten();
+                    let preview = server_preview.read().clone();
                     let title = preview.as_ref().map(|b| b.name.clone()).unwrap_or_else(|| "Accordance".into());
                     let logo = preview.and_then(|b| b.logo_url);
                     rsx! {
@@ -238,7 +238,7 @@ pub fn Login(notice: Option<String>, on_connected: EventHandler<Connection>) -> 
                     }
                 }
                 label {
-                    "Server"
+                    span { class: "field-label", "Server" }
                     input {
                         // text with a URL keyboard: Blitz (the desktop renderer) does
                         // not size `type="url"` inputs and draws the text outside them
@@ -251,7 +251,7 @@ pub fn Login(notice: Option<String>, on_connected: EventHandler<Connection>) -> 
                     }
                 }
                 label {
-                    "Identity"
+                    span { class: "field-label", "Identity" }
                     input {
                         autocomplete: "username",
                         value: "{identity}",
@@ -259,7 +259,7 @@ pub fn Login(notice: Option<String>, on_connected: EventHandler<Connection>) -> 
                     }
                 }
                 label {
-                    "Password"
+                    span { class: "field-label", "Password" }
                     input {
                         r#type: "password",
                         autocomplete: "current-password",

@@ -1,13 +1,9 @@
 //! Server administration procedures from `routers/others`: `getSettings`,
 //! `getStorageSettings`, `updateServer` and `useSecretToken`.
 
-use super::{Session, TrpcError, error::invariant, validation};
+use super::{Session, TrpcError, validation};
 use crate::{
-    auth,
-    db::now_millis,
-    permissions, publishers,
-    queries::OWNER_ROLE_ID,
-    settings,
+    auth, permissions, publishers, settings,
     state::{AppState, events},
 };
 use serde_json::{Map, Value, json};
@@ -16,8 +12,8 @@ use std::path::{Path, PathBuf};
 
 type Result<T> = std::result::Result<T, TrpcError>;
 
-/// `others.getSettings`: the joined settings row without `secretToken` (the ownership
-/// credential and signing key). The join password stays, so the admin form can show it
+/// `others.getSettings`: the joined settings row without `secretToken` (the server
+/// signing key). The join password stays, so the admin form can show it
 pub async fn get_settings(session: &Session) -> Result<Value> {
     let state = &session.state;
     permissions::needs_permission(&state.pool, session.user.id, "MANAGE_SETTINGS").await?;
@@ -77,7 +73,7 @@ pub async fn update_server(session: &Session) -> Result<()> {
 }
 
 /// `others.useSecretToken`: claiming the server's owner role with the first-run token,
-/// whose SHA-256 is stored in `settings.secret_token`
+/// whose hash is retired when the first owner is granted access
 pub async fn use_secret_token(session: &Session, input: Option<Value>) -> Result<Value> {
     let object = input
         .as_ref()
@@ -89,36 +85,20 @@ pub async fn use_secret_token(session: &Session, input: Option<Value>) -> Result
         .ok_or_else(|| validation::invalid_type("string", token, json!(["token"])))?;
 
     let state = &session.state;
-    let settings = settings::get(state).await?;
-    let stored = settings.get("secretToken").and_then(Value::as_str);
-    invariant(
-        stored.is_some_and(|stored| auth::safe_compare(&auth::sha256_hex(token), stored)),
-        "FORBIDDEN",
-        "Invalid secret token",
-    )?;
-
+    use crate::db::ownership::{self, Claim};
     let user_id = session.user.id;
-    let already_owner: Option<i64> = sqlx::query_scalar(
-        "SELECT user_id FROM user_roles WHERE user_id = ? AND role_id = ? LIMIT 1",
-    )
-    .bind(user_id)
-    .bind(OWNER_ROLE_ID)
-    .fetch_optional(&state.pool)
-    .await?;
-    invariant(
-        already_owner.is_none(),
-        "CONFLICT",
-        "You already have the owner role.",
-    )?;
-
-    sqlx::query("INSERT INTO user_roles (user_id, role_id, created_at) VALUES (?, ?, ?)")
-        .bind(user_id)
-        .bind(OWNER_ROLE_ID)
-        .bind(now_millis())
-        .execute(&state.pool)
-        .await?;
-
-    // as the reference: only the user update, no channel list change for the new owner
+    let before = super::roles::visible_channel_ids(state, user_id).await?;
+    match ownership::claim(&state.pool, user_id, &auth::sha256_hex(token)).await? {
+        Claim::Granted => {}
+        Claim::InvalidToken => return Err(TrpcError::new("FORBIDDEN", "Invalid secret token")),
+        Claim::AlreadyClaimed => {
+            return Err(TrpcError::new(
+                "CONFLICT",
+                "This server has already been claimed.",
+            ));
+        }
+    }
+    publishers::publish_channel_list_change(state, user_id, before).await?;
     publishers::publish_user(state, user_id, events::USER_UPDATE).await?;
     state.activity.log(
         "USER_CLAIMED_OWNERSHIP",
@@ -126,7 +106,8 @@ pub async fn use_secret_token(session: &Session, input: Option<Value>) -> Result
         crate::activity_log::empty(),
     );
 
-    let completed = settings
+    let completed = settings::get(state)
+        .await?
         .get("serverWizardCompleted")
         .and_then(Value::as_bool)
         .unwrap_or(false);
@@ -146,7 +127,8 @@ async fn used_file_quota(state: &AppState) -> Result<i64> {
 /// longest mount containing the data path, or else the first one listed. The same rule
 /// runs here over `/proc/self/mounts`, with `statvfs` sizes in whole KiB as `df -k` gives
 async fn disk_metrics(state: &AppState) -> Result<Value> {
-    let (total, used) = disk_usage(&state.paths.data).unwrap_or((0, 0));
+    // the disk the uploaded files are on
+    let (total, used) = disk_usage(&state.paths.storage).unwrap_or((0, 0));
     Ok(json!({
         "totalSpace": total,
         "usedSpace": used,

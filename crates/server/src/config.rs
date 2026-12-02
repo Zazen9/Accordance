@@ -14,6 +14,9 @@ use std::{
 #[derive(Debug, Clone)]
 pub struct Paths {
     pub data: PathBuf,
+    /// uploaded files (`public`, `tmp`, `uploads`): `ACCORDANCE_STORAGE_PATH`, else the
+    /// data folder, so files can live on their own volume
+    pub storage: PathBuf,
     pub db: PathBuf,
     pub backups: PathBuf,
     pub config_ini: PathBuf,
@@ -28,23 +31,36 @@ pub struct Paths {
 impl Paths {
     pub fn resolve() -> Result<Self, String> {
         let data = data_path()?;
+        let storage = env::var("ACCORDANCE_STORAGE_PATH")
+            .ok()
+            .filter(|path| !path.is_empty())
+            .map_or_else(|| data.clone(), PathBuf::from);
+        let paths = Self::with_storage(data, storage);
 
-        for dir in ["", "backups", "logs", "public", "tmp", "uploads"] {
-            fs::create_dir_all(data.join(dir))
-                .map_err(|error| format!("cannot create {}: {error}", data.join(dir).display()))?;
+        for dir in [
+            &paths.data,
+            &paths.backups,
+            &paths.data.join("logs"),
+            &paths.public,
+            &paths.tmp,
+            &paths.uploads,
+        ] {
+            fs::create_dir_all(dir)
+                .map_err(|error| format!("cannot create {}: {error}", dir.display()))?;
         }
 
-        Ok(Self::in_dir(data))
+        Ok(paths)
     }
 
-    pub fn in_dir(data: PathBuf) -> Self {
+    fn with_storage(data: PathBuf, storage: PathBuf) -> Self {
         Self {
             db: data.join("db.sqlite"),
             backups: data.join("backups"),
             config_ini: data.join("config.ini"),
-            public: data.join("public"),
-            tmp: data.join("tmp"),
-            uploads: data.join("uploads"),
+            public: storage.join("public"),
+            tmp: storage.join("tmp"),
+            uploads: storage.join("uploads"),
+            storage,
             data,
         }
     }

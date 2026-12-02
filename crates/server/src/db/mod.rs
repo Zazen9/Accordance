@@ -2,6 +2,7 @@
 //! and pragmas (`db/index.ts`).
 
 mod migrate;
+pub mod ownership;
 mod seed;
 
 use crate::config::{Config, Paths};
@@ -52,7 +53,9 @@ pub async fn open(paths: &Paths, config: &Config) -> Result<SqlitePool, String> 
         .await
         .map_err(error)?;
 
+    ownership::create_table(&pool).await.map_err(error)?;
     seed::run(&pool).await.map_err(error)?;
+    ownership::initialize_existing(&pool).await.map_err(error)?;
 
     Ok(pool)
 }
@@ -80,6 +83,8 @@ pub async fn memory() -> SqlitePool {
     migrate::apply(&mut connection).await.unwrap();
     connection.close().await.unwrap();
 
+    ownership::create_table(&pool).await.unwrap();
     seed::run(&pool).await.unwrap();
+    ownership::initialize_existing(&pool).await.unwrap();
     pool
 }

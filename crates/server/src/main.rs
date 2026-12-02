@@ -81,9 +81,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listener = tokio::net::TcpListener::bind(address).await?;
 
     tracing::info!(
-        "Accordance server v{} on http://{address}/ (data in {})",
+        "Accordance server v{} on http://{address}/ (data in {}, files in {})",
         env!("CARGO_PKG_VERSION"),
-        paths.data.display()
+        paths.data.display(),
+        paths.storage.display()
     );
 
     axum::serve(

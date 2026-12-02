@@ -1,0 +1,71 @@
+{
+  "overview": {
+    "title": "Overview",
+    "items": [
+      {
+        "title": "Documentation home",
+        "page": "index.md"
+      },
+      {
+        "title": "Project links",
+        "page": "README.md"
+      }
+    ]
+  },
+  "setup": {
+    "title": "Server Setup",
+    "items": [
+      {
+        "title": "Set up a server",
+        "page": "setup/index.md"
+      },
+      {
+        "title": "Configuration",
+        "page": "setup/config.md"
+      },
+      {
+        "title": "Administration",
+        "page": "setup/admin.md"
+      },
+      {
+        "title": "Docker deployment",
+        "page": "clients/docker.md"
+      }
+    ]
+  },
+  "clients": {
+    "title": "Client Installation",
+    "items": [
+      {
+        "title": "Connect to Accordance",
+        "page": "clients/index.md"
+      },
+      {
+        "title": "Build from source",
+        "page": "clients/building.md"
+      }
+    ]
+  },
+  "web": {
+    "title": "Web Browser",
+    "items": [
+      {
+        "title": "Use the web client",
+        "page": "web/index.md"
+      },
+      {
+        "title": "Browser permissions",
+        "page": "web/browser-support.md"
+      }
+    ]
+  },
+  "faq": {
+    "title": "Help",
+    "items": [
+      {
+        "title": "Troubleshooting",
+        "page": "faq/index.md"
+      }
+    ]
+  }
+}

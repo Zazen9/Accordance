@@ -191,6 +191,17 @@ impl Session {
         self.client.closed().await
     }
 
+    pub async fn claim_ownership(&self, token: &str) -> Result<(), Error> {
+        let _: serde_json::Value = self
+            .client
+            .mutation(
+                "others.useSecretToken",
+                Some(serde_json::json!({ "token": token })),
+            )
+            .await?;
+        Ok(())
+    }
+
     pub async fn handshake(&self) -> Result<Handshake, Error> {
         self.client.query("others.handshake", NO_INPUT).await
     }

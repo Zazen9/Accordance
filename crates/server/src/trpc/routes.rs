@@ -1002,7 +1002,9 @@ async fn join_server(session: &Session, input: Option<Value>) -> Result<Value> {
         .map(|row| Value::Object(crate::schema::row("categories", row)))
         .collect();
 
+    let can_claim_ownership = crate::db::ownership::can_claim(pool).await?;
     Ok(json!({
+        "canClaimOwnership": can_claim_ownership,
         "categories": categories,
         "channels": channels,
         "users": users,

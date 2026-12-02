@@ -11,8 +11,8 @@ use crate::{
 use accordance_api::{
     CloseInfo,
     types::{
-        Category, Channel, ChannelType, DirectMessage, Message, PublicUser, StreamKind,
-        UserLeftVoice, UserVoiceState, VoiceStateUpdate, VoiceUserState,
+        Category, Channel, ChannelType, DirectMessage, Message, OWNER_ROLE_ID, PublicUser,
+        StreamKind, UserLeftVoice, UserVoiceState, VoiceStateUpdate, VoiceUserState,
     },
 };
 use dioxus::prelude::*;
@@ -111,6 +111,11 @@ pub fn ServerView(
     /// forget the saved sign-in and return to the sign-in card
     on_sign_out: EventHandler<()>,
 ) -> Element {
+    let mut claimed = use_signal(|| None::<(Connection, Connection)>);
+    let claim_pending = use_signal(|| false);
+    let connection = claimed()
+        .filter(|(original, _)| *original == connection)
+        .map_or(connection, |(_, updated)| updated);
     let mut presence = use_signal(|| initial_presence(&connection));
     let mut voice = use_signal(|| None::<Rc<Voice>>);
     let mut current_channel = use_signal(|| None::<i64>);
@@ -185,6 +190,11 @@ pub fn ServerView(
     let first_settings_page = settings_pages.first().copied();
 
     let own_id = connection.server.own_user_id;
+    let can_claim = connection.server.can_claim_ownership
+        && !members
+            .read()
+            .values()
+            .any(|member| member.id != 1 && member.role_ids.contains(&OWNER_ROLE_ID));
     let session = connection.session.clone();
 
     use_future({
@@ -902,6 +912,26 @@ pub fn ServerView(
                         Svg { icon: Icon::SignOut }
                     }
                 }
+                if can_claim || claim_pending() {
+                    ClaimServer {
+                        pending: claim_pending,
+                        connection: connection.clone(),
+                        on_claim: {
+                            let updated = connection.clone();
+                            move |_| {
+                                let original = updated.clone();
+                                let mut updated = original.clone();
+                                let server = Rc::make_mut(&mut updated.server);
+                                server.can_claim_ownership = false;
+                                if let Some(member) = server.users.iter_mut().find(|member| member.id == own_id) {
+                                    member.role_ids.push(OWNER_ROLE_ID);
+                                }
+                                claimed.set(Some((original, updated)));
+                                view.set(View::Settings(crate::settings::SettingsPage::Overview));
+                            }
+                        },
+                    }
+                }
                 if !text_channels.is_empty() {
                     section {
                         h3 { "Text channels" }
@@ -1493,6 +1523,57 @@ fn SettingPicker(
                 for (id, name) in choices {
                     option { key: "{id}", value: "{id}", selected: id == current, "{name}" }
                 }
+            }
+        }
+    }
+}
+
+#[component]
+fn ClaimServer(
+    connection: Connection,
+    mut pending: Signal<bool>,
+    on_claim: EventHandler<()>,
+) -> Element {
+    let mut token = use_signal(String::new);
+    let mut error = use_signal(|| None::<String>);
+    rsx! {
+        form {
+            class: "settings-card invite-form",
+            aria_label: "Claim server",
+            onsubmit: move |event| {
+                event.prevent_default();
+                if pending() || token.read().trim().is_empty() {
+                    return;
+                }
+                let value = std::mem::take(&mut *token.write());
+                pending.set(true);
+                error.set(None);
+                let session = connection.session.clone();
+                spawn(async move {
+                    let result = session.claim_ownership(value.trim()).await;
+                    pending.set(false);
+                    match result {
+                        Ok(()) => on_claim.call(()),
+                        Err(error_value) => error.set(Some(error_value.to_string())),
+                    }
+                });
+            },
+            h3 { "Claim server" }
+            label { class: "field",
+                "Setup token from the server logs"
+                input {
+                    r#type: "password",
+                    value: "{token}",
+                    autocomplete: "off",
+                    disabled: pending(),
+                    oninput: move |event| token.set(event.value()),
+                }
+            }
+            if let Some(message) = error() {
+                p { role: "alert", "{message}" }
+            }
+            button { class: "primary", r#type: "submit", disabled: pending() || token.read().trim().is_empty(),
+                "Claim server"
             }
         }
     }

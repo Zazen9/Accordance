@@ -3,7 +3,24 @@
 Living document. Update it whenever a decision, scope item, status or risk changes
 (see "Keeping this plan current" at the end).
 
-Last updated: 2026-12-01
+Last updated: 2026-12-02
+
+## Platforms
+
+Accordance targets:
+
+| Platform | Status | Notes |
+|----------|--------|-------|
+| Web (browser) | ✅ Done | Dioxus web target, works in any modern browser |
+| Linux desktop | ✅ Done | AppImage package available |
+| Windows desktop | ⏳ In progress | Graphics Capture API framework in place |
+| macOS desktop | ✅ Target | Same architecture as Linux, not yet built |
+| Docker server | ✅ Done | Rust server ready for deployment |
+| iOS/iPad | ❌ Deferred | Requires native iOS development |
+| Android | ❌ Deferred | Requires native Android development |
+| Xbox | ❌ Deferred | Requires Windows/UWP development |
+
+See `docs/MOBILE_ROADMAP.md` for detailed mobile platform considerations.
 
 ## Goal
 
@@ -40,32 +57,23 @@ Always current: updated after every completed step, so work can resume from here
 session ends without warning (usage limits, crashes). Each step names what "done" means.
 Mark the step being worked on with **(in progress)**.
 
-- **Resume here (2026-12-02): the admin screens are done and checked (S6 blocker 1).**
-  All seven slices are in the Rust client's Settings view (Overview, Channels with
-  channel permissions, Roles, Invites, Moderation, Emojis, Storage). Not exercised in
-  the browser: Kick, Remove account, the role editor's make default and quota, and
-  adding an emoji through the page (file chooser). Next: the remaining S6 blockers,
-  plugins (S5), the user's manual ship checks, and the first GitHub workflow run.
-  Another Claude session is working on a separate storage folder
-  (`ACCORDANCE_STORAGE_PATH`) in `crates/server`, `docker/` and `templates/`, and on
-  the sign-in card and server name in `crates/app/src/login.rs` and
-  `crates/app/src/brand.rs`; leave those files to it.
+- **Resume here (2026-12-02): publish the Rust server test image for Unraid (S6).**
+  The signed-in web client has seven Server Settings screens and an inline
+  first-owner claim form. The form is shown on the server's main page while
+  ownership is available. The first successful claim retires the setup token
+  and opens Server Settings. Plugin support is deferred beyond this release.
 - **Session handoff (2026-12-02, checkpoint)**:
-  - Git: `main` is ahead of `origin/main` (not pushed; the user pushes). Earlier, two
-    changes from another Claude session were committed at the user's request: CI
-    frees runner disk space and skips debug info, and new servers are seeded with the
-    name "Accordance" (the reference uses "Accordance Server"; a deliberate
-    difference). The admin slice 7a commit also carries two small CSS rules from that
-    session (`.field-label` padding, the server name's wrapping).
-  - Uncommitted, belonging to another Claude session (leave them): the separate
-    storage folder (`ACCORDANCE_STORAGE_PATH`) in `crates/server/src/config.rs`,
-    `main.rs`, `trpc/server_admin.rs`, `docker/compose.yaml`, `docker/entrypoint.sh`,
-    `templates/accordance.xml`; and sign-in and server-name styling in
-    `crates/app/src/login.rs`, `brand.rs` and `crates/app/assets/main.css`.
+  - Push the release changes, then start a new **Publish Rust Server Docker Image**
+    run on `main` with `rust-server-dev`. Pull
+    `zazen9/accordance:rust-server-dev` on Unraid. Keep the appdata mapping and
+    any existing storage mapping when updating the test container.
+  - The prior image was reported under the old Docker Hub repository. The
+    workflow now targets `zazen9/accordance`; the corrected image with the
+    claim form still needs a publish run and Unraid verification.
   - The user's manual tests: "Rust server ship checks" in the local
     `docs/POST_DEPLOY_TESTING.md` (HTTPS through a real proxy, a browser call using the
-    DNS name, the web client at `/`, `config.ini` both ways, moving a production data
-    copy). Not yet exercised in the browser: link-only invite sign-up after its last
+    DNS name, the web client at `/`, and `config.ini` both ways). This is a
+    fresh deployment with an empty data volume. Not yet exercised in the browser: link-only invite sign-up after its last
     change, Kick, Remove account, the role editor's make default and storage quota,
     editing the owner role, and adding an emoji through the page (file chooser).
   - A Rust test server may still be running on 4802 (serving
@@ -87,10 +95,9 @@ Mark the step being worked on with **(in progress)**.
     descriptions. A reference server run with `bun src/index.ts` skips rate limits
     (development build).
   - Deferred by the user: server metrics, and the update check. Dropped: OIDC, the
-    sign-in location lookup, the outside public IP lookup. Next: the S6 blockers
-    (plugins S5, the user's tests, the first GitHub run).
+    sign-in location lookup, the outside public IP lookup. Next: publish the test image with the claim form and verify it on Unraid.
 - Server phases S1 to S4 are done apart from the deferred items (metrics, update
-  check); S5 plugins is not started; S6 is prepared with blockers listed.
+  check). S5 plugins are deferred. S6 is prepared with blockers listed.
 
 - **TOP PRIORITY (2026-12-01, the user's call): the Rust server.** Client MVP work
   below is paused behind it. The server lives in this workspace as `crates/server`
@@ -324,7 +331,7 @@ Mark the step being worked on with **(in progress)**.
         Matching Node's JSON: ICE candidates also carry the deprecated `ip`,
         and consumer RTP header extensions always carry `parameters`. Server
         mutes and voice disconnects are only reachable from plugins in the
-        reference, so they come with S5.
+        reference. Their Rust UI and API are deferred unless needed as built-in features.
       - **V3 (done 2026-12-01)**: `docker/server.Dockerfile` builds the server
         with mediasoup's worker (a venv Python and `rustfmt` in the build stage)
         into a 176 MB `debian:bookworm-slim` image. It is a drop-in for the
@@ -346,7 +353,7 @@ Mark the step being worked on with **(in progress)**.
         CI's checks job now installs Python with `actions/setup-python` and
         sets `PYTHON` for mediasoup. `.github/workflows/rust-server-docker.yml`
         (manual) builds amd64 and arm64 on native runners, pushes by digest
-        and joins them as `zazen9/accordance-rs:rust-server-dev`, leaving the
+        and joins them as `zazen9/accordance:rust-server-dev`, leaving the
         reference image's `dev` tag alone until S6. Neither workflow has run on
         GitHub yet; the first push will tell.
       Build note: `mediasoup-sys` installs Python `invoke` with `pip`, which
@@ -359,7 +366,7 @@ Mark the step being worked on with **(in progress)**.
       deferred).** Limits,
       users and sessions, and invite management have passed live comparisons.
       The current slice is server administration. The remaining procedures,
-      HTTP routes and background work are listed below. Plugins follow in S5.
+      HTTP routes and background work are listed below. Plugin support is deferred.
       - **A. Limits and client addresses (done 2026-12-01)**:
         - Verified so far: trusted proxy resolution for WebSockets and HTTP
           login, plus the HTTP login fixed window and escalating failed-login
@@ -419,7 +426,7 @@ Mark the step being worked on with **(in progress)**.
           Admin disconnect activity logging belongs to S4.D.
         - `users.kick`, `users.ban` and `users.unban` are implemented.
           The Rust server build and all 24 server tests passed. Moderation
-          activity logging and plugin events are deferred to S4.D and S5.
+          activity logging belongs to S4.D. Plugin events are deferred.
         - The live moderation comparison matched owner protection, close
           codes, voice cleanup, ban events, sign-in and token invalidation.
           Rust also rejected a pre-join socket holding an invalidated token.
@@ -433,8 +440,8 @@ Mark the step being worked on with **(in progress)**.
           matched permissions, role checks, validation, creator and role data,
           registration, single-use exhaustion and deletion. Rust generates
           invite codes with OS randomness and validates and consumes invites
-          in the registration transaction. Activity logging and plugin events
-          follow in S4.D and S5.
+          in the registration transaction. Activity logging belongs to S4.D.
+          Plugin events are deferred.
         - `others.getSettings` and `others.getStorageSettings` are implemented
           in `trpc/server_admin.rs` (2026-12-01). The new `settings` comparison
           (owner and member) is identical to the reference: the settings row
@@ -446,13 +453,11 @@ Mark the step being worked on with **(in progress)**.
           read from `/proc/self/mounts` with `statvfs` in whole KiB.
         - `others.updateServer` and `others.useSecretToken` are implemented
           (2026-12-01). `updateServer` checks `MANAGE_UPDATES` and does nothing,
-          as the reference does in Docker. `useSecretToken` compares the SHA-256
-          of the token with `settings.secret_token`, refuses existing owners, adds
-          the owner role, publishes the user update (no channel list change, as
-          the reference) and returns `showServerWizard`. The new `claim`
-          comparison is identical: permission error, wrong and non-string
-          tokens, a member claiming, an owner refused, `users.onUpdate` for both
-          accounts and the resulting owner rows. Comparison note: a development
+          as the reference does in Docker. Rust now limits `useSecretToken` to the
+          first human owner. Role assignment and retirement of the setup hash commit
+          together. Fresh installations use a separate signing key. The route
+          publishes user and channel access updates and still returns
+          `showServerWizard`. Comparison note: a development
           reference build (`bun src/index.ts`) skips every tRPC rate limit and
           `NODE_ENV=test` switches it to another database, so limits cannot be
           compared that way; scenarios stay under them. Kill both comparison
@@ -489,7 +494,7 @@ Mark the step being worked on with **(in progress)**.
           password changes, kicks, bans, unbans, admin session disconnects,
           account deletion, roles, channels, categories, reorders, channel
           permissions, invites (created, deleted, used at registration), emojis
-          and pin toggles. Plugin entries come with S5. As in the reference,
+          and pin toggles. Plugin entries are deferred. As in the reference,
           `USER_DELETED` is written after the user row is gone and fails on its
           foreign key, and deleting an account cascades to its rows.
           Checked by comparing new `activity_log` rows (type, user, details,
@@ -643,25 +648,32 @@ Mark the step being worked on with **(in progress)**.
   - **S3 Voice**: the mediasoup Rust crate, the `voice` router, voice runtimes.
   - **S4 Administration**: slices A to F above (limits, users and sessions,
     server administration, background work, web and identity, transport encryption).
-  - **S5 Plugins**: evaluate a WebAssembly host and the JavaScript plugin path. Covers
-    the 16 `plugins.*` procedures and `plugins.onLog`, the plugin HTTP routes
-    (`/plugin-components`, `/plugin-bundle`, `/plugin-upload`, `/plugins/...`),
-    server mutes and voice disconnects, external streams, and plugin hooks.
-  - **S5b Link safety (new behavior, not in the reference; decided 2026-12-01)**:
-    the three measures in "Security: link safety". After S4 and S5; not a ship gate
-    for S6 unless the user moves it forward.
+  - **S5 Plugins (deferred, 2026-12-02)**: build needed features into Accordance
+    for the first Rust release. Third-party execution and JavaScript plugin
+    compatibility are outside that release. Revisit a narrow WebAssembly host
+    with explicit capabilities and resource limits if a concrete need emerges
+    that built-in features cannot cover.
+  - **S5b Link safety (new behavior, decided 2026-12-01)**:
+    the three measures in "Security: link safety" are deferred beyond S6 unless
+    the user moves them forward.
   - **S6 Ship**: the Docker image switches to the Rust server once the web and
     desktop clients pass against it, with transport encryption (S4 slice F) in place.
+  - **Mobile platforms deferred**: iOS, Android, Xbox development requires native
+    UI work beyond the current Dioxus architecture. See `docs/MOBILE_ROADMAP.md`.
+    Mobile apps would be post-MVP additions after desktop is stable.
     - **Prepared (2026-12-01)**:
       - `rust-server-docker.yml`: a manual run publishes the chosen tag
         (`rust-server-dev` or `dev`); a pushed `v*` tag publishes the version and
         `latest`. Not yet run on GitHub.
-      - `templates/accordance.xml`: Unraid template for `zazen9/accordance-rs`, with
+      - `templates/accordance.xml`: Unraid template for `zazen9/accordance`, with
         the DNS name required and PUID/PGID.
-      - `docs/MIGRATING.md`: moving from the TypeScript server (what stays, what
-        changes, what is not available, steps, the way back).
-      - The user's manual ship checks are in the local `docs/POST_DEPLOY_TESTING.md`
-        ("Rust server ship checks").
+      - `README.md` documents the fresh Docker installation and release checks.
+        The masked claim form opens Server Settings on success. Local Chromium
+        verification on a fresh SQLite directory covered invalid token feedback,
+        first claim, repeat rejection, and owner access after restart.
+        Next: run the Docker deployment checks behind the real HTTPS proxy.
+      - The detailed manual ship checks are in the local
+        `docs/POST_DEPLOY_TESTING.md` ("Rust server ship checks").
     - **Blockers, the user's decisions**:
       1. Admin screens (**built 2026-12-02**, see the slices): **the user chose to
          add them to the Rust client**
@@ -767,13 +779,11 @@ Mark the step being worked on with **(in progress)**.
             public channel follows everyone's role rights. The editor says so on
             a public channel. Hiding a channel from members without access is
             Private plus "See the channel" for the roles that should see it.
-         Plugins stay hidden until S5; the Personal group (Account, Voice & Video,
+         The first Rust release hides plugin controls. The Personal group (Account, Voice & Video,
          Appearance, Notifications, Hotkeys) comes after the server pages.
-      2. Plugins (S5) are not ported: servers using plugins cannot switch.
-      3. The user's manual ship checks.
-      4. The publish workflow has never run on GitHub; the first run (and CI on
-         the newest commits once pushed) will show whether the image builds there,
-         including arm64.
+      2. The user's manual ship checks on a fresh deployment.
+      3. Verify that a new publish run on the release commits completes both
+         architectures and uploads the test tag under `zazen9/accordance`.
     - **Smaller items**: a `LICENSE` file (Cargo.toml says MIT); standalone server
       binaries (the plan promises them beside the image; the web bundle goes in a
       `web` folder beside the executable); arm64 image built only on GitHub.
@@ -1859,7 +1869,7 @@ is the latest stable; 0.8 is still alpha), Cargo workspace with the five crates.
 | Windows and macOS | Desktop builds, screen capture, permissions, signing and notarisation | Not started |
 | Saved servers | Sign in to multiple Accordance servers and switch between them in the web and desktop clients | Planned after client MVP |
 | Spotify server music | Evaluate supported Spotify playback options for music in servers after the first client MVP | Deferred |
-| Plugins | Evaluate a WebAssembly plugin host and define a path for existing JavaScript plugins | Not started |
+| Plugins | Develop needed features in Accordance. Revisit a capability-scoped WebAssembly host if warranted by a concrete use case. | Deferred beyond the first Rust release |
 | Transport encryption | HTTPS/WSS on every hop through the user's reverse proxy; trusted forwarded headers; clients refuse plain HTTP to non-local hosts; media stays DTLS-SRTP | Planned, S4 slice F |
 
 ## Client feature parity
@@ -1877,7 +1887,7 @@ server migration independent and preserve the tRPC contracts while both clients 
 | Profiles, roles, channel overrides, invites, bans, sessions, OIDC | Use existing APIs in the client. On the Rust server use axum, SQLx, RustCrypto `argon2` and `openidconnect` candidates. Test authorization precedence, existing hashes, migrations and data-volume upgrades. |
 | Tray, desktop notifications, `accordance://` links, global hotkeys, updates | Use small Dioxus Desktop OS adapters. Evaluate `tray-icon`, `notify-rust` and Linux Wayland `ashpd`. Store credentials separately from server preferences, verify push-to-talk press and release, and handle updates by packaging format. |
 | Themes, languages, user and server settings, moderation, metrics, storage and rate limits | Share CSS tokens, typed preferences, translation catalogues and a Dioxus settings shell. Surface administrative controls through settings and contextual views. |
-| Plugin commands, actions, UI slots and custom routes | Preserve existing endpoints during the client transition. Evaluate capability-scoped Wasmtime components with resource limits for the Rust server. Define a migration or compatibility path for existing JavaScript plugins separately. |
+| Plugin commands, actions, UI slots and custom routes | Identify which workflows need a built-in feature. Existing JavaScript plugins continue to run on the TypeScript server. |
 
 Start with one complete text channel: sign in, open a channel, page through history,
 send a message or attachment, and receive a live reply from the reference client. Follow
@@ -2377,6 +2387,38 @@ let users select supported resolution and frame rate combinations, and show the 
 quality if the stream falls back to 1080p30.
 
 ## Status log
+
+- 2026-12-02: Bundled the 11 website guides for offline browsing from an
+  extracted ZIP and as a fallback for hosts that fail to serve Markdown or
+  JSON. The package workflow regenerates the bundle from the source guides.
+
+- 2026-12-02: Moved the static website and its 11 guides into `website/`.
+  **Package Website** validates the guide index and local links, produces
+  `accordance-website.zip` and attaches it to version-tagged releases.
+  Next: dispatch the workflow and extract the ZIP on the static host.
+
+- 2026-12-02: The first Rust Docker publish attempt hit an arm64 web-stage
+  `dx: Exec format error`. The Dockerfile now chooses the pinned Dioxus CLI and
+  checksum from BuildKit's `BUILDARCH`. Next: rerun the publish workflow and
+  verify that both digests are joined before the Unraid live test.
+
+- 2026-12-02: Set the Rust server image repository to `zazen9/accordance`.
+  Use the `rust-server-dev` tag for the first Unraid live test. GitHub repository
+  naming will be handled separately.
+
+- 2026-12-02: Added first-owner setup in the client. The server commits the
+  owner role and setup-token retirement atomically and seeds a separate signing
+  key. The server and API tests passed (33 and 9), native and WASM app checks
+  passed, and `bash /tmp/accordance-owner-browser.sh` verified the browser
+  flow and restart on a disposable local database. Next: fresh Docker
+  deployment behind HTTPS and the first GitHub release workflow run.
+
+- 2026-12-02: Scoped the S6 deployment checks to a fresh Rust installation
+  because the TypeScript instance was never deployed.
+
+- 2026-12-02: Chose built-in features for the first Rust release and removed S5
+  plugins from the S6 release blockers. Next: manual ship checks and the first
+  GitHub workflow run.
 
 - 2026-12-02: Checkpoint: handoff notes refreshed (admin screens done; other
   session's uncommitted files listed; test tools described).

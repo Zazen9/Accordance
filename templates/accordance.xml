@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Container version="2">
   <Name>Accordance</Name>
-  <Repository>zazen9/accordance-rs:latest</Repository>
-  <Registry>https://hub.docker.com/r/zazen9/accordance-rs</Registry>
+  <Repository>zazen9/accordance:latest</Repository>
+  <Registry>https://hub.docker.com/r/zazen9/accordance</Registry>
   <Network>bridge</Network>
   <Shell>sh</Shell>
   <Privileged>false</Privileged>
@@ -17,7 +17,9 @@
   <Config Name="Web UI" Target="4991" Default="4991" Mode="tcp" Description="HTTP port for the web client and API. Put it behind your reverse proxy; do not expose it to the internet directly." Type="Port" Display="always" Required="true" Mask="false">4991</Config>
   <Config Name="WebRTC TCP" Target="40000" Default="40000" Mode="tcp" Description="TCP media port for voice and screen sharing. Keep the host and container media ports the same." Type="Port" Display="always" Required="true" Mask="false">40000</Config>
   <Config Name="WebRTC UDP" Target="40000" Default="40000" Mode="udp" Description="UDP media port for voice and screen sharing. Keep the host and container media ports the same." Type="Port" Display="always" Required="true" Mask="false">40000</Config>
-  <Config Name="Appdata" Target="/home/bun/.config/accordance" Default="/mnt/user/appdata/accordance" Mode="rw" Description="Persistent configuration (config.ini), database, and uploads." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/accordance</Config>
+  <Config Name="Appdata" Target="/home/bun/.config/accordance" Default="/mnt/user/appdata/accordance" Mode="rw" Description="Database, configuration (config.ini), backups and logs. Uploaded files go to Storage." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/accordance</Config>
+  <Config Name="Storage" Target="/storage" Default="/mnt/user/appdata/accordance-storage" Mode="rw" Description="Uploaded files (attachments, avatars, emojis, logo), kept apart from the database and config. Point it at an array share to keep files off the cache drive." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/accordance-storage</Config>
+  <Config Name="Storage path in the container" Target="ACCORDANCE_STORAGE_PATH" Default="/storage" Mode="" Description="Where the server keeps uploaded files inside the container; matches the Storage path above." Type="Variable" Display="advanced" Required="false" Mask="false">/storage</Config>
   <Config Name="Server DNS name" Target="ACCORDANCE_WEBRTC_ANNOUNCED_ADDRESS" Default="" Mode="" Description="The server's DNS name (for example chat.example.com), which voice connects to on the WebRTC ports. Required for calls from the internet; the server looks nothing up. For a LAN-only server, the Unraid LAN IP works too." Type="Variable" Display="always" Required="true" Mask="false"/>
   <Config Name="WebRTC Internal Announced Address" Target="ACCORDANCE_WEBRTC_INTERNAL_ANNOUNCED_ADDRESS" Default="" Mode="" Description="Optional Unraid LAN IP for LAN clients that cannot reach the public address." Type="Variable" Display="advanced" Required="false" Mask="false"/>
   <Config Name="Trusted proxies" Target="ACCORDANCE_TRUSTED_PROXIES" Default="" Mode="" Description="Optional comma separated addresses or ranges of your reverse proxy, if it is outside the private network ranges trusted by default." Type="Variable" Display="advanced" Required="false" Mask="false"/>

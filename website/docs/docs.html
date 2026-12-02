@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Set up an Accordance server, connect a client, and troubleshoot chat, calls, and screen sharing.">
+    <meta name="theme-color" content="#11141b">
+    <title>Accordance documentation</title>
+    <link rel="icon" href="../assets/accordance.png" type="image/png">
+    <link rel="stylesheet" href="../styles.css">
+    <link rel="stylesheet" href="../landing.css">
+    <link rel="stylesheet" href="docs.css">
+    <script src="docs-data.js" defer></script>
+    <script src="docs.js" defer></script>
+</head>
+<body class="landing docs-site">
+    <a class="skip-link" href="#doc-content">Skip to article</a>
+    <header class="site-header docs-header">
+        <div class="shell header-content">
+            <a class="wordmark" href="../index.html" aria-label="Accordance home">
+                <img src="../assets/accordance.png" width="34" height="34" alt="">
+                <span>Accordance</span>
+            </a>
+            <nav aria-label="Main navigation">
+                <a href="./docs.html" aria-current="page">Docs</a>
+                <a href="../index.html#download">Downloads</a>
+                <a href="https://github.com/Zazen9/accordance-rs">GitHub <span aria-hidden="true">↗</span></a>
+            </nav>
+        </div>
+    </header>
+    <div class="shell docs-layout">
+        <aside class="docs-sidebar">
+            <details id="docs-menu" open>
+                <summary>Browse documentation</summary>
+                <nav id="nav-container" aria-label="Documentation"></nav>
+            </details>
+        </aside>
+        <main class="docs-main">
+            <a class="docs-home" href="docs.html">Documentation</a>
+            <span id="doc-category"></span>
+            <article id="doc-content" tabindex="-1" aria-busy="true">
+                <p role="status">Loading documentation…</p>
+            </article>
+            <nav id="doc-pagination" class="docs-pagination" aria-label="Adjacent guides"></nav>
+            <noscript>
+                <p>Read the Markdown guides directly if JavaScript is unavailable:</p>
+                <ul>
+                    <li><a href="index.md">Documentation home</a></li>
+                    <li><a href="setup/index.md">Server setup</a></li>
+                    <li><a href="setup/config.md">Server configuration</a></li>
+                    <li><a href="setup/admin.md">Administration</a></li>
+                    <li><a href="clients/docker.md">Docker deployment</a></li>
+                    <li><a href="clients/index.md">Connect to Accordance</a></li>
+                    <li><a href="clients/building.md">Build from source</a></li>
+                    <li><a href="web/index.md">Web client</a></li>
+                    <li><a href="web/browser-support.md">Browser features and permissions</a></li>
+                    <li><a href="faq/index.md">Troubleshooting</a></li>
+                    <li><a href="README.md">Project links</a></li>
+                </ul>
+            </noscript>
+        </main>
+        <aside class="docs-outline" id="doc-outline" hidden>
+            <nav aria-label="On this page">
+                <p>On this page</p>
+                <ul id="outline-links"></ul>
+            </nav>
+        </aside>
+    </div>
+    <footer class="site-footer docs-footer">
+        <div class="shell footer-row">
+            <a class="wordmark" href="../index.html">Accordance</a>
+            <nav aria-label="Footer">
+                <a href="docs.html?page=README.md">Project links</a>
+                <a href="docs.html?page=faq%2Findex.md">Troubleshooting</a>
+                <a href="https://github.com/Zazen9/accordance-rs/issues">Report an issue</a>
+            </nav>
+        </div>
+    </footer>
+</body>
+</html>

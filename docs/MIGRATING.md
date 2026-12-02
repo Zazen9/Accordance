@@ -1,6 +1,6 @@
 # Moving from the TypeScript server to the Rust server
 
-The Rust server (`zazen9/accordance-rs`) is a drop-in replacement for the TypeScript
+The Rust server (`zazen9/accordance`) is a drop-in replacement for the TypeScript
 Accordance server image. Back up your data folder first, then point the container at
 the new image with the same volume.
 
@@ -59,7 +59,7 @@ the new image with the same volume.
 1. Stop the old container and back up the data folder.
 2. Set the DNS name (`ACCORDANCE_WEBRTC_ANNOUNCED_ADDRESS`) and make sure your reverse
    proxy forwards HTTPS and WebSockets to port 4991 (see REVERSE_PROXY.md).
-3. Start `zazen9/accordance-rs` with the same volume and ports.
+3. Start `zazen9/accordance` with the same volume and ports.
 4. Check the logs for the startup warnings, sign in from an app, and join a call.
 
 To go back, start the old image on the same volume.

@@ -134,3 +134,37 @@ and Media Foundation hardware encoder support.
   quality switching, and advanced call controls.
 - Windows and macOS implementation and release validation, the Rust backend rewrite
   with Docker distribution, and plugins.
+
+## Mobile Platforms (After Desktop MVP)
+
+### iOS/iPad
+- [ ] Native iOS app using Swift/Objective-C
+- [ ] WebRTC integration via AudioToolbox/VideoToolbox
+- [ ] Screen capture via ReplayKit or system extension
+- [ ] App Store submission and review
+- [ ] iOS device testing and signing
+- **Estimate**: High effort - requires native iOS development expertise
+- **Approach**: WebView-based UI with native media bridge for MVP
+
+### Android
+- [ ] Native Android app using Kotlin/Java
+- [ ] WebRTC integration with native media paths
+- [ ] Screen capture via MediaProjection API
+- [ ] Play Store submission and review
+- [ ] Device fragmentation testing
+- **Estimate**: Medium-High effort - can wrap web app for MVP
+- **Approach**: WebView-based UI with native media bridge
+
+### Xbox
+- [ ] UWP or packaged desktop app for Windows on Xbox
+- [ ] Controller navigation support
+- [ ] Microsoft Store submission
+- [ ] Xbox-specific UX testing
+- **Estimate**: Medium - can leverage existing Windows work
+- **Approach**: Windows app with controller support added
+
+### Mobile Strategy Notes
+- Current Dioxus architecture is desktop/web focused
+- True native mobile apps would require significant new development
+- Web client is already cross-platform compatible
+- Mobile apps would need native wrappers around web UI for App Store approval

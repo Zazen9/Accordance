@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Accordance brings text chat, voice channels, and screen sharing to a server you host. Join from the web or Linux desktop.">
+    <meta name="theme-color" content="#11141b">
+    <title>Accordance | Self-hosted chat and voice</title>
+    <link rel="icon" href="assets/accordance.png" type="image/png">
+    <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="landing.css">
+</head>
+<body class="landing">
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="site-header">
+        <div class="shell header-content">
+            <a class="wordmark" href="./" aria-label="Accordance home">
+                <img src="assets/accordance.png" width="34" height="34" alt="">
+                <span>Accordance</span>
+            </a>
+            <nav aria-label="Main navigation">
+                <a href="#features">Features</a>
+                <a href="docs/docs.html">Docs</a>
+                <a href="#download">Downloads</a>
+            </nav>
+            <a class="action action-secondary header-action" href="docs/docs.html?page=setup%2Findex.md">Self-host</a>
+        </div>
+    </header>
+
+    <main id="main">
+        <section class="hero-showcase" aria-labelledby="hero-title">
+            <div class="shell">
+                <div class="hero-copy">
+                    <h1 id="hero-title">Chat and voice on<br class="desktop-break"> your own <span>server.</span></h1>
+                    <p>Bring your group together with text channels, direct messages, voice, and screen sharing. Host Accordance with Docker and connect from the web or Linux desktop.</p>
+                    <div class="actions">
+                        <a class="action action-primary" href="docs/docs.html?page=setup%2Findex.md">Set up a server <span aria-hidden="true">↗</span></a>
+                        <a class="action action-secondary" href="#download">Get the client</a>
+                    </div>
+                </div>
+                <figure class="hero-figure">
+                    <a class="product-frame" href="assets/client-chat.webp" aria-label="Open the full-size Accordance chat screenshot">
+                        <img src="assets/client-chat.webp" width="1440" height="900" fetchpriority="high" alt="Accordance with text and voice channels in the sidebar and a conversation open in the General channel.">
+                    </a>
+                    <figcaption><span>Accordance web client · General chat</span><a href="assets/client-chat.webp">View full size <span aria-hidden="true">↗</span></a></figcaption>
+                </figure>
+            </div>
+        </section>
+
+        <section class="features-section shell" id="features" aria-labelledby="features-title">
+            <div class="section-intro">
+                <h2 id="features-title">Talk, share, and manage your server.</h2>
+                <p>Keep conversations in one place and give members access to the channels they need.</p>
+            </div>
+            <div class="showcase-grid">
+                <article class="showcase-card">
+                    <a class="showcase-image" href="assets/client-voice.webp" aria-label="Open the full-size voice channel screenshot">
+                        <img src="assets/client-voice.webp" width="1440" height="900" loading="lazy" decoding="async" alt="The Accordance voice view with a participant tile and controls for the microphone, audio, screen sharing, and leaving the call.">
+                    </a>
+                    <div class="showcase-copy">
+                        <h3>Voice and screen sharing</h3>
+                        <p>Drop into a voice channel, share your screen, and keep the conversation going alongside text chat.</p>
+                    </div>
+                </article>
+                <article class="showcase-card">
+                    <a class="showcase-image" href="assets/client-settings.webp" aria-label="Open the full-size server settings screenshot">
+                        <img src="assets/client-settings.webp" width="1440" height="900" loading="lazy" decoding="async" alt="Accordance server settings with navigation for channels, roles, invites, moderation, emojis, and storage.">
+                    </a>
+                    <div class="showcase-copy">
+                        <h3>Server controls in the client</h3>
+                        <p>Set up channels, roles, and invites, moderate members, and manage uploads from Server Settings.</p>
+                    </div>
+                </article>
+            </div>
+            <aside class="privacy-note" aria-label="Connection privacy">
+                <h3>Host your own data</h3>
+                <p>Accordance uses HTTPS for internet client traffic and DTLS-SRTP for media in transit. Your server handles messages and forwards call media.</p>
+            </aside>
+        </section>
+
+        <section class="get-section" id="download" aria-labelledby="download-title">
+            <div class="shell">
+                <div class="section-intro">
+                    <h2 id="download-title">Get Accordance</h2>
+                    <p>Join an existing server from your browser or grab a Linux desktop build.</p>
+                </div>
+                <div class="get-grid">
+                    <a class="get-card" href="docs/docs.html?page=web%2Findex.md">
+                        <h3>Web client <span aria-hidden="true">↗</span></h3>
+                        <p>Open your server’s HTTPS address in a browser.</p>
+                    </a>
+                    <a class="get-card" href="https://github.com/Zazen9/accordance-rs/releases">
+                        <h3>Linux desktop <span aria-hidden="true">↗</span></h3>
+                        <p>Check GitHub Releases for Linux AppImage builds.</p>
+                    </a>
+                    <a class="get-card" href="docs/docs.html?page=setup%2Findex.md">
+                        <h3>Docker server <span aria-hidden="true">↗</span></h3>
+                        <p>Install the server and web client with Docker Compose.</p>
+                    </a>
+                </div>
+                <p class="platform-note">Windows and macOS desktop builds are planned.</p>
+            </div>
+        </section>
+    </main>
+
+    <footer class="site-footer">
+        <div class="shell footer-row">
+            <a class="wordmark" href="./">
+                <img src="assets/accordance.png" width="30" height="30" alt="">
+                <span>Accordance</span>
+            </a>
+            <nav aria-label="Footer">
+                <a href="docs/docs.html">Documentation</a>
+                <a href="https://github.com/Zazen9/accordance-rs">GitHub</a>
+                <a href="https://ko-fi.com/Y8Y5Q9XJ4F">Support on Ko-fi</a>
+            </nav>
+        </div>
+    </footer>
+</body>
+</html>

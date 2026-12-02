@@ -512,7 +512,7 @@ async fn holds_role(
     )
 }
 
-async fn visible_channel_ids(
+pub(super) async fn visible_channel_ids(
     state: &AppState,
     user_id: i64,
 ) -> std::result::Result<Vec<i64>, sqlx::Error> {

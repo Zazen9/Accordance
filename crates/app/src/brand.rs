@@ -94,24 +94,56 @@ async fn refresh(session: &Session, branding: &mut Signal<Branding>) {
     }
 }
 
-/// what `GET /info` says about the address on the sign in screen, after typing stops
-pub fn use_server_preview(address: Signal<String>) -> Resource<Option<Branding>> {
-    use_resource(move || async move {
-        let address = address();
+/// how often the sign in screen asks the server again, so a name or emblem changed in
+/// `config.ini` or the admin panel shows without reloading
+const PREVIEW_REFRESH_TICKS: u32 = 20;
+/// one tick; an address change waits one tick for typing to stop
+const PREVIEW_TICK: Duration = Duration::from_millis(500);
 
-        sleep(Duration::from_millis(400)).await;
+/// what `GET /info` says about the address on the sign in screen: read after typing
+/// stops, then again every 10 seconds while the screen is open
+pub fn use_server_preview(address: Signal<String>) -> Signal<Option<Branding>> {
+    let mut preview = use_signal(|| None::<Branding>);
 
-        let server = accordance_api::ServerUrl::parse(&address).ok()?;
-        let info = accordance_api::server_info(&server).await.ok()?;
+    use_future(move || async move {
+        let mut fetched_for = None::<String>;
+        let mut seen = String::new();
+        let mut ticks = 0;
 
-        Some(Branding {
-            logo_url: info
-                .logo
-                .as_ref()
-                .map(|logo| accordance_api::public_file_url(&server, logo)),
-            name: info.name,
-        })
-    })
+        loop {
+            let current = address.peek().clone();
+            let settled = current == seen;
+            seen = current.clone();
+            let due =
+                fetched_for.as_deref() != Some(current.as_str()) || ticks >= PREVIEW_REFRESH_TICKS;
+
+            if settled && due {
+                ticks = 0;
+                fetched_for = Some(current.clone());
+                let fetched = async {
+                    let server = accordance_api::ServerUrl::parse(&current).ok()?;
+                    let info = accordance_api::server_info(&server).await.ok()?;
+                    Some(Branding {
+                        logo_url: info
+                            .logo
+                            .as_ref()
+                            .map(|logo| accordance_api::public_file_url(&server, logo)),
+                        name: info.name,
+                    })
+                }
+                .await;
+                // a fetch for an address the user has since changed is dropped
+                if *address.peek() == current && *preview.peek() != fetched {
+                    preview.set(fetched);
+                }
+            }
+
+            sleep(PREVIEW_TICK).await;
+            ticks += 1;
+        }
+    });
+
+    preview
 }
 
 /// the owner's branding editor: the server name and logo

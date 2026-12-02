@@ -134,6 +134,8 @@ pub struct VoiceChannelState {
 pub struct JoinedServer {
     pub server_name: String,
     pub own_user_id: i64,
+    #[serde(default)]
+    pub can_claim_ownership: bool,
     pub channels: Vec<Channel>,
     #[serde(default)]
     pub categories: Vec<Category>,

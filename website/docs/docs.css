@@ -1,0 +1,88 @@
+.docs-site { --docs-header: 73px; }
+.docs-header { position: sticky; top: 0; z-index: 3; background: var(--canvas); }
+.docs-header a[aria-current="page"] { color: #f4f6fd; }
+.docs-layout {
+    display: grid;
+    grid-template-columns: 205px minmax(0, 1fr) minmax(145px, 185px);
+    gap: clamp(24px, 4vw, 56px);
+    min-height: calc(100vh - 160px);
+    align-items: start;
+}
+.docs-sidebar, .docs-outline {
+    position: sticky;
+    top: var(--docs-header);
+    max-height: calc(100vh - var(--docs-header));
+    overflow: auto;
+    padding: 34px 0;
+    scrollbar-width: thin;
+}
+.docs-sidebar { border-right: 1px solid var(--stroke); padding-right: 18px; }
+.docs-sidebar summary { display: none; }
+.docs-nav-group + .docs-nav-group { margin-top: 20px; }
+.docs-nav-group h2, .docs-outline p {
+    font-size: .77rem;
+    font-weight: 700;
+    color: #f4f6fd;
+    line-height: 1.4;
+    margin-bottom: 6px;
+}
+.docs-nav-group ul, .docs-outline ul { list-style: none; }
+.docs-nav-group a, .docs-outline a {
+    display: block;
+    font-size: .87rem;
+    color: var(--muted);
+    line-height: 1.4;
+    padding: 6px 8px;
+    border-radius: 6px;
+}
+.docs-nav-group a:hover, .docs-outline a:hover { color: #f4f6fd; background: var(--surface); }
+.docs-nav-group a[aria-current="page"] { background: #273250; color: #d5dfff; }
+.docs-outline { border-left: 1px solid var(--stroke); padding-left: 17px; }
+.docs-outline a { padding-left: 0; }
+.docs-outline .subheading { padding-left: 10px; }
+.docs-main { min-width: 0; padding-block: clamp(32px, 5vw, 62px) 60px; }
+.docs-main > .docs-home, #doc-category { font-size: .85rem; color: var(--muted); }
+#doc-category:not(:empty)::before { content: " / "; margin-inline: 4px; color: #8190a6; }
+#doc-content { margin-top: 10px; overflow-wrap: anywhere; }
+#doc-content h1, #doc-content h2, #doc-content h3 {
+    color: #f4f6fd;
+    letter-spacing: -.035em;
+    line-height: 1.16;
+    text-wrap: balance;
+    scroll-margin-top: calc(var(--docs-header) + 16px);
+}
+#doc-content h1 { font-size: clamp(2.1rem, 4vw, 3.5rem); margin-bottom: 20px; }
+#doc-content h2 { font-size: clamp(1.35rem, 2.5vw, 1.8rem); margin: 34px 0 12px; padding-top: 18px; border-top: 1px solid var(--stroke); }
+#doc-content h3 { font-size: 1.15rem; margin: 20px 0 10px; }
+#doc-content p, #doc-content ul, #doc-content ol, #doc-content blockquote { color: var(--muted); margin-bottom: 14px; line-height: 1.7; }
+#doc-content ul, #doc-content ol { padding-left: 20px; }
+#doc-content li + li { margin-top: 5px; }
+#doc-content strong { color: #e9eeff; }
+#doc-content a { text-decoration: underline; text-underline-offset: 3px; }
+#doc-content code { font-family: ui-monospace, monospace; font-size: .86em; color: #d7e1ff; background: #27324a; padding: 2px 4px; border-radius: 4px; }
+#doc-content pre { overflow: auto; padding: 14px 16px; margin: 16px 0 22px; border: 1px solid var(--stroke); background: #0d1118; border-radius: 8px; }
+#doc-content pre code { background: none; padding: 0; }
+#doc-content blockquote { border-left: 2px solid var(--highlight); padding-left: 14px; }
+.docs-pagination { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 35px; }
+.docs-pagination a { display: block; padding: 11px 14px; border: 1px solid var(--stroke); border-radius: 8px; color: #edf1ff; }
+.docs-pagination a:last-child:nth-child(1)[rel="next"] { grid-column: 2; }
+.docs-pagination a:hover { border-color: #68789c; background: var(--surface); }
+.docs-pagination span { display: block; color: var(--muted); font-size: .77rem; }
+.docs-footer { border-top: 1px solid var(--stroke); }
+
+@media (max-width: 1080px) {
+    .docs-layout { grid-template-columns: 181px minmax(0, 1fr); }
+    .docs-outline { display: none; }
+}
+@media (max-width: 700px) {
+    .docs-site { --docs-header: 64px; }
+    .docs-layout { display: block; }
+    .docs-sidebar { position: static; max-height: none; padding: 12px 0; border: 0; border-bottom: 1px solid var(--stroke); overflow: visible; }
+    .docs-sidebar details[open] nav { margin-top: 12px; }
+    .docs-sidebar summary { display: list-item; cursor: pointer; color: #edf1ff; padding-block: 4px; }
+    .docs-main { padding-block: 26px 45px; }
+    .docs-pagination { font-size: .86rem; }
+}
+@media (max-width: 360px) {
+    .docs-header { position: static; }
+}

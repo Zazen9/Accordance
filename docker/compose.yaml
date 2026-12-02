@@ -10,7 +10,7 @@ services:
   accordance:
     # the Rust server image; to build it here instead:
     #   build: { context: .., dockerfile: docker/server.Dockerfile }
-    image: zazen9/accordance-rs:rust-server-dev
+    image: zazen9/accordance:rust-server-dev
     restart: unless-stopped
     environment:
       # your user and group IDs, so the data folder stays yours
@@ -18,8 +18,13 @@ services:
       PGID: "1000"
       # required: the server's DNS name, which voice and video connect to on port 40000
       ACCORDANCE_WEBRTC_ANNOUNCED_ADDRESS: chat.example.com
+      # uploaded files on their own volume; without it they go in the data volume
+      ACCORDANCE_STORAGE_PATH: /storage
     volumes:
+      # database, config.ini, backups and logs
       - accordance-data:/home/bun/.config/accordance
+      # uploaded files (attachments, avatars, emojis, logo)
+      - accordance-storage:/storage
     ports:
       # not 4991: HTTP only reaches the server through Caddy
       - "40000:40000/udp"
@@ -39,5 +44,6 @@ services:
 
 volumes:
   accordance-data:
+  accordance-storage:
   caddy-data:
   caddy-config:

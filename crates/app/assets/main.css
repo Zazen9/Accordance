@@ -507,13 +507,21 @@ input[type="checkbox"] {
 .server-name-text {
   display: flex;
   flex-direction: column;
+  flex: 1;
   min-width: 0;
+  /* the name below sizes itself to this column's width */
+  container-type: inline-size;
 }
 
+/* the server name stays on one line and shrinks with the space the card has: about
+   1.05rem in a wide sidebar down to 0.8rem, and a name still too long ends in "…". A
+   renderer without container units (Blitz) keeps the first size */
 .server-name h2 {
-  /* wrap between words ("Accordance / Server"), and inside a word only when one word
-     alone is too long for the card */
-  overflow-wrap: break-word;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 1.05rem;
+  font-size: clamp(0.8rem, 13cqi, 1.05rem);
 }
 
 .row {

@@ -5,9 +5,11 @@
 set -e
 
 DATA_DIR="${ACCORDANCE_DATA_PATH:-${SHARKORD_DATA_PATH:-/home/bun/.config/accordance}}"
+# uploaded files, when they live on their own volume
+STORAGE_DIR="${ACCORDANCE_STORAGE_PATH:-$DATA_DIR}"
 
 if [ "$(id -u)" -ne 0 ]; then
-  mkdir -p "$DATA_DIR"
+  mkdir -p "$DATA_DIR" "$STORAGE_DIR"
   exec /usr/local/bin/accordance-server "$@"
 fi
 
@@ -23,8 +25,8 @@ if [ -n "$PUID" ] && [ -n "$PGID" ]; then
   fi
 fi
 
-mkdir -p "$DATA_DIR"
-chown -R accordance:accordance /home/bun "$DATA_DIR"
+mkdir -p "$DATA_DIR" "$STORAGE_DIR"
+chown -R accordance:accordance /home/bun "$DATA_DIR" "$STORAGE_DIR"
 
 exec setpriv --reuid=accordance --regid=accordance --init-groups \
   /usr/local/bin/accordance-server "$@"

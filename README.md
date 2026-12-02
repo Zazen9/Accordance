@@ -28,7 +28,8 @@ and access to its firewall or router. The example runs Caddy for HTTPS and WebSo
 5. Open `https://your-domain` and sign in. On an empty volume, Accordance initializes
    the database and writes a one-time setup message with the server claim token to the
    container logs. Keep the token private.
-6. In the web client, paste the token into **Claim server** and submit. The app opens
+6. Once signed in on the main web page, paste the token into **Claim server** in
+   the left sidebar and submit. The app opens
    Server Settings for the new owner. The form disappears after the first claim, and
    the setup token can no longer claim ownership.
 
@@ -51,7 +52,6 @@ For Unraid, see the [container template](templates/accordance.xml).
 The first Rust release focuses on built-in features. Third-party plugins, server
 metrics, and in-app server update checks are deferred. Update a Docker deployment by
 selecting the new image tag, pulling it, and starting Compose again.
-
 
 ## Project website
 

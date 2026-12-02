@@ -1,0 +1,23 @@
+# Server configuration
+
+Accordance creates `config.ini` in the data directory on first start. In the standard container, that directory is `/home/bun/.config/accordance`. Changes to networking under `[server]` and `[webRtc]` take effect after restarting the server. The corresponding `ACCORDANCE_*` environment variables override file values.
+
+## Web and reverse proxy
+
+- `server.port` defaults to `4991`. Point the reverse proxy to this internal HTTP port. The proxy terminates HTTPS and forwards WebSocket upgrades.
+- `server.trustedProxies[]` lists the addresses or CIDR ranges trusted to report the client IP and original scheme. To set the list in the environment, use comma-separated addresses or ranges in `ACCORDANCE_TRUSTED_PROXIES`.
+- Leave `server.allowInsecureHttp` set to `false` for public deployments. Keep port `4991` off the public internet.
+
+## Calls and screen sharing
+
+- `webRtc.port` defaults to `40000`. Publish and forward the same port over both TCP and UDP. Media connects directly on this port.
+- Set `webRtc.announcedAddress` or `ACCORDANCE_WEBRTC_ANNOUNCED_ADDRESS` to the hostname clients use to reach the media port. Enter the hostname by itself, without a URL scheme or port.
+- If LAN clients cannot reach the public media address, set `webRtc.internalAnnouncedAddress` or `ACCORDANCE_WEBRTC_INTERNAL_ANNOUNCED_ADDRESS` to a reachable LAN address.
+
+## Persistent data
+
+Keep the data volume when replacing a container. It holds the database and configuration. If the Compose file uses `ACCORDANCE_STORAGE_PATH` for a separate uploads volume, back up that volume with the data volume and reuse both for upgrades.
+
+The `[settings]` and `[storage]` sections mirror the corresponding admin settings. The server applies edits to those sections while running and writes changes from Server Settings back to the file.
+
+See the [reverse proxy examples](https://github.com/Zazen9/accordance-rs/blob/main/docs/REVERSE_PROXY.md) and [Docker deployment notes](docs.html?page=clients%2Fdocker.md).

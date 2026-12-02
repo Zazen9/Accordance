@@ -64,6 +64,7 @@ pub async fn run(pool: &SqlitePool) -> Result<(), sqlx::Error> {
 
     let first_start = now_millis();
     let original_token = uuid::Uuid::now_v7().to_string();
+    let signing_secret = crate::auth::generate_signing_secret();
     let mut tx = pool.begin().await?;
 
     // storage defaults from `packages/shared/src/statics/storage.ts`
@@ -87,7 +88,7 @@ pub async fn run(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     .bind("Accordance")
     .bind("This is the default Accordance server description. Change me in the server settings!")
     .bind(uuid::Uuid::now_v7().to_string())
-    .bind(sha256_hex(&original_token))
+    .bind(signing_secret)
     .bind(100_i64 * 1024 * 1024 * 1024)
     .bind(2_i64 * 1024 * 1024 * 1024)
     .bind(3_i64 * 1024 * 1024)
@@ -172,6 +173,11 @@ pub async fn run(pool: &SqlitePool) -> Result<(), sqlx::Error> {
 
     sqlx::query("INSERT INTO user_roles (user_id, role_id, created_at) VALUES (1, 1, ?)")
         .bind(first_start)
+        .execute(&mut *tx)
+        .await?;
+
+    sqlx::query("INSERT INTO accordance_ownership_claim (id, setup_hash) VALUES (1, ?)")
+        .bind(sha256_hex(&original_token))
         .execute(&mut *tx)
         .await?;
 
