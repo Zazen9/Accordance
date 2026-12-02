@@ -23,6 +23,16 @@ project (`../accordance`) as the reference for layout and functionality:
   the live connection, terminated by the user's reverse proxy; media already uses
   DTLS-SRTP. The server can read what it relays, as today; end-to-end encryption is not
   wanted. See "Security: transport encryption".
+- **As few outside services as possible (requirement, 2026-12-01)**: the server is
+  self-contained and contacts no third-party service it can do without. Before porting
+  any reference feature that calls one (lookups, update checks, identity providers,
+  telemetry), ask the user whether to keep it, make it optional or drop it, and lean
+  toward dropping. Already dropped for this reason: OIDC single sign-on and the IP
+  location lookup for sign-ins. Allowed later: two-factor sign-in with time-based
+  codes from an authenticator app (TOTP), checked on the server. Fetching sites that
+  members link to (link previews, media proxy) is the feature itself and can be
+  turned off. Calls still to review are listed in S4 under "Outside services still
+  contacted".
 
 ## Immediate next steps
 
@@ -2181,6 +2191,8 @@ quality if the stream falls back to 1080p30.
 
 ## Status log
 
+- 2026-12-01: "As few outside services as possible" added to the goals as a
+  requirement (the user's).
 - 2026-12-01: The user dropped OIDC single sign-on (as few outside services as
   possible; TOTP two-factor at most, later). Slice E done.
 - 2026-12-01: The user chose the Rust web client at `/`. S4.E: the server serves it
