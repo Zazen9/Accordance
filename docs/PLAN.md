@@ -599,6 +599,28 @@ Mark the step being worked on with **(in progress)**.
     for S6 unless the user moves it forward.
   - **S6 Ship**: the Docker image switches to the Rust server once the web and
     desktop clients pass against it, with transport encryption (S4 slice F) in place.
+    - **Prepared (2026-12-01)**:
+      - `rust-server-docker.yml`: a manual run publishes the chosen tag
+        (`rust-server-dev` or `dev`); a pushed `v*` tag publishes the version and
+        `latest`. Not yet run on GitHub.
+      - `templates/accordance.xml`: Unraid template for `zazen9/accordance-rs`, with
+        the DNS name required and PUID/PGID.
+      - `docs/MIGRATING.md`: moving from the TypeScript server (what stays, what
+        changes, what is not available, steps, the way back).
+      - The user's manual ship checks are in the local `docs/POST_DEPLOY_TESTING.md`
+        ("Rust server ship checks").
+    - **Blockers, the user's decisions**:
+      1. The Rust client has no admin screens (roles, emojis, invites,
+         moderation, server settings), and `/` no longer serves React. Ship
+         without them, add them to the Rust client first, or also serve the React
+         client (for example at `/admin/`).
+      2. Plugins (S5) are not ported: servers using plugins cannot switch.
+      3. The user's manual ship checks.
+      4. Pushing: five or more local commits are not on GitHub, so CI and the
+         publish workflow have never run on these changes.
+    - **Smaller items**: a `LICENSE` file (Cargo.toml says MIT); standalone server
+      binaries (the plan promises them beside the image; the web bundle goes in a
+      `web` folder beside the executable); arm64 image built only on GitHub.
   Comparison method: run the same requests against both servers and compare the
   JSON responses (recorded fixtures), beside the Rust client's live tests.
   Pending from the sign-in work: `users.renewToken` and 30-day tokens are in
@@ -2200,6 +2222,8 @@ quality if the stream falls back to 1080p30.
 
 ## Status log
 
+- 2026-12-01: S6 prepared: publish workflow tags, Unraid template, migration guide and
+  manual ship checks; blockers recorded for the user.
 - 2026-12-01: The media address now comes only from `webRtc.announcedAddress` (the
   server's DNS name, announced as written); the outside public IP lookup is gone.
 - 2026-12-01: "As few outside services as possible" added to the goals as a

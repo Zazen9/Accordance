@@ -1,18 +1,33 @@
 name: Publish Rust Server Docker Image
 
-# the Rust server's image (docker/server.Dockerfile), separate from the reference
-# backend image until the Rust server replaces it (docs/PLAN.md, S6). Each architecture
-# builds on its own native runner, since emulating arm64 to compile mediasoup's C++
-# worker would take hours; the two are then joined under one tag.
+# the Rust server's image (docker/server.Dockerfile), which serves the Rust web client
+# at /. Each architecture builds on its own native runner, since emulating arm64 to
+# compile mediasoup's C++ worker would take hours; the two are then joined under the
+# tags below.
+#
+# - run by hand: the tag chosen (rust-server-dev by default; dev once the Rust server
+#   replaces the reference image, docs/PLAN.md S6)
+# - a pushed v* tag (v1.2.3): 1.2.3 and latest
 
 on:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Image tag to publish
+        type: choice
+        options:
+          - rust-server-dev
+          - dev
+        default: rust-server-dev
+  push:
+    tags:
+      - "v*"
 
 permissions:
   contents: read
 
 concurrency:
-  group: docker-rust-server-dev
+  group: docker-rust-server-${{ github.ref }}
 
 env:
   IMAGE: zazen9/accordance-rs
@@ -83,9 +98,18 @@ jobs:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_PASSWORD }}
 
-      - name: Tag both architectures as rust-server-dev
+      - name: Tag both architectures
         working-directory: ${{ runner.temp }}/digests
+        env:
+          CHOSEN_TAG: ${{ inputs.tag }}
         run: |
-          docker buildx imagetools create --tag "$IMAGE:rust-server-dev" \
-            $(printf "$IMAGE@sha256:%s " *)
-          docker buildx imagetools inspect "$IMAGE:rust-server-dev"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            version="${GITHUB_REF_NAME#v}"
+            tags="--tag $IMAGE:$version --tag $IMAGE:latest"
+            first="$version"
+          else
+            tags="--tag $IMAGE:${CHOSEN_TAG:-rust-server-dev}"
+            first="${CHOSEN_TAG:-rust-server-dev}"
+          fi
+          docker buildx imagetools create $tags $(printf "$IMAGE@sha256:%s " *)
+          docker buildx imagetools inspect "$IMAGE:$first"
