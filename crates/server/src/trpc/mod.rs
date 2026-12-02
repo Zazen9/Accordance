@@ -13,9 +13,11 @@
 //! - `PING` is answered with `PONG`; the server sends `PING` after 30 s of silence and
 //!   closes the socket when nothing arrives within 10 s
 
+mod accounts;
 mod channel_admin;
 mod emojis;
 mod error;
+mod invites;
 mod procedures;
 mod profile;
 mod roles;
@@ -100,6 +102,7 @@ impl Session {
 
     pub fn is_authenticated(&self) -> bool {
         self.mutable.lock().unwrap().authenticated
+            && self.state.presence.is_active(self.user.id, self.id)
     }
 }
 

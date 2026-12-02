@@ -6,6 +6,7 @@ use serde_json::{Map, Value, json};
 use sqlx::{Row, SqlitePool};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+pub const DELETED_USER_IDENTITY_AND_NAME: &str = "__deleted_user__";
 pub const OWNER_ROLE_ID: i64 = 1;
 
 /// `ChannelPermission`, in declaration order

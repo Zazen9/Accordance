@@ -42,7 +42,7 @@ pub async fn get_role(
         .find(|role| role.get("id").and_then(Value::as_i64) == Some(role_id)))
 }
 
-fn role_permissions(role: &Value) -> Vec<String> {
+pub(super) fn role_permissions(role: &Value) -> Vec<String> {
     role.get("permissions")
         .and_then(Value::as_array)
         .map(|list| {
@@ -54,7 +54,7 @@ fn role_permissions(role: &Value) -> Vec<String> {
 }
 
 /// `ctx.hasPermission(list)`: owners hold everything, others need every one
-async fn has_all(
+pub(super) async fn has_all(
     state: &AppState,
     user_id: i64,
     wanted: &[String],
@@ -75,7 +75,7 @@ async fn is_owner(state: &AppState, user_id: i64) -> std::result::Result<bool, s
 }
 
 /// `assertCanModifyOwnerRole`
-async fn assert_can_modify_owner_role(
+pub(super) async fn assert_can_modify_owner_role(
     state: &AppState,
     actor: i64,
     role_id: i64,

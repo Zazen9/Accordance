@@ -286,6 +286,44 @@ impl Presence {
         }
     }
 
+    pub fn disconnect_user_after(
+        &self,
+        user_id: i64,
+        code: u16,
+        reason: &str,
+        delay: std::time::Duration,
+    ) {
+        let frame = close_frame(code, reason);
+        let senders = {
+            let mut sockets = self.sockets.lock().unwrap();
+            sockets
+                .get_mut(&user_id)
+                .into_iter()
+                .flat_map(|connections| connections.values_mut())
+                .filter(|socket| !socket.closing)
+                .map(|socket| {
+                    socket.closing = true;
+                    socket.outgoing.clone()
+                })
+                .collect::<Vec<_>>()
+        };
+        tokio::spawn(async move {
+            tokio::time::sleep(delay).await;
+            for sender in senders {
+                let _ = sender.send(frame.clone());
+            }
+        });
+    }
+
+    pub fn is_active(&self, user_id: i64, connection: u64) -> bool {
+        self.sockets
+            .lock()
+            .unwrap()
+            .get(&user_id)
+            .and_then(|connections| connections.get(&connection))
+            .is_some_and(|socket| !socket.closing)
+    }
+
     pub fn session_counts(&self) -> HashMap<i64, usize> {
         self.sockets
             .lock()

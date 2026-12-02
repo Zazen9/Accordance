@@ -17,7 +17,6 @@ use serde_json::json;
 use sqlx::Row;
 use std::net::{IpAddr, SocketAddr};
 
-const DELETED_USER_IDENTITY_AND_NAME: &str = "__deleted_user__";
 const GENERIC_LOGIN_ERROR: &str = "Invalid credentials";
 
 #[derive(Deserialize)]
@@ -168,7 +167,7 @@ async fn sign_in(
 ) -> Result<Result<String, Response>, String> {
     let error = |error: sqlx::Error| error.to_string();
 
-    if identity == DELETED_USER_IDENTITY_AND_NAME {
+    if identity == queries::DELETED_USER_IDENTITY_AND_NAME {
         return Ok(Err(invalid("identity", "This identity is reserved")));
     }
 
@@ -296,7 +295,6 @@ const DUMMY_HASH: &str = "$argon2id$v=19$m=65536,t=2,p=1$noJmdE2p2OlB33GZAExx510
 
 struct Invite {
     code: String,
-    role_id: Option<i64>,
 }
 
 /// `isInviteValid`
@@ -308,12 +306,11 @@ async fn check_invite(
         return Ok(Err("Invalid invite code"));
     };
 
-    let Some(row) = sqlx::query(
-        "SELECT code, role_id, expires_at, max_uses, uses FROM invites WHERE code = ? LIMIT 1",
-    )
-    .bind(code)
-    .fetch_optional(&state.pool)
-    .await?
+    let Some(row) =
+        sqlx::query("SELECT code, expires_at, max_uses, uses FROM invites WHERE code = ? LIMIT 1")
+            .bind(code)
+            .fetch_optional(&state.pool)
+            .await?
     else {
         return Ok(Err("Invite code not found"));
     };
@@ -332,7 +329,6 @@ async fn check_invite(
 
     Ok(Ok(Invite {
         code: row.get("code"),
-        role_id: row.get("role_id"),
     }))
 }
 
@@ -358,19 +354,21 @@ async fn create_user(
 
     let mut tx = state.pool.begin().await?;
 
-    if let Some(invite) = invite {
-        let consumed = sqlx::query(
+    let invite_role = if let Some(invite) = invite {
+        let (role_id,): (Option<i64>,) = sqlx::query_as(
             "UPDATE invites SET uses = uses + 1
-             WHERE code = ? AND (max_uses IS NULL OR uses < max_uses)",
+             WHERE code = ? AND (max_uses IS NULL OR max_uses = 0 OR uses < max_uses)
+               AND (expires_at IS NULL OR expires_at = 0 OR expires_at >= ?)
+             RETURNING role_id",
         )
         .bind(&invite.code)
-        .execute(&mut *tx)
+        .bind(now)
+        .fetch_one(&mut *tx)
         .await?;
-
-        if consumed.rows_affected() == 0 {
-            return Err(sqlx::Error::RowNotFound);
-        }
-    }
+        role_id
+    } else {
+        None
+    };
 
     let user_id: i64 = sqlx::query_scalar(
         "INSERT INTO users (name, identity, password_set, created_at, last_login_at, password)
@@ -385,7 +383,7 @@ async fn create_user(
     .await?;
 
     let mut roles = vec![default_role];
-    if let Some(role) = invite.and_then(|invite| invite.role_id)
+    if let Some(role) = invite_role
         && role != default_role
     {
         roles.push(role);

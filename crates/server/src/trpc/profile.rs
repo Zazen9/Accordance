@@ -20,14 +20,13 @@ type Result<T> = std::result::Result<T, TrpcError>;
 
 const MAX_USER_NAME_LENGTH: usize = 24;
 const MAX_BIO_LENGTH: usize = 160;
-const DELETED_USER_IDENTITY_AND_NAME: &str = "__deleted_user__";
 const KICKED: u16 = 4000;
 
 static HEX_COLOR: std::sync::LazyLock<regex::Regex> =
     std::sync::LazyLock::new(|| regex::Regex::new(r"^#([A-Fa-f0-9]{6}|[A-Fa-f0-9]{3})$").unwrap());
 
 /// `ctx.throwValidationError`: one custom issue, compact JSON
-fn field_error(field: &str, message: &str) -> TrpcError {
+pub(super) fn field_error(field: &str, message: &str) -> TrpcError {
     TrpcError::new(
         "BAD_REQUEST",
         &json!([{ "code": "custom", "path": [field], "message": message }]).to_string(),
@@ -52,7 +51,7 @@ pub async fn update(session: &Session, input: UpdateInput) -> Result<()> {
     let mut issues = Issues::default();
 
     issues.check(string_length("name", &name, 1, MAX_USER_NAME_LENGTH));
-    if name == DELETED_USER_IDENTITY_AND_NAME {
+    if name == crate::queries::DELETED_USER_IDENTITY_AND_NAME {
         issues.push(json!({ "code": "custom", "path": ["name"], "message": "Protected username" }));
     }
     if !HEX_COLOR.is_match(&input.profile_color) {

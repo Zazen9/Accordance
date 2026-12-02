@@ -288,11 +288,10 @@ Mark the step being worked on with **(in progress)**.
       `python3 -m venv` (it brings its own pip). The scratchpad has one at
       `mediasoup-venv`. The reference runs mediasoup 3.32.2; the Rust crate is
       `mediasoup` 0.33.2 (`mediasoup-sys` 0.24.1).
-    - **Resume here: S4 Administration (in progress 2026-12-01).** What the Rust
-      server still lacks, from the reference's 152 procedures: 42 procedures,
-      16 of them plugins (S5), plus the HTTP and background work below. Slices,
-      most security-relevant first, each checked with a `compare.ts` scenario
-      like S2 and S3:
+    - **Resume here: S4 Administration (in progress 2026-12-01).** Limits,
+      users and sessions, and invite management have passed live comparisons.
+      The current slice is server administration. The remaining procedures,
+      HTTP routes and background work are listed below. Plugins follow in S5.
       - **A. Limits and client addresses (done 2026-12-01)**:
         - Verified so far: trusted proxy resolution for WebSockets and HTTP
           login, plus the HTTP login fixed window and escalating failed-login
@@ -315,7 +314,7 @@ Mark the step being worked on with **(in progress)**.
           settings authorization and validation, per-user and per-procedure
           isolation, live settings changes, HTTP throttling and bypass.
         - Port limiter settings activity logging with the activity log queue.
-      - **B. Users and sessions (in progress)**: session details per connection (id,
+      - **B. Users and sessions (done)**: session details per connection (id,
         connected and last-active times, address, device and OS from the user
         agent, client and desktop versions, voice channel), and the users
         procedures:
@@ -349,17 +348,27 @@ Mark the step being worked on with **(in progress)**.
         - `users.kick`, `users.ban` and `users.unban` are implemented.
           The Rust server build and all 24 server tests passed. Moderation
           activity logging and plugin events are deferred to S4.D and S5.
-        - **Next:** run `bash /tmp/accordance-s4-moderation-check.sh` against
-          disposable TypeScript and Rust servers. Compare owner protection,
-          close codes 4000 and 4001, voice cleanup, user updates, sign-in
-          before and after a ban, and rejection of invalidated tokens.
-        - account removal: `delete`, `deleteOwn`, with the Deleted User
-          placeholder and the reference's data handling.
-      - **C. Server administration**: invites (`invites.add/delete/getAll`, used
-        by sign-up already), `others.getSettings`, `getStorageSettings`,
-        `updateServer`, `useSecretToken` (claiming the server with the first-run
-        token), `dms.close`, `files.delete`, `files.deleteTemporary`,
-        `files.refreshTokens`.
+        - The live moderation comparison matched owner protection, close
+          codes, voice cleanup, ban events, sign-in and token invalidation.
+          Rust also rejected a pre-join socket holding an invalidated token.
+        - `users.delete` and `users.deleteOwn` matched the reference for owner
+          protection, password confirmation, passwordless accounts, socket
+          closure and delete events. SQLite checks matched reassignment to the
+          Deleted User placeholder, reaction deduplication and wipe cascades.
+          Wipe retains uploaded files, as on the reference server.
+      - **C. Server administration (in progress)**:
+        - `invites.add/delete/getAll` are implemented. The live comparison
+          matched permissions, role checks, validation, creator and role data,
+          registration, single-use exhaustion and deletion. Rust generates
+          invite codes with OS randomness and validates and consumes invites
+          in the registration transaction. Activity logging and plugin events
+          follow in S4.D and S5.
+        - **Next:** port `others.getSettings` and `others.getStorageSettings`.
+          Compare response fields and permission checks against the TypeScript
+          server using administrator and ordinary member accounts.
+        - Then port `others.updateServer`, `others.useSecretToken` (claiming
+          the server with the first-run token), `dms.close`, `files.delete`,
+          `files.deleteTemporary` and `files.refreshTokens`.
       - **D. Background work**: the activity log (every event the reference
         queues), the scheduled jobs (orphaned file cleanup, metrics sampling and
         rollup), `others.getMetrics`, and login history details.
@@ -1468,6 +1477,7 @@ is the latest stable; 0.8 is still alpha), Cargo workspace with the five crates.
 | Client rewrite | Chat UI, settings, etc. in Dioxus | In progress: workspace to the design, text and voice channels |
 | Video and screen share | Webcam sending, simulcast, quality switching, hardware-encoding preference, screen capture on Windows and macOS | Not started |
 | Windows and macOS | Desktop builds, screen capture, permissions, signing and notarisation | Not started |
+| Saved servers | Sign in to multiple Accordance servers and switch between them in the web and desktop clients | Planned after client MVP |
 | Spotify server music | Evaluate supported Spotify playback options for music in servers after the first client MVP | Deferred |
 | Plugins | Evaluate a WebAssembly plugin host and define a path for existing JavaScript plugins | Not started |
 
@@ -1484,7 +1494,7 @@ server migration independent and preserve the tRPC contracts while both clients 
 | Search, uploads, previews, quotas, signed links | Reuse reference endpoints first. Later stream uploads through axum, account for quotas using SQLx, and preserve permission filters and substring-search behavior. Measure before adopting SQLite FTS5. |
 | Voice, cameras, screen sharing, device and quality selection, mute, deafen, volume, push-to-talk | Extend native libwebrtc and browser `web-sys` through shared Rust UI state. Keep supported native capture platform-specific and retain the existing media quality targets. |
 | Profiles, roles, channel overrides, invites, bans, sessions, OIDC | Use existing APIs in the client. On the Rust server use axum, SQLx, RustCrypto `argon2` and `openidconnect` candidates. Test authorization precedence, existing hashes, migrations and data-volume upgrades. |
-| Saved servers, tray, desktop notifications, `accordance://` links, global hotkeys, updates | Use small Dioxus Desktop OS adapters. Evaluate `tray-icon`, `notify-rust` and Linux Wayland `ashpd`. Store credentials separately from server preferences, verify push-to-talk press and release, and handle updates by packaging format. |
+| Tray, desktop notifications, `accordance://` links, global hotkeys, updates | Use small Dioxus Desktop OS adapters. Evaluate `tray-icon`, `notify-rust` and Linux Wayland `ashpd`. Store credentials separately from server preferences, verify push-to-talk press and release, and handle updates by packaging format. |
 | Themes, languages, user and server settings, moderation, metrics, storage and rate limits | Share CSS tokens, typed preferences, translation catalogues and a Dioxus settings shell. Surface administrative controls through settings and contextual views. |
 | Plugin commands, actions, UI slots and custom routes | Preserve existing endpoints during the client transition. Evaluate capability-scoped Wasmtime components with resource limits for the Rust server. Define a migration or compatibility path for existing JavaScript plugins separately. |
 
@@ -1528,6 +1538,23 @@ Ink, Parchment and System with immediate preview. Persist the theme locally and 
 legible focus, mute and error states across palettes. The HTML mockup's four theme
 choices, live system preference, reload persistence, keyboard dismissal and narrow
 layout were verified in Chromium.
+
+### Saved servers (post-MVP)
+
+- Add a server by URL, sign in to that server, and optionally give it a nickname.
+  Put the server picker at the top of the sidebar. Reopen the last active server at
+  launch and remember the last channel on each server. Ask for sign-in again when
+  the selected server's saved session expires.
+- Keep one active server connection. Confirm before switching during a call or
+  screen share, then leave voice, stop capture and close the outgoing connection
+  before opening the selected server.
+- Scope credentials, drafts, unread state and caches to the server and account.
+  Send tokens only to the server that issued them. Signing out clears that server's
+  saved session. Removing the server also removes it from the picker.
+- Define and test an explicit cross-origin access policy for the web client.
+  Compare switching on web and desktop, including expired sessions and a switch
+  during active voice or screen sharing. Background connections, cross-server
+  unread badges and notifications can follow later.
 
 ## Prototype A: scope
 
@@ -1915,6 +1942,18 @@ let users select supported resolution and frame rate combinations, and show the 
 quality if the stream falls back to 1080p30.
 
 ## Status log
+
+- 2026-12-01: Ported invite management in S4.C. All 24 server tests passed,
+  Clippy passed with warnings denied, and
+  `bash /tmp/accordance-s4-invites-check.sh` matched the TypeScript reference
+  on copied volumes. Next: server settings queries.
+
+- 2026-12-01: Completed S4.B. Live moderation and account removal comparisons
+  passed with `bash /tmp/accordance-s4-moderation-check.sh` and
+  `bash /tmp/accordance-s4-delete-check.sh` on disposable volumes. All 24 server
+  tests passed and server Clippy passed with warnings denied. Next: invites.
+
+- 2026-12-01: Added Saved servers to the post-MVP client roadmap.
 
 - 2026-12-01: Ported kick, ban and unban. `cargo build --locked -p server`
   and `cargo test --locked -p server` passed. The live reference comparison

@@ -156,7 +156,7 @@ impl RateLimitSettings {
         match path {
             "others.joinServer" => limits.join_server,
             "others.useSecretToken" => limits.use_secret_token,
-            "users.updatePassword" | "users.deleteOwnAccount" => limits.password,
+            "users.updatePassword" | "users.deleteOwn" => limits.password,
             "messages.send" | "messages.edit" => limits.send_message,
             "messages.search" => limits.search,
             "messages.signalTyping" => limits.signal_typing,

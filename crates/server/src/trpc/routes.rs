@@ -340,6 +340,11 @@ pub async fn call(
             | ("mutation", "users.kick")
             | ("mutation", "users.ban")
             | ("mutation", "users.unban")
+            | ("mutation", "users.delete")
+            | ("mutation", "users.deleteOwn")
+            | ("mutation", "invites.add")
+            | ("mutation", "invites.delete")
+            | ("query", "invites.getAll")
             | ("query", "messages.get")
             | ("query", "messages.search")
             | ("mutation", "messages.send")
@@ -431,6 +436,12 @@ pub async fn call(
         "users.kick" | "users.ban" | "users.unban" => {
             nothing(moderate_user(session, path, input).await)
         }
+        "users.delete" | "users.deleteOwn" => {
+            nothing(super::accounts::delete(session, input, path == "users.deleteOwn").await)
+        }
+        "invites.add" => super::invites::add(session, input).await.map(Some),
+        "invites.delete" => nothing(super::invites::delete(session, input).await),
+        "invites.getAll" => super::invites::get_all(session).await.map(Some),
         "users.renewToken" => renew_token(session).await.map(Some),
         "channels.add" => channel_admin::add_channel(session, parse(input)?)
             .await
@@ -1015,7 +1026,7 @@ async fn others_update_rate_limits(
     )?;
 
     let json = serde_json::to_string(&settings)
-        .map_err(|error| TrpcError::internal(&format!("serialize rate limits: {error}")))?;
+        .map_err(|error| TrpcError::internal(format!("serialize rate limits: {error}")))?;
     let _update = state
         .rate_limits
         .updates
@@ -1026,7 +1037,7 @@ async fn others_update_rate_limits(
         .bind(json)
         .execute(&state.pool)
         .await
-        .map_err(|error| TrpcError::internal(&format!("update rate limits: {error}")))?;
+        .map_err(|error| TrpcError::internal(format!("update rate limits: {error}")))?;
     state.rate_limits.publish(settings);
     Ok(None)
 }
