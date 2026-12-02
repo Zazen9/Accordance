@@ -6,7 +6,6 @@ use crate::{
     Connection,
     file_picker::{ANY_FILE, FilePicker, PickedFile},
     icons::{Icon, Svg},
-    voice::{hue, initials},
 };
 use accordance_api::types::{Message, MessageCursor, PublicUser};
 use dioxus::prelude::*;
@@ -172,15 +171,19 @@ pub fn Chat(
                 }
                 for message in messages.read().values() {
                     {
-                        let author = members.read().get(&message.user_id)
+                        let member = members.read().get(&message.user_id).cloned();
+                        let author = member.as_ref()
                             .map_or_else(|| "Unknown user".into(), |member| member.name.clone());
+                        let photo = member
+                            .and_then(|member| member.avatar)
+                            .map(|file| connection.session.message_file_url(&file));
                         rsx! {
                             article { key: "{message.id}", class: "message",
-                                span {
-                                    class: "avatar",
-                                    style: "--hue: {hue(message.user_id)}",
-                                    aria_hidden: "true",
-                                    "{initials(&author)}"
+                                crate::voice::Avatar {
+                                    user_id: message.user_id,
+                                    name: author.clone(),
+                                    url: photo,
+                                    size: "",
                                 }
                                 div { class: "message-body",
                                     strong { "{author}" }

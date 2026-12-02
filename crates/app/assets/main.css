@@ -1735,3 +1735,34 @@ input[type="checkbox"] {
     color: var(--text);
     text-decoration: underline;
 }
+
+/* profile photos and backgrounds */
+
+.avatar.photo {
+  object-fit: cover;
+  background: var(--panel);
+}
+
+/* a voice tile with the member's profile background behind their photo; darkened so
+   the name and badges stay readable on any picture */
+.tile.with-banner {
+  background:
+    linear-gradient(rgb(0 0 0 / 0.25), rgb(0 0 0 / 0.6)),
+    var(--banner) center / cover no-repeat,
+    var(--panel);
+  color: #fff;
+}
+
+.tile.with-banner .avatar {
+  box-shadow: 0 0 0 3px rgb(0 0 0 / 0.35);
+}
+
+.tile.with-banner .secondary {
+  color: rgb(255 255 255 / 0.8);
+}
+
+/* the profile page's preview, sized like a voice tile */
+.profile-preview {
+  width: min(100%, 360px);
+  aspect-ratio: 16 / 9;
+}

@@ -62,6 +62,19 @@ Mark the step being worked on with **(in progress)**.
   first-owner claim form. The form is shown on the server's main page while
   ownership is available. The first successful claim retires the setup token
   and opens Server Settings. Plugin support is deferred beyond this release.
+- **Profile photo and background (done 2026-12-02, the user's request).** Settings ›
+  Personal › Profile: a preview shaped like a voice tile, the display name (the
+  existing editor), and change or remove the photo and the background
+  (`users.changeAvatar` / `users.changeBanner`, SET_PROFILE_IMAGE; the server already
+  supported both). In a voice call each member's tile is filled with their background
+  (darkened so the name and badges stay readable) with their photo in the middle;
+  chat messages and the sidebar's voice list show the photo too, initials otherwise.
+  `PublicUser` now carries `avatar` and `banner`, kept live through `users.onUpdate`.
+  Checked in the browser with a photo and background set on test account 1 from a
+  script (the pane cannot use a file chooser): the profile page preview, chat, and a
+  voice call joined with the test tone showed the background behind the centred
+  photo. Not exercised: choosing a file through the page. Live check:
+  accordance.zdcc.io once a new image is published and deployed.
 - **Linux AppImage checkpoint (2026-12-02).** The Ubuntu-built WebKitGTK
   AppImage fails on systems without the Debian WebKit helper path. The manual
   workflow now packages the Blitz desktop client with VA-API and checks that
@@ -2410,6 +2423,9 @@ quality if the stream falls back to 1080p30.
 
 ## Status log
 
+- 2026-12-02: Profile photo and background: Personal › Profile, the background behind
+  each member's voice tile with their photo in the middle, photos in chat and the
+  voice list.
 - 2026-12-02: Handoff note brought up to date (all pushed; the test server on 4802
   stopped).
 - 2026-12-02: Removed the legacy TypeScript server publish workflow from

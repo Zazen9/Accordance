@@ -1009,11 +1009,15 @@ pub fn ServerView(
                                     li {
                                         key: "{user_id}",
                                         class: if speaking.read().contains(&user_id) && !state.mic_muted { "member speaking" } else { "member" },
-                                        span {
-                                            class: "avatar tiny",
-                                            style: "--hue: {crate::voice::hue(user_id)}",
-                                            aria_hidden: "true",
-                                            "{crate::voice::initials(&name_of(user_id))}"
+                                        crate::voice::Avatar {
+                                            user_id,
+                                            name: name_of(user_id),
+                                            url: members
+                                                .read()
+                                                .get(&user_id)
+                                                .and_then(|member| member.avatar.as_ref())
+                                                .map(|file| connection.session.message_file_url(file)),
+                                            size: "tiny",
                                         }
                                         span { class: "member-name", "{name_of(user_id)}" }
                                         if state.sharing_screen {
@@ -1167,7 +1171,17 @@ pub fn ServerView(
                                             &presence.read().get(&channel_id).cloned().unwrap_or_default(),
                                             &speaking.read(),
                                             own_id,
-                                            name_of,
+                                            |user_id| {
+                                                let member = members.read().get(&user_id).cloned();
+                                                let url = |file: Option<&accordance_api::types::MessageFile>| {
+                                                    file.map(|file| connection.session.message_file_url(file))
+                                                };
+                                                crate::voice::Profile {
+                                                    name: name_of(user_id),
+                                                    avatar_url: url(member.as_ref().and_then(|m| m.avatar.as_ref())),
+                                                    banner_url: url(member.as_ref().and_then(|m| m.banner.as_ref())),
+                                                }
+                                            },
                                         ),
                                     }
                                     div { class: "controls", role: "toolbar", aria_label: "Call controls",

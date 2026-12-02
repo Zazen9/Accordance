@@ -60,6 +60,12 @@ pub struct PublicUser {
     pub bio: Option<String>,
     #[serde(default)]
     pub role_ids: Vec<i64>,
+    /// the profile photo; a link from [`crate::Session::message_file_url`]
+    #[serde(default)]
+    pub avatar: Option<MessageFile>,
+    /// the profile background, shown behind the member's voice tile
+    #[serde(default)]
+    pub banner: Option<MessageFile>,
 }
 
 /// a server role and its global permissions (`Permission` names such as
@@ -218,7 +224,7 @@ pub struct Message {
     pub files: Vec<MessageFile>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MessageFile {
     pub name: String,

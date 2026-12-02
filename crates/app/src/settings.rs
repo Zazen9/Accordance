@@ -26,6 +26,7 @@ pub type Categories = Signal<BTreeMap<i64, Category>>;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SettingsPage {
+    Profile,
     Appearance,
     Overview,
     Channels,
@@ -39,6 +40,7 @@ pub enum SettingsPage {
 impl SettingsPage {
     fn label(self) -> &'static str {
         match self {
+            SettingsPage::Profile => "Profile",
             SettingsPage::Appearance => "Appearance",
             SettingsPage::Overview => "Overview",
             SettingsPage::Channels => "Channels",
@@ -52,6 +54,7 @@ impl SettingsPage {
 
     fn icon(self) -> Icon {
         match self {
+            SettingsPage::Profile => Icon::Users,
             SettingsPage::Appearance => Icon::Palette,
             SettingsPage::Overview => Icon::Overview,
             SettingsPage::Channels => Icon::Hash,
@@ -66,7 +69,7 @@ impl SettingsPage {
     /// the permission the page needs
     fn permission(self) -> Option<&'static str> {
         match self {
-            SettingsPage::Appearance => None,
+            SettingsPage::Profile | SettingsPage::Appearance => None,
             SettingsPage::Overview => Some("MANAGE_SETTINGS"),
             SettingsPage::Channels => Some("MANAGE_CHANNELS"),
             SettingsPage::Roles => Some("MANAGE_ROLES"),
@@ -117,7 +120,8 @@ pub fn SettingsView(
     on_close: EventHandler<()>,
 ) -> Element {
     let pages = available_pages(&connection);
-    let page = if pages.contains(&page) {
+    // personal pages need no permission
+    let page = if pages.contains(&page) || page.permission().is_none() {
         page
     } else {
         SettingsPage::Appearance
@@ -138,10 +142,11 @@ pub fn SettingsView(
                 }
                 h3 { "Personal" }
                 button {
-                    class: "row",
-                    onclick: move |_| on_edit_profile.call(()),
+                    class: if page == SettingsPage::Profile { "row selected" } else { "row" },
+                    aria_current: if page == SettingsPage::Profile { "page" } else { "false" },
+                    onclick: move |_| on_page.call(SettingsPage::Profile),
                     Svg { icon: Icon::Users }
-                    span { "Edit display name" }
+                    span { "Profile" }
                 }
                 button {
                     class: if page == SettingsPage::Appearance { "row selected" } else { "row" },
@@ -166,6 +171,9 @@ pub fn SettingsView(
             }
             div { class: "settings-page",
                 match page {
+                    SettingsPage::Profile => rsx! {
+                        ProfilePage { connection: connection.clone(), members, on_edit_profile }
+                    },
                     SettingsPage::Appearance => rsx! { crate::appearance::AppearancePage {} },
                     SettingsPage::Overview => rsx! {
                         OverviewPage { connection: connection.clone(), branding, on_edit_branding }
@@ -3073,6 +3081,160 @@ fn OverrideCard(
                     None => rsx! {},
                 }
                 button { class: "primary", disabled: !changed, onclick: save, "Save" }
+            }
+        }
+    }
+}
+
+/// the server's own limits (`storageMaxAvatarSize`, `storageMaxBannerSize`) apply too;
+/// this only stops an obviously wrong file before uploading it
+const MAX_PROFILE_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
+
+#[component]
+fn ProfilePage(connection: Connection, members: Members, on_edit_profile: EventHandler<()>) -> Element {
+    let own_id = connection.server.own_user_id;
+    let me = members.read().get(&own_id).cloned();
+    let url = |file: Option<&accordance_api::types::MessageFile>| {
+        file.map(|file| connection.session.message_file_url(file))
+    };
+    let name = me.as_ref().map(|me| me.name.clone()).unwrap_or_default();
+    let avatar_url = url(me.as_ref().and_then(|me| me.avatar.as_ref()));
+    let banner_url = url(me.as_ref().and_then(|me| me.banner.as_ref()));
+    let can_set = connection.server.can("SET_PROFILE_IMAGE");
+    let mut busy = use_signal(|| false);
+    let mut problem = use_signal(|| None::<String>);
+
+    // uploads a picked image (or removes one) as the photo or the background; the
+    // server's user update then refreshes everyone's view, this page included
+    let change = {
+        let session = connection.session.clone();
+        move |picked: Option<PickedFile>, banner: bool| {
+            let session = session.clone();
+            busy.set(true);
+            problem.set(None);
+            spawn(async move {
+                let result = async {
+                    let id = match picked {
+                        Some(file) => Some(
+                            session
+                                .upload_file(&file.name, file.bytes)
+                                .await
+                                .map_err(|e| e.to_string())?,
+                        ),
+                        None => None,
+                    };
+                    session
+                        .change_profile_image(id.as_deref(), banner)
+                        .await
+                        .map_err(|e| e.to_string())
+                }
+                .await;
+                busy.set(false);
+                if let Err(message) = result {
+                    problem.set(Some(message));
+                }
+            });
+        }
+    };
+
+    let preview_style = banner_url
+        .as_ref()
+        .map(|url| format!("--banner: url(\"{}\")", url.replace('"', "%22")))
+        .unwrap_or_default();
+    let has_avatar = avatar_url.is_some();
+    let has_banner = banner_url.is_some();
+
+    rsx! {
+        header { class: "settings-header",
+            div {
+                h2 { "Profile" }
+                p { class: "secondary", "Your name, photo and background. In a voice call your background fills your tile, with your photo in the middle." }
+            }
+        }
+        div {
+            class: if has_banner { "tile with-banner profile-preview" } else { "tile profile-preview" },
+            style: "{preview_style}",
+            crate::voice::Avatar { user_id: own_id, name: name.clone(), url: avatar_url, size: "large" }
+            span { class: "tile-name", span { class: "tile-name-text", "{name}" } }
+        }
+        if let Some(message) = problem() {
+            p { class: "error", role: "alert", "{message}" }
+        }
+        section { class: "settings-card",
+            div { class: "list-row",
+                span { class: "list-main",
+                    strong { "Display name" }
+                    small { class: "secondary", "{name}" }
+                }
+                button { class: "quiet", onclick: move |_| on_edit_profile.call(()), "Edit" }
+            }
+            if can_set {
+                div { class: "list-row",
+                    span { class: "list-main",
+                        strong { "Photo" }
+                        small { class: "secondary", "A square picture works best." }
+                    }
+                    FilePicker {
+                        class: "quiet file-button",
+                        title: "Choose a profile photo",
+                        kind: IMAGE,
+                        max_bytes: MAX_PROFILE_IMAGE_BYTES,
+                        disabled: busy(),
+                        on_pick: {
+                            let mut change = change.clone();
+                            move |picked: Result<PickedFile, String>| match picked {
+                                Ok(file) => change(Some(file), false),
+                                Err(message) => problem.set(Some(message)),
+                            }
+                        },
+                        "Change photo"
+                    }
+                    if has_avatar {
+                        button {
+                            class: "quiet",
+                            disabled: busy(),
+                            onclick: {
+                                let mut change = change.clone();
+                                move |_| change(None, false)
+                            },
+                            "Remove"
+                        }
+                    }
+                }
+                div { class: "list-row",
+                    span { class: "list-main",
+                        strong { "Background" }
+                        small { class: "secondary", "A wide picture; it is darkened a little so names stay readable." }
+                    }
+                    FilePicker {
+                        class: "quiet file-button",
+                        title: "Choose a profile background",
+                        kind: IMAGE,
+                        max_bytes: MAX_PROFILE_IMAGE_BYTES,
+                        disabled: busy(),
+                        on_pick: {
+                            let mut change = change.clone();
+                            move |picked: Result<PickedFile, String>| match picked {
+                                Ok(file) => change(Some(file), true),
+                                Err(message) => problem.set(Some(message)),
+                            }
+                        },
+                        "Change background"
+                    }
+                    if has_banner {
+                        button {
+                            class: "quiet",
+                            disabled: busy(),
+                            onclick: {
+                                let mut change = change.clone();
+                                move |_| change(None, true)
+                            },
+                            "Remove"
+                        }
+                    }
+                }
+            } else {
+                p { class: "secondary card-body", "Your role cannot change profile pictures on this server." }
             }
         }
     }

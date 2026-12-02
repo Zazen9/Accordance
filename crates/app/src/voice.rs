@@ -47,6 +47,16 @@ pub struct Participant {
     pub state: VoiceUserState,
     pub speaking: bool,
     pub own: bool,
+    /// the member's profile photo and background, as links
+    pub avatar_url: Option<String>,
+    pub banner_url: Option<String>,
+}
+
+/// a member's display name and profile image links, for tiles and avatars
+pub struct Profile {
+    pub name: String,
+    pub avatar_url: Option<String>,
+    pub banner_url: Option<String>,
 }
 
 /// the participants of `users` in a stable order: you first, then by name
@@ -54,16 +64,21 @@ pub fn participants(
     users: &BTreeMap<i64, VoiceUserState>,
     speaking: &HashSet<i64>,
     own_id: i64,
-    name_of: impl Fn(i64) -> String,
+    profile_of: impl Fn(i64) -> Profile,
 ) -> Vec<Participant> {
     let mut list: Vec<Participant> = users
         .iter()
-        .map(|(&user_id, &state)| Participant {
-            user_id,
-            name: name_of(user_id),
-            state,
-            speaking: speaking.contains(&user_id) && !state.mic_muted,
-            own: user_id == own_id,
+        .map(|(&user_id, &state)| {
+            let profile = profile_of(user_id);
+            Participant {
+                user_id,
+                name: profile.name,
+                state,
+                speaking: speaking.contains(&user_id) && !state.mic_muted,
+                own: user_id == own_id,
+                avatar_url: profile.avatar_url,
+                banner_url: profile.banner_url,
+            }
         })
         .collect();
 
@@ -146,6 +161,25 @@ fn ScreenShareTile(participant: Participant) -> Element {
     }
 }
 
+/// a member's profile photo, or their initials on a colour of their own; `size` is
+/// "", "large" or "tiny"
+#[component]
+pub fn Avatar(user_id: i64, name: String, url: Option<String>, size: &'static str) -> Element {
+    let class = if size.is_empty() {
+        "avatar".to_string()
+    } else {
+        format!("avatar {size}")
+    };
+    match url {
+        Some(url) => rsx! {
+            img { class: "{class} photo", src: "{url}", alt: "", aria_hidden: "true" }
+        },
+        None => rsx! {
+            span { class: "{class}", style: "--hue: {hue(user_id)}", aria_hidden: "true", "{initials(&name)}" }
+        },
+    }
+}
+
 #[component]
 fn VoiceUserCard(participant: Participant) -> Element {
     let Participant {
@@ -154,8 +188,19 @@ fn VoiceUserCard(participant: Participant) -> Element {
         state,
         speaking,
         own,
+        avatar_url,
+        banner_url,
     } = participant;
-    let class = if speaking { "tile speaking" } else { "tile" };
+    // the member's profile background fills their tile, with their photo in the middle
+    let class = match (speaking, banner_url.is_some()) {
+        (true, true) => "tile speaking with-banner",
+        (true, false) => "tile speaking",
+        (false, true) => "tile with-banner",
+        (false, false) => "tile",
+    };
+    let style = banner_url
+        .map(|url| format!("--banner: url(\"{}\")", url.replace('"', "%22")))
+        .unwrap_or_default();
     let mic_label = if state.server_muted {
         "Muted by a moderator"
     } else {
@@ -163,13 +208,8 @@ fn VoiceUserCard(participant: Participant) -> Element {
     };
 
     rsx! {
-        li { class, aria_label: if speaking { "{name}, speaking" } else { "{name}" },
-            div {
-                class: "avatar large",
-                style: "--hue: {hue(user_id)}",
-                aria_hidden: "true",
-                "{initials(&name)}"
-            }
+        li { class, style, aria_label: if speaking { "{name}, speaking" } else { "{name}" },
+            Avatar { user_id, name: name.clone(), url: avatar_url, size: "large" }
             span { class: "tile-name",
                 span { class: "tile-name-text", title: "{name}", "{name}" }
                 if own {
@@ -244,7 +284,11 @@ mod tests {
         users.insert(3, VoiceUserState::default());
 
         let speaking = HashSet::from([1, 2]);
-        let names = |id| ["", "zed", "amy", "Bob"][id as usize].to_string();
+        let names = |id| Profile {
+            name: ["", "zed", "amy", "Bob"][id as usize].to_string(),
+            avatar_url: None,
+            banner_url: None,
+        };
         let list = participants(&users, &speaking, 3, names);
         let order: Vec<i64> = list.iter().map(|p| p.user_id).collect();
 

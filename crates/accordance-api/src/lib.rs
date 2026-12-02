@@ -207,6 +207,26 @@ impl Session {
         Ok(())
     }
 
+    /// `users.changeAvatar` / `users.changeBanner` (SET_PROFILE_IMAGE): an uploaded file
+    /// ([`Session::upload_file`]) as the profile photo or background, `None` to remove it
+    pub async fn change_profile_image(
+        &self,
+        file_id: Option<&str>,
+        banner: bool,
+    ) -> Result<(), Error> {
+        let path = if banner {
+            "users.changeBanner"
+        } else {
+            "users.changeAvatar"
+        };
+        let input = match file_id {
+            Some(id) => serde_json::json!({ "fileId": id }),
+            None => serde_json::json!({}),
+        };
+        let _: serde_json::Value = self.client.mutation(path, Some(input)).await?;
+        Ok(())
+    }
+
     pub async fn claim_ownership(&self, token: &str) -> Result<(), Error> {
         let _: serde_json::Value = self
             .client
