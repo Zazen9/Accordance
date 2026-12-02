@@ -33,7 +33,8 @@ Caddy gets and renews a certificate automatically. `docker/compose.yaml` and
 
 1. Point your domain's DNS at the machine, and open ports 80, 443 (TCP and UDP) and
    40000 (UDP and TCP).
-2. Put your domain in `docker/Caddyfile` in place of `chat.example.com`.
+2. Put your domain in `docker/Caddyfile` and in `ACCORDANCE_WEBRTC_ANNOUNCED_ADDRESS`
+   in `docker/compose.yaml`, in place of `chat.example.com`.
 3. `docker compose -f docker/compose.yaml up -d`
 4. Connect the apps to `https://your.domain`.
 
@@ -89,6 +90,8 @@ If nginx runs on another machine, add its address to `trustedProxies[]`.
 - WebSocket upgrade is allowed on `/`, with a long read timeout.
 - The upload size limit is at least the server's largest upload.
 - Port 40000 (UDP and TCP) is published directly, and `webRtc.announcedAddress` (or
-  `ACCORDANCE_WEBRTC_ANNOUNCED_ADDRESS`) is an address clients can reach, if the
-  automatic public address lookup picks the wrong one.
+  `ACCORDANCE_WEBRTC_ANNOUNCED_ADDRESS`) is set to the server's DNS name. It is the only
+  source of the media address: the server looks nothing up, and without it calls
+  work on the server's own machine only. Clients resolve the name themselves, so
+  dynamic DNS keeps calls working when a home IP changes.
 - HTTP port 4991 is not published to the internet; only the proxy should reach it.

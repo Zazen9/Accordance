@@ -78,7 +78,7 @@ impl Voice {
     /// the worker and the shared `WebRtcServer`, announcing the configured or public
     /// address (the reference's `SERVER_PUBLIC_IP`); without one, loopback only
     pub async fn start(config: &Config, pubsub: PubSub) -> Result<Self, String> {
-        let announced = address::resolve(&config.web_rtc.announced_address).await;
+        let announced = address::resolve(&config.web_rtc.announced_address);
         let manager = WorkerManager::new();
         let worker = manager
             .create_worker(WorkerSettings::default())

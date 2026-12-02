@@ -562,12 +562,21 @@ Mark the step being worked on with **(in progress)**.
         `/info` keeps `oidcEnabled: false` and `oidcDisableLocalLogin: false`
         for clients; the `[oidc]` keys left the config template (an existing
         file's are ignored). **Slice E done.**
-      - **Outside services still contacted** (to review with the user against
-        that preference): the public address lookup for WebRTC when
-        `webRtc.announcedAddress` is empty (ipify, then ifconfig.me), and
-        `others.getUpdate` in the reference asks GitHub for releases (not
-        ported). Link previews and the media proxy fetch the sites members
-        link to, which is their purpose.
+      - **Outside services still contacted**: none at runtime besides link
+        previews and the media proxy, which fetch the sites members link to
+        (their purpose; both can be turned off in `[storage]`). `others.getUpdate`
+        (the reference asks GitHub for releases) is not ported.
+      - **Media address from config only (the user's call, 2026-12-01)**:
+        `webRtc.announcedAddress` is the server's DNS name, entered in
+        `config.ini` (or `ACCORDANCE_WEBRTC_ANNOUNCED_ADDRESS`), and is the only
+        source. It is announced as written and each client resolves it, so
+        dynamic DNS follows a changing home IP. The ipify/ifconfig.me lookup is
+        removed, and nothing is guessed: unset means media on loopback only,
+        with a startup warning. Both native `voice-engine` live tests passed with
+        a hostname announced (`cachyos-x8664`); the browser engine with a
+        hostname was not tested (the user's call). Deliberate difference: the
+        reference resolves a configured name to IPv4 at startup and falls back
+        to the outside lookup.
       - **E. Web interface (done)**: the Rust web client at `/` with
         `/manifest.json`. OIDC sign-in was dropped.
       Decisions to settle before the slices that need them:
@@ -2191,6 +2200,8 @@ quality if the stream falls back to 1080p30.
 
 ## Status log
 
+- 2026-12-01: The media address now comes only from `webRtc.announcedAddress` (the
+  server's DNS name, announced as written); the outside public IP lookup is gone.
 - 2026-12-01: "As few outside services as possible" added to the goals as a
   requirement (the user's).
 - 2026-12-01: The user dropped OIDC single sign-on (as few outside services as

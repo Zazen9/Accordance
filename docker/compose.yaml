@@ -16,8 +16,8 @@ services:
       # your user and group IDs, so the data folder stays yours
       PUID: "1000"
       PGID: "1000"
-      # the address clients reach the media port on; empty looks the public address up
-      # ACCORDANCE_WEBRTC_ANNOUNCED_ADDRESS: chat.example.com
+      # required: the server's DNS name, which voice and video connect to on port 40000
+      ACCORDANCE_WEBRTC_ANNOUNCED_ADDRESS: chat.example.com
     volumes:
       - accordance-data:/home/bun/.config/accordance
     ports:

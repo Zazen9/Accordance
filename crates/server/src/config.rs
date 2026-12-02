@@ -162,7 +162,9 @@ allowInsecureHttp=false
 ; UDP and TCP port for voice and video; publish it directly, not through the proxy.
 ; (ACCORDANCE_WEBRTC_PORT)
 port=40000
-; Public address clients reach the media port on; empty looks it up.
+; The server's DNS name, as clients reach it (for example chat.example.com). Voice
+; and video connect to this name on the port above; each client looks it up itself.
+; Required for calls from the internet: when empty, calls work on this machine only.
 ; (ACCORDANCE_WEBRTC_ANNOUNCED_ADDRESS)
 announcedAddress=
 announcedAddressV6=
