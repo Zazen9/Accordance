@@ -30,7 +30,7 @@ concurrency:
   group: docker-rust-server-${{ github.ref }}
 
 env:
-  IMAGE: zazen9/accordance-rs
+  IMAGE: zazen9/accordance
 
 jobs:
   build:
