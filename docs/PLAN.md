@@ -50,31 +50,45 @@ Mark the step being worked on with **(in progress)**.
   (`ACCORDANCE_STORAGE_PATH`) in `crates/server`, `docker/` and `templates/`, and on
   the sign-in card and server name in `crates/app/src/login.rs` and
   `crates/app/src/brand.rs`; leave those files to it.
-- **Session handoff (2026-12-01, end of day)**:
-  - Git: `main` is ahead of `origin/main` (not pushed; the user pushes). Two changes
-    from another Claude session were committed at the user's request: CI frees
-    runner disk space and skips debug info, and new servers are seeded with the name
-    "Accordance" (the reference uses "Accordance Server"; a deliberate difference).
+- **Session handoff (2026-12-02, checkpoint)**:
+  - Git: `main` is ahead of `origin/main` (not pushed; the user pushes). Earlier, two
+    changes from another Claude session were committed at the user's request: CI
+    frees runner disk space and skips debug info, and new servers are seeded with the
+    name "Accordance" (the reference uses "Accordance Server"; a deliberate
+    difference). The admin slice 7a commit also carries two small CSS rules from that
+    session (`.field-label` padding, the server name's wrapping).
+  - Uncommitted, belonging to another Claude session (leave them): the separate
+    storage folder (`ACCORDANCE_STORAGE_PATH`) in `crates/server/src/config.rs`,
+    `main.rs`, `trpc/server_admin.rs`, `docker/compose.yaml`, `docker/entrypoint.sh`,
+    `templates/accordance.xml`; and sign-in and server-name styling in
+    `crates/app/src/login.rs`, `brand.rs` and `crates/app/assets/main.css`.
   - The user's manual tests: "Rust server ship checks" in the local
     `docs/POST_DEPLOY_TESTING.md` (HTTPS through a real proxy, a browser call using the
     DNS name, the web client at `/`, `config.ini` both ways, moving a production data
-    copy). Also not yet rechecked in the browser: the link-only invite sign-up after its
-    last change, and the Roles editor's make default, storage quota and owner role.
-  - Comparison tools live in a temporary scratchpad that a reboot clears:
+    copy). Not yet exercised in the browser: link-only invite sign-up after its last
+    change, Kick, Remove account, the role editor's make default and storage quota,
+    editing the owner role, and adding an emoji through the page (file chooser).
+  - A Rust test server may still be running on 4802 (serving
+    `target/dx/accordance/release/web/public` over the scratchpad copy
+    `rust-server-data`); stop it before the comparison runner reuses the port.
+  - Comparison and test tools live in a temporary scratchpad that a reboot clears:
     `/tmp/claude-1000/-home-bruce-Projects/993fa784-31d9-4711-bec4-ce239654db58/scratchpad/`
     holds `reset-compare.sh` (copies `baseline/` into `rust-server-data/` and
     `ts-compare-data/`, and restores both `config.ini` files), `run-compare.sh
     <scenario>` (stops both servers, resets, makes user 3 an owner, sets the secret
     token to sha256 of `compare-secret`, starts TypeScript on 4801 and Rust on 4802,
     runs `tools/server-compare/compare.ts`), `compare-activity.py` (compares new
-    `activity_log` rows), and `mediasoup-venv` (the Python for building
-    mediasoup). If they are gone: rebuild the baseline from a migrated reference
-    volume with the two test accounts from `tools/dev-server.env.example`, and
-    recreate the scripts from these descriptions. A reference server run with
-    `bun src/index.ts` skips rate limits (development build).
+    `activity_log` rows), `mediasoup-venv` (the Python for building mediasoup), and
+    small Bun scripts for admin checks: `member-online.ts` (keeps test account 2
+    signed in), `member-post.ts` (test account 2 posts in channel 1),
+    `add-emoji.ts` (adds an emoji as test account 1). If they are gone: rebuild the
+    baseline from a migrated reference volume with the two test accounts from
+    `tools/dev-server.env.example`, and recreate the scripts from these
+    descriptions. A reference server run with `bun src/index.ts` skips rate limits
+    (development build).
   - Deferred by the user: server metrics, and the update check. Dropped: OIDC, the
-    sign-in location lookup, the outside public IP lookup. Next after the admin
-    screens: the S6 blockers (plugins, the user's tests, the first GitHub run).
+    sign-in location lookup, the outside public IP lookup. Next: the S6 blockers
+    (plugins S5, the user's tests, the first GitHub run).
 - Server phases S1 to S4 are done apart from the deferred items (metrics, update
   check); S5 plugins is not started; S6 is prepared with blockers listed.
 
@@ -2364,6 +2378,8 @@ quality if the stream falls back to 1080p30.
 
 ## Status log
 
+- 2026-12-02: Checkpoint: handoff notes refreshed (admin screens done; other
+  session's uncommitted files listed; test tools described).
 - 2026-12-02: Channel permissions and the Channels page's category actions checked in
   the browser; overrides apply to private channels only, and the editor says so.
 - 2026-12-02: Admin screens slice 7b (channel permissions) done; all admin screens
