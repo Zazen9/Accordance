@@ -48,8 +48,11 @@ Mark the step being worked on with **(in progress)**.
   category actions on the Channels page. Then the remaining S6 blockers: plugins (S5),
   the user's manual ship checks, and the first GitHub workflow run. Another Claude
   session is working on a separate storage folder (`ACCORDANCE_STORAGE_PATH`) in
-  `crates/server`, `docker/` and `templates/`, and on sign-in field labels in
-  `crates/app/src/login.rs`; leave those files to it.
+  `crates/server`, `docker/` and `templates/`, and on the sign-in card and server
+  name in `crates/app/src/login.rs` and `crates/app/src/brand.rs`; leave those files
+  to it (uncommitted as of 2026-12-02).
+  **(in progress, 2026-12-02)** The browser checks above, on the test copy served
+  at 4802 (owner test account 1; test account 2 is a plain member).
 - **Session handoff (2026-12-01, end of day)**:
   - Git: `main` is ahead of `origin/main` (not pushed; the user pushes). Two changes
     from another Claude session were committed at the user's request: CI frees
