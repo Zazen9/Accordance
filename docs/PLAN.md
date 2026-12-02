@@ -495,6 +495,9 @@ Mark the step being worked on with **(in progress)**.
     the 16 `plugins.*` procedures and `plugins.onLog`, the plugin HTTP routes
     (`/plugin-components`, `/plugin-bundle`, `/plugin-upload`, `/plugins/...`),
     server mutes and voice disconnects, external streams, and plugin hooks.
+  - **S5b Link safety (new behavior, not in the reference; decided 2026-12-01)**:
+    the three measures in "Security: link safety". After S4 and S5; not a ship gate
+    for S6 unless the user moves it forward.
   - **S6 Ship**: the Docker image switches to the Rust server once the web and
     desktop clients pass against it, with transport encryption (S4 slice F) in place.
   Comparison method: run the same requests against both servers and compare the
@@ -2028,6 +2031,39 @@ not wanted.
   size limits and the forwarded headers, beside the Docker instructions and the
   Unraid template.
 
+## Security: link safety
+
+Decided 2026-12-01 by the user: three measures against malicious links, none of them
+in the reference server. Message content never leaves the server for a check; online
+lookup services (Google Safe Browsing, VirusTotal) were considered and left out for
+privacy.
+
+1. **Leaving prompt in the client**: clicking an external link opens a confirmation
+   showing the real destination domain (punycode decoded and shown as such, so look
+   alike Unicode domains stand out), flagged when the link text names a different
+   domain than the address. Same for links in previews. A per-user "trust this
+   domain" list skips it; the server's own address never prompts. Web and desktop.
+2. **Admin domain blocklist and allowlist**: a server setting with domain patterns
+   (a domain covers its subdomains) and a mode: blocklist (default, empty) or
+   allowlist only. Checked at `messages.send` and `messages.edit` on every link the
+   sanitized HTML contains, as posted (redirects are not followed).
+   A blocked link rejects the message with a user facing error naming the domain.
+   Managed with `MANAGE_SETTINGS`, logged in the activity log. Link previews skip
+   blocked domains too.
+3. **Local threat feeds**: the server downloads public lists of known bad links and
+   checks against them locally: abuse.ch URLhaus (malware) and Phishing.Database
+   (phishing), optionally OpenPhish's free feed. Refreshed in the background every
+   few hours with bounded size and timeouts, kept in memory as hash sets of hosts
+   and full URLs, last good copy saved to the data folder so a restart or a feed
+   outage keeps protection. A match is treated as a blocklist hit (2). A server
+   setting turns each feed on or off (on by default); the admin settings show each
+   feed's last refresh and entry count. Offline servers simply run without them.
+
+Done when: the prompt shows on web and desktop with the disguised link warning;
+blocked, allowlist and feed matched links are refused on send and edit with tests
+for each; feeds refresh, survive a restart offline, and a feed failure never blocks
+messaging.
+
 ## Open questions
 
 - Support password-protected servers in Prototype A?
@@ -2065,6 +2101,9 @@ quality if the stream falls back to 1080p30.
 
 ## Status log
 
+- 2026-12-01: The user chose link safety measures: a leaving prompt in the client,
+  an admin domain blocklist/allowlist, and local threat feeds (new phase S5b; online
+  lookup services left out for privacy).
 - 2026-12-01: The user dropped the login location lookup. S4.D: login history now
   records OS and device; slice D done except metrics (deferred).
 - 2026-12-01: S4.D: orphaned file cleanup ported; metrics deferred (the user's
