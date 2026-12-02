@@ -1,8 +1,8 @@
 # Accordance client MVP checklist
 
-Last updated 2026-12-01. This is the order for the first web and Linux desktop
-milestone against the existing TypeScript backend in Docker. See [the plan](docs/PLAN.md)
-for prototype results, open risks, and the wider platform roadmap.
+Last updated 2026-12-02. This checklist covers the web and Linux desktop
+milestone against the Rust server in Docker. See [the plan](docs/PLAN.md) for
+prototype results, open risks, and the wider platform roadmap.
 
 ## 1. Screen sharing and release packaging
 
@@ -68,7 +68,7 @@ flow. Desktop UI and real-speaker checks are open.
 
 - [ ] With two accounts on web and Linux desktop, verify two-way mic and speaker audio,
   mute and deafen, device selection, repeated join/leave, and rejoin after a drop.
-  Include one call with the reference React client.
+  Verify the shipped web and desktop clients against the Rust server.
 
 ## 3. Text chat
 

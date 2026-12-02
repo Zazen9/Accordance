@@ -797,8 +797,7 @@ Mark the step being worked on with **(in progress)**.
   `../accordance` but uncommitted, because that repository has about 1,035 of
   the user's files staged; ask the user before committing there.
 - First client MVP (2026-11-30): follow [the prioritized checklist](../CHECKLIST.md).
-  Use the existing TypeScript server in Docker for the first web and Linux desktop
-  milestone. Finish packaged screen sharing first, then validate voice calling and
+  Use the Rust server in Docker for the web and Linux desktop release milestone. Finish packaged screen sharing first, then validate voice calling and
   text chat, and verify the existing customization and core settings. Aim for
   readable 1920×1080 at 60 fps in the web and Linux desktop clients on supported
   systems, with readable 1080p30 as the minimum and fallback. Keep the stricter
@@ -1447,17 +1446,10 @@ Mark the step being worked on with **(in progress)**.
   `/tmp/accordance-chat-appimage/accordance-linux-x64.AppImage` passed the runtime and
   checksum checks. The desktop chat flow and a fresh GitHub Actions run remain open.
 
-- Prototype backend packaging: **Publish Backend Docker Image** manually builds the
-  existing TypeScript server from a pinned `Zazen9/accordance` revision and pushes the
-  amd64/arm64 image to Docker Hub as `zazen9/accordance-rs:dev`. The image build includes
-  the Dioxus bundle at `/rust/index.html` alongside the reference React client at `/`.
-  The local pinned backend checkout and dependency install succeeded. The production
-  WASM bundle is ready, and the local Docker build and container smoke test remain
-  unverified. Set Actions secrets `DOCKER_USERNAME` and `DOCKER_PASSWORD` (a Docker Hub
-  token with write access).
-  For private source access, set `ACCORDANCE_SOURCE_TOKEN` with read access to that
-  repository. Next: dispatch, pull the published image, and verify AppImage sign-in and
-  voice against a container started from it.
+- Backend packaging: **Publish Rust Server Docker Image** builds the Rust server
+  and web client and publishes the multi-architecture image to
+  `zazen9/accordance`. Use `rust-server-dev` for the Unraid verification.
+  The old prototype image packaged the TypeScript server with both web clients.
 
 1. **(in progress)** Desktop-to-desktop 1080p60 (Prototype B done criterion 2). Reached
    with a synthetic native sender and software encoding (results under "Already done").
@@ -1846,7 +1838,7 @@ is the latest stable; 0.8 is still alpha), Cargo workspace with the five crates.
 | Dioxus over Tauri for the new client | Shared Rust UI for web and desktop, and Rust code runs in-process on desktop. Note Dioxus desktop still renders through the system webview (wry), so the UI is HTML; only media moves native. |
 | Native WebRTC through LiveKit's `libwebrtc` crate (desktop) | Wraps Google's WebRTC (Chrome's engine): echo cancellation, noise suppression and every codec Accordance uses. webrtc-rs was the alternative but lacks audio processing and codecs. Confirm in Prototype A. |
 | Browser WebRTC through `web-sys` (web) | The only option in a browser. |
-| First client MVP uses the existing Dockerized TypeScript server | Ship screen sharing, voice calls, channel chat, customization and core settings on web and Linux first. Camera sharing and Spotify server music are follow-up work. |
+| First web and Linux release uses the Dockerized Rust server | Ship screen sharing, voice calls, channel chat, customization and core settings on web and Linux first. Camera sharing and Spotify server music are follow-up work. |
 | Audio leads screen-share timing | Keep video on the live clock with adaptive video bitrate, quality fallback and bounded late-frame handling. Verify sync through bandwidth changes. |
 | Screen sharing is a must have, both viewing and sending | User requirement. Any video display approach that cannot handle 1080p screen shares is rejected. |
 | Camera and screen share quality targets | Target 1920×1080 at 30 fps for cameras. Let users select screen share resolution and frame rate, with 1920×1080 at 30 fps as the default and fallback. Target selectable 1920×1080 at 60 fps and 3840×2160 at 30 fps on supported systems. |
@@ -1872,6 +1864,7 @@ is the latest stable; 0.8 is still alpha), Cargo workspace with the five crates.
 | Video and screen share | Webcam sending, simulcast, quality switching, hardware-encoding preference, screen capture on Windows and macOS | Not started |
 | Windows and macOS | Desktop builds, screen capture, permissions, signing and notarisation | Not started |
 | Saved servers | Sign in to multiple Accordance servers and switch between them in the web and desktop clients | Planned after client MVP |
+| Member profiles | Editable display name, avatar, banner and bio on web and desktop. Add a Steam Community profile link, then an opt-in most-played games card if the Valve API checks pass. | Planned after the first Rust release |
 | Spotify server music | Evaluate supported Spotify playback options for music in servers after the first client MVP | Deferred |
 | Plugins | Develop needed features in Accordance. Revisit a capability-scoped WebAssembly host if warranted by a concrete use case. | Deferred beyond the first Rust release |
 | Transport encryption | HTTPS/WSS on every hop through the user's reverse proxy; trusted forwarded headers; clients refuse plain HTTP to non-local hosts; media stays DTLS-SRTP | Planned, S4 slice F |
@@ -1933,6 +1926,28 @@ Ink, Parchment and System with immediate preview. Persist the theme locally and 
 legible focus, mute and error states across palettes. The HTML mockup's four theme
 choices, live system preference, reload persistence, keyboard dismissal and narrow
 layout were verified in Chromium.
+
+### Member profiles (post-release)
+
+- Add a profile editor in Personal settings for display name, avatar, banner
+  and bio. Reuse the existing profile APIs and live member updates. Open a
+  member's profile from chat or the member list. Verify edits and image removal
+  across two accounts on web and desktop, including after reconnecting.
+- **First version:** let members add or remove a Steam Community profile
+  link. Accept HTTPS profile URLs on `steamcommunity.com` and open them
+  only when clicked. Store the URL in the member's profile. This requires
+  no API key or background requests.
+- **Follow-up:** add an optional **Most-played Steam games** card using
+  Valve's official
+  [GetOwnedGames API](https://partner.steamgames.com/doc/webapi/iplayerservice#GetOwnedGames).
+  First verify key requirements, private game details, and lifetime playtime
+  ordering with test accounts. Render up to five games in Accordance. The
+  integration is off by default, requires server-admin enablement, and each
+  member opts in after previewing what others will see. Keep API credentials
+  server-side, limit refresh requests, retain only displayed entries, and
+  clear the card and cached games on unlink. Keep the profile link available
+  when Steam data is private or unavailable. Steam linking is independent
+  of Accordance sign-in.
 
 ### Saved servers (post-MVP)
 
@@ -2391,6 +2406,14 @@ let users select supported resolution and frame rate combinations, and show the 
 quality if the stream falls back to 1080p30.
 
 ## Status log
+
+- 2026-12-02: Removed the legacy TypeScript server publish workflow from
+  the Rust repository. Release validation uses the Rust image. The TypeScript
+  checkout remains available for fixture capture and compatibility comparisons.
+
+- 2026-12-02: Agreed to ship an optional Steam Community profile link with
+  member profiles, then an opt-in, Valve-powered most-played games card.
+  Verify the official Steam API with test accounts before building the card.
 
 - 2026-12-02: New accounts use the chosen username as their initial display
   name. Email sign-ups ask for a separate public name. Members can edit their
