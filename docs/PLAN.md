@@ -318,6 +318,10 @@ Mark the step being worked on with **(in progress)**.
           on disposable reference and Rust volumes. The comparison covered
           settings authorization and validation, per-user and per-procedure
           isolation, live settings changes, HTTP throttling and bypass.
+        - Login limit default raised to 9 a minute (the user's call, 2026-12-01;
+          the reference uses 5). Deliberate difference: `others.getRateLimits`
+          defaults now differ from the reference's on `login`. A value saved in
+          the admin panel still wins.
         - Port limiter settings activity logging with the activity log queue.
       - **B. Users and sessions (done)**: session details per connection (id,
         connected and last-active times, address, device and OS from the user
@@ -2146,6 +2150,7 @@ quality if the stream falls back to 1080p30.
 
 ## Status log
 
+- 2026-12-01: The user raised the default login rate limit from 5 to 9 a minute.
 - 2026-12-01: S4.F: sign-in and calls pass through Caddy over HTTPS; the client
   WebSocket trusts system certificates. Chat and the apps through a real proxy are
   left for the user to test.

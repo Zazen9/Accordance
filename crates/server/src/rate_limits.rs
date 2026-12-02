@@ -96,7 +96,9 @@ impl Default for RateLimitSettings {
             enabled: true,
             global: Window::new(120, 60_000),
             overrides: Overrides {
-                login: Window::new(5, 60_000),
+                // 9 rather than the reference's 5 (the user's call): a few mistyped passwords and
+                // reconnects should not lock someone out for a minute
+                login: Window::new(9, 60_000),
                 join_server: Window::new(5, 60_000),
                 use_secret_token: Window::new(2, 120_000),
                 password: Window::new(5, 60_000),
