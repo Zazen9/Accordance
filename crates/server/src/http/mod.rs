@@ -4,11 +4,12 @@
 
 mod login;
 
-use crate::{settings, state::AppState, trpc};
+use crate::{rate_limits::HttpLimit, settings, state::AppState, trpc};
 use axum::{
     Json, Router,
-    extract::{ConnectInfo, Query, State, WebSocketUpgrade},
-    http::{HeaderValue, StatusCode, header},
+    extract::{ConnectInfo, Query, Request, State, WebSocketUpgrade},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
+    middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
@@ -20,14 +21,65 @@ pub fn router(state: AppState) -> Router {
         .route("/", get(root))
         .route("/healthz", get(healthz))
         .route("/info", get(info))
-        .route("/login", post(login::login))
-        .route("/upload", post(crate::files::upload))
+        .route(
+            "/login",
+            post(login::login).route_layer(axum::middleware::from_fn_with_state(
+                state.clone(),
+                login::limit,
+            )),
+        )
+        .route(
+            "/upload",
+            post(crate::files::upload).route_layer(middleware::from_fn_with_state(
+                (state.clone(), HttpLimit::Upload),
+                limit_http,
+            )),
+        )
         .route("/public/{*path}", get(crate::files::public))
-        .route("/media-proxy", get(crate::media_preview::proxy))
+        .route(
+            "/media-proxy",
+            get(crate::media_preview::proxy).route_layer(middleware::from_fn_with_state(
+                (state.clone(), HttpLimit::MediaProxy),
+                limit_http,
+            )),
+        )
         .fallback(not_found)
         .layer(axum::middleware::from_fn(preflight))
         .layer(axum::middleware::map_response(common_headers))
         .with_state(state)
+}
+
+fn client_ip(state: &AppState, peer: SocketAddr, headers: &HeaderMap) -> std::net::IpAddr {
+    crate::client_address::resolve(peer.ip(), headers, &state.config.server.trusted_proxies)
+}
+
+fn too_many_requests(wait: std::time::Duration, message: &str) -> Response {
+    let mut response = json_error(StatusCode::TOO_MANY_REQUESTS, message);
+    let seconds = wait.as_millis().div_ceil(1000).max(1);
+    response.headers_mut().insert(
+        header::RETRY_AFTER,
+        HeaderValue::from_str(&seconds.to_string()).expect("decimal retry duration"),
+    );
+    response
+}
+
+async fn limit_http(
+    State((state, route)): State<(AppState, HttpLimit)>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if let Some(ConnectInfo(peer)) = request.extensions().get::<ConnectInfo<SocketAddr>>()
+        && let Err(wait) = state
+            .rate_limits
+            .check_http(route, client_ip(&state, *peer, request.headers()))
+    {
+        let message = match route {
+            HttpLimit::Upload => "Too many uploads. Please try again shortly.",
+            HttpLimit::MediaProxy => "Too many media requests. Please try again shortly.",
+        };
+        return too_many_requests(wait, message);
+    }
+    next.run(request).await
 }
 
 /// an `OPTIONS` request is answered with 204 and the CORS headers, whatever the path, as
@@ -112,6 +164,8 @@ async fn root(
     };
 
     let expects_params = query.get("connectionParams").map(String::as_str) == Some("1");
+    let ip = client_ip(&state, address, &headers);
+    let address = SocketAddr::new(ip, address.port());
     let user_agent = headers
         .get(header::USER_AGENT)
         .and_then(|value| value.to_str().ok())

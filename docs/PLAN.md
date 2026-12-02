@@ -288,28 +288,52 @@ Mark the step being worked on with **(in progress)**.
       `python3 -m venv` (it brings its own pip). The scratchpad has one at
       `mediasoup-venv`. The reference runs mediasoup 3.32.2; the Rust crate is
       `mediasoup` 0.33.2 (`mediasoup-sys` 0.24.1).
-    - **Resume here: S4 Administration (planned 2026-12-01).** What the Rust
+    - **Resume here: S4 Administration (in progress 2026-12-01).** What the Rust
       server still lacks, from the reference's 152 procedures: 42 procedures,
       16 of them plugins (S5), plus the HTTP and background work below. Slices,
       most security-relevant first, each checked with a `compare.ts` scenario
       like S2 and S3:
-      - **A. Limits and client addresses (first)**: the global per-procedure
-        limit and the `RateLimiter` overrides, stored in the settings:
-        - procedure overrides: `login`, `joinServer`, `useSecretToken`,
-          `password`, `sendMessage`, `search`, `signalTyping`,
-          `joinVoiceChannel`, `voiceReaction`, `voiceState`, `voiceStream`;
-        - HTTP limits on `/login`, `/upload` and `mediaProxy`;
-        - the failed-login lockout;
-        - `others.getRateLimits` and `others.updateRateLimits`;
-        - trusted proxy client addresses (`server.trustedProxies`, the
-          forwarded-for headers), which the limits key on.
-        Done when the reference's limit and lockout behaviour matches over the
-        same request bursts.
-      - **B. Users and sessions**: session details per connection (id,
+      - **A. Limits and client addresses (done 2026-12-01)**:
+        - Verified so far: trusted proxy resolution for WebSockets and HTTP
+          login, plus the HTTP login fixed window and escalating failed-login
+          lockout. A live comparison with the TypeScript server matched HTTP
+          status, body and retry behavior, including spoofed left-hand hops
+          and IPv6 /64 lockout. Rust falls back to the socket IP for overlong
+          forwarding chains and preserves existing request quotas when the
+          rate-limit table fills.
+        - tRPC now keys quotas by procedure and token user, including handshake and
+          join. Known procedures use the reference defaults and overrides, and
+          subscriptions bypass the limiter. Upload and media proxy have separate
+          per-IP quotas using the trusted proxy resolver.
+        - Both settings procedures require server `MANAGE_SETTINGS`. The API and
+          stored JSON use the reference schema. Saved settings apply immediately to
+          all limiters, and both enable switches are honored. Stored partial
+          settings merge with defaults. Fixed-window counters preserve active
+          quotas at capacity and skip cleanup scans until an entry can expire.
+        - Verified with `cargo test --locked -p server` and a live comparison
+          on disposable reference and Rust volumes. The comparison covered
+          settings authorization and validation, per-user and per-procedure
+          isolation, live settings changes, HTTP throttling and bypass.
+        - Port limiter settings activity logging with the activity log queue.
+      - **B. Users and sessions (in progress)**: session details per connection (id,
         connected and last-active times, address, device and OS from the user
         agent, client and desktop versions, voice channel), and the users
         procedures:
-        - user lists: `users.getAll`, `getInfo`;
+        - `users.getAll` is implemented with the `MANAGE_USERS` check, signed
+          profile assets, role IDs, and live counts from joined connections.
+          The query selects only the fields used by the admin list. The live
+          comparison matched the reference payload, member denial, and session
+          counts before and after disconnecting a second socket.
+        - `users.getInfo` matches the reference for owner, moderator with
+          `MANAGE_USERS` alone, and member without that permission. The moderator
+          receives null identity, IP and coordinates and an empty shared-IP list.
+          Other location fields (such as city and country) follow the reference.
+          The live comparison also covered six recent logins, the shared-IP cap,
+          omitted credentials, signed files and avatar, role quota, DM exclusion,
+          and invalid or missing user IDs.
+        - **Next:** port `users.getSessions` and `users.getOwnSessions` with
+          per-connection metadata, then compare self and administrator access
+          across two sockets. Carry on with session disconnection afterward.
         - sessions: `getSessions`, `getOwnSessions`, `disconnectSession`,
           `disconnectOwnSession`;
         - moderation: `kick`, `ban`, `unban`, which close connections with
@@ -1876,6 +1900,29 @@ let users select supported resolution and frame rate combinations, and show the 
 quality if the stream falls back to 1080p30.
 
 ## Status log
+
+- **2026-12-01**: Ported `users.getInfo` and reused the role storage quota
+  calculation from uploads. `cargo test --locked -p server` passed all 24
+  tests. `cargo build --locked -p server` and
+  `bash /tmp/accordance-s4-info-check.sh` passed the live TypeScript comparison
+  on copied test volumes. Next: session listings.
+
+- 2026-12-01: Started S4.B with `users.getAll`. `cargo test --locked -p server`
+  passed all 24 tests. `bash /tmp/accordance-s4-users-check.sh` matched the
+  reference on disposable fixtures, normalizing the join timestamps.
+
+- 2026-12-01: Fixed tRPC quota isolation, settings authorization and live
+  configuration, and wired HTTP upload and media-proxy limits. Compared both
+  servers with `bash /tmp/accordance-s4-rates-check.sh` on disposable fixtures.
+  The 24 server tests passed.
+
+- **2026-12-01**: Reviewed S4.A against the TypeScript reference. The 24 server
+  unit tests passed. Settings authorization, live configuration and tRPC quota
+  compatibility remain open. No server code changed during the review.
+
+- 2026-12-01: Recorded the S4 checkpoint after matching HTTP login limits,
+  trusted forwarding and failed-login lockout against the reference. Remaining
+  limiters and settings procedures are queued for the next session.
 
 - 2026-12-01: S4 planned in slices A to E (limits first); three decisions noted.
 

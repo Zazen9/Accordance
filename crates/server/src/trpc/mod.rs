@@ -51,8 +51,7 @@ pub struct Session {
     pub id: u64,
     pub state: AppState,
     pub user: queries::User,
-    /// the peer address; behind a reverse proxy this is the proxy until trusted proxy
-    /// headers are ported
+    /// Client IP from the socket or a configured proxy chain, plus the socket port.
     pub address: SocketAddr,
     pub user_agent: Option<String>,
     pub mutable: Mutex<SessionState>,

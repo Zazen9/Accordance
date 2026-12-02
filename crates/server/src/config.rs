@@ -83,6 +83,8 @@ pub struct ServerConfig {
     pub host: String,
     pub port: u16,
     pub backup_database: bool,
+    pub trusted_proxies: Vec<crate::client_address::ProxyRange>,
+    pub rate_limiters_enabled: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -120,6 +122,11 @@ const DEFAULTS: &[(&str, &str, &str)] = &[
 
 /// `applyEnvOverrides` in the reference server
 const ENV_OVERRIDES: &[(&str, &str, &str)] = &[
+    (
+        "server",
+        "rateLimitersEnabled",
+        "ACCORDANCE_RATE_LIMITERS_ENABLED",
+    ),
     ("server", "host", "ACCORDANCE_HOST"),
     ("server", "port", "ACCORDANCE_PORT"),
     ("server", "debug", "ACCORDANCE_DEBUG"),
@@ -162,14 +169,7 @@ pub fn load(paths: &Paths) -> Result<Config, String> {
         list(
             &mut ini,
             "trustedProxies[]",
-            &[
-                "127.0.0.1",
-                "::1",
-                "10.0.0.0/8",
-                "172.16.0.0/12",
-                "192.168.0.0/16",
-                "fc00::/7",
-            ],
+            crate::client_address::DEFAULT_TRUSTED_PROXIES,
         );
 
         if let Err(error) = ini.write_to_file(&paths.config_ini) {
@@ -202,12 +202,41 @@ pub fn load(paths: &Paths) -> Result<Config, String> {
         u16::try_from(number(section, key)?)
             .map_err(|_| format!("config: {section}.{key} is not a valid port"))
     };
+    let rate_limiters_enabled = match get("server", "rateLimitersEnabled")
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "true" | "1" | "yes" | "on" => true,
+        "false" | "0" | "no" | "off" => false,
+        _ => return Err("config: server.rateLimitersEnabled must be a boolean".into()),
+    };
+    let env_proxies = env::var("ACCORDANCE_TRUSTED_PROXIES").ok();
+    let configured: Vec<_> = if let Some(value) = env_proxies.as_deref() {
+        value.split(',').collect()
+    } else if let Some(section) = ini.section(Some("server")) {
+        let array: Vec<_> = section.get_all("trustedProxies[]").collect();
+        if !array.is_empty() {
+            array
+        } else if let Some(value) = section.get("trustedProxies") {
+            value.split(',').collect()
+        } else {
+            crate::client_address::DEFAULT_TRUSTED_PROXIES.to_vec()
+        }
+    } else {
+        crate::client_address::DEFAULT_TRUSTED_PROXIES.to_vec()
+    };
 
     Ok(Config {
         server: ServerConfig {
             host: get("server", "host").to_owned(),
             port: port("server", "port")?,
             backup_database: get("server", "backupDatabase") != "false",
+            rate_limiters_enabled,
+            trusted_proxies: configured
+                .into_iter()
+                .filter_map(crate::client_address::ProxyRange::parse)
+                .collect(),
         },
         web_rtc: WebRtcConfig {
             port: port("webRtc", "port")?,

@@ -27,6 +27,8 @@ pub struct Inner {
     pub presence: Presence,
     pub pubsub: PubSub,
     pub voice: Voice,
+    pub login_limits: crate::login_limits::LoginLimits,
+    pub rate_limits: crate::rate_limits::RateLimits,
 }
 
 impl std::ops::Deref for AppState {
@@ -45,6 +47,16 @@ impl AppState {
                 .await
                 .map_err(|error| format!("server settings: {error}"))?;
 
+        let stored_limits: Option<String> =
+            sqlx::query_scalar("SELECT rate_limiters FROM settings LIMIT 1")
+                .fetch_one(&pool)
+                .await
+                .map_err(|error| format!("rate limiter settings: {error}"))?;
+        let login_limits = crate::login_limits::LoginLimits::new();
+        let rate_limits = crate::rate_limits::RateLimits::new(
+            config.server.rate_limiters_enabled,
+            stored_limits.as_deref(),
+        );
         let pubsub = PubSub::new();
         let voice = Voice::start(&config, pubsub.clone()).await?;
 
@@ -62,6 +74,8 @@ impl AppState {
 
         Ok(Self(Arc::new(Inner {
             pool,
+            login_limits,
+            rate_limits,
             config,
             paths,
             temp_files: TempFiles::default(),
@@ -129,6 +143,15 @@ impl Presence {
                 reason: reason.into(),
             })));
         }
+    }
+
+    pub fn session_counts(&self) -> HashMap<i64, usize> {
+        self.sockets
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(&user_id, connections)| (user_id, connections.len()))
+            .collect()
     }
 
     pub fn online_user_ids(&self) -> Vec<i64> {

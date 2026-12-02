@@ -530,21 +530,9 @@ async fn storage_limits(
             .bind(user_id)
             .fetch_one(pool)
             .await?;
-    let overrides: Vec<i64> = sqlx::query_scalar(
-        "SELECT r.storage_space_quota FROM user_roles ur JOIN roles r ON ur.role_id = r.id
-         WHERE ur.user_id = ? AND r.storage_quota_override_enabled = 1",
-    )
-    .bind(user_id)
-    .fetch_all(pool)
-    .await?;
-
-    let quota = if overrides.is_empty() {
-        number("storageSpaceQuotaByUser")
-    } else if overrides.contains(&0) {
-        0
-    } else {
-        overrides.into_iter().max().unwrap_or(0)
-    };
+    let quota =
+        crate::queries::user_storage_quota(pool, user_id, number("storageSpaceQuotaByUser"))
+            .await?;
 
     if quota > 0 && used + size > quota {
         return Err(plain("User storage limit exceeded"));

@@ -4,15 +4,18 @@
 //! volumes work with either server. See `docs/PLAN.md`, "Immediate next steps", S1–S6.
 
 mod auth;
+mod client_address;
 mod config;
 mod db;
 mod files;
 mod http;
+mod login_limits;
 mod media_preview;
 mod messages;
 mod permissions;
 mod publishers;
 mod queries;
+mod rate_limits;
 mod sanitize;
 mod schema;
 mod settings;

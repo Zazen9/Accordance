@@ -328,17 +328,7 @@ pub async fn get_public_users(
     );
     let rows = sqlx::query(&sql).fetch_all(&state.pool).await?;
 
-    let mut roles_by_user: HashMap<i64, Vec<i64>> = HashMap::new();
-
-    for row in sqlx::query("SELECT user_id, role_id FROM user_roles")
-        .fetch_all(&state.pool)
-        .await?
-    {
-        roles_by_user
-            .entry(row.get("user_id"))
-            .or_default()
-            .push(row.get("role_id"));
-    }
+    let roles_by_user = get_roles_by_user(&state.pool).await?;
 
     Ok(rows
         .iter()
@@ -394,6 +384,201 @@ pub async fn get_public_users(
             user
         })
         .collect())
+}
+
+async fn get_roles_by_user(pool: &SqlitePool) -> Result<HashMap<i64, Vec<i64>>> {
+    let mut roles_by_user: HashMap<i64, Vec<i64>> = HashMap::new();
+
+    for row in sqlx::query("SELECT user_id, role_id FROM user_roles")
+        .fetch_all(pool)
+        .await?
+    {
+        roles_by_user
+            .entry(row.get("user_id"))
+            .or_default()
+            .push(row.get("role_id"));
+    }
+    Ok(roles_by_user)
+}
+
+/// `getUsers`: the administration list, with a projection that excludes credentials.
+pub async fn get_users(state: &AppState) -> Result<Vec<Value>> {
+    let settings = settings::get(state).await?;
+    let sql = admin_users_sql("");
+    let rows = sqlx::query(&sql).fetch_all(&state.pool).await?;
+    let roles_by_user = get_roles_by_user(&state.pool).await?;
+    let session_counts = state.presence.session_counts();
+
+    Ok(rows
+        .iter()
+        .map(|row| {
+            let id: i64 = row.get("id");
+            let roles = roles_by_user
+                .get(&id)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            let mut user = admin_user(state, &settings, row, roles);
+            user["sessionCount"] = json!(session_counts.get(&id).copied().unwrap_or_default());
+            user
+        })
+        .collect())
+}
+
+fn admin_users_sql(extra_fields: &str) -> String {
+    format!(
+        "SELECT u.id, u.name, u.profile_color, u.bio, u.avatar_id, u.banner_id,
+                u.created_at, u.updated_at, u.last_login_at, u.banned, u.ban_reason,
+                u.banned_at, u.password_set, {extra_fields}{}, {}
+         FROM users u
+         LEFT JOIN files a ON a.id = u.avatar_id
+         LEFT JOIN files b ON b.id = u.banner_id",
+        schema::select_list("files", "a", "avatar_"),
+        schema::select_list("files", "b", "banner_")
+    )
+}
+
+fn admin_user(
+    state: &AppState,
+    settings: &Map<String, Value>,
+    row: &sqlx::sqlite::SqliteRow,
+    role_ids: &[i64],
+) -> Value {
+    json!({
+        "id": row.get::<i64, _>("id"),
+        "name": row.get::<String, _>("name"),
+        "profileColor": row.get::<String, _>("profile_color"),
+        "bio": row.get::<Option<String>, _>("bio"),
+        "avatarId": row.get::<Option<i64>, _>("avatar_id"),
+        "bannerId": row.get::<Option<i64>, _>("banner_id"),
+        "avatar": settings::sign_asset(state, settings, schema::joined("files", row, "avatar_")),
+        "banner": settings::sign_asset(state, settings, schema::joined("files", row, "banner_")),
+        "createdAt": row.get::<i64, _>("created_at"),
+        "updatedAt": row.get::<Option<i64>, _>("updated_at"),
+        "lastLoginAt": row.get::<Option<i64>, _>("last_login_at"),
+        "banned": row.get::<bool, _>("banned"),
+        "banReason": row.get::<Option<String>, _>("ban_reason"),
+        "bannedAt": row.get::<Option<i64>, _>("banned_at"),
+        "passwordSet": row.get::<bool, _>("password_set"),
+        "roleIds": role_ids,
+    })
+}
+
+/// Administrative user details, with a separate permission for sensitive fields.
+pub async fn get_user_info(
+    state: &AppState,
+    user_id: f64,
+    can_see_sensitive_data: bool,
+) -> Result<Option<Value>> {
+    let pool = &state.pool;
+    let identity = if can_see_sensitive_data {
+        "u.identity"
+    } else {
+        "NULL AS identity"
+    };
+    let sql = admin_users_sql(&format!(
+        "{identity}, COALESCE(u.oidc_sub <> '', 0) AS is_oidc_user, "
+    ));
+    let Some(row) = sqlx::query(&format!("{sql} WHERE u.id = ?"))
+        .bind(user_id)
+        .fetch_optional(pool)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let user_id: i64 = row.get("id");
+    let settings = settings::get(state).await?;
+    let role_ids = sqlx::query_scalar::<_, i64>("SELECT role_id FROM user_roles WHERE user_id = ?")
+        .bind(user_id)
+        .fetch_all(pool)
+        .await?;
+    let mut user = admin_user(state, &settings, &row, &role_ids);
+    user["identity"] = json!(row.get::<Option<String>, _>("identity"));
+    user["isOidcUser"] = json!(row.get::<bool, _>("is_oidc_user"));
+
+    let logins = sqlx::query(
+        "SELECT id, user_id, user_agent, os, device, hostname, city, region, country,
+                org, postal, timezone, created_at, updated_at,
+                CASE WHEN ? THEN ip END AS ip, CASE WHEN ? THEN loc END AS loc
+         FROM logins WHERE user_id = ? ORDER BY created_at DESC LIMIT 6",
+    )
+    .bind(can_see_sensitive_data)
+    .bind(can_see_sensitive_data)
+    .bind(user_id)
+    .fetch_all(pool)
+    .await?
+    .iter()
+    .map(|row| schema::row("logins", row))
+    .collect::<Vec<_>>();
+    let mut shared_users = if can_see_sensitive_data {
+        sqlx::query(
+            "SELECT DISTINCT user_id AS id FROM logins
+             WHERE ip IN (SELECT DISTINCT ip FROM logins WHERE user_id = ?) AND user_id <> ?
+             LIMIT 6",
+        )
+        .bind(user_id)
+        .bind(user_id)
+        .fetch_all(pool)
+        .await?
+        .iter()
+        .map(|row| json!({"id": row.get::<i64, _>("id")}))
+        .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
+    let has_more = shared_users.len() > 5;
+    shared_users.truncate(5);
+
+    let file_rows = sqlx::query("SELECT * FROM files WHERE user_id = ? ORDER BY created_at DESC")
+        .bind(user_id)
+        .fetch_all(pool)
+        .await?;
+    let used_storage: i64 = file_rows.iter().map(|row| row.get::<i64, _>("size")).sum();
+    let files = file_rows
+        .iter()
+        .map(|row| {
+            settings::sign_message_file(state, &settings, Value::Object(schema::row("files", row)))
+        })
+        .collect::<Vec<_>>();
+    let messages = sqlx::query(
+        "SELECT m.* FROM messages m WHERE m.user_id = ?
+         AND NOT EXISTS (SELECT 1 FROM direct_messages dm WHERE dm.channel_id = m.channel_id)
+         ORDER BY m.created_at DESC",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await?
+    .iter()
+    .map(|row| schema::row("messages", row))
+    .collect::<Vec<_>>();
+    let fallback = settings
+        .get("storageSpaceQuotaByUser")
+        .and_then(Value::as_i64)
+        .unwrap_or_default();
+    let quota = user_storage_quota(pool, user_id, fallback).await?;
+
+    Ok(Some(json!({
+        "user": user,
+        "logins": logins,
+        "sharedIp": {"users": shared_users, "hasMore": has_more},
+        "files": files,
+        "messages": messages,
+        "storage": {"userId": user_id, "fileCount": files.len(), "usedStorage": used_storage, "quota": quota}
+    })))
+}
+
+pub async fn user_storage_quota(pool: &SqlitePool, user_id: i64, fallback: i64) -> Result<i64> {
+    let overrides: Vec<i64> = sqlx::query_scalar(
+        "SELECT r.storage_space_quota FROM user_roles ur JOIN roles r ON ur.role_id = r.id
+         WHERE ur.user_id = ? AND r.storage_quota_override_enabled = 1",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(if overrides.contains(&0) {
+        0
+    } else {
+        overrides.into_iter().max().unwrap_or(fallback)
+    })
 }
 
 /// `getRoles`: every role with its permissions as a list

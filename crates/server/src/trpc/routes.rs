@@ -3,7 +3,9 @@
 
 use super::{Session, TrpcError, channel_admin, error::invariant, procedures};
 use crate::{
-    auth, queries, settings,
+    auth, permissions, queries,
+    rate_limits::RateLimitSettings,
+    settings,
     state::{Event, events},
 };
 use futures::{Stream, StreamExt, stream::BoxStream};
@@ -30,6 +32,19 @@ fn authenticated(session: &Session) -> Result<()> {
     )
 }
 
+fn check_rate_limit(session: &Session, path: &str) -> Result<()> {
+    session
+        .state
+        .rate_limits
+        .check_procedure(path, session.user.id)
+        .map_err(|_| {
+            TrpcError::new(
+                "TOO_MANY_REQUESTS",
+                "Too many requests. Please try again shortly.",
+            )
+        })
+}
+
 /// for inputs whose fields are all optional, which clients may send as no input at all
 fn parse_or_empty<T: for<'de> Deserialize<'de>>(input: Option<Value>) -> Result<T> {
     parse(Some(
@@ -40,6 +55,40 @@ fn parse_or_empty<T: for<'de> Deserialize<'de>>(input: Option<Value>) -> Result<
 pub(super) fn parse<T: for<'de> Deserialize<'de>>(input: Option<Value>) -> Result<T> {
     serde_json::from_value(input.unwrap_or(Value::Null))
         .map_err(|error| TrpcError::new("BAD_REQUEST", &error.to_string()))
+}
+
+async fn get_user_info(session: &Session, input: Option<Value>) -> Result<Value> {
+    let invalid_type = |expected: &str, value: Option<&Value>, path: Value| {
+        let received = match value {
+            None => "undefined",
+            Some(Value::Null) => "null",
+            Some(Value::Bool(_)) => "boolean",
+            Some(Value::Number(_)) => "number",
+            Some(Value::String(_)) => "string",
+            Some(Value::Array(_)) => "array",
+            Some(Value::Object(_)) => "object",
+        };
+        super::validation::issue_error(json!({
+            "expected": expected, "code": "invalid_type", "path": path,
+            "message": format!("Invalid input: expected {expected}, received {received}")
+        }))
+    };
+    let object = input
+        .as_ref()
+        .and_then(Value::as_object)
+        .ok_or_else(|| invalid_type("object", input.as_ref(), json!([])))?;
+    let id = object.get("userId");
+    let id = id
+        .and_then(Value::as_f64)
+        .ok_or_else(|| invalid_type("number", id, json!(["userId"])))?;
+
+    let pool = &session.state.pool;
+    permissions::needs_permission(pool, session.user.id, "MANAGE_USERS").await?;
+    let sensitive =
+        permissions::user_can(pool, session.user.id, "VIEW_USER_SENSITIVE_DATA").await?;
+    queries::get_user_info(&session.state, id, sensitive)
+        .await?
+        .ok_or_else(|| TrpcError::new("NOT_FOUND", "User not found"))
 }
 
 /// a procedure's answer: `Some` is sent as `data`; `None` (a procedure that returns
@@ -54,14 +103,22 @@ pub async fn call(
 ) -> Result<Output> {
     // the two public procedures: the handshake and join are what authenticate
     match (method, path) {
-        ("query", "others.handshake") => return handshake(session).await.map(Some),
-        ("query", "others.joinServer") => return join_server(session, input).await.map(Some),
+        ("query", "others.handshake") => {
+            check_rate_limit(session, path)?;
+            return handshake(session).await.map(Some);
+        }
+        ("query", "others.joinServer") => {
+            check_rate_limit(session, path)?;
+            return join_server(session, input).await.map(Some);
+        }
         _ => {}
     }
 
     let known = matches!(
         (method, path),
         ("mutation", "users.renewToken")
+            | ("query", "users.getAll")
+            | ("query", "users.getInfo")
             | ("query", "messages.get")
             | ("query", "messages.search")
             | ("mutation", "messages.send")
@@ -116,6 +173,8 @@ pub async fn call(
             | ("mutation", "emojis.add")
             | ("mutation", "emojis.update")
             | ("mutation", "emojis.delete")
+            | ("query", "others.getRateLimits")
+            | ("mutation", "others.updateRateLimits")
             | ("query", "roles.getAll")
             | ("mutation", "roles.add")
             | ("mutation", "roles.update")
@@ -130,10 +189,19 @@ pub async fn call(
     }
 
     authenticated(session)?;
+    check_rate_limit(session, path)?;
 
     let nothing = |result: Result<()>| result.map(|()| None);
 
     match path {
+        "users.getAll" => {
+            permissions::needs_permission(&session.state.pool, session.user.id, "MANAGE_USERS")
+                .await?;
+            Ok(Some(Value::Array(
+                queries::get_users(&session.state).await?,
+            )))
+        }
+        "users.getInfo" => get_user_info(session, input).await.map(Some),
         "users.renewToken" => renew_token(session).await.map(Some),
         "channels.add" => channel_admin::add_channel(session, parse(input)?)
             .await
@@ -254,6 +322,8 @@ pub async fn call(
         "emojis.add" => nothing(super::emojis::add(session, parse(input)?).await),
         "emojis.update" => nothing(super::emojis::update(session, parse(input)?).await),
         "emojis.delete" => nothing(super::emojis::delete(session, parse(input)?).await),
+        "others.getRateLimits" => others_get_rate_limits(session).await.map(Some),
+        "others.updateRateLimits" => others_update_rate_limits(session, parse(input)?).await,
         "roles.getAll" => super::roles::get_all(session).await.map(Some),
         "roles.add" => super::roles::add(session).await.map(Some),
         "roles.update" => nothing(super::roles::update(session, parse(input)?).await),
@@ -653,4 +723,41 @@ async fn renew_token(session: &Session) -> Result<Value> {
         .map_err(TrpcError::internal)?;
 
     Ok(json!({ "token": token }))
+}
+
+async fn others_get_rate_limits(session: &Session) -> Result<Value> {
+    permissions::needs_permission(&session.state.pool, session.user.id, "MANAGE_SETTINGS").await?;
+    Ok(json!({
+        "rateLimits": session.state.rate_limits.settings(),
+        "enabledInConfig": session.state.rate_limits.enabled_in_config(),
+    }))
+}
+
+async fn others_update_rate_limits(
+    session: &Session,
+    settings: RateLimitSettings,
+) -> Result<Output> {
+    let state = &session.state;
+    permissions::needs_permission(&state.pool, session.user.id, "MANAGE_SETTINGS").await?;
+    invariant(
+        settings.valid(),
+        "BAD_REQUEST",
+        "Invalid rate limit settings",
+    )?;
+
+    let json = serde_json::to_string(&settings)
+        .map_err(|error| TrpcError::internal(&format!("serialize rate limits: {error}")))?;
+    let _update = state
+        .rate_limits
+        .updates
+        .acquire()
+        .await
+        .expect("updates semaphore remains open");
+    sqlx::query("UPDATE settings SET rate_limiters = ?")
+        .bind(json)
+        .execute(&state.pool)
+        .await
+        .map_err(|error| TrpcError::internal(&format!("update rate limits: {error}")))?;
+    state.rate_limits.publish(settings);
+    Ok(None)
 }

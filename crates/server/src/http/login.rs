@@ -1,20 +1,21 @@
 //! `POST /login` (`http/login.ts`): signs in with identity and password, registering
 //! unknown identities while registration is open or the invite is valid, and answers
-//! `{ success: true, token }`. Not yet ported: the login rate limit and failed-attempt
-//! lockout, plugin `beforeLogin` hooks, OIDC's local-login switch, and activity logging.
+//! `{ success: true, token }`. Plugin hooks, OIDC and activity logging follow in S4.
 
 use super::{field_errors, json_error};
 use crate::{auth, db::now_millis, queries, state::AppState};
 use axum::{
-    Json,
+    Extension, Json,
     body::Bytes,
-    extract::State,
+    extract::{ConnectInfo, Request, State},
     http::StatusCode,
+    middleware::Next,
     response::{IntoResponse, Response},
 };
 use serde::Deserialize;
 use serde_json::json;
 use sqlx::Row;
+use std::net::{IpAddr, SocketAddr};
 
 const DELETED_USER_IDENTITY_AND_NAME: &str = "__deleted_user__";
 const GENERIC_LOGIN_ERROR: &str = "Invalid credentials";
@@ -88,7 +89,38 @@ fn invalid(field: &'static str, message: &str) -> Response {
     field_errors([(field, message.to_owned())])
 }
 
-pub async fn login(State(state): State<AppState>, body: Bytes) -> Response {
+#[derive(Clone, Copy)]
+pub struct LoginIp(IpAddr);
+
+pub async fn limit(State(state): State<AppState>, mut request: Request, next: Next) -> Response {
+    use crate::login_limits::Rejection;
+
+    if let Some(ConnectInfo(peer)) = request.extensions().get::<ConnectInfo<SocketAddr>>() {
+        let ip = super::client_ip(&state, *peer, request.headers());
+        if let Some(settings) = state.rate_limits.active()
+            && let Err(error) = state.login_limits.check(ip, settings)
+        {
+            let (wait, message) = match error {
+                Rejection::Rate(wait) => {
+                    (wait, "Too many login attempts. Please try again shortly.")
+                }
+                Rejection::Lockout(wait) => (
+                    wait,
+                    "Too many failed login attempts. Please try again later.",
+                ),
+            };
+            return super::too_many_requests(wait, message);
+        }
+        request.extensions_mut().insert(LoginIp(ip));
+    }
+    next.run(request).await
+}
+
+pub async fn login(
+    State(state): State<AppState>,
+    ip: Option<Extension<LoginIp>>,
+    body: Bytes,
+) -> Response {
     let body: Body = if body.is_empty() {
         Body {
             identity: None,
@@ -109,7 +141,15 @@ pub async fn login(State(state): State<AppState>, body: Bytes) -> Response {
         Err(response) => return *response,
     };
 
-    match sign_in(&state, &identity, &password, body.invite.as_deref()).await {
+    match sign_in(
+        &state,
+        &identity,
+        &password,
+        body.invite.as_deref(),
+        ip.map(|Extension(ip)| ip.0),
+    )
+    .await
+    {
         Ok(Ok(token)) => Json(json!({ "success": true, "token": token })).into_response(),
         Ok(Err(response)) => response,
         Err(error) => {
@@ -124,6 +164,7 @@ async fn sign_in(
     identity: &str,
     password: &str,
     invite: Option<&str>,
+    ip: Option<IpAddr>,
 ) -> Result<Result<String, Response>, String> {
     let error = |error: sqlx::Error| error.to_string();
 
@@ -153,6 +194,9 @@ async fn sign_in(
                 .await;
 
             tracing::info!("login attempt for an unknown identity blocked");
+            if let (Some(ip), Some(settings)) = (ip, state.rate_limits.active()) {
+                state.login_limits.failure(ip, settings);
+            }
             return Ok(Err(invalid("identity", GENERIC_LOGIN_ERROR)));
         }
 
@@ -215,6 +259,9 @@ async fn sign_in(
 
     if !matches {
         tracing::info!("failed login attempt for user {}", user.id);
+        if let (Some(ip), Some(settings)) = (ip, state.rate_limits.active()) {
+            state.login_limits.failure(ip, settings);
+        }
         return Ok(Err(invalid("identity", GENERIC_LOGIN_ERROR)));
     }
 
