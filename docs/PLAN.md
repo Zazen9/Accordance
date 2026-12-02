@@ -610,10 +610,28 @@ Mark the step being worked on with **(in progress)**.
       - The user's manual ship checks are in the local `docs/POST_DEPLOY_TESTING.md`
         ("Rust server ship checks").
     - **Blockers, the user's decisions**:
-      1. The Rust client has no admin screens (roles, emojis, invites,
-         moderation, server settings), and `/` no longer serves React. Ship
-         without them, add them to the Rust client first, or also serve the React
-         client (for example at `/admin/`).
+      1. Admin screens: **the user chose to add them to the Rust client**
+         (2026-12-01), in the Settings view of
+         `docs/design/archsage-sapphire-voice-settings.png`, in slices:
+         1. **(done 2026-12-01)** Settings view and Server › Overview: name and
+            emblem (the branding editor), description, sign-ups, DMs, search,
+            link previews, welcome dialog, video layers. A gear on the server
+            card opens it for members with an admin permission; it replaces the
+            sliders branding button. `crates/app/src/settings.rs`, client calls
+            in `crates/accordance-api/src/admin.rs`. Checked in the browser as
+            owner: values loaded, a change saved to the database, `config.ini`
+            and the activity log.
+         2. Invites: list, create (uses, expiry, role), delete, copy.
+         3. Roles: the design's list with member counts, create, edit (name,
+            colour, permissions, storage quota), delete, default role; assigning
+            roles to members.
+         4. Moderation: members, kick, ban and unban, sessions, account deletion.
+         5. Emojis (not in the concept image; the server supports them).
+         6. Storage: settings and disk usage.
+         7. Channel permissions (the Roles page button), and creating, renaming,
+            reordering and deleting channels and categories.
+         Plugins stay hidden until S5; the Personal group (Account, Voice & Video,
+         Appearance, Notifications, Hotkeys) comes after the server pages.
       2. Plugins (S5) are not ported: servers using plugins cannot switch.
       3. The user's manual ship checks.
       4. The publish workflow has never run on GitHub; the first run (and CI on
@@ -2223,6 +2241,8 @@ quality if the stream falls back to 1080p30.
 
 ## Status log
 
+- 2026-12-01: The user chose admin screens in the Rust client. Slice 1 (Settings view,
+  Server › Overview) done.
 - 2026-12-01: S6 prepared: publish workflow tags, Unraid template, migration guide and
   manual ship checks; blockers recorded for the user.
 - 2026-12-01: The media address now comes only from `webRtc.announcedAddress` (the

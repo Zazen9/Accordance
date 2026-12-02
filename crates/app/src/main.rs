@@ -19,6 +19,7 @@ mod login;
 mod prefs;
 mod saved_sign_in;
 mod server;
+mod settings;
 mod voice;
 #[cfg(not(target_arch = "wasm32"))]
 mod window_state;

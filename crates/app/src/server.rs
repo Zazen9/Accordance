@@ -46,6 +46,7 @@ enum View {
     Text(i64),
     DirectMessage(i64, i64),
     Voice,
+    Settings(crate::settings::SettingsPage),
 }
 
 /// an open dialog
@@ -160,7 +161,8 @@ pub fn ServerView(
         connection.session.clone(),
         connection.server.server_name.clone(),
     );
-    let can_brand = connection.server.can("MANAGE_SETTINGS");
+    let settings_pages = crate::settings::available_pages(&connection);
+    let first_settings_page = settings_pages.first().copied();
 
     let own_id = connection.server.own_user_id;
     let session = connection.session.clone();
@@ -774,13 +776,14 @@ pub fn ServerView(
                         h2 { "{branding.read().name}" }
                         small { class: "secondary", "Signed in as {name_of(own_id)}" }
                     }
-                    if can_brand {
+                    if let Some(page) = first_settings_page {
                         button {
-                            class: "icon-button",
-                            aria_label: "Server branding",
-                            title: "Server branding",
-                            onclick: move |_| branding_open.set(true),
-                            Svg { icon: Icon::Sliders }
+                            class: if matches!(view(), View::Settings(_)) { "icon-button selected" } else { "icon-button" },
+                            aria_label: "Server settings",
+                            title: "Server settings",
+                            aria_pressed: matches!(view(), View::Settings(_)),
+                            onclick: move |_| view.set(View::Settings(page)),
+                            Svg { icon: Icon::Gear }
                         }
                     }
                     button {
@@ -967,6 +970,23 @@ pub fn ServerView(
                     }
                 }
                 match view() {
+                    View::Settings(page) => rsx! {
+                        crate::settings::SettingsView {
+                            connection: connection.clone(),
+                            page,
+                            on_page: move |page| view.set(View::Settings(page)),
+                            branding: branding.read().clone(),
+                            on_edit_branding: move |_| branding_open.set(true),
+                            on_close: move |_| {
+                                let back = if current_channel().is_some() {
+                                    View::Voice
+                                } else {
+                                    first_text.map_or(View::Voice, View::Text)
+                                };
+                                view.set(back);
+                            },
+                        }
+                    },
                     View::Text(channel_id) => rsx! {
                         div { key: "{channel_id}", class: "pane",
                             header { class: "toolbar",

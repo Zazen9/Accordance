@@ -3,9 +3,11 @@
 //! mediasoup parameters (`rtpCapabilities`, `dtlsParameters`, ...) are passed through as
 //! JSON values. `mediasoup-signaling` owns their meaning; this crate only carries them.
 
+mod admin;
 mod http;
 pub mod types;
 
+pub use admin::GeneralSettings;
 pub use http::{LoginError, login, server_info};
 pub use trpc_client::{CloseInfo, Error, Subscription};
 
@@ -122,7 +124,7 @@ pub struct Session {
     token: Arc<RwLock<Arc<str>>>,
 }
 
-const NO_INPUT: Option<()> = None;
+pub(crate) const NO_INPUT: Option<()> = None;
 
 impl Session {
     pub async fn connect(server: &ServerUrl, token: &str) -> Result<Self, Error> {
