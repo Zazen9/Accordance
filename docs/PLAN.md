@@ -368,11 +368,18 @@ Mark the step being worked on with **(in progress)**.
           invite codes with OS randomness and validates and consumes invites
           in the registration transaction. Activity logging and plugin events
           follow in S4.D and S5.
-        - **Next:** port `others.getSettings` and `others.getStorageSettings`.
-          Compare response fields and permission checks against the TypeScript
-          server using administrator and ordinary member accounts.
-        - Then port `others.updateServer`, `others.useSecretToken` (claiming
-          the server with the first-run token), `dms.close`, `files.delete`,
+        - `others.getSettings` and `others.getStorageSettings` are implemented
+          in `trpc/server_admin.rs` (2026-12-01). The new `settings` comparison
+          (owner and member) is identical to the reference: the settings row
+          without `secretToken`, both permission errors, the storage settings,
+          per-plugin usage (installed and uninstalled plugin files) and disk
+          metrics to the byte. Disk metrics follow the reference's `df` rule:
+          the longest device-backed mount containing the data path, else the
+          first device-backed mount (tmpfs, overlay and squashfs are skipped),
+          read from `/proc/self/mounts` with `statvfs` in whole KiB.
+        - **Next:** port `others.updateServer` and `others.useSecretToken`
+          (claiming the server with the first-run token), comparing as owner,
+          member and a fresh account. Then `dms.close`, `files.delete`,
           `files.deleteTemporary` and `files.refreshTokens`.
       - **D. Background work**: the activity log (every event the reference
         queues), the scheduled jobs (orphaned file cleanup, metrics sampling and
@@ -1984,6 +1991,8 @@ quality if the stream falls back to 1080p30.
 
 ## Status log
 
+- 2026-12-01: S4.C: `others.getSettings` and `others.getStorageSettings` ported and
+  matched the reference (`compare.ts ... settings`).
 - 2026-12-01: The user chose a reverse proxy for TLS and per-hop encryption only:
   slice F reworked for proxy mode; built-in TLS and the end-to-end encryption phase
   (S7) dropped.

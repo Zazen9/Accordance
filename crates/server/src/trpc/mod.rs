@@ -22,6 +22,7 @@ mod procedures;
 mod profile;
 mod roles;
 mod routes;
+mod server_admin;
 mod validation;
 mod voice;
 

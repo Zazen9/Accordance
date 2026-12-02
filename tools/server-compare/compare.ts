@@ -18,6 +18,8 @@
 //   owner as channels). Random media identifiers are normalized
 // - roles: role management as owner, assignment changing a member's private-channel
 //   access, and both accounts' role, user and channel events (writes; owner as channels)
+// - settings: others.getSettings and others.getStorageSettings as owner and as a member
+//   (read only; owner as channels). Disk usage that changes between calls is normalized
 // values that legitimately differ per call (handshake hashes, versions, tokens, signed
 // link expiries, presence, timestamps of rows written during the run, temporary file
 // ids and paths) are normalized before comparing
@@ -226,6 +228,22 @@ const run = async (base: string) => {
           !member.events['channels.onDelete']?.includes(siblingId)) {
         throw new Error('expected reordering to preserve omitted channels and deletion to cascade');
       }
+    } finally {
+      member.ws.close();
+    }
+  }
+
+  if (scenario === 'settings') {
+    const member = await connect(base, env.ACCORDANCE_TEST_IDENTITY_2, env.ACCORDANCE_TEST_PASSWORD_2);
+    try {
+      const handshake = await member.call('query', 'others.handshake');
+      await member.call('query', 'others.joinServer', { handshakeHash: handshake.result.data.handshakeHash });
+      results.getSettings = await call('query', 'others.getSettings');
+      results.getStorageSettings = await call('query', 'others.getStorageSettings');
+      results.getSettingsWithInput = await call('query', 'others.getSettings', { ignored: true });
+      results.memberGetSettings = await member.call('query', 'others.getSettings');
+      results.memberGetStorageSettings = await member.call('query', 'others.getStorageSettings');
+      console.error(base, JSON.stringify((results.getStorageSettings as any).result?.data?.diskMetrics));
     } finally {
       member.ws.close();
     }
@@ -702,6 +720,9 @@ const normalize = (value: unknown, key = ''): unknown => {
   }
   if (typeof value === 'number' && value >= RUN_STARTED && value < RUN_STARTED + 3_600_000) {
     return '<time of this run>';
+  }
+  if (scenario === 'settings' && (key === 'usedSpace' || key === 'freeSpace') && typeof value === 'number' && value > 1e9) {
+    return '<disk usage>';
   }
   if (key === 'id' && typeof value === 'string' && /^[0-9a-f-]{36}$/.test(value)) {
     return '<temporary id>';
