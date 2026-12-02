@@ -8,13 +8,21 @@ use crate::{
     brand::{Branding, ServerEmblem},
     icons::{Icon, Svg},
 };
-use accordance_api::{GeneralSettings, Invite, NewInvite, types::OWNER_ROLE_ID};
+use accordance_api::{
+    GeneralSettings, Invite, NewInvite, RoleDetails, RoleUpdate,
+    types::{OWNER_ROLE_ID, PublicUser},
+};
 use dioxus::prelude::*;
 use serde_json::{Map, Value};
+use std::collections::BTreeMap;
+
+/// every member by id, kept live by the workspace (role changes arrive as user updates)
+pub type Members = Signal<BTreeMap<i64, PublicUser>>;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SettingsPage {
     Overview,
+    Roles,
     Invites,
 }
 
@@ -22,6 +30,7 @@ impl SettingsPage {
     fn label(self) -> &'static str {
         match self {
             SettingsPage::Overview => "Overview",
+            SettingsPage::Roles => "Roles",
             SettingsPage::Invites => "Invites",
         }
     }
@@ -29,6 +38,7 @@ impl SettingsPage {
     fn icon(self) -> Icon {
         match self {
             SettingsPage::Overview => Icon::Overview,
+            SettingsPage::Roles => Icon::Shield,
             SettingsPage::Invites => Icon::Link,
         }
     }
@@ -37,12 +47,17 @@ impl SettingsPage {
     fn permission(self) -> &'static str {
         match self {
             SettingsPage::Overview => "MANAGE_SETTINGS",
+            SettingsPage::Roles => "MANAGE_ROLES",
             SettingsPage::Invites => "MANAGE_INVITES",
         }
     }
 }
 
-const SERVER_PAGES: &[SettingsPage] = &[SettingsPage::Overview, SettingsPage::Invites];
+const SERVER_PAGES: &[SettingsPage] = &[
+    SettingsPage::Overview,
+    SettingsPage::Roles,
+    SettingsPage::Invites,
+];
 
 /// the server pages this member may open, in list order
 pub fn available_pages(connection: &Connection) -> Vec<SettingsPage> {
@@ -56,6 +71,7 @@ pub fn available_pages(connection: &Connection) -> Vec<SettingsPage> {
 #[component]
 pub fn SettingsView(
     connection: Connection,
+    members: Members,
     page: SettingsPage,
     on_page: EventHandler<SettingsPage>,
     branding: Branding,
@@ -93,6 +109,9 @@ pub fn SettingsView(
                 match page {
                     SettingsPage::Overview => rsx! {
                         OverviewPage { connection: connection.clone(), branding, on_edit_branding }
+                    },
+                    SettingsPage::Roles => rsx! {
+                        RolesPage { connection: connection.clone(), members }
                     },
                     SettingsPage::Invites => rsx! {
                         InvitesPage { connection: connection.clone() }
@@ -580,6 +599,472 @@ fn NewInviteForm(
                     disabled: saving() || !code_ok,
                     onclick: create,
                     if saving() { "Creating…" } else { "Create invite" }
+                }
+            }
+        }
+    }
+}
+
+/// a permission as the role editor offers it: (name, label, explanation)
+type PermissionChoice = (&'static str, &'static str, &'static str);
+
+const MEMBER_PERMISSIONS: &[PermissionChoice] = &[
+    ("SEND_MESSAGES", "Send messages", "Write in text channels."),
+    ("REACT_TO_MESSAGES", "React to messages", "Add emoji reactions."),
+    ("PIN_MESSAGES", "Pin messages", "Pin and unpin messages."),
+    ("UPLOAD_FILES", "Upload files", "Attach files to messages."),
+    ("SET_PROFILE_IMAGE", "Change profile image", "Set an avatar and banner."),
+    ("JOIN_VOICE_CHANNELS", "Join voice channels", "Talk in voice channels."),
+    ("SHARE_SCREEN", "Share screen", "Share a screen in calls."),
+    ("ENABLE_WEBCAM", "Enable webcam", "Turn on a camera in calls."),
+    ("SEND_VOICE_REACTION", "React in voice", "Send emoji reactions in calls."),
+];
+const ADMIN_PERMISSIONS: &[PermissionChoice] = &[
+    ("MANAGE_CHANNELS", "Manage channels", "Create, rename and delete channels."),
+    ("MANAGE_CHANNEL_PERMISSIONS", "Manage channel permissions", "Set channel access for roles and members."),
+    ("MANAGE_CATEGORIES", "Manage categories", "Create, rename and delete categories."),
+    ("MANAGE_ROLES", "Manage roles", "Create, edit and delete roles, and assign them."),
+    ("MANAGE_EMOJIS", "Manage emojis", "Add, rename and delete server emojis."),
+    ("MANAGE_SETTINGS", "Manage server settings", "Change the name, emblem and server options."),
+    ("MANAGE_USERS", "Manage members", "Kick, ban and remove members, and see their sessions."),
+    ("MOVE_MEMBERS", "Move members", "Move members between voice channels."),
+    ("MANAGE_MESSAGES", "Manage messages", "Edit or delete anyone's messages."),
+    ("MANAGE_STORAGE", "Manage storage", "Change upload limits and quotas."),
+    ("MANAGE_INVITES", "Manage invites", "Create and delete invites."),
+    ("VIEW_USER_SENSITIVE_DATA", "See sensitive member data", "See members' sign-in names and addresses."),
+];
+
+/// role colours to pick from; any `#rrggbb` can be typed too
+const ROLE_COLORS: &[&str] = &[
+    "#ffffff", "#a5bbff", "#7ec8e3", "#a9c5ae", "#e3b75f", "#f0a070", "#ffc0bc", "#c9a5ff",
+];
+
+/// the server's per-member quota limit (`STORAGE_MAX_QUOTA_PER_USER`, 100 GiB)
+const MAX_QUOTA_GIB: f64 = 100.0;
+const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+
+fn valid_color(color: &str) -> bool {
+    let hex = color.strip_prefix('#').unwrap_or("");
+    matches!(hex.len(), 3 | 6) && hex.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+fn member_count(members: &BTreeMap<i64, PublicUser>, role_id: i64) -> usize {
+    members
+        .values()
+        .filter(|member| member.role_ids.contains(&role_id))
+        .count()
+}
+
+fn role_icon(role: &RoleDetails) -> Icon {
+    if role.id == OWNER_ROLE_ID {
+        Icon::Crown
+    } else if role.is_default {
+        Icon::Users
+    } else {
+        Icon::Shield
+    }
+}
+
+#[component]
+fn RolesPage(connection: Connection, members: Members) -> Element {
+    let session = connection.session.clone();
+    let mut roles = use_resource(move || {
+        let session = session.clone();
+        async move { session.roles().await.map_err(|error| error.to_string()) }
+    });
+    let mut editing = use_signal(|| None::<i64>);
+    let mut busy = use_signal(|| false);
+    let mut error = use_signal(|| None::<String>);
+
+    let current = roles.read().clone();
+    let list = match current {
+        None => return rsx! { p { class: "secondary", "Loading…" } },
+        Some(Err(message)) => return rsx! { p { class: "error", role: "alert", "{message}" } },
+        Some(Ok(list)) => list,
+    };
+
+    if let Some(role) = editing().and_then(|id| list.iter().find(|role| role.id == id).cloned()) {
+        return rsx! {
+            RoleEditor {
+                key: "{role.id}",
+                connection,
+                members,
+                role,
+                on_back: move |_| editing.set(None),
+                on_changed: move |_| roles.restart(),
+                on_deleted: move |_| {
+                    editing.set(None);
+                    roles.restart();
+                },
+            }
+        };
+    }
+
+    let create = move |_| {
+        let session = connection.session.clone();
+        busy.set(true);
+        error.set(None);
+        spawn(async move {
+            match session.create_role().await {
+                Ok(id) => {
+                    roles.restart();
+                    editing.set(Some(id));
+                }
+                Err(e) => error.set(Some(e.to_string())),
+            }
+            busy.set(false);
+        });
+    };
+
+    rsx! {
+        header { class: "settings-header",
+            div {
+                h2 { "Roles" }
+                p { class: "secondary", "Manage server roles and their permissions." }
+            }
+        }
+        ul { class: "settings-card settings-list",
+            for role in list {
+                li { key: "{role.id}",
+                    button {
+                        class: "list-row list-button",
+                        onclick: move |_| editing.set(Some(role.id)),
+                        span { class: "list-icon", style: "--chip: {role.color}", Svg { icon: role_icon(&role) } }
+                        span { class: "list-main",
+                            strong { "{role.name}" }
+                            if role.is_default {
+                                small { class: "secondary", "Default role for new members" }
+                            }
+                        }
+                        span { class: "secondary list-count",
+                            {
+                                let count = member_count(&members.read(), role.id);
+                                if count == 1 { "1 member".to_string() } else { format!("{count} members") }
+                            }
+                        }
+                        Svg { icon: Icon::ChevronRight }
+                    }
+                }
+            }
+        }
+        if let Some(message) = error() {
+            p { class: "error", role: "alert", "{message}" }
+        }
+        div {
+            button {
+                class: "quiet",
+                disabled: busy(),
+                onclick: create,
+                Svg { icon: Icon::Plus }
+                "Create role"
+            }
+        }
+    }
+}
+
+/// a role change's outcome in the editor's status line; a success reloads the roles
+fn report(
+    mut status: Signal<Option<Result<&'static str, String>>>,
+    on_changed: EventHandler<()>,
+    result: Result<(), accordance_api::Error>,
+    done: &'static str,
+) {
+    match result {
+        Ok(()) => {
+            status.set(Some(Ok(done)));
+            on_changed.call(());
+        }
+        Err(error) => status.set(Some(Err(error.to_string()))),
+    }
+}
+
+#[component]
+fn RoleEditor(
+    connection: Connection,
+    members: Members,
+    role: RoleDetails,
+    on_back: EventHandler<()>,
+    on_changed: EventHandler<()>,
+    on_deleted: EventHandler<()>,
+) -> Element {
+    let is_owner = role.id == OWNER_ROLE_ID;
+    let mut name = use_signal(|| role.name.clone());
+    let mut color = use_signal(|| role.color.clone());
+    let mut granted = use_signal(|| role.permissions.clone());
+    let mut quota_on = use_signal(|| role.storage_quota_override_enabled);
+    let mut quota_gib = use_signal(|| format!("{}", role.storage_space_quota as f64 / GIB));
+    let mut saving = use_signal(|| false);
+    let mut confirm_delete = use_signal(|| false);
+    let mut status = use_signal(|| None::<Result<&'static str, String>>);
+    let mut adding = use_signal(|| None::<i64>);
+
+    let trimmed = name.read().trim().to_owned();
+    let name_ok = (1..=26).contains(&trimmed.chars().count());
+    let color_ok = valid_color(&color.read());
+    let quota: Option<f64> = quota_gib
+        .read()
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|gib| (0.0..=MAX_QUOTA_GIB).contains(gib));
+    let quota_ok = !quota_on() || quota.is_some();
+    let can_save = name_ok && color_ok && quota_ok && !saving();
+
+    let role_members: Vec<PublicUser> = members
+        .read()
+        .values()
+        .filter(|member| member.role_ids.contains(&role.id))
+        .cloned()
+        .collect();
+    let others: Vec<PublicUser> = members
+        .read()
+        .values()
+        .filter(|member| !member.role_ids.contains(&role.id))
+        .cloned()
+        .collect();
+
+
+    let save = {
+        let session = connection.session.clone();
+        let role = role.clone();
+        move |_| {
+            let session = session.clone();
+            let update = RoleUpdate {
+                role_id: role.id,
+                name: name.read().trim().to_owned(),
+                color: color.read().clone(),
+                permissions: granted.read().clone(),
+                storage_quota_override_enabled: quota_on(),
+                storage_space_quota: (quota.unwrap_or(0.0) * GIB).round() as i64,
+            };
+            saving.set(true);
+            status.set(None);
+            spawn(async move {
+                let result = session.update_role(&update).await;
+                saving.set(false);
+                report(status, on_changed, result, "Saved.");
+            });
+        }
+    };
+
+    let set_member = {
+        let session = connection.session.clone();
+        let role_id = role.id;
+        move |user_id: i64, give: bool| {
+            let session = session.clone();
+            status.set(None);
+            spawn(async move {
+                let result = session.set_member_role(user_id, role_id, give).await;
+                let done = if give { "Role given." } else { "Role removed." };
+                report(status, on_changed, result, done);
+            });
+        }
+    };
+
+    let make_default = {
+        let session = connection.session.clone();
+        let role_id = role.id;
+        move |_| {
+            let session = session.clone();
+            spawn(async move {
+                let result = session.set_default_role(role_id).await;
+                report(status, on_changed, result, "Now the default role.");
+            });
+        }
+    };
+
+    let delete = {
+        let session = connection.session.clone();
+        let role_id = role.id;
+        move |_| {
+            if !confirm_delete() {
+                confirm_delete.set(true);
+                return;
+            }
+            let session = session.clone();
+            spawn(async move {
+                match session.delete_role(role_id).await {
+                    Ok(()) => on_deleted.call(()),
+                    Err(e) => status.set(Some(Err(e.to_string()))),
+                }
+            });
+        }
+    };
+
+    let groups: [(&str, &[PermissionChoice]); 2] =
+        [("Members", MEMBER_PERMISSIONS), ("Administration", ADMIN_PERMISSIONS)];
+
+    rsx! {
+        header { class: "settings-header",
+            div {
+                button {
+                    class: "link-back",
+                    onclick: move |_| on_back.call(()),
+                    Svg { icon: Icon::ChevronLeft, size: 16 }
+                    "Roles"
+                }
+                h2 { style: "color: {color}", "{trimmed}" }
+            }
+        }
+        div { class: "form-grid",
+            label { class: "field",
+                "Name"
+                input { maxlength: "26", value: "{name}", oninput: move |event| name.set(event.value()) }
+            }
+            div { class: "field",
+                "Colour"
+                div { class: "color-row",
+                    for preset in ROLE_COLORS.iter() {
+                        button {
+                            key: "{preset}",
+                            class: if *color.read() == *preset { "swatch selected" } else { "swatch" },
+                            style: "background: {preset}",
+                            aria_label: "Colour {preset}",
+                            onclick: move |_| color.set(preset.to_string()),
+                        }
+                    }
+                    input {
+                        class: "color-input",
+                        maxlength: "7",
+                        value: "{color}",
+                        aria_label: "Colour code",
+                        oninput: move |event| color.set(event.value()),
+                    }
+                }
+            }
+        }
+        if !name_ok {
+            p { class: "error", "Use 1 to 26 characters." }
+        }
+        if !color_ok {
+            p { class: "error", "Use a colour code such as #a5bbff." }
+        }
+        if is_owner {
+            p { class: "secondary", "The owner role always has every permission." }
+        } else {
+            for (title, list) in groups {
+                section { key: "{title}", class: "settings-card switch-list",
+                    h3 { class: "card-title", "{title}" }
+                    for (permission, label, help) in list.iter() {
+                        label { key: "{permission}", class: "switch-row",
+                            input {
+                                r#type: "checkbox",
+                                checked: granted.read().iter().any(|held| held == permission),
+                                onchange: move |event| {
+                                    let mut list = granted.write();
+                                    list.retain(|held| held != permission);
+                                    if event.checked() {
+                                        list.push(permission.to_string());
+                                    }
+                                },
+                            }
+                            span { class: "switch-text",
+                                strong { "{label}" }
+                                small { class: "secondary", "{help}" }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        section { class: "settings-card switch-list",
+            label { class: "switch-row",
+                input {
+                    r#type: "checkbox",
+                    checked: quota_on(),
+                    onchange: move |event| quota_on.set(event.checked()),
+                }
+                span { class: "switch-text",
+                    strong { "Own storage quota" }
+                    small { class: "secondary", "Give members of this role a different upload space than the server's." }
+                }
+            }
+            if quota_on() {
+                label { class: "field quota-field",
+                    "Space per member (GiB, up to 100)"
+                    input {
+                        inputmode: "decimal",
+                        value: "{quota_gib}",
+                        oninput: move |event| quota_gib.set(event.value()),
+                    }
+                }
+                if !quota_ok {
+                    p { class: "error quota-field", "Use a number from 0 to 100." }
+                }
+            }
+        }
+        div { class: "settings-actions",
+            match status() {
+                Some(Ok(message)) => rsx! { span { class: "secondary", role: "status", "{message}" } },
+                Some(Err(message)) => rsx! { span { class: "error", role: "alert", "{message}" } },
+                None => rsx! {},
+            }
+            button { class: "primary", disabled: !can_save, onclick: save,
+                if saving() { "Saving…" } else { "Save role" }
+            }
+        }
+        section { class: "settings-card",
+            h3 { class: "card-title", "Members with this role" }
+            if role_members.is_empty() {
+                p { class: "secondary card-body", "Nobody yet." }
+            }
+            ul { class: "settings-list",
+                for member in role_members {
+                    li { key: "{member.id}", class: "list-row",
+                        span { class: "list-main", "{member.name}" }
+                        button {
+                            class: "icon-button danger",
+                            aria_label: "Remove {member.name} from this role",
+                            title: "Remove from role",
+                            onclick: {
+                                let mut set_member = set_member.clone();
+                                move |_| set_member(member.id, false)
+                            },
+                            Svg { icon: Icon::Close }
+                        }
+                    }
+                }
+            }
+            if !others.is_empty() {
+                div { class: "add-member card-body",
+                    select {
+                        aria_label: "Member to add",
+                        onchange: move |event| adding.set(event.value().parse().ok()),
+                        option { value: "", selected: adding().is_none(), "Add a member…" }
+                        for member in others {
+                            option { value: "{member.id}", selected: adding() == Some(member.id), "{member.name}" }
+                        }
+                    }
+                    button {
+                        class: "quiet",
+                        disabled: adding().is_none(),
+                        onclick: {
+                            let mut set_member = set_member.clone();
+                            move |_| {
+                                if let Some(user_id) = adding() {
+                                    adding.set(None);
+                                    set_member(user_id, true);
+                                }
+                            }
+                        },
+                        Svg { icon: Icon::Plus }
+                        "Add"
+                    }
+                }
+            }
+        }
+        if !is_owner {
+            div { class: "settings-actions role-danger",
+                if !role.is_default {
+                    button { class: "quiet", onclick: make_default, "Make default role" }
+                }
+                if !role.is_default && !role.is_persistent {
+                    button {
+                        class: if confirm_delete() { "danger-button" } else { "quiet" },
+                        onclick: delete,
+                        Svg { icon: Icon::Trash }
+                        if confirm_delete() { "Confirm delete" } else { "Delete role" }
+                    }
                 }
             }
         }

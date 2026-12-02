@@ -973,6 +973,7 @@ pub fn ServerView(
                     View::Settings(page) => rsx! {
                         crate::settings::SettingsView {
                             connection: connection.clone(),
+                            members,
                             page,
                             on_page: move |page| view.set(View::Settings(page)),
                             branding: branding.read().clone(),

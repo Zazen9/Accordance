@@ -1497,3 +1497,99 @@ input[type="checkbox"] {
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: 12px;
 }
+
+/* roles (the design's role list and the role editor) */
+
+.list-button {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  color: var(--text);
+}
+
+.settings-list > li + li .list-button {
+  border-top: 1px solid var(--line);
+}
+
+.list-button:hover {
+  background: var(--selected);
+}
+
+.list-button .list-icon {
+  color: var(--chip, var(--secondary));
+}
+
+.list-count {
+  white-space: nowrap;
+}
+
+.card-title {
+  padding: 12px 16px 0;
+}
+
+.card-body {
+  padding: 12px 16px;
+}
+
+.color-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.swatch {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 2px solid var(--line);
+  border-radius: 50%;
+}
+
+.swatch.selected {
+  border-color: var(--text);
+}
+
+.color-input {
+  width: 96px;
+}
+
+.link-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 6px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  color: var(--secondary);
+}
+
+.add-member {
+  display: flex;
+  gap: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.add-member select {
+  flex: 1;
+}
+
+.quota-field {
+  padding: 0 16px 12px 44px;
+}
+
+.role-danger {
+  justify-content: flex-start;
+}
+
+.danger-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: transparent;
+  border: 1px solid var(--danger);
+  color: var(--danger);
+}
