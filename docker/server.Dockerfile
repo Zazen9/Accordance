@@ -3,7 +3,31 @@
 #
 # Drop-in for the reference image: the same data path (/home/bun/.config/accordance)
 # and UID 1000, PUID/PGID remapping, ACCORDANCE_* configuration, HTTP on 4991 and
-# WebRTC on 40000 (UDP and TCP).
+# WebRTC on 40000 (UDP and TCP). The Rust web client is served at /.
+
+# the web client (WebAssembly) is the same for every architecture, so it builds once
+# on the build machine
+# trixie: the dx release binary needs glibc 2.39 or newer, which bookworm lacks
+FROM --platform=$BUILDPLATFORM rust:1.100-trixie AS web
+
+ARG DX_VERSION=0.7.10
+ARG DX_SHA256=4363e4ed2a3f1eb7f4d38d2d59aed59ce43271c44c16b425e92c89a64761fbe7
+RUN rustup target add wasm32-unknown-unknown \
+    && curl --fail --silent --show-error --location --retry 3 \
+        "https://github.com/DioxusLabs/dioxus/releases/download/v${DX_VERSION}/dx-x86_64-unknown-linux-gnu.tar.gz" \
+        --output /tmp/dx.tar.gz \
+    && echo "${DX_SHA256}  /tmp/dx.tar.gz" | sha256sum --check \
+    && tar -xzf /tmp/dx.tar.gz -C /usr/local/bin dx \
+    && rm /tmp/dx.tar.gz
+
+WORKDIR /src
+COPY . .
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/src/target \
+    rm -rf /src/target/dx/accordance/release/web/public \
+    && cd crates/app \
+    && dx build --locked --release --platform web \
+    && cp -r /src/target/dx/accordance/release/web/public /web
 
 FROM rust:1.100-bookworm AS build
 
@@ -34,9 +58,11 @@ RUN apt-get update \
     && chown -R accordance:accordance /home/bun
 
 COPY --from=build /accordance-server /usr/local/bin/accordance-server
+COPY --from=web /web /usr/local/share/accordance/web
 COPY docker/entrypoint.sh /entrypoint.sh
 
 ENV ACCORDANCE_DATA_PATH=/home/bun/.config/accordance
+ENV ACCORDANCE_INTERFACE_PATH=/usr/local/share/accordance/web
 WORKDIR /home/bun
 EXPOSE 4991/tcp 40000/udp 40000/tcp
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s \

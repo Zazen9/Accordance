@@ -523,14 +523,35 @@ Mark the step being worked on with **(in progress)**.
           **Left for the user to test (their call)**: chat and the desktop and
           web apps through a real proxy with a public certificate. When that
           passes, F is done.
+      - **E progress (2026-12-01)**: **decision (the user's): `/` serves the Rust
+        web client**, not React (the Rust client has no admin screens yet; the
+        admin settings are in `config.ini` meanwhile). `http/interface.rs` serves
+        the `dx build --platform web` bundle from `ACCORDANCE_INTERFACE_PATH`
+        (else `web` beside the executable), with ETag, ranges and precompressed
+        files through tower-http, a year's cache for hashed `assets/` files and
+        `no-cache` otherwise, and the reference's report-only CSP (plus
+        `wasm-unsafe-eval`). `/manifest.json` uses the server's name,
+        description and an SVG or square logo, else `/icon-256.png` and
+        `/icon-512.png` from the client's artwork. A plain GET of `/` is the
+        client; a WebSocket upgrade is the API. Release web builds pre-fill the
+        page's own address. Checked in the browser pane: the client loaded at
+        `/`, showed the server name and LAN warning, signed in, showed history
+        and sent a message (stored), with no console errors; path tricks stay
+        inside the bundle. `docker/server.Dockerfile` gains a `web` stage (dx
+        0.7.10, checksum pinned, built once on the build platform) copying the
+        bundle to `/usr/local/share/accordance/web`. The stage uses
+        `rust:1.100-trixie`: the dx release binary needs glibc 2.39, newer than
+        bookworm's. Checked locally (amd64): the image builds (183 MB), and from
+        a fresh volume it serves `/` (the client started in the browser pane
+        with its own address pre-filled), the bundle files, `/manifest.json`
+        and the icons. **Next in E: OIDC** (`/oidc/login`, `/oidc/callback`,
+        `/oidc/exchange`, `/oidc/backchannel-logout`).
       - **E. Web and identity**: serving the web interface at `/` with
         `/manifest.json`, and OIDC sign-in (`/oidc/login`, `/oidc/callback`,
         `/oidc/exchange`, `/oidc/backchannel-logout`) through the
         `openidconnect` crate.
       Decisions to settle before the slices that need them:
-      - which client `/` serves: the React client as the reference does, the
-        Rust web client, or both (React at `/`, Rust at `/rust/` as the current
-        image does) (E);
+      - which client `/` serves: **answered 2026-12-01, the Rust web client** (E);
       - login location lookups: **answered 2026-12-01, dropped** (D);
       - `others.getUpdate` and autoupdate: the reference updates its own
         binary, which does not apply to a Docker image; likely answer "no
@@ -2150,6 +2171,8 @@ quality if the stream falls back to 1080p30.
 
 ## Status log
 
+- 2026-12-01: The user chose the Rust web client at `/`. S4.E: the server serves it
+  with an install manifest; the Docker image gains a web build stage.
 - 2026-12-01: The user raised the default login rate limit from 5 to 9 a minute.
 - 2026-12-01: S4.F: sign-in and calls pass through Caddy over HTTPS; the client
   WebSocket trusts system certificates. Chat and the apps through a real proxy are
