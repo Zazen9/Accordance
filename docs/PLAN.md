@@ -40,6 +40,25 @@ Always current: updated after every completed step, so work can resume from here
 session ends without warning (usage limits, crashes). Each step names what "done" means.
 Mark the step being worked on with **(in progress)**.
 
+- **Resume here (2026-12-01): admin screens in the Rust client, slice 3 Roles
+  (in progress).** This is S6 blocker 1 (see S6 under the Rust server item). Slices 1
+  (Overview) and 2 (Invites) are done. For slice 3 so far:
+  - committed: the client calls in `crates/accordance-api/src/admin.rs` (`roles`,
+    `create_role`, `update_role`, `delete_role`, `set_default_role`,
+    `set_member_role`; `RoleDetails`, `RoleUpdate`);
+  - not committed: the crown, shield, users and chevron icons in
+    `crates/app/src/icons.rs` (unused until the page exists).
+  Next: the Roles page in `crates/app/src/settings.rs` (MANAGE_ROLES), as the design's
+  role list (icon, name, member count, chevron) and "Create role"; a role editor
+  (name, colour with presets, permissions in Members and Administration groups with
+  the owner role's fixed, storage quota override, its members with add and remove,
+  save, make default, delete with a confirm step). Pass the live `members` map from
+  `server.rs` for counts and assignment. Hide the plugin, update and metrics
+  permissions but keep them on save. Then check in the browser, update this plan and
+  commit. After Roles: slices 4 to 7.
+- Server phases S1 to S4 are done apart from the deferred items (metrics, update
+  check); S5 plugins is not started; S6 is prepared with blockers listed.
+
 - **TOP PRIORITY (2026-12-01, the user's call): the Rust server.** Client MVP work
   below is paused behind it. The server lives in this workspace as `crates/server`
   (binary `accordance-server`). It must speak the reference server's exact tRPC and
@@ -303,7 +322,8 @@ Mark the step being worked on with **(in progress)**.
       `python3 -m venv` (it brings its own pip). The scratchpad has one at
       `mediasoup-venv`. The reference runs mediasoup 3.32.2; the Rust crate is
       `mediasoup` 0.33.2 (`mediasoup-sys` 0.24.1).
-    - **Resume here: S4 Administration (in progress 2026-12-01).** Limits,
+    - **S4 Administration (done 2026-12-01, except metrics and the update check,
+      deferred).** Limits,
       users and sessions, and invite management have passed live comparisons.
       The current slice is server administration. The remaining procedures,
       HTTP routes and background work are listed below. Plugins follow in S5.
@@ -637,7 +657,7 @@ Mark the step being worked on with **(in progress)**.
             link, signed out, opened the link (code pre-filled) and registered a
             new account: the invite went to 1 of 5 uses, both activity entries
             were logged, and the new member saw no settings gear.
-         3. Roles: the design's list with member counts, create, edit (name,
+         3. **(in progress)** Roles: the design's list with member counts, create, edit (name,
             colour, permissions, storage quota), delete, default role; assigning
             roles to members.
          4. Moderation: members, kick, ban and unban, sessions, account deletion.
@@ -2256,6 +2276,8 @@ quality if the stream falls back to 1080p30.
 
 ## Status log
 
+- 2026-12-01: Plan resume point moved to the admin screens (slice 3 Roles); S4 marked
+  done apart from deferred metrics and update check.
 - 2026-12-01: Admin screens slice 2 (Invites, and invite codes at sign-up) done.
 - 2026-12-01: The user chose admin screens in the Rust client. Slice 1 (Settings view,
   Server › Overview) done.
