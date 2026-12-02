@@ -54,6 +54,7 @@ enum View {
 enum Dialog {
     Share,
     Devices,
+    Profile,
 }
 
 /// who is in each voice channel, keyed by channel id then user id
@@ -180,14 +181,11 @@ pub fn ServerView(
     let mut sharing = use_signal(|| false);
     let mut share_busy = use_signal(|| false);
     let mut voice_chat_open = use_signal(|| false);
-    let mut appearance_open = use_signal(|| false);
     let mut branding_open = use_signal(|| false);
     let branding = crate::brand::use_branding(
         connection.session.clone(),
         connection.server.server_name.clone(),
     );
-    let settings_pages = crate::settings::available_pages(&connection);
-    let first_settings_page = settings_pages.first().copied();
 
     let own_id = connection.server.own_user_id;
     let can_claim = connection.server.can_claim_ownership
@@ -801,12 +799,11 @@ pub fn ServerView(
         view.set(next);
     }
 
-    let server = connection.server.clone();
     let name_of = move |user_id: i64| {
-        server
-            .user_name(user_id)
-            .map(str::to_owned)
-            .unwrap_or_else(|| format!("User {user_id}"))
+        members
+            .read()
+            .get(&user_id)
+            .map_or_else(|| format!("User {user_id}"), |member| member.name.clone())
     };
     let channel_name = |id: i64| {
         channels
@@ -878,31 +875,27 @@ pub fn ServerView(
     dm_list.sort_by_key(|dm| std::cmp::Reverse((dm.last_message_at, dm.channel_id)));
 
     rsx! {
-        div { class: if appearance_open() { "workspace with-panel" } else { "workspace" },
+        div { class: "workspace",
             aside { class: "sidebar", aria_label: "Server navigation",
                 div { class: "server-name",
                     crate::brand::ServerEmblem { logo_url: branding.read().logo_url.clone(), size: 40 }
                     div { class: "server-name-text",
                         h2 { "{branding.read().name}" }
-                        small { class: "secondary", "Signed in as {name_of(own_id)}" }
-                    }
-                    if let Some(page) = first_settings_page {
                         button {
-                            class: if matches!(view(), View::Settings(_)) { "icon-button selected" } else { "icon-button" },
-                            aria_label: "Server settings",
-                            title: "Server settings",
-                            aria_pressed: matches!(view(), View::Settings(_)),
-                            onclick: move |_| view.set(View::Settings(page)),
-                            Svg { icon: Icon::Gear }
+                            class: "profile-name",
+                            title: "Edit display name",
+                            aria_label: "Edit display name",
+                            onclick: move |_| dialog.set(Some(Dialog::Profile)),
+                            "Signed in as {name_of(own_id)}"
                         }
                     }
                     button {
-                        class: if appearance_open() { "icon-button selected" } else { "icon-button" },
-                        aria_label: "Appearance",
-                        title: "Appearance",
-                        aria_pressed: appearance_open(),
-                        onclick: move |_| appearance_open.toggle(),
-                        Svg { icon: Icon::Palette }
+                        class: if matches!(view(), View::Settings(_)) { "icon-button selected" } else { "icon-button" },
+                        aria_label: "Settings",
+                        title: "Settings",
+                        aria_pressed: matches!(view(), View::Settings(_)),
+                        onclick: move |_| view.set(View::Settings(crate::settings::SettingsPage::Appearance)),
+                        Svg { icon: Icon::Gear }
                     }
                     button {
                         class: "icon-button",
@@ -1110,6 +1103,7 @@ pub fn ServerView(
                             on_page: move |page| view.set(View::Settings(page)),
                             branding: branding.read().clone(),
                             on_edit_branding: move |_| branding_open.set(true),
+                            on_edit_profile: move |_| dialog.set(Some(Dialog::Profile)),
                             on_close: move |_| {
                                 let back = if current_channel().is_some() {
                                     View::Voice
@@ -1130,6 +1124,7 @@ pub fn ServerView(
                                 connection: connection.clone(),
                                 channel_id,
                                 channel_name: channel_name(channel_id),
+                                members,
                             }
                         }
                     },
@@ -1142,6 +1137,7 @@ pub fn ServerView(
                                 connection: connection.clone(),
                                 channel_id,
                                 channel_name: member_name(user_id),
+                                members,
                                 direct_message: true,
                                 allow_attachments: connection.server.public_settings.storage_file_sharing_in_direct_messages == Some(true),
                             }
@@ -1171,7 +1167,7 @@ pub fn ServerView(
                                             &presence.read().get(&channel_id).cloned().unwrap_or_default(),
                                             &speaking.read(),
                                             own_id,
-                                            name_of.clone(),
+                                            name_of,
                                         ),
                                     }
                                     div { class: "controls", role: "toolbar", aria_label: "Call controls",
@@ -1240,6 +1236,7 @@ pub fn ServerView(
                                             connection: connection.clone(),
                                             channel_id,
                                             channel_name: name.clone(),
+                                            members,
                                         }
                                     }
                                 }
@@ -1265,9 +1262,6 @@ pub fn ServerView(
                     on_saved: move |_| branding_open.set(false),
                 }
             }
-            if appearance_open() {
-                crate::appearance::AppearancePanel { on_close: move |_| appearance_open.set(false) }
-            }
             match dialog() {
                 Some(Dialog::Share) => rsx! {
                     ShareDialog {
@@ -1285,6 +1279,26 @@ pub fn ServerView(
                             }
                             start_share(settings);
                         },
+                    }
+                },
+                Some(Dialog::Profile) => {
+                    let member = members.read().get(&own_id).cloned();
+                    if let Some(member) = member {
+                        rsx! {
+                            EditDisplayName {
+                                connection: connection.clone(),
+                                member,
+                                on_close: move |_| dialog.set(None),
+                                on_save: move |name| {
+                                    if let Some(member) = members.write().get_mut(&own_id) {
+                                        member.name = name;
+                                    }
+                                    dialog.set(None);
+                                },
+                            }
+                        }
+                    } else {
+                        rsx! {}
                     }
                 },
                 Some(Dialog::Devices) => rsx! {
@@ -1329,6 +1343,67 @@ pub fn ServerView(
                     }
                 },
                 None => rsx! {},
+            }
+        }
+    }
+}
+
+#[component]
+fn EditDisplayName(
+    connection: Connection,
+    member: PublicUser,
+    on_close: EventHandler<()>,
+    on_save: EventHandler<String>,
+) -> Element {
+    let mut name = use_signal(|| member.name.clone());
+    let mut busy = use_signal(|| false);
+    let mut error = use_signal(|| None::<String>);
+    let submit = use_callback(move |()| {
+        let name = name().trim().to_owned();
+        if busy() || name.is_empty() {
+            return;
+        }
+        busy.set(true);
+        error.set(None);
+        let session = connection.session.clone();
+        let member = member.clone();
+        spawn(async move {
+            let result = session.update_display_name(&member, &name).await;
+            busy.set(false);
+            match result {
+                Ok(()) => on_save.call(name),
+                Err(error_value) => error.set(Some(error_value.to_string())),
+            }
+        });
+    });
+    rsx! {
+        Modal { title: "Edit display name", on_close,
+            label { class: "field",
+                "Display name"
+                input {
+                    value: "{name}",
+                    maxlength: "24",
+                    disabled: busy(),
+                    oninput: move |event| name.set(event.value()),
+                    onkeydown: move |event| {
+                        if event.key() == Key::Enter {
+                            event.prevent_default();
+                            submit.call(());
+                        }
+                    },
+                }
+            }
+            if let Some(message) = error() {
+                p { class: "error", role: "alert", "{message}" }
+            }
+            div { class: "dialog-actions",
+                button { class: "quiet", onclick: move |_| on_close.call(()), "Cancel" }
+                button {
+                    class: "primary",
+                    disabled: busy() || name.read().trim().is_empty(),
+                    onclick: move |_| submit.call(()),
+                    "Save name"
+                }
             }
         }
     }

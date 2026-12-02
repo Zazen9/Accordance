@@ -1,5 +1,4 @@
-//! The Appearance panel from `docs/design/archsage-sapphire.png`: a theme card per palette
-//! with a thumbnail in that palette, a check on the chosen one, and a live preview below.
+//! Local theme settings with a thumbnail and selection indicator for each palette.
 //! A choice applies at once (the root element's `data-theme`) and is saved locally.
 
 use crate::{
@@ -29,29 +28,14 @@ fn swatch(theme: Theme) -> &'static str {
 }
 
 #[component]
-pub fn AppearancePanel(on_close: EventHandler<()>) -> Element {
+pub fn AppearancePage() -> Element {
     let mut preferences = use_context::<Signal<Preferences>>();
     let chosen = preferences.read().theme;
 
     rsx! {
-        aside {
-            class: "side-panel",
-            aria_label: "Appearance",
-            onkeydown: move |event| {
-                if event.key() == Key::Escape {
-                    on_close.call(());
-                }
-            },
-            div { class: "side-panel-header",
-                h2 { "Appearance" }
-                button {
-                    class: "icon-button",
-                    aria_label: "Close appearance",
-                    onclick: move |_| on_close.call(()),
-                    Svg { icon: Icon::Close }
-                }
-            }
-            p { class: "secondary", "Choose a theme for Accordance." }
+        section { class: "appearance-settings", aria_label: "Appearance",
+            h2 { "Appearance" }
+            p { class: "secondary", "Your theme is saved on this device." }
             div { class: "theme-list", role: "radiogroup", aria_label: "Theme",
                 for theme in Theme::ALL {
                     button {
@@ -84,6 +68,16 @@ pub fn AppearancePanel(on_close: EventHandler<()>) -> Element {
                         }
                     }
                 }
+            }
+            button {
+                class: "quiet",
+                disabled: chosen == Theme::default(),
+                onclick: move |_| {
+                    let mut current = preferences.write();
+                    current.theme = Theme::default();
+                    current.save();
+                },
+                "Reset appearance"
             }
             div { class: "live-preview",
                 h3 { "Live preview" }

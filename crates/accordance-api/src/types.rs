@@ -51,11 +51,13 @@ pub struct Category {
     pub position: i64,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PublicUser {
     pub id: i64,
     pub name: String,
+    pub profile_color: Option<String>,
+    pub bio: Option<String>,
     #[serde(default)]
     pub role_ids: Vec<i64>,
 }

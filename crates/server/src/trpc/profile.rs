@@ -18,7 +18,7 @@ use serde_json::json;
 
 type Result<T> = std::result::Result<T, TrpcError>;
 
-const MAX_USER_NAME_LENGTH: usize = 24;
+pub(crate) const MAX_USER_NAME_LENGTH: usize = 24;
 const MAX_BIO_LENGTH: usize = 160;
 const KICKED: u16 = 4000;
 
@@ -41,16 +41,17 @@ pub struct UpdateInput {
     bio: Option<String>,
 }
 
+pub(crate) fn trim_name(name: &str) -> &str {
+    name.trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}')
+}
+
 /// `users.update`: name (trimmed), profile colour and bio (cleared when not sent)
 pub async fn update(session: &Session, input: UpdateInput) -> Result<()> {
-    let name = input
-        .name
-        .trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}')
-        .to_owned();
+    let name = trim_name(&input.name);
 
     let mut issues = Issues::default();
 
-    issues.check(string_length("name", &name, 1, MAX_USER_NAME_LENGTH));
+    issues.check(string_length("name", name, 1, MAX_USER_NAME_LENGTH));
     if name == crate::queries::DELETED_USER_IDENTITY_AND_NAME {
         issues.push(json!({ "code": "custom", "path": ["name"], "message": "Protected username" }));
     }
@@ -70,7 +71,7 @@ pub async fn update(session: &Session, input: UpdateInput) -> Result<()> {
 
     let state = session.state();
     let updated = sqlx::query("UPDATE users SET name = ?, bio = ?, profile_color = ? WHERE id = ?")
-        .bind(&name)
+        .bind(name)
         .bind(&input.bio)
         .bind(&input.profile_color)
         .bind(session.user.id)

@@ -779,8 +779,12 @@ Mark the step being worked on with **(in progress)**.
             public channel follows everyone's role rights. The editor says so on
             a public channel. Hiding a channel from members without access is
             Private plus "See the channel" for the roles that should see it.
-         The first Rust release hides plugin controls. The Personal group (Account, Voice & Video,
-         Appearance, Notifications, Hotkeys) comes after the server pages.
+         Settings is visible for every signed-in member. Personal › Appearance
+         saves the theme on the device. The Server group is shown only for
+         members with the corresponding permissions.
+         Next for Personal settings: prioritize Voice & Audio with a local
+         microphone noise-floor and speaking-level test, followed by echo
+         cancellation, a noise gate and voice isolation where supported.
       2. The user's manual ship checks on a fresh deployment.
       3. Verify that a new publish run on the release commits completes both
          architectures and uploads the test tag under `zazen9/accordance`.
@@ -2388,13 +2392,31 @@ quality if the stream falls back to 1080p30.
 
 ## Status log
 
+- 2026-12-02: New accounts use the chosen username as their initial display
+  name. Email sign-ups ask for a separate public name. Members can edit their
+  display name from the sidebar or Personal settings, and open chat views update
+  live. `cargo test --locked -p server -p accordance-api` passed (35 server and
+  9 API tests), native app check and web Clippy passed, and
+  `bash /tmp/accordance-display-name-browser.sh` verified sign-up, rename and
+  sign-in persistence in Chromium. Include the change in the next Rust image
+  publish run.
+
+- 2026-12-02: Updated the Rust Docker publish workflow's Buildx, registry,
+  build/push and artifact actions to Node.js 24 versions. Workflow YAML parsed
+  locally. Next: verify the new action versions in a GitHub publish run.
+
+- 2026-12-02: Moved local theme preferences into Personal › Appearance and
+  made Settings accessible to all members. Next: Personal Voice & Audio.
+
 - 2026-12-02: Both Rust Docker build jobs failed during Cargo metadata with
   `p384/.cargo-ok: File exists`. The parallel web and native stages shared
   writable cache mounts while Cargo's lock file lived outside them. The
   Dockerfile now isolates caches by stage and architecture and locks each cache.
   A cold local build also hit the Dioxus metadata timeout during dependency
   downloads, so Cargo fetches the locked dependencies explicitly before Dioxus.
-  Next: rerun the Docker publish workflow from the updated commit.
+  `docker build --progress=plain -f docker/server.Dockerfile .` then built and
+  exported the full amd64 image locally. Next: rerun the publish workflow for
+  amd64 and arm64 from the updated commit.
 
 - 2026-12-02: Bundled the 11 website guides for offline browsing from an
   extracted ZIP and as a fallback for hosts that fail to serve Markdown or

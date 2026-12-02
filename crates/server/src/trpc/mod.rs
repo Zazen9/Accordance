@@ -20,7 +20,7 @@ mod error;
 mod file_routes;
 mod invites;
 mod procedures;
-mod profile;
+pub(crate) mod profile;
 mod roles;
 mod routes;
 mod server_admin;

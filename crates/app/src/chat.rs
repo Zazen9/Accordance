@@ -8,7 +8,7 @@ use crate::{
     icons::{Icon, Svg},
     voice::{hue, initials},
 };
-use accordance_api::types::{Message, MessageCursor};
+use accordance_api::types::{Message, MessageCursor, PublicUser};
 use dioxus::prelude::*;
 use std::collections::BTreeMap;
 
@@ -20,6 +20,7 @@ pub fn Chat(
     connection: Connection,
     channel_id: i64,
     channel_name: String,
+    members: ReadSignal<BTreeMap<i64, PublicUser>>,
     #[props(default)] direct_message: bool,
     #[props(default = true)] allow_attachments: bool,
 ) -> Element {
@@ -171,11 +172,8 @@ pub fn Chat(
                 }
                 for message in messages.read().values() {
                     {
-                        let author = connection
-                            .server
-                            .user_name(message.user_id)
-                            .unwrap_or("Unknown user")
-                            .to_owned();
+                        let author = members.read().get(&message.user_id)
+                            .map_or_else(|| "Unknown user".into(), |member| member.name.clone());
                         rsx! {
                             article { key: "{message.id}", class: "message",
                                 span {

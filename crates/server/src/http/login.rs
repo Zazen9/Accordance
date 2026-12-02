@@ -24,15 +24,17 @@ struct Body {
     identity: Option<serde_json::Value>,
     password: Option<serde_json::Value>,
     invite: Option<String>,
+    #[serde(rename = "displayName")]
+    display_name: Option<String>,
 }
 
-/// the zod schema: identity trimmed, lowercased, non-empty; password 4 to 128 characters
+/// Identity is trimmed here and normalized for lookup after validation.
 fn validate(body: &Body) -> Result<(String, String), Box<Response>> {
     let mut errors = Vec::new();
 
     let identity = match &body.identity {
         Some(serde_json::Value::String(identity)) => {
-            let identity = identity.trim().to_lowercase();
+            let identity = identity.trim().to_owned();
 
             if identity.is_empty() {
                 errors.push((
@@ -125,6 +127,7 @@ pub async fn login(
             identity: None,
             password: None,
             invite: None,
+            display_name: None,
         }
     } else {
         match serde_json::from_slice(&body) {
@@ -145,6 +148,7 @@ pub async fn login(
         &identity,
         &password,
         body.invite.as_deref(),
+        body.display_name.as_deref(),
         ip.map(|Extension(ip)| ip.0),
     )
     .await
@@ -163,10 +167,14 @@ async fn sign_in(
     identity: &str,
     password: &str,
     invite: Option<&str>,
+    display_name: Option<&str>,
     ip: Option<IpAddr>,
 ) -> Result<Result<String, Response>, String> {
     let error = |error: sqlx::Error| error.to_string();
 
+    let username = identity;
+    let identity = username.to_lowercase();
+    let identity = identity.as_str();
     if identity == queries::DELETED_USER_IDENTITY_AND_NAME {
         return Ok(Err(invalid("identity", "This identity is reserved")));
     }
@@ -199,6 +207,11 @@ async fn sign_in(
             return Ok(Err(invalid("identity", GENERIC_LOGIN_ERROR)));
         }
 
+        let name = match registration_name(username, display_name) {
+            Ok(name) => name,
+            Err(message) => return Ok(Err(invalid("displayName", message))),
+        };
+
         let hashed = {
             let password = password.to_owned();
             tokio::task::spawn_blocking(move || auth::hash_password(&password))
@@ -207,7 +220,7 @@ async fn sign_in(
         };
 
         let invite = invite.ok();
-        let user_id = create_user(state, identity, &hashed, invite.as_ref())
+        let user_id = create_user(state, identity, name, &hashed, invite.as_ref())
             .await
             .map_err(error)?;
 
@@ -340,11 +353,34 @@ async fn check_invite(
     }))
 }
 
+fn registration_name<'a>(
+    username: &'a str,
+    display_name: Option<&'a str>,
+) -> Result<&'a str, &'static str> {
+    use crate::trpc::profile::{MAX_USER_NAME_LENGTH, trim_name};
+
+    let explicit = display_name.map(trim_name).filter(|name| !name.is_empty());
+    if explicit.is_none() && username.contains('@') {
+        return Err("Choose a display name to keep your email address private.");
+    }
+    let name = explicit.unwrap_or_else(|| trim_name(username));
+    if name.eq_ignore_ascii_case(queries::DELETED_USER_IDENTITY_AND_NAME)
+        || name.chars().any(char::is_control)
+    {
+        return Err("Choose a different display name.");
+    }
+    if !(1..=MAX_USER_NAME_LENGTH).contains(&name.encode_utf16().count()) {
+        return Err("Choose a display name of 1 to 24 characters.");
+    }
+    Ok(name)
+}
+
 /// `createUser`: the account with the default role (and the invite's), every channel
 /// marked read up to its latest top-level message, and the invite's use counted
 async fn create_user(
     state: &AppState,
     identity: &str,
+    name: &str,
     hashed_password: &str,
     invite: Option<&Invite>,
 ) -> Result<i64, sqlx::Error> {
@@ -356,10 +392,6 @@ async fn create_user(
     let Some(default_role) = default_role else {
         return Err(sqlx::Error::RowNotFound);
     };
-    // 10000 to 109998, as the reference server's Math.random based suffix
-    let suffix = 10000 + (uuid::Uuid::now_v7().as_u128() % 99999) as i64;
-    let name = format!("AccordanceUser{suffix}");
-
     let mut tx = state.pool.begin().await?;
 
     let invite_role = if let Some(invite) = invite {
@@ -382,7 +414,7 @@ async fn create_user(
         "INSERT INTO users (name, identity, password_set, created_at, last_login_at, password)
          VALUES (?, ?, 1, ?, ?, ?) RETURNING id",
     )
-    .bind(&name)
+    .bind(name)
     .bind(identity)
     .bind(now)
     .bind(now)
@@ -422,4 +454,29 @@ async fn create_user(
 
     tx.commit().await?;
     Ok(user_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::registration_name;
+
+    #[test]
+    fn usernames_become_display_names_with_their_original_case() {
+        assert_eq!(registration_name("  RiverStone  ", None), Ok("RiverStone"));
+        assert_eq!(
+            registration_name("RiverStone", Some("  River  ")),
+            Ok("River")
+        );
+    }
+
+    #[test]
+    fn email_and_overlong_usernames_need_an_explicit_public_name() {
+        assert!(registration_name("private@example.test", None).is_err());
+        assert!(registration_name("x".repeat(25).as_str(), None).is_err());
+        assert_eq!(
+            registration_name("private@example.test", Some("River")),
+            Ok("River")
+        );
+        assert!(registration_name("RiverStone", Some("__DELETED_USER__")).is_err());
+    }
 }

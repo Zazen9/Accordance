@@ -74,9 +74,23 @@ pub async fn login_with_invite(
     password: &str,
     invite: Option<&str>,
 ) -> Result<String, LoginError> {
+    login_with_display_name(server, identity, password, invite, None).await
+}
+
+/// Signs in, or registers with an explicit public name if supplied.
+pub async fn login_with_display_name(
+    server: &ServerUrl,
+    identity: &str,
+    password: &str,
+    invite: Option<&str>,
+    display_name: Option<&str>,
+) -> Result<String, LoginError> {
     let mut body = json!({ "identity": identity, "password": password });
     if let Some(invite) = invite.map(str::trim).filter(|code| !code.is_empty()) {
         body["invite"] = json!(invite);
+    }
+    if let Some(name) = display_name.map(str::trim).filter(|name| !name.is_empty()) {
+        body["displayName"] = json!(name);
     }
     let (status, text) = post_json(&server.http("/login"), &body).await?;
 

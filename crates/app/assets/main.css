@@ -587,10 +587,9 @@ input[type="checkbox"] {
 .dock {
   margin-top: auto;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px;
-  padding: 8px 10px;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
   background: var(--canvas);
   border: 1px solid var(--line);
   border-radius: var(--radius);
@@ -618,6 +617,7 @@ input[type="checkbox"] {
 
 .dock-actions {
   display: flex;
+  gap: 6px;
   flex: none;
 }
 
@@ -990,6 +990,16 @@ input[type="checkbox"] {
 
 .side-panel-header h2 {
   font-size: 1.25rem;
+}
+
+.appearance-settings {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+}
+
+.appearance-settings .theme-list {
+  width: min(100%, 460px);
 }
 
 .theme-list {
@@ -1707,4 +1717,21 @@ input[type="checkbox"] {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
   gap: 8px 16px;
+}
+
+.server-name-text .profile-name {
+    display: block;
+    max-width: 100%;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--secondary);
+    font-size: 0.82rem;
+    overflow-wrap: anywhere;
+    text-align: left;
+}
+
+.server-name-text .profile-name:hover {
+    color: var(--text);
+    text-decoration: underline;
 }

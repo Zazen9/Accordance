@@ -12,7 +12,7 @@ pub use admin::{
     InviteRole, MemberSession, NewInvite, OverrideTarget, PermissionOverride, RoleDetails,
     RoleUpdate, StorageOverview,
 };
-pub use http::{LoginError, login, login_with_invite, server_info};
+pub use http::{LoginError, login, login_with_display_name, login_with_invite, server_info};
 pub use trpc_client::{CloseInfo, Error, Subscription};
 
 use serde::Serialize;
@@ -189,6 +189,22 @@ impl Session {
     /// resolves when the server closes the connection (kicks and bans have their own codes)
     pub async fn closed(&self) -> CloseInfo {
         self.client.closed().await
+    }
+
+    pub async fn update_display_name(
+        &self,
+        member: &types::PublicUser,
+        name: &str,
+    ) -> Result<(), Error> {
+        let mut profile = serde_json::json!({
+            "name": name,
+            "profileColor": member.profile_color.as_deref().unwrap_or("#262626"),
+        });
+        if let Some(bio) = &member.bio {
+            profile["bio"] = serde_json::json!(bio);
+        }
+        let _: serde_json::Value = self.client.mutation("users.update", Some(profile)).await?;
+        Ok(())
     }
 
     pub async fn claim_ownership(&self, token: &str) -> Result<(), Error> {

@@ -26,6 +26,7 @@ pub type Categories = Signal<BTreeMap<i64, Category>>;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SettingsPage {
+    Appearance,
     Overview,
     Channels,
     Roles,
@@ -38,6 +39,7 @@ pub enum SettingsPage {
 impl SettingsPage {
     fn label(self) -> &'static str {
         match self {
+            SettingsPage::Appearance => "Appearance",
             SettingsPage::Overview => "Overview",
             SettingsPage::Channels => "Channels",
             SettingsPage::Roles => "Roles",
@@ -50,6 +52,7 @@ impl SettingsPage {
 
     fn icon(self) -> Icon {
         match self {
+            SettingsPage::Appearance => Icon::Palette,
             SettingsPage::Overview => Icon::Overview,
             SettingsPage::Channels => Icon::Hash,
             SettingsPage::Roles => Icon::Shield,
@@ -61,15 +64,16 @@ impl SettingsPage {
     }
 
     /// the permission the page needs
-    fn permission(self) -> &'static str {
+    fn permission(self) -> Option<&'static str> {
         match self {
-            SettingsPage::Overview => "MANAGE_SETTINGS",
-            SettingsPage::Channels => "MANAGE_CHANNELS",
-            SettingsPage::Roles => "MANAGE_ROLES",
-            SettingsPage::Invites => "MANAGE_INVITES",
-            SettingsPage::Moderation => "MANAGE_USERS",
-            SettingsPage::Emojis => "MANAGE_EMOJIS",
-            SettingsPage::Storage => "MANAGE_STORAGE",
+            SettingsPage::Appearance => None,
+            SettingsPage::Overview => Some("MANAGE_SETTINGS"),
+            SettingsPage::Channels => Some("MANAGE_CHANNELS"),
+            SettingsPage::Roles => Some("MANAGE_ROLES"),
+            SettingsPage::Invites => Some("MANAGE_INVITES"),
+            SettingsPage::Moderation => Some("MANAGE_USERS"),
+            SettingsPage::Emojis => Some("MANAGE_EMOJIS"),
+            SettingsPage::Storage => Some("MANAGE_STORAGE"),
         }
     }
 }
@@ -85,12 +89,13 @@ const SERVER_PAGES: &[SettingsPage] = &[
 ];
 
 /// the server pages this member may open, in list order
-pub fn available_pages(connection: &Connection) -> Vec<SettingsPage> {
+fn available_pages(connection: &Connection) -> Vec<SettingsPage> {
     SERVER_PAGES
         .iter()
         .copied()
         .filter(|page| {
-            connection.server.can(page.permission())
+            page.permission()
+                .is_some_and(|permission| connection.server.can(permission))
                 || (*page == SettingsPage::Channels
                     && (connection.server.can("MANAGE_CATEGORIES")
                         || connection.server.can("MANAGE_CHANNEL_PERMISSIONS")))
@@ -108,9 +113,15 @@ pub fn SettingsView(
     on_page: EventHandler<SettingsPage>,
     branding: Branding,
     on_edit_branding: EventHandler<()>,
+    on_edit_profile: EventHandler<()>,
     on_close: EventHandler<()>,
 ) -> Element {
     let pages = available_pages(&connection);
+    let page = if pages.contains(&page) {
+        page
+    } else {
+        SettingsPage::Appearance
+    };
 
     rsx! {
         div { class: "settings",
@@ -125,7 +136,23 @@ pub fn SettingsView(
                         Svg { icon: Icon::Close }
                     }
                 }
-                h3 { "Server" }
+                h3 { "Personal" }
+                button {
+                    class: "row",
+                    onclick: move |_| on_edit_profile.call(()),
+                    Svg { icon: Icon::Users }
+                    span { "Edit display name" }
+                }
+                button {
+                    class: if page == SettingsPage::Appearance { "row selected" } else { "row" },
+                    aria_current: if page == SettingsPage::Appearance { "page" } else { "false" },
+                    onclick: move |_| on_page.call(SettingsPage::Appearance),
+                    Svg { icon: Icon::Palette }
+                    span { "Appearance" }
+                }
+                if !pages.is_empty() {
+                    h3 { "Server" }
+                }
                 for item in pages {
                     button {
                         key: "{item.label()}",
@@ -139,6 +166,7 @@ pub fn SettingsView(
             }
             div { class: "settings-page",
                 match page {
+                    SettingsPage::Appearance => rsx! { crate::appearance::AppearancePage {} },
                     SettingsPage::Overview => rsx! {
                         OverviewPage { connection: connection.clone(), branding, on_edit_branding }
                     },

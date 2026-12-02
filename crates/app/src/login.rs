@@ -166,11 +166,18 @@ async fn connect(
     identity: &str,
     password: &str,
     invite: &str,
+    display_name: &str,
 ) -> Result<Connection, String> {
     let server = ServerUrl::parse(address)?;
-    let token = accordance_api::login_with_invite(&server, identity, password, Some(invite))
-        .await
-        .map_err(|error| error.to_string())?;
+    let token = accordance_api::login_with_display_name(
+        &server,
+        identity,
+        password,
+        Some(invite),
+        Some(display_name),
+    )
+    .await
+    .map_err(|error| error.to_string())?;
     let session = Session::connect(&server, &token)
         .await
         .map_err(|error| format!("could not connect: {error}"))?;
@@ -178,11 +185,17 @@ async fn connect(
     join(session).await.map_err(|error| error.message)
 }
 
+fn needs_display_name(username: &str) -> bool {
+    let username = username.trim();
+    username.contains('@') || username.encode_utf16().count() > 24
+}
+
 #[component]
 pub fn Login(notice: Option<String>, on_connected: EventHandler<Connection>) -> Element {
     let mut address = use_signal(default_address);
     let server_preview = crate::brand::use_server_preview(address);
     let mut identity = use_signal(String::new);
+    let mut display_name = use_signal(String::new);
     let mut password = use_signal(String::new);
     // an invite link (`/?invite=CODE`) signs up: its code is remembered until a sign-in
     // succeeds and sent with every attempt. There is no field for it, so the site without
@@ -202,7 +215,13 @@ pub fn Login(notice: Option<String>, on_connected: EventHandler<Connection>) -> 
         error.set(None);
 
         spawn(async move {
-            match connect(&address(), &identity(), &password(), &invite()).await {
+            let username = identity();
+            let public_name = if needs_display_name(&username) {
+                display_name()
+            } else {
+                String::new()
+            };
+            match connect(&address(), &username, &password(), &invite(), &public_name).await {
                 Ok(connection) => {
                     forget_invite();
                     on_connected.call(connection);
@@ -251,11 +270,21 @@ pub fn Login(notice: Option<String>, on_connected: EventHandler<Connection>) -> 
                     }
                 }
                 label {
-                    span { class: "field-label", "Identity" }
+                    span { class: "field-label", "Username or email" }
                     input {
                         autocomplete: "username",
                         value: "{identity}",
                         oninput: move |event| identity.set(event.value()),
+                    }
+                }
+                if needs_display_name(&identity()) {
+                    label {
+                        span { class: "field-label", "Display name (new accounts)" }
+                        input {
+                            maxlength: "24",
+                            value: "{display_name}",
+                            oninput: move |event| display_name.set(event.value()),
+                        }
                     }
                 }
                 label {
