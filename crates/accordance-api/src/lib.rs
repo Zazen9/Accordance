@@ -7,7 +7,9 @@ mod admin;
 mod http;
 pub mod types;
 
-pub use admin::{GeneralSettings, Invite, InviteCreator, InviteRole, NewInvite};
+pub use admin::{
+    GeneralSettings, Invite, InviteCreator, InviteRole, NewInvite, RoleDetails, RoleUpdate,
+};
 pub use http::{LoginError, login, login_with_invite, server_info};
 pub use trpc_client::{CloseInfo, Error, Subscription};
 

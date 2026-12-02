@@ -67,7 +67,83 @@ pub struct NewInvite {
     pub code: Option<String>,
 }
 
+/// `roles.getAll` (MANAGE_ROLES)
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoleDetails {
+    pub id: i64,
+    pub name: String,
+    pub color: String,
+    pub is_persistent: bool,
+    pub is_default: bool,
+    pub storage_quota_override_enabled: bool,
+    /// bytes, used when the override is on
+    pub storage_space_quota: i64,
+    #[serde(default)]
+    pub permissions: Vec<String>,
+}
+
+/// `roles.update`: every field, as the server expects them all
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoleUpdate {
+    pub role_id: i64,
+    pub name: String,
+    pub color: String,
+    pub permissions: Vec<String>,
+    pub storage_quota_override_enabled: bool,
+    pub storage_space_quota: i64,
+}
+
 impl Session {
+    pub async fn roles(&self) -> Result<Vec<RoleDetails>, Error> {
+        self.client.query("roles.getAll", NO_INPUT).await
+    }
+
+    /// a "New Role" without permissions; answers its id
+    pub async fn create_role(&self) -> Result<i64, Error> {
+        self.client.mutation("roles.add", NO_INPUT).await
+    }
+
+    pub async fn update_role(&self, update: &RoleUpdate) -> Result<(), Error> {
+        self.client
+            .mutation::<Value>("roles.update", Some(update))
+            .await?;
+        Ok(())
+    }
+
+    pub async fn delete_role(&self, role_id: i64) -> Result<(), Error> {
+        self.client
+            .mutation::<Value>("roles.delete", Some(json!({ "roleId": role_id })))
+            .await?;
+        Ok(())
+    }
+
+    pub async fn set_default_role(&self, role_id: i64) -> Result<(), Error> {
+        self.client
+            .mutation::<Value>("roles.setDefault", Some(json!({ "roleId": role_id })))
+            .await?;
+        Ok(())
+    }
+
+    /// `users.addRole` / `users.removeRole`
+    pub async fn set_member_role(
+        &self,
+        user_id: i64,
+        role_id: i64,
+        give: bool,
+    ) -> Result<(), Error> {
+        let path = if give {
+            "users.addRole"
+        } else {
+            "users.removeRole"
+        };
+        self.client
+            .mutation::<Value>(path, Some(json!({ "userId": user_id, "roleId": role_id })))
+            .await?;
+        Ok(())
+    }
+
     /// MANAGE_INVITES
     pub async fn invites(&self) -> Result<Vec<Invite>, Error> {
         self.client.query("invites.getAll", NO_INPUT).await

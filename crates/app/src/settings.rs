@@ -105,12 +105,36 @@ pub fn SettingsView(
 
 /// a yes/no setting on the Overview page: its server key, label and explanation
 const SWITCHES: &[(&str, &str, &str)] = &[
-    ("allowNewUsers", "Open sign-ups", "Anyone can create an account; when off, new members need an invite."),
-    ("directMessagesEnabled", "Direct messages", "Members can message each other privately."),
-    ("enableSearch", "Message search", "Members can search message history."),
-    ("enableLinkPreviews", "Link previews", "Show a preview under links in messages."),
-    ("showWelcomeDialog", "Welcome message", "Show the welcome dialog on a member's first join."),
-    ("webRtcSimulcastEnabled", "Video layers", "Send several video qualities so each viewer gets one that fits."),
+    (
+        "allowNewUsers",
+        "Open sign-ups",
+        "Anyone can create an account; when off, new members need an invite.",
+    ),
+    (
+        "directMessagesEnabled",
+        "Direct messages",
+        "Members can message each other privately.",
+    ),
+    (
+        "enableSearch",
+        "Message search",
+        "Members can search message history.",
+    ),
+    (
+        "enableLinkPreviews",
+        "Link previews",
+        "Show a preview under links in messages.",
+    ),
+    (
+        "showWelcomeDialog",
+        "Welcome message",
+        "Show the welcome dialog on a member's first join.",
+    ),
+    (
+        "webRtcSimulcastEnabled",
+        "Video layers",
+        "Send several video qualities so each viewer gets one that fits.",
+    ),
 ];
 
 fn switch_value(settings: &GeneralSettings, key: &str) -> bool {
@@ -137,7 +161,12 @@ fn OverviewPage(
     let session = connection.session.clone();
     let mut loaded = use_resource(move || {
         let session = session.clone();
-        async move { session.get_settings().await.map_err(|error| error.to_string()) }
+        async move {
+            session
+                .get_settings()
+                .await
+                .map_err(|error| error.to_string())
+        }
     });
 
     let current = loaded.read().clone();
@@ -566,8 +595,14 @@ mod tests {
         let now = 1_000_000;
         assert_eq!(expiry_text(None, now), "Never expires");
         assert_eq!(expiry_text(Some(now - 1), now), "Expired");
-        assert_eq!(expiry_text(Some(now + 7 * 24 * HOUR_MS - 5), now), "Expires in 7 days");
-        assert_eq!(expiry_text(Some(now + HOUR_MS + 1), now), "Expires in 2 hours");
+        assert_eq!(
+            expiry_text(Some(now + 7 * 24 * HOUR_MS - 5), now),
+            "Expires in 7 days"
+        );
+        assert_eq!(
+            expiry_text(Some(now + HOUR_MS + 1), now),
+            "Expires in 2 hours"
+        );
         assert_eq!(expiry_text(Some(now + 90_000), now), "Expires in 2 minutes");
     }
 

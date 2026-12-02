@@ -1497,12 +1497,3 @@ input[type="checkbox"] {
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: 12px;
 }
-
-.link-button {
-  align-self: flex-start;
-  padding: 0;
-  background: transparent;
-  border: none;
-  color: var(--accent);
-  text-decoration: underline;
-}

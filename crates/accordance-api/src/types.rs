@@ -80,6 +80,9 @@ pub struct ServerInfo {
     pub description: Option<String>,
     #[serde(default)]
     pub logo: Option<PublicFile>,
+    /// false on an invite-only server
+    #[serde(default, rename = "allowNewUsers")]
+    pub allow_new_users: Option<bool>,
 }
 
 /// `others.onServerSettingsUpdate` (the public settings); only what the client uses

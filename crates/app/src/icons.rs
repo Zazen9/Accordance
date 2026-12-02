@@ -108,7 +108,12 @@ impl Icon {
                 "M9 7V4h6v3",
             ],
             Icon::Copy => &["M9 9h11v11H9z", "M5 15H4V4h11v1"],
-            Icon::Overview => &["M4 4h7v7H4z", "M13 4h7v7h-7z", "M4 13h7v7H4z", "M13 13h7v7h-7z"],
+            Icon::Overview => &[
+                "M4 4h7v7H4z",
+                "M13 4h7v7h-7z",
+                "M4 13h7v7H4z",
+                "M13 13h7v7h-7z",
+            ],
             Icon::SignOut => &[
                 "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4",
                 "M16 17l5-5-5-5",

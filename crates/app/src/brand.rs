@@ -17,6 +17,8 @@ use std::time::Duration;
 pub struct Branding {
     pub name: String,
     pub logo_url: Option<String>,
+    /// new accounts need an invite (`allowNewUsers` is off); from the sign-in preview
+    pub invite_only: bool,
 }
 
 /// the server's own limits apply too (`storageMaxAvatarSize`); this only stops an
@@ -53,7 +55,7 @@ pub fn ServerEmblem(logo_url: Option<String>, #[props(default = 36)] size: u32) 
 pub fn use_branding(session: Session, name: String) -> Signal<Branding> {
     let mut branding = use_signal(|| Branding {
         name,
-        logo_url: None,
+        ..Branding::default()
     });
 
     use_future(move || {
@@ -110,6 +112,7 @@ pub fn use_server_preview(address: Signal<String>) -> Resource<Option<Branding>>
                 .as_ref()
                 .map(|logo| accordance_api::public_file_url(&server, logo)),
             name: info.name,
+            invite_only: info.allow_new_users == Some(false),
         })
     })
 }

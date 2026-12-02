@@ -34,18 +34,62 @@ fn default_address() -> String {
     DEFAULT_ADDRESS.to_owned()
 }
 
-/// the `invite` query parameter of the page's address, in the web build
-fn invite_from_address() -> String {
+/// the server's answer to a wrong password, and to an unknown account on an invite-only
+/// server (`GENERIC_LOGIN_ERROR`)
+const INVALID_CREDENTIALS: &str = "Invalid credentials";
+
+/// where an invite link's code waits until a sign-in succeeds, in the browser's storage
+/// for this server's address (`localStorage` is kept per site)
+#[cfg(target_arch = "wasm32")]
+const INVITE_KEY: &str = "accordance.invite";
+
+/// the invite to sign up with: an invite link's `?invite=` code, kept in the browser's
+/// storage so it still applies after a reload or a later visit, or one kept earlier
+fn remembered_invite() -> String {
     #[cfg(target_arch = "wasm32")]
-    if let Some(search) = web_sys::window().and_then(|window| window.location().search().ok()) {
-        return search
-            .trim_start_matches('?')
-            .split('&')
-            .find_map(|pair| pair.strip_prefix("invite="))
-            .map(|code| code.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').collect())
-            .unwrap_or_default();
+    {
+        let window = web_sys::window();
+        let storage = window
+            .as_ref()
+            .and_then(|window| window.local_storage().ok().flatten());
+        let from_link = window
+            .and_then(|window| window.location().search().ok())
+            .and_then(|search| {
+                search
+                    .trim_start_matches('?')
+                    .split('&')
+                    .find_map(|pair| pair.strip_prefix("invite="))
+                    .map(|code| {
+                        code.chars()
+                            .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+                            .take(64)
+                            .collect::<String>()
+                    })
+            })
+            .filter(|code| !code.is_empty());
+
+        if let Some(code) = from_link {
+            if let Some(storage) = &storage {
+                let _ = storage.set_item(INVITE_KEY, &code);
+            }
+            return code;
+        }
+        if let Some(code) = storage.and_then(|storage| storage.get_item(INVITE_KEY).ok().flatten())
+        {
+            return code;
+        }
     }
     String::new()
+}
+
+/// after a sign-in succeeds the invite has done its job (or was not needed)
+fn forget_invite() {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(storage) =
+        web_sys::window().and_then(|window| window.local_storage().ok().flatten())
+    {
+        let _ = storage.remove_item(INVITE_KEY);
+    }
 }
 
 /// why joining failed, and whether retrying with the same token can help
@@ -144,9 +188,12 @@ pub fn Login(notice: Option<String>, on_connected: EventHandler<Connection>) -> 
     let server_preview = crate::brand::use_server_preview(address);
     let mut identity = use_signal(String::new);
     let mut password = use_signal(String::new);
-    // an invite link (`/?invite=CODE`) fills it in; otherwise "Have an invite?" opens it
-    let mut invite = use_signal(invite_from_address);
-    let mut show_invite = use_signal(move || !invite.peek().is_empty());
+    // sent with every attempt; an invite link (`/?invite=CODE`) fills it in quietly and it
+    // is remembered until a sign-in succeeds (`remembered_invite`). The
+    // field shows only after an invite-only server refused the sign-in: the server answers
+    // a wrong password and an unknown account alike, so that is the only hint there is
+    let mut invite = use_signal(remembered_invite);
+    let mut show_invite = use_signal(|| false);
     let mut busy = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
 
@@ -162,8 +209,21 @@ pub fn Login(notice: Option<String>, on_connected: EventHandler<Connection>) -> 
 
         spawn(async move {
             match connect(&address(), &identity(), &password(), &invite()).await {
-                Ok(connection) => on_connected.call(connection),
-                Err(message) => error.set(Some(message)),
+                Ok(connection) => {
+                    forget_invite();
+                    on_connected.call(connection);
+                }
+                Err(message) => {
+                    let invite_only = server_preview
+                        .peek()
+                        .clone()
+                        .flatten()
+                        .is_some_and(|preview| preview.invite_only);
+                    if invite_only && message == INVALID_CREDENTIALS {
+                        show_invite.set(true);
+                    }
+                    error.set(Some(message));
+                }
             }
 
             busy.set(false);
@@ -226,20 +286,13 @@ pub fn Login(notice: Option<String>, on_connected: EventHandler<Connection>) -> 
                 }
                 if show_invite() {
                     label {
-                        "Invite code"
+                        "New here? Invite code"
                         input {
                             autocapitalize: "off",
                             spellcheck: "false",
                             value: "{invite}",
                             oninput: move |event| invite.set(event.value()),
                         }
-                    }
-                } else {
-                    button {
-                        r#type: "button",
-                        class: "link-button",
-                        onclick: move |_| show_invite.set(true),
-                        "Have an invite?"
                     }
                 }
                 if ServerUrl::parse(&address()).is_ok_and(|server| server.unencrypted()) {
