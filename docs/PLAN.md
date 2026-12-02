@@ -40,16 +40,17 @@ Always current: updated after every completed step, so work can resume from here
 session ends without warning (usage limits, crashes). Each step names what "done" means.
 Mark the step being worked on with **(in progress)**.
 
-- **Resume here (2026-12-02): admin screens in the Rust client, slice 5 Emojis
-  (next).** This is S6 blocker 1 (see S6 under the Rust server item). Slices 1 to 4
-  (Overview, Roles, Invites, Moderation) are done. Slice 5: an Emojis page
-  (MANAGE_EMOJIS) in `crates/app/src/settings.rs`: the server's emojis
-  (`emojis.getAll`) with their images, upload one or more (the file picker,
-  `upload_file`, then `emojis.add` with `{ fileId, name }` items; the server makes
-  names unique and trims them to 24 characters), rename (`emojis.update`), delete
-  (`emojis.delete`). Add the client calls to `crates/accordance-api/src/admin.rs`.
-  Then check in the browser, update this plan and commit. After that: slices 6
-  (Storage) and 7 (channel permissions and channel management).
+- **Resume here (2026-12-02): admin screens in the Rust client, slice 6 Storage
+  (next).** This is S6 blocker 1 (see S6 under the Rust server item). Slices 1 to 5
+  (Overview, Roles, Invites, Moderation, Emojis) are done. Slice 6: a Storage page
+  (MANAGE_STORAGE) in `crates/app/src/settings.rs`: disk usage and per-plugin usage
+  from `others.getStorageSettings`, and its storage settings (uploads on or off, files
+  in DMs, server quota, largest upload, avatar and banner sizes, files per message,
+  quota per member, overflow action, signed links and their lifetime, image
+  recompression, media proxy limits) saved with `others.updateSettings`, in sizes
+  people read (MiB, GiB). Add the client calls to
+  `crates/accordance-api/src/admin.rs`. Then check in the browser, update this plan
+  and commit. After that: slice 7 (channel permissions and channel management).
 - **Session handoff (2026-12-01, end of day)**:
   - Git: `main` is ahead of `origin/main` (not pushed; the user pushes). Two changes
     from another Claude session were committed at the user's request: CI frees
@@ -700,7 +701,15 @@ Mark the step being worked on with **(in progress)**.
             showed (Chrome on Linux), Disconnect closed it with 4000, a ban with a
             reason showed as banned and was stored and logged, and Unban cleared
             it. Not exercised: Kick and Remove account.
-         5. Emojis (not in the concept image; the server supports them).
+         5. **(done 2026-12-02)** Emojis (MANAGE_EMOJIS; not in the concept image):
+            the list with each image (signed links honoured), its `:name:` and who
+            added it; add one at a time (choose an image, a name suggested from
+            the file name and cleaned to lowercase letters, digits and `_`);
+            rename in place; delete. Checked in the browser: an emoji added
+            through the API showed with its image, a rename to "Big Red!" was
+            saved as `big_red`, and delete removed it (database and activity log
+            agree). Not exercised: adding through the page, since the browser
+            pane cannot drive a system file chooser.
          6. Storage: settings and disk usage.
          7. Channel permissions (the Roles page button), and creating, renaming,
             reordering and deleting channels and categories.
@@ -2315,6 +2324,7 @@ quality if the stream falls back to 1080p30.
 
 ## Status log
 
+- 2026-12-02: Admin screens slice 5 (Emojis) done.
 - 2026-12-02: Admin screens slice 4 (Moderation) done.
 - 2026-12-01: End-of-day handoff notes added to "Immediate next steps".
 - 2026-12-01: Admin screens slice 3 (Roles, and assigning roles to members) done.

@@ -2,7 +2,7 @@
 //! server checks (MANAGE_SETTINGS, MANAGE_ROLES, ...); the app shows a page only to
 //! members who hold it.
 
-use crate::{Error, NO_INPUT, Session};
+use crate::{Error, NO_INPUT, Session, types::MessageFile};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -128,7 +128,58 @@ pub struct MemberSession {
     pub voice_channel_id: Option<i64>,
 }
 
+/// `emojis.getAll`: a server emoji, its image (a signed link where the server signs
+/// assets; [`Session::message_file_url`]) and who added it
+#[derive(Debug, Clone, Deserialize)]
+pub struct EmojiDetails {
+    pub id: i64,
+    pub name: String,
+    pub file: MessageFile,
+    pub user: EmojiCreator,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct EmojiCreator {
+    pub id: i64,
+    pub name: String,
+}
+
 impl Session {
+    /// MANAGE_EMOJIS
+    pub async fn emojis(&self) -> Result<Vec<EmojiDetails>, Error> {
+        self.client.query("emojis.getAll", NO_INPUT).await
+    }
+
+    /// `emojis.add` with one uploaded image ([`Session::upload_file`]). The server
+    /// lowercases the name, turns spaces into `_`, trims it to 24 characters and adds
+    /// `_1`, `_2` ... when it is taken
+    pub async fn add_emoji(&self, file_id: &str, name: &str) -> Result<(), Error> {
+        self.client
+            .mutation::<Value>(
+                "emojis.add",
+                Some(json!([{ "fileId": file_id, "name": name }])),
+            )
+            .await?;
+        Ok(())
+    }
+
+    pub async fn rename_emoji(&self, emoji_id: i64, name: &str) -> Result<(), Error> {
+        self.client
+            .mutation::<Value>(
+                "emojis.update",
+                Some(json!({ "emojiId": emoji_id, "name": name })),
+            )
+            .await?;
+        Ok(())
+    }
+
+    pub async fn delete_emoji(&self, emoji_id: i64) -> Result<(), Error> {
+        self.client
+            .mutation::<Value>("emojis.delete", Some(json!({ "emojiId": emoji_id })))
+            .await?;
+        Ok(())
+    }
+
     pub async fn admin_members(&self) -> Result<Vec<AdminMember>, Error> {
         self.client.query("users.getAll", NO_INPUT).await
     }

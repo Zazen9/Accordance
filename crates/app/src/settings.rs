@@ -6,6 +6,7 @@
 use crate::{
     Connection,
     brand::{Branding, ServerEmblem},
+    file_picker::{FilePicker, IMAGE, PickedFile},
     icons::{Icon, Svg},
 };
 use accordance_api::{
@@ -25,6 +26,7 @@ pub enum SettingsPage {
     Roles,
     Invites,
     Moderation,
+    Emojis,
 }
 
 impl SettingsPage {
@@ -34,6 +36,7 @@ impl SettingsPage {
             SettingsPage::Roles => "Roles",
             SettingsPage::Invites => "Invites",
             SettingsPage::Moderation => "Moderation",
+            SettingsPage::Emojis => "Emojis",
         }
     }
 
@@ -43,6 +46,7 @@ impl SettingsPage {
             SettingsPage::Roles => Icon::Shield,
             SettingsPage::Invites => Icon::Link,
             SettingsPage::Moderation => Icon::Gavel,
+            SettingsPage::Emojis => Icon::Smile,
         }
     }
 
@@ -53,6 +57,7 @@ impl SettingsPage {
             SettingsPage::Roles => "MANAGE_ROLES",
             SettingsPage::Invites => "MANAGE_INVITES",
             SettingsPage::Moderation => "MANAGE_USERS",
+            SettingsPage::Emojis => "MANAGE_EMOJIS",
         }
     }
 }
@@ -62,6 +67,7 @@ const SERVER_PAGES: &[SettingsPage] = &[
     SettingsPage::Roles,
     SettingsPage::Invites,
     SettingsPage::Moderation,
+    SettingsPage::Emojis,
 ];
 
 /// the server pages this member may open, in list order
@@ -123,6 +129,9 @@ pub fn SettingsView(
                     },
                     SettingsPage::Moderation => rsx! {
                         ModerationPage { connection: connection.clone() }
+                    },
+                    SettingsPage::Emojis => rsx! {
+                        EmojisPage { connection: connection.clone() }
                     },
                 }
             }
@@ -1434,6 +1443,240 @@ fn SessionRow(
     }
 }
 
+/// the server's own size limit applies too; this stops an obviously wrong file first
+const MAX_EMOJI_BYTES: u64 = 5 * 1024 * 1024;
+/// what `emojis.update` accepts (`emojis.add` trims longer names to 24)
+const EMOJI_NAME_MAX: usize = 32;
+
+/// an emoji name as members type it in `:name:`: lowercase letters, digits and `_`,
+/// from a file name or what was typed
+fn emoji_name(raw: &str) -> String {
+    let stem = raw.rsplit_once('.').map_or(raw, |(stem, _)| stem);
+    let mut name = String::new();
+    for c in stem.trim().to_lowercase().chars() {
+        if c.is_ascii_alphanumeric() {
+            name.push(c);
+        } else if !name.ends_with('_') {
+            name.push('_');
+        }
+    }
+    name.trim_matches('_').chars().take(24).collect()
+}
+
+/// an emoji as the page shows it: id, name, image link, who added it
+#[derive(Clone, PartialEq)]
+struct EmojiRow {
+    id: i64,
+    name: String,
+    url: String,
+    added_by: String,
+}
+
+#[component]
+fn EmojisPage(connection: Connection) -> Element {
+    let session = connection.session.clone();
+    let mut emojis = use_resource(move || {
+        let session = session.clone();
+        async move {
+            let list = session.emojis().await.map_err(|error| error.to_string())?;
+            let mut rows: Vec<EmojiRow> = list
+                .iter()
+                .map(|emoji| EmojiRow {
+                    id: emoji.id,
+                    name: emoji.name.clone(),
+                    url: session.message_file_url(&emoji.file),
+                    added_by: emoji.user.name.clone(),
+                })
+                .collect();
+            rows.sort_by(|a, b| a.name.cmp(&b.name));
+            Ok::<_, String>(rows)
+        }
+    });
+    let mut picked = use_signal(|| None::<PickedFile>);
+    let mut name = use_signal(String::new);
+    let mut busy = use_signal(|| false);
+    let mut error = use_signal(|| None::<String>);
+
+    let new_name = emoji_name(&name.read());
+    let can_add = picked.read().is_some() && !new_name.is_empty() && !busy();
+
+    let add = {
+        let session = connection.session.clone();
+        move |_| {
+            let Some(file) = picked() else { return };
+            let session = session.clone();
+            let name = emoji_name(&name.read());
+            busy.set(true);
+            error.set(None);
+            spawn(async move {
+                let result = async {
+                    let id = session
+                        .upload_file(&file.name, file.bytes)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    session.add_emoji(&id, &name).await.map_err(|e| e.to_string())
+                }
+                .await;
+                busy.set(false);
+                match result {
+                    Ok(()) => {
+                        picked.set(None);
+                        emojis.restart();
+                    }
+                    Err(message) => error.set(Some(message)),
+                }
+            });
+        }
+    };
+
+    let current = emojis.read().clone();
+
+    rsx! {
+        header { class: "settings-header",
+            div {
+                h2 { "Emojis" }
+                p { class: "secondary", "Server emojis members can use as :name: and in reactions." }
+            }
+        }
+        section { class: "settings-card invite-form",
+            h3 { "Add an emoji" }
+            div { class: "emoji-add",
+                FilePicker {
+                    class: "quiet file-button",
+                    title: "Choose an image (PNG, JPEG, WebP, GIF or SVG)",
+                    kind: IMAGE,
+                    max_bytes: MAX_EMOJI_BYTES,
+                    disabled: busy(),
+                    on_pick: move |result: Result<PickedFile, String>| match result {
+                        Ok(file) => {
+                            error.set(None);
+                            name.set(emoji_name(&file.name));
+                            picked.set(Some(file));
+                        }
+                        Err(message) => error.set(Some(message)),
+                    },
+                    Svg { icon: Icon::Plus }
+                    "Choose image…"
+                }
+                if let Some(file) = picked.read().as_ref() {
+                    span { class: "chip", "{file.name}" }
+                }
+                label { class: "field emoji-name",
+                    "Name"
+                    input {
+                        maxlength: "32",
+                        placeholder: "party_parrot",
+                        value: "{name}",
+                        oninput: move |event| name.set(event.value()),
+                    }
+                }
+                button { class: "primary", disabled: !can_add, onclick: add,
+                    if busy() { "Adding…" } else { "Add emoji" }
+                }
+            }
+            if !new_name.is_empty() {
+                small { class: "secondary", "Members will type :{new_name}:" }
+            }
+        }
+        if let Some(message) = error() {
+            p { class: "error", role: "alert", "{message}" }
+        }
+        match current {
+            None => rsx! { p { class: "secondary", "Loading…" } },
+            Some(Err(message)) => rsx! { p { class: "error", role: "alert", "{message}" } },
+            Some(Ok(rows)) if rows.is_empty() => rsx! { p { class: "secondary", "No emojis yet." } },
+            Some(Ok(rows)) => rsx! {
+                ul { class: "settings-card settings-list",
+                    for emoji in rows {
+                        EmojiItem {
+                            key: "{emoji.id}",
+                            connection: connection.clone(),
+                            emoji,
+                            on_changed: move |_| emojis.restart(),
+                        }
+                    }
+                }
+            },
+        }
+    }
+}
+
+#[component]
+fn EmojiItem(connection: Connection, emoji: EmojiRow, on_changed: EventHandler<()>) -> Element {
+    let mut editing = use_signal(|| false);
+    let mut name = use_signal(|| emoji.name.clone());
+    let mut error = use_signal(|| None::<String>);
+    let renamed = emoji_name(&name.read());
+    let can_rename =
+        !renamed.is_empty() && renamed.chars().count() <= EMOJI_NAME_MAX && renamed != emoji.name;
+
+    let rename = {
+        let session = connection.session.clone();
+        let id = emoji.id;
+        move |_| {
+            let session = session.clone();
+            let new_name = emoji_name(&name.read());
+            spawn(async move {
+                match session.rename_emoji(id, &new_name).await {
+                    Ok(()) => {
+                        editing.set(false);
+                        on_changed.call(());
+                    }
+                    Err(e) => error.set(Some(e.to_string())),
+                }
+            });
+        }
+    };
+    let delete = {
+        let session = connection.session.clone();
+        let id = emoji.id;
+        move |_| {
+            let session = session.clone();
+            spawn(async move {
+                match session.delete_emoji(id).await {
+                    Ok(()) => on_changed.call(()),
+                    Err(e) => error.set(Some(e.to_string())),
+                }
+            });
+        }
+    };
+
+    rsx! {
+        li { class: "list-row",
+            img { class: "emoji-image", src: "{emoji.url}", alt: ":{emoji.name}:" }
+            span { class: "list-main",
+                if editing() {
+                    input {
+                        aria_label: "New name for :{emoji.name}:",
+                        maxlength: "32",
+                        value: "{name}",
+                        oninput: move |event| name.set(event.value()),
+                    }
+                } else {
+                    strong { class: "code", ":{emoji.name}:" }
+                }
+                small { class: "secondary", "Added by {emoji.added_by}" }
+                if let Some(message) = error() {
+                    small { class: "error", "{message}" }
+                }
+            }
+            if editing() {
+                button { class: "quiet", onclick: move |_| editing.set(false), "Cancel" }
+                button { class: "primary", disabled: !can_rename, onclick: rename, "Save" }
+            } else {
+                button { class: "quiet", onclick: move |_| editing.set(true), "Rename" }
+                button {
+                    class: "icon-button danger",
+                    aria_label: "Delete :{emoji.name}:",
+                    title: "Delete emoji",
+                    onclick: delete,
+                    Svg { icon: Icon::Trash }
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1461,6 +1704,14 @@ mod tests {
         assert_eq!(time_ago(now - 60_000, now), "1 minute ago");
         assert_eq!(time_ago(now - 3 * 3_600_000, now), "3 hours ago");
         assert_eq!(time_ago(now - 2 * 86_400_000, now), "2 days ago");
+    }
+
+    #[test]
+    fn emoji_names_from_files_and_typing() {
+        assert_eq!(emoji_name("Party Parrot.gif"), "party_parrot");
+        assert_eq!(emoji_name("  cool--cat!!.png "), "cool_cat");
+        assert_eq!(emoji_name("ok"), "ok");
+        assert_eq!(emoji_name("ü.png"), "");
     }
 
     #[test]

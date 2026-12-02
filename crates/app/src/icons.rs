@@ -35,6 +35,7 @@ pub enum Icon {
     ChevronRight,
     ChevronLeft,
     Gavel,
+    Smile,
 }
 
 impl Icon {
@@ -130,6 +131,12 @@ impl Icon {
                 "M8 8l6-6",
                 "M9 7l8 8",
                 "M21 11l-8-8",
+            ],
+            Icon::Smile => &[
+                "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z",
+                "M8 14s1.5 2 4 2 4-2 4-2",
+                "M9 9h.01",
+                "M15 9h.01",
             ],
             Icon::Overview => &[
                 "M4 4h7v7H4z",

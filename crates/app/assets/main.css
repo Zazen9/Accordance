@@ -1609,3 +1609,23 @@ input[type="checkbox"] {
   border-color: var(--chip, var(--line));
   color: var(--chip, var(--secondary));
 }
+
+/* emojis */
+
+.emoji-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.emoji-name {
+  flex: 1;
+  min-width: 160px;
+}
+
+.emoji-image {
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+}
