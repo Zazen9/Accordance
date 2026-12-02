@@ -626,15 +626,12 @@ Mark the step being worked on with **(in progress)**.
             other than owner and default, an optional custom code), delete, and
             copy link (`/?invite=CODE`, through the clipboard where the renderer
             allows it, and shown as selectable text). Sign-up with invites
-            (`accordance_api::login_with_invite`), as the user asked: no invite
-            field up front. Opening an invite link stores its code in the
-            browser's storage for that server, sent with every sign-in until one
-            succeeds, so a newcomer just signs up. The field ("New here? Invite
-            code") appears only after an invite-only server (`/info`
-            `allowNewUsers: false`) answers "Invalid credentials": the server
-            answers a wrong password and an unknown account alike, by design, so
-            that is the only hint. Not yet rechecked in the browser after this
-            change. `Role` in the join
+            (`accordance_api::login_with_invite`), as the user decided: opening an
+            invite link stores its code in the browser's storage for that
+            server, sent with every sign-in until one succeeds, so following the
+            link and signing in is the sign-up. The site without a link is a
+            plain sign-in with no invite field. Not yet rechecked in the browser
+            after this change. `Role` in the join
             data now keeps its name, colour and default flag. Checked in the
             browser: created an invite with 5 uses and a custom code, copied its
             link, signed out, opened the link (code pre-filled) and registered a

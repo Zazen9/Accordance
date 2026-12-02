@@ -34,10 +34,6 @@ fn default_address() -> String {
     DEFAULT_ADDRESS.to_owned()
 }
 
-/// the server's answer to a wrong password, and to an unknown account on an invite-only
-/// server (`GENERIC_LOGIN_ERROR`)
-const INVALID_CREDENTIALS: &str = "Invalid credentials";
-
 /// where an invite link's code waits until a sign-in succeeds, in the browser's storage
 /// for this server's address (`localStorage` is kept per site)
 #[cfg(target_arch = "wasm32")]
@@ -188,12 +184,10 @@ pub fn Login(notice: Option<String>, on_connected: EventHandler<Connection>) -> 
     let server_preview = crate::brand::use_server_preview(address);
     let mut identity = use_signal(String::new);
     let mut password = use_signal(String::new);
-    // sent with every attempt; an invite link (`/?invite=CODE`) fills it in quietly and it
-    // is remembered until a sign-in succeeds (`remembered_invite`). The
-    // field shows only after an invite-only server refused the sign-in: the server answers
-    // a wrong password and an unknown account alike, so that is the only hint there is
-    let mut invite = use_signal(remembered_invite);
-    let mut show_invite = use_signal(|| false);
+    // an invite link (`/?invite=CODE`) signs up: its code is remembered until a sign-in
+    // succeeds and sent with every attempt. There is no field for it, so the site without
+    // a link is a plain sign-in (the user's call)
+    let invite = use_signal(remembered_invite);
     let mut busy = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
 
@@ -213,17 +207,7 @@ pub fn Login(notice: Option<String>, on_connected: EventHandler<Connection>) -> 
                     forget_invite();
                     on_connected.call(connection);
                 }
-                Err(message) => {
-                    let invite_only = server_preview
-                        .peek()
-                        .clone()
-                        .flatten()
-                        .is_some_and(|preview| preview.invite_only);
-                    if invite_only && message == INVALID_CREDENTIALS {
-                        show_invite.set(true);
-                    }
-                    error.set(Some(message));
-                }
+                Err(message) => error.set(Some(message)),
             }
 
             busy.set(false);
@@ -282,17 +266,6 @@ pub fn Login(notice: Option<String>, on_connected: EventHandler<Connection>) -> 
                         value: "{password}",
                         oninput: move |event| password.set(event.value()),
                         onkeydown: block_password_copy,
-                    }
-                }
-                if show_invite() {
-                    label {
-                        "New here? Invite code"
-                        input {
-                            autocapitalize: "off",
-                            spellcheck: "false",
-                            value: "{invite}",
-                            oninput: move |event| invite.set(event.value()),
-                        }
                     }
                 }
                 if ServerUrl::parse(&address()).is_ok_and(|server| server.unencrypted()) {
