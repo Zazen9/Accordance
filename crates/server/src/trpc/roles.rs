@@ -20,7 +20,7 @@ use crate::{
 };
 use regex::Regex;
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::sync::LazyLock;
 
 type Result<T> = std::result::Result<T, TrpcError>;
@@ -188,6 +188,11 @@ pub async fn add(session: &Session) -> Result<Value> {
     .await?;
 
     publish_role(state, role_id, events::ROLE_CREATE).await?;
+    state.activity.log(
+        "CREATED_ROLE",
+        Some(session.user.id),
+        json!({ "roleId": role_id, "roleName": "New Role" }),
+    );
     Ok(Value::from(role_id))
 }
 
@@ -299,6 +304,31 @@ pub async fn update(session: &Session, input: UpdateInput) -> Result<()> {
     }
 
     publish_role(state, input.role_id, events::ROLE_UPDATE).await?;
+
+    let permissions = get_role(state, input.role_id)
+        .await?
+        .map(|role| role_permissions(&role))
+        .unwrap_or_default();
+    // whole quotas as JSON integers, as JavaScript numbers print
+    let quota = if input.storage_space_quota.fract() == 0.0 {
+        json!(input.storage_space_quota as i64)
+    } else {
+        json!(input.storage_space_quota)
+    };
+    state.activity.log(
+        "UPDATED_ROLE",
+        Some(actor),
+        json!({
+            "roleId": input.role_id,
+            "permissions": permissions,
+            "values": {
+                "name": input.name,
+                "color": input.color,
+                "storageQuotaOverrideEnabled": input.storage_quota_override_enabled,
+                "storageSpaceQuota": quota,
+            },
+        }),
+    );
     Ok(())
 }
 
@@ -365,6 +395,11 @@ pub async fn delete(session: &Session, input: RoleIdInput) -> Result<()> {
 
     publish_role(state, input.role_id, events::ROLE_DELETE).await?;
     super::voice::stop_revoked_streams(state).await?;
+    state.activity.log(
+        "DELETED_ROLE",
+        Some(session.user.id),
+        json!({ "roleId": input.role_id, "roleName": role.get("name") }),
+    );
     Ok(())
 }
 
@@ -387,11 +422,13 @@ pub async fn set_default(session: &Session, input: RoleIdInput) -> Result<()> {
         return Ok(());
     }
 
-    invariant(
-        get_role(state, input.role_id).await?.is_some(),
-        "NOT_FOUND",
-        "Role not found",
-    )?;
+    let Some(new_role) = get_role(state, input.role_id).await? else {
+        return Err(TrpcError::new("NOT_FOUND", "Role not found"));
+    };
+    let old_name: Option<String> = sqlx::query_scalar("SELECT name FROM roles WHERE id = ?")
+        .bind(default)
+        .fetch_optional(&state.pool)
+        .await?;
 
     let mut tx = state.pool.begin().await?;
     sqlx::query("UPDATE roles SET is_default = 0 WHERE id = ?")
@@ -406,6 +443,16 @@ pub async fn set_default(session: &Session, input: RoleIdInput) -> Result<()> {
 
     publish_role(state, default, events::ROLE_UPDATE).await?;
     publish_role(state, input.role_id, events::ROLE_UPDATE).await?;
+    state.activity.log(
+        "UPDATED_DEFAULT_ROLE",
+        Some(session.user.id),
+        json!({
+            "newRoleId": input.role_id,
+            "oldRoleId": default,
+            "newRoleName": new_role.get("name"),
+            "oldRoleName": old_name,
+        }),
+    );
     Ok(())
 }
 

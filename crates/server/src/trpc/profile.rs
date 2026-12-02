@@ -166,6 +166,12 @@ pub async fn update_password(session: &Session, input: PasswordInput) -> Result<
         .execute(&state.pool)
         .await?;
 
+    state.activity.log(
+        "USER_UPDATED_PASSWORD",
+        Some(user_id),
+        crate::activity_log::empty(),
+    );
+
     // after the answer is on its way, as the reference closes them on the next tick
     let state = state.clone();
     tokio::spawn(async move {

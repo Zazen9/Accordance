@@ -123,6 +123,7 @@ async fn disconnect_session(session: &Session, input: Option<Value>, admin: bool
     }
 
     let mut reason = "Disconnected from another session.";
+    let mut given_reason = None;
     if admin {
         reason = "";
         if let Some(field) = object.get("reason") {
@@ -130,7 +131,10 @@ async fn disconnect_session(session: &Session, input: Option<Value>, admin: bool
                 Some(value) if value.encode_utf16().count() > 256 => {
                     issues.check(Err(size_error("string", "reason", false, 256)));
                 }
-                Some(value) => reason = value,
+                Some(value) => {
+                    reason = value;
+                    given_reason = Some(value);
+                }
                 None => issues.check(Err(invalid_type("string", Some(field), json!(["reason"])))),
             }
         }
@@ -163,7 +167,19 @@ async fn disconnect_session(session: &Session, input: Option<Value>, admin: bool
             .disconnect_session(user_id, connection, session_id, reason),
         "NOT_FOUND",
         "Session not found",
-    )
+    )?;
+    if admin {
+        state.activity.log(
+            "USER_KICKED",
+            Some(user_id),
+            crate::activity_log::details([
+                ("reason", given_reason.map(Value::from)),
+                ("kickedBy", Some(Value::from(session.user.id))),
+                ("sessionId", Some(Value::from(session_id))),
+            ]),
+        );
+    }
+    Ok(())
 }
 
 async fn moderate_user(session: &Session, action: &str, input: Option<Value>) -> Result<()> {
@@ -270,6 +286,19 @@ async fn moderate_user(session: &Session, action: &str, input: Option<Value>) ->
         }
         crate::publishers::publish_user(state, user_id, events::USER_UPDATE).await?;
     }
+
+    let actor = Some(Value::from(session.user.id));
+    let reason = reason.map(Value::from);
+    let (kind, details) = if kicking {
+        ("USER_KICKED", [("reason", reason), ("kickedBy", actor)])
+    } else if banning {
+        ("USER_BANNED", [("reason", reason), ("bannedBy", actor)])
+    } else {
+        ("USER_UNBANNED", [("unbannedBy", actor), ("reason", None)])
+    };
+    state
+        .activity
+        .log(kind, Some(user_id), crate::activity_log::details(details));
     Ok(())
 }
 
@@ -950,7 +979,17 @@ async fn join_server(session: &Session, input: Option<Value>) -> Result<Value> {
     own.insert("status".into(), Value::from("online"));
     state.pubsub.publish(events::USER_JOIN, Value::Object(own));
 
+    // `saveUserIp`
+    let ip = session.address.ip().to_canonical().to_string();
+    state.activity.save_user_ip(user_id, ip.clone());
+
     record_login(session);
+    state.activity.log_with_ip(
+        "USER_JOINED",
+        Some(user_id),
+        crate::activity_log::empty(),
+        Some(ip),
+    );
 
     sqlx::query("UPDATE users SET last_login_at = ? WHERE id = ?")
         .bind(crate::db::now_millis())
@@ -1049,8 +1088,9 @@ async fn others_update_rate_limits(
         "Invalid rate limit settings",
     )?;
 
-    let json = serde_json::to_string(&settings)
+    let logged = serde_json::to_value(settings)
         .map_err(|error| TrpcError::internal(format!("serialize rate limits: {error}")))?;
+    let json = logged.to_string();
     let _update = state
         .rate_limits
         .updates
@@ -1063,5 +1103,10 @@ async fn others_update_rate_limits(
         .await
         .map_err(|error| TrpcError::internal(format!("update rate limits: {error}")))?;
     state.rate_limits.publish(settings);
+    state.activity.log(
+        "EDIT_SERVER_SETTINGS",
+        Some(session.user.id),
+        json!({ "values": { "rateLimiters": logged } }),
+    );
     Ok(None)
 }

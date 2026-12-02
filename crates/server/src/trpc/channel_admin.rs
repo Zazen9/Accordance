@@ -5,7 +5,7 @@ use super::{
     error::invariant,
     validation::{positive_id, size_error, string_length},
 };
-use crate::{db::now_millis, permissions, schema, state::events};
+use crate::{activity_log::details, db::now_millis, permissions, schema, state::events};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 use sqlx::Row;
@@ -53,6 +53,11 @@ pub async fn add_category(session: &Session, input: AddCategory) -> Result<Value
         events::CATEGORY_CREATE,
         Value::Object(schema::row("categories", &row)),
     );
+    state.activity.log(
+        "CREATED_CATEGORY",
+        Some(session.user.id),
+        json!({ "categoryName": row.get::<String, _>("name"), "categoryId": row.get::<i64, _>("id") }),
+    );
     Ok(Value::from(row.get::<i64, _>("id")))
 }
 
@@ -83,6 +88,11 @@ pub async fn update_category(session: &Session, input: UpdateCategory) -> Result
     state.pubsub.publish(
         events::CATEGORY_UPDATE,
         Value::Object(schema::row("categories", &row)),
+    );
+    state.activity.log(
+        "UPDATED_CATEGORY",
+        Some(session.user.id),
+        json!({ "categoryId": input.category_id, "values": { "name": row.get::<String, _>("name") } }),
     );
     Ok(())
 }
@@ -165,6 +175,11 @@ pub async fn add_channel(session: &Session, input: AddChannel) -> Result<Value> 
         events::CHANNEL_CREATE,
         Value::Object(schema::row("channels", &row)),
     );
+    state.activity.log(
+        "CREATED_CHANNEL",
+        Some(session.user.id),
+        json!({ "channelId": id, "channelName": row.get::<String, _>("name"), "type": kind }),
+    );
     Ok(Value::from(id))
 }
 
@@ -205,6 +220,18 @@ pub async fn update_channel(session: &Session, input: UpdateChannel) -> Result<(
         "BAD_REQUEST",
         "Nothing to update.",
     )?;
+    // `zUpdateChannel.parse(input)`: only the fields that were sent
+    let logged = details([
+        ("name", input.name.clone().map(Value::from)),
+        (
+            "topic",
+            input
+                .topic
+                .clone()
+                .map(|topic| topic.map_or(Value::Null, Value::from)),
+        ),
+        ("private", input.private.map(Value::from)),
+    ]);
     let row = sqlx::query(
         "UPDATE channels SET name = COALESCE(?, name),
             topic = CASE WHEN ? THEN ? ELSE topic END, private = COALESCE(?, private)
@@ -246,6 +273,11 @@ pub async fn update_channel(session: &Session, input: UpdateChannel) -> Result<(
 
         super::voice::stop_revoked_streams(state).await?;
     }
+    state.activity.log(
+        "UPDATED_CHANNEL",
+        Some(session.user.id),
+        json!({ "channelId": input.channel_id, "values": logged }),
+    );
     Ok(())
 }
 
@@ -259,12 +291,17 @@ pub async fn delete_channel(session: &Session, input: ChannelId) -> Result<()> {
     authorize(session, MANAGE_CHANNELS).await?;
     let state = session.state();
     let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await?;
-    let dm: Option<bool> = sqlx::query_scalar("SELECT is_dm_channel FROM channels WHERE id = ?")
+    let channel = sqlx::query("SELECT is_dm_channel, name FROM channels WHERE id = ?")
         .bind(input.channel_id)
         .fetch_optional(&mut *tx)
         .await?;
-    let dm = dm.ok_or_else(|| TrpcError::new("NOT_FOUND", "Channel not found"))?;
-    invariant(!dm, "FORBIDDEN", "Cannot delete DM channels")?;
+    let channel = channel.ok_or_else(|| TrpcError::new("NOT_FOUND", "Channel not found"))?;
+    invariant(
+        !channel.get::<bool, _>("is_dm_channel"),
+        "FORBIDDEN",
+        "Cannot delete DM channels",
+    )?;
+    let name: String = channel.get("name");
     sqlx::query("DELETE FROM channels WHERE id = ?")
         .bind(input.channel_id)
         .execute(&mut *tx)
@@ -275,6 +312,11 @@ pub async fn delete_channel(session: &Session, input: ChannelId) -> Result<()> {
         all_users(state).await?,
         events::CHANNEL_DELETE,
         Value::from(input.channel_id),
+    );
+    state.activity.log(
+        "DELETED_CHANNEL",
+        Some(session.user.id),
+        json!({ "channelId": input.channel_id, "channelName": name }),
     );
     Ok(())
 }
@@ -287,15 +329,16 @@ pub async fn delete_category(session: &Session, input: CategoryId) -> Result<()>
         .bind(input.category_id)
         .fetch_all(&mut *tx)
         .await?;
-    let deleted = sqlx::query("DELETE FROM categories WHERE id = ?")
-        .bind(input.category_id)
-        .execute(&mut *tx)
-        .await?;
-    invariant(
-        deleted.rows_affected() == 1,
-        "NOT_FOUND",
-        "Category not found",
-    )?;
+    let deleted: Option<String> =
+        sqlx::query_scalar("DELETE FROM categories WHERE id = ? RETURNING name")
+            .bind(input.category_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let Some(name) = deleted else {
+        return Err(TrpcError::new("NOT_FOUND", "Category not found"));
+    };
+    let logged =
+        json!({ "categoryId": input.category_id, "categoryName": name, "channelIds": channels });
     tx.commit().await?;
     if !channels.is_empty() {
         let targets = all_users(state).await?;
@@ -309,6 +352,9 @@ pub async fn delete_category(session: &Session, input: CategoryId) -> Result<()>
     state
         .pubsub
         .publish(events::CATEGORY_DELETE, Value::from(input.category_id));
+    state
+        .activity
+        .log("DELETED_CATEGORY", Some(session.user.id), logged);
     Ok(())
 }
 
@@ -371,6 +417,13 @@ pub async fn reorder_categories(session: &Session, input: ReorderCategories) -> 
     let order = merge_order(existing, &input.category_ids);
     let rows = store_order(&mut tx, "categories", &order).await?;
     tx.commit().await?;
+    if !order.is_empty() {
+        state.activity.log(
+            "REORDERED_CATEGORIES",
+            Some(session.user.id),
+            json!({ "categoryIds": order }),
+        );
+    }
     for row in rows {
         state.pubsub.publish(
             events::CATEGORY_UPDATE,
@@ -429,6 +482,13 @@ pub async fn reorder_channels(session: &Session, input: ReorderChannels) -> Resu
     let order = merge_order(existing, &input.channel_ids);
     let rows = store_order(&mut tx, "channels", &order).await?;
     tx.commit().await?;
+    if !order.is_empty() {
+        state.activity.log(
+            "REORDERED_CHANNELS",
+            Some(session.user.id),
+            json!({ "categoryId": input.category_id, "channelIds": order }),
+        );
+    }
     for row in rows {
         let id = row.get::<i64, _>("id");
         let audience = permissions::affected_online_user_ids(state, id, "VIEW_CHANNEL").await?;
@@ -556,23 +616,49 @@ pub async fn update_permissions(session: &Session, input: UpdatePermissions) -> 
     )?;
     let channel = permission_channel(session, channel_id, "update").await?;
     invariant(channel.is_some(), "NOT_FOUND", "Channel not found")?;
-    change_permissions(
-        session,
-        channel_id,
-        target,
-        Some(if input.is_create {
-            Vec::new()
-        } else {
-            input.permissions
-        }),
-    )
-    .await
+    let grants = if input.is_create {
+        Vec::new()
+    } else {
+        input.permissions
+    };
+    let logged = details([
+        ("channelId", Some(Value::from(channel_id))),
+        ("targetUserId", input.target.user_id.map(Value::from)),
+        ("targetRoleId", input.target.role_id.map(Value::from)),
+        (
+            "permissions",
+            Some(Value::Array(
+                crate::queries::CHANNEL_PERMISSIONS
+                    .iter()
+                    .map(|permission| {
+                        json!({ "permission": permission, "allow": grants.iter().any(|grant| grant == permission) })
+                    })
+                    .collect(),
+            )),
+        ),
+    ]);
+    change_permissions(session, channel_id, target, Some(grants)).await?;
+    session
+        .state()
+        .activity
+        .log("UPDATED_CHANNEL_PERMISSIONS", Some(session.user.id), logged);
+    Ok(())
 }
 
 pub async fn delete_permissions(session: &Session, input: PermissionTarget) -> Result<()> {
     let target = input.target()?;
     permission_channel(session, input.channel_id, "delete").await?;
-    change_permissions(session, input.channel_id, target, None).await
+    change_permissions(session, input.channel_id, target, None).await?;
+    session.state().activity.log(
+        "DELETED_CHANNEL_PERMISSIONS",
+        Some(session.user.id),
+        details([
+            ("channelId", Some(Value::from(input.channel_id))),
+            ("targetUserId", input.user_id.map(Value::from)),
+            ("targetRoleId", input.role_id.map(Value::from)),
+        ]),
+    );
+    Ok(())
 }
 
 async fn change_permissions(

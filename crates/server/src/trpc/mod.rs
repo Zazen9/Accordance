@@ -402,6 +402,12 @@ async fn on_close(session: &Session) {
             .state
             .pubsub
             .publish(crate::state::events::USER_LEAVE, json!(session.user.id));
+        session.state.activity.forget_user_ip(session.user.id);
         tracing::info!("{} left the server", session.user.name);
+        session.state.activity.log(
+            "USER_LEFT",
+            Some(session.user.id),
+            crate::activity_log::empty(),
+        );
     }
 }

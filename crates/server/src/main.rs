@@ -3,6 +3,7 @@
 //! routes, and the same SQLite database, so the Rust and React clients and existing data
 //! volumes work with either server. See `docs/PLAN.md`, "Immediate next steps", S1–S6.
 
+mod activity_log;
 mod auth;
 mod client_address;
 mod config;
@@ -63,6 +64,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let state = state::AppState::new(pool, config.clone(), paths.clone()).await?;
 
+    state
+        .activity
+        .log("SERVER_STARTED", None, activity_log::empty());
     let app = http::router(state);
     let host = if config.server.host.is_empty() {
         "0.0.0.0"

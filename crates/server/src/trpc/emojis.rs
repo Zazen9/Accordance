@@ -185,8 +185,13 @@ pub async fn add(session: &Session, input: Vec<NewEmoji>) -> Result<()> {
 
     tx.commit().await?;
 
-    for id in created {
+    for (id, (name, _)) in created.into_iter().zip(&prepared) {
         publish(state, id, events::EMOJI_CREATE).await?;
+        state.activity.log(
+            "CREATED_EMOJI",
+            Some(session.user.id),
+            json!({ "name": name }),
+        );
     }
 
     Ok(())
@@ -207,9 +212,10 @@ pub async fn update(session: &Session, input: UpdateEmoji) -> Result<()> {
 
     let state = session.state();
 
-    if get_emoji(state, input.emoji_id).await?.is_none() {
+    let Some(existing) = get_emoji(state, input.emoji_id).await? else {
         return Err(TrpcError::new("NOT_FOUND", "Emoji not found"));
-    }
+    };
+    let from_name = existing.get("name").cloned().unwrap_or(Value::Null);
 
     if name_taken(state, &input.name, Some(input.emoji_id)).await? {
         // `ctx.throwValidationError`: one custom issue, compact JSON
@@ -228,6 +234,11 @@ pub async fn update(session: &Session, input: UpdateEmoji) -> Result<()> {
         .await?;
 
     publish(state, input.emoji_id, events::EMOJI_UPDATE).await?;
+    state.activity.log(
+        "UPDATED_EMOJI",
+        Some(session.user.id),
+        json!({ "fromName": from_name, "toName": input.name }),
+    );
     Ok(())
 }
 
@@ -242,16 +253,21 @@ pub async fn delete(session: &Session, input: EmojiId) -> Result<()> {
     authorize(session).await?;
 
     let state = session.state();
-    let file_id: Option<i64> =
-        sqlx::query_scalar("DELETE FROM emojis WHERE id = ? RETURNING file_id")
+    let removed: Option<(i64, String)> =
+        sqlx::query_as("DELETE FROM emojis WHERE id = ? RETURNING file_id, name")
             .bind(input.emoji_id)
             .fetch_optional(&state.pool)
             .await?;
-    let Some(file_id) = file_id else {
+    let Some((file_id, name)) = removed else {
         return Err(TrpcError::new("NOT_FOUND", "Emoji not found"));
     };
 
     files::remove_file(state, file_id).await?;
     publish(state, input.emoji_id, events::EMOJI_DELETE).await?;
+    state.activity.log(
+        "DELETED_EMOJI",
+        Some(session.user.id),
+        json!({ "name": name }),
+    );
     Ok(())
 }

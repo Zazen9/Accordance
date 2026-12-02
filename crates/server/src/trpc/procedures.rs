@@ -744,6 +744,15 @@ pub async fn update_settings(session: &Session, input: Option<Value>) -> Result<
     }
 
     publishers::publish_settings(state).await?;
+
+    // the join password stays out of the log
+    let mut logged = values;
+    logged.remove("password");
+    state.activity.log(
+        "EDIT_SERVER_SETTINGS",
+        Some(session.user.id),
+        json!({ "values": logged }),
+    );
     Ok(())
 }
 
@@ -1114,6 +1123,16 @@ pub async fn toggle_pin(session: &Session, input: MessageIdInput) -> Result<()> 
     .await?;
 
     publishers::publish_message(state, message.id, message.channel_id, false).await?;
+    state.activity.log(
+        "TOGGLED_MESSAGE_PIN",
+        Some(session.user.id),
+        json!({
+            "messageId": message.id,
+            "channelId": message.channel_id,
+            "pinned": pinned,
+            "pinnedBy": session.user.id,
+        }),
+    );
     Ok(())
 }
 

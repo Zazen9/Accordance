@@ -23,6 +23,10 @@
 // - files: files.refreshTokens (disabled, validation, valid, forged, a member), files.delete
 //   (keeping and removing the message), files.deleteTemporary and dms.close, with both
 //   accounts' message, DM and read-state events (writes; owner as channels)
+// - admin: activity log sources not covered elsewhere: a rate limit edit, invites
+//   (created, used by a registration, deleted), a kick, an admin session disconnect, a
+//   ban, an unban and an account deletion (writes; owner as channels). Compare the
+//   activity_log tables afterwards with the scratchpad compare-activity.py
 // - claim: others.updateServer, and others.useSecretToken with bad input, a wrong token,
 //   a member claiming ownership and an owner claiming again, with both accounts' user
 //   events (writes; owner as channels, and settings.secret_token set to
@@ -333,6 +337,55 @@ const run = async (base: string) => {
     }
   }
 
+  if (scenario === 'admin') {
+    const join = async (client: Awaited<ReturnType<typeof connect>>) => {
+      const handshake = await client.call('query', 'others.handshake');
+      return client.call('query', 'others.joinServer', { handshakeHash: handshake.result.data.handshakeHash });
+    };
+    const limits = await call('query', 'others.getRateLimits');
+    results.updateRateLimits = await call('mutation', 'others.updateRateLimits', limits.result.data.rateLimits);
+    results.addInvite = await call('mutation', 'invites.add', { code: 'compare-invite', maxUses: 1 });
+    const register = await fetch(`${base}/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ identity: 'compare-new-user', password: 'compare-new-password', invite: 'compare-invite' })
+    });
+    results.register = { status: register.status };
+    const extra = await call('mutation', 'invites.add', { code: 'compare-delete', maxUses: 0 });
+    results.deleteInvite = await call('mutation', 'invites.delete', { inviteId: extra.result?.data?.id });
+
+    let newcomer = await connect(base, 'compare-new-user', 'compare-new-password');
+    const joined = await join(newcomer);
+    const newId = joined.result?.data?.ownUserId;
+    results.newUserId = newId;
+    results.kick = await call('mutation', 'users.kick', { userId: newId, reason: 'compare kick' });
+    await Bun.sleep(100);
+
+    newcomer = await connect(base, 'compare-new-user', 'compare-new-password');
+    await join(newcomer);
+    const sessions = await call('query', 'users.getSessions', { userId: newId });
+    const sessionId = sessions.result?.data?.[0]?.id;
+    results.disconnectSession = await call('mutation', 'users.disconnectSession', { userId: newId, sessionId });
+    await Bun.sleep(100);
+
+    newcomer = await connect(base, 'compare-new-user', 'compare-new-password');
+    await join(newcomer);
+    results.ban = await call('mutation', 'users.ban', { userId: newId });
+    await Bun.sleep(100);
+    results.unban = await call('mutation', 'users.unban', { userId: newId });
+    // a second account to delete: deleting cascades to the account's activity rows
+    await call('mutation', 'invites.add', { code: 'compare-invite-2', maxUses: 1 });
+    await fetch(`${base}/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ identity: 'compare-gone-user', password: 'compare-new-password', invite: 'compare-invite-2' })
+    });
+    const gone = await connect(base, 'compare-gone-user', 'compare-new-password');
+    const goneJoined = await join(gone);
+    results.delete = await call('mutation', 'users.delete', { userId: goneJoined.result?.data?.ownUserId });
+    await Bun.sleep(150);
+  }
+
   if (scenario === 'claim') {
     const member = await connect(base, env.ACCORDANCE_TEST_IDENTITY_2, env.ACCORDANCE_TEST_PASSWORD_2);
     try {
@@ -439,7 +492,11 @@ const run = async (base: string) => {
       const passwordInput = (input: object) => call('mutation', 'users.updatePassword', {
         currentPassword: password, newPassword: 'changed-password-1', confirmNewPassword: 'changed-password-1', ...input
       });
-      results.wrongPassword = await passwordInput({ currentPassword: 'definitely wrong' });
+      // the member's own bucket: one account gets five password attempts a minute, and a
+      // development reference build does not limit at all
+      results.wrongPassword = await member.call('mutation', 'users.updatePassword', {
+        currentPassword: 'definitely wrong', newPassword: 'changed-password-1', confirmNewPassword: 'changed-password-1'
+      });
       results.mismatch = await passwordInput({ confirmNewPassword: 'something else' });
       results.samePassword = await passwordInput({ newPassword: password, confirmNewPassword: password });
       results.shortPassword = await passwordInput({ newPassword: 'abc', confirmNewPassword: 'abc' });

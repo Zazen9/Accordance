@@ -137,6 +137,15 @@ pub async fn add(session: &Session, input: Option<Value>) -> Result<Value> {
     .fetch_optional(&state.pool)
     .await?
     .ok_or_else(|| TrpcError::new("CONFLICT", "An invite with this code already exists"))?;
+    state.activity.log(
+        "CREATED_INVITE",
+        Some(actor),
+        json!({
+            "code": row.get::<String, _>("code"),
+            "maxUses": row.get::<Option<i64>, _>("max_uses").unwrap_or(0),
+            "expiresAt": row.get::<Option<i64>, _>("expires_at"),
+        }),
+    );
     Ok(Value::Object(schema::row("invites", &row)))
 }
 
@@ -153,11 +162,20 @@ pub async fn delete(session: &Session, input: Option<Value>) -> Result<()> {
     let invite_id = number(object(&input)?, "inviteId")?
         .ok_or_else(|| validation::invalid_type("number", None, json!(["inviteId"])))?;
     authorize(session).await?;
-    let result = sqlx::query("DELETE FROM invites WHERE id = ?")
-        .bind(invite_id)
-        .execute(&session.state.pool)
-        .await?;
-    invariant(result.rows_affected() != 0, "NOT_FOUND", "Invite not found")
+    let code: Option<String> =
+        sqlx::query_scalar("DELETE FROM invites WHERE id = ? RETURNING code")
+            .bind(invite_id)
+            .fetch_optional(&session.state.pool)
+            .await?;
+    let Some(code) = code else {
+        return Err(TrpcError::new("NOT_FOUND", "Invite not found"));
+    };
+    session.state.activity.log(
+        "DELETED_INVITE",
+        Some(session.user.id),
+        json!({ "code": code }),
+    );
+    Ok(())
 }
 
 pub async fn get_all(session: &Session) -> Result<Value> {

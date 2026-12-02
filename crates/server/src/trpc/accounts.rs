@@ -220,6 +220,13 @@ pub async fn delete(session: &Session, input: Option<Value>, own: bool) -> Resul
             "deletedUserId": deleted_user_id,
         }),
     );
+    // the user row is gone, so this write fails on its foreign key as the reference's
+    // does; kept for parity
+    state.activity.log(
+        "USER_DELETED",
+        Some(user_id),
+        json!({ "reason": "Your account has been deleted", "deletedBy": session.user.id }),
+    );
     Ok(())
 }
 

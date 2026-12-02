@@ -30,6 +30,7 @@ pub struct Inner {
     pub voice: Voice,
     pub login_limits: crate::login_limits::LoginLimits,
     pub rate_limits: crate::rate_limits::RateLimits,
+    pub activity: crate::activity_log::ActivityLog,
 }
 
 impl std::ops::Deref for AppState {
@@ -73,7 +74,10 @@ impl AppState {
             voice.create_runtime(channel_id).await?;
         }
 
+        let activity = crate::activity_log::ActivityLog::start(pool.clone());
+
         Ok(Self(Arc::new(Inner {
+            activity,
             pool,
             login_limits,
             rate_limits,

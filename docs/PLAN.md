@@ -410,14 +410,33 @@ Mark the step being worked on with **(in progress)**.
           `compare-secret`), starts them on 4801 (TypeScript) and 4802 (Rust) and
           runs the scenario.
         - **Slice C done except `others.getUpdate`**, which waits for the
-          decision below. **Next: slice D** (activity log, scheduled jobs,
-          `others.getMetrics`, login history details). Start by reading the
-          reference's `queues/activity-log.ts`, `crons/` and
-          `routers/others/get-metrics.ts`, and settle the login location
-          lookup decision with the user before porting login details.
+          decision below.
       - **D. Background work**: the activity log (every event the reference
         queues), the scheduled jobs (orphaned file cleanup, metrics sampling and
         rollup), `others.getMetrics`, and login history details.
+        - **Activity log done (2026-12-01)**: `activity_log.rs`, one writer task
+          behind a bounded queue (4096; a full queue drops the entry with a
+          warning), and the users' saved addresses (`usersIpMap`). Every
+          non-plugin source is wired with the reference's details: server start,
+          join and leave, settings and rate-limit edits, ownership claims,
+          password changes, kicks, bans, unbans, admin session disconnects,
+          account deletion, roles, channels, categories, reorders, channel
+          permissions, invites (created, deleted, used at registration), emojis
+          and pin toggles. Plugin entries come with S5. As in the reference,
+          `USER_DELETED` is written after the user row is gone and fails on its
+          foreign key, and deleting an account cascades to its rows.
+          Checked by comparing new `activity_log` rows (type, user, details,
+          address) with the scratchpad `compare-activity.py` after each
+          scenario: identical for channels (24 rows), roles, emojis, profiles,
+          claim, files, join, chat, threads, search, voice and settings, and for
+          the new `admin` scenario's rate-limit edit and invites. Not yet
+          verified: `admin`'s kick, disconnect, ban, unban and invite-use rows
+          (the run that keeps them was stopped). `profiles` now sends its
+          wrong-password attempt from the member, since one account gets five
+          password attempts a minute and the development reference never limits.
+        - **Next in D**: the scheduled jobs (`crons/cleanup-files.ts`,
+          `sample-metrics.ts`, `rollup-metrics.ts`) and `others.getMetrics`.
+          Login history details wait for the location lookup decision.
       - **F. Transport encryption behind a reverse proxy (ship gate for S6)**:
         TLS is terminated by the user's reverse proxy (Caddy, Traefik, nginx);
         the server keeps serving HTTP and WS behind it. Requests count as secure
@@ -2025,6 +2044,8 @@ quality if the stream falls back to 1080p30.
 
 ## Status log
 
+- 2026-12-01: S4.D: activity log ported and matched the reference across the
+  comparison scenarios.
 - 2026-12-01: S4.C: `dms.close` and the `files` router ported and matched the
   reference (`compare.ts ... files`). Slice C is done except `others.getUpdate`.
 - 2026-12-01: S4.C: `others.updateServer` and `others.useSecretToken` ported and

@@ -120,6 +120,11 @@ pub async fn use_secret_token(session: &Session, input: Option<Value>) -> Result
 
     // as the reference: only the user update, no channel list change for the new owner
     publishers::publish_user(state, user_id, events::USER_UPDATE).await?;
+    state.activity.log(
+        "USER_CLAIMED_OWNERSHIP",
+        Some(user_id),
+        crate::activity_log::empty(),
+    );
 
     let completed = settings
         .get("serverWizardCompleted")

@@ -223,6 +223,14 @@ async fn sign_in(
         {
             tracing::error!("publishing the new user: {error}");
         }
+        if let Some(invite) = &invite {
+            state.activity.log_with_ip(
+                "USED_INVITE",
+                Some(user_id),
+                json!({ "code": invite.code }),
+                ip.map(|ip| ip.to_canonical().to_string()),
+            );
+        }
         user = Some(created);
     }
 
