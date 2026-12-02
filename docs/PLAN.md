@@ -2388,6 +2388,12 @@ quality if the stream falls back to 1080p30.
 
 ## Status log
 
+- 2026-12-02: Both Rust Docker build jobs failed during Cargo metadata with
+  `p384/.cargo-ok: File exists`. The parallel web and native stages shared
+  writable cache mounts while Cargo's lock file lived outside them. The
+  Dockerfile now isolates caches by stage and architecture and locks each cache.
+  Next: rerun the Docker publish workflow from the updated commit.
+
 - 2026-12-02: Bundled the 11 website guides for offline browsing from an
   extracted ZIP and as a fallback for hosts that fail to serve Markdown or
   JSON. The package workflow regenerates the bundle from the source guides.

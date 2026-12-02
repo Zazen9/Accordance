@@ -28,14 +28,18 @@ RUN set -eu; \
 
 WORKDIR /src
 COPY . .
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/src/target \
+# Cargo's extraction locks are outside the registry mount. Keep parallel
+# stages isolated and lock each cache against other builds of that stage.
+RUN --mount=type=cache,id=accordance-web-registry-${BUILDARCH},target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=accordance-web-target-${BUILDARCH},target=/src/target,sharing=locked \
     rm -rf /src/target/dx/accordance/release/web/public \
     && cd crates/app \
     && dx build --locked --release --platform web \
     && cp -r /src/target/dx/accordance/release/web/public /web
 
 FROM rust:1.100-bookworm AS build
+
+ARG TARGETARCH
 
 # mediasoup-sys installs its build tools (invoke, meson, ninja) with pip, which wants a
 # Python of its own, and formats the code it generates with rustfmt
@@ -48,8 +52,8 @@ ENV PYTHON=/opt/mediasoup-python/bin/python
 
 WORKDIR /src
 COPY . .
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/src/target \
+RUN --mount=type=cache,id=accordance-server-registry-${TARGETARCH},target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=accordance-server-target-${TARGETARCH},target=/src/target,sharing=locked \
     cargo build --locked --release -p server \
     && cp target/release/accordance-server /accordance-server
 
