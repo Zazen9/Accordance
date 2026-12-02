@@ -50,6 +50,32 @@ Mark the step being worked on with **(in progress)**.
   wiping their messages, confirm step). Add the client calls to
   `crates/accordance-api/src/admin.rs`. Then check in the browser, update this plan
   and commit. After that: slices 5 to 7.
+- **Session handoff (2026-12-01, end of day)**:
+  - Git: `main` is ahead of `origin/main` (not pushed; the user pushes). Two
+    uncommitted changes are not from this session and were left alone:
+    `.github/workflows/ci.yml` (frees runner disk, no debug info) and
+    `crates/server/src/db/seed.rs` (new servers named "Accordance" instead of the
+    reference's "Accordance Server").
+  - The user's manual tests: "Rust server ship checks" in the local
+    `docs/POST_DEPLOY_TESTING.md` (HTTPS through a real proxy, a browser call using the
+    DNS name, the web client at `/`, `config.ini` both ways, moving a production data
+    copy). Also not yet rechecked in the browser: the link-only invite sign-up after its
+    last change, and the Roles editor's make default, storage quota and owner role.
+  - Comparison tools live in a temporary scratchpad that a reboot clears:
+    `/tmp/claude-1000/-home-bruce-Projects/993fa784-31d9-4711-bec4-ce239654db58/scratchpad/`
+    holds `reset-compare.sh` (copies `baseline/` into `rust-server-data/` and
+    `ts-compare-data/`, and restores both `config.ini` files), `run-compare.sh
+    <scenario>` (stops both servers, resets, makes user 3 an owner, sets the secret
+    token to sha256 of `compare-secret`, starts TypeScript on 4801 and Rust on 4802,
+    runs `tools/server-compare/compare.ts`), `compare-activity.py` (compares new
+    `activity_log` rows), and `mediasoup-venv` (the Python for building
+    mediasoup). If they are gone: rebuild the baseline from a migrated reference
+    volume with the two test accounts from `tools/dev-server.env.example`, and
+    recreate the scripts from these descriptions. A reference server run with
+    `bun src/index.ts` skips rate limits (development build).
+  - Deferred by the user: server metrics, and the update check. Dropped: OIDC, the
+    sign-in location lookup, the outside public IP lookup. Next after the admin
+    screens: the S6 blockers (plugins, the user's tests, the first GitHub run).
 - Server phases S1 to S4 are done apart from the deferred items (metrics, update
   check); S5 plugins is not started; S6 is prepared with blockers listed.
 
@@ -2280,6 +2306,7 @@ quality if the stream falls back to 1080p30.
 
 ## Status log
 
+- 2026-12-01: End-of-day handoff notes added to "Immediate next steps".
 - 2026-12-01: Admin screens slice 3 (Roles, and assigning roles to members) done.
 - 2026-12-01: Plan resume point moved to the admin screens (slice 3 Roles); S4 marked
   done apart from deferred metrics and update check.
