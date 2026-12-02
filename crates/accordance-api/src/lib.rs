@@ -259,6 +259,19 @@ impl Session {
         self.client.subscribe("users.onUpdate", NO_INPUT)
     }
 
+    /// `channels.onCreate` / `onUpdate` (a channel row) and `onDelete` (its id), for the
+    /// channels this member can see
+    pub fn on_channel_change(&self, what: &str) -> Result<Subscription, Error> {
+        self.client
+            .subscribe(&format!("channels.on{what}"), NO_INPUT)
+    }
+
+    /// `categories.onCreate` / `onUpdate` (a category row) and `onDelete` (its id)
+    pub fn on_category_change(&self, what: &str) -> Result<Subscription, Error> {
+        self.client
+            .subscribe(&format!("categories.on{what}"), NO_INPUT)
+    }
+
     pub async fn messages(
         &self,
         channel_id: i64,

@@ -21,7 +21,7 @@ pub enum ChannelType {
     Voice,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Channel {
     pub id: i64,
@@ -32,8 +32,23 @@ pub struct Channel {
     pub position: i64,
     #[serde(default)]
     pub category_id: Option<i64>,
-    #[serde(default)]
+    /// a direct message's channel; the server names it `isDmChannel` in channel rows
+    #[serde(default, alias = "isDmChannel")]
     pub is_dm: bool,
+    #[serde(default)]
+    pub topic: Option<String>,
+    #[serde(default)]
+    pub private: bool,
+}
+
+/// a channel category, which holds channels in order
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Category {
+    pub id: i64,
+    pub name: String,
+    #[serde(default)]
+    pub position: i64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -120,6 +135,8 @@ pub struct JoinedServer {
     pub server_name: String,
     pub own_user_id: i64,
     pub channels: Vec<Channel>,
+    #[serde(default)]
+    pub categories: Vec<Category>,
     pub users: Vec<PublicUser>,
     #[serde(default)]
     pub direct_messages: Vec<DirectMessage>,

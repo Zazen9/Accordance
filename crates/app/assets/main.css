@@ -447,6 +447,13 @@ input[type="checkbox"] {
   color: var(--text);
 }
 
+/* the words around the fields sit a little in from the fields' edges */
+.card .field-label,
+.card > p,
+.card > .link-button {
+  padding-left: 6px;
+}
+
 .card button[type="submit"] {
   background: var(--accent);
   border-color: var(--accent);
@@ -504,7 +511,9 @@ input[type="checkbox"] {
 }
 
 .server-name h2 {
-  overflow-wrap: anywhere;
+  /* wrap between words ("Accordance / Server"), and inside a word only when one word
+     alone is too long for the card */
+  overflow-wrap: break-word;
 }
 
 .row {
@@ -1666,4 +1675,20 @@ input[type="checkbox"] {
 .switch-row + .storage-field,
 .storage-field + .switch-row {
   border-top: 1px solid var(--line);
+}
+
+/* channels */
+
+.category-row {
+  border-bottom: 1px solid var(--line);
+}
+
+.category-name {
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: 0.85rem;
+}
+
+.channel-edit {
+  gap: 8px;
 }

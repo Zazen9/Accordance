@@ -11,8 +11,8 @@ use crate::{
 use accordance_api::{
     CloseInfo,
     types::{
-        DirectMessage, Message, PublicUser, StreamKind, UserLeftVoice, UserVoiceState,
-        VoiceStateUpdate, VoiceUserState,
+        Category, Channel, ChannelType, DirectMessage, Message, PublicUser, StreamKind,
+        UserLeftVoice, UserVoiceState, VoiceStateUpdate, VoiceUserState,
     },
 };
 use dioxus::prelude::*;
@@ -140,6 +140,26 @@ pub fn ServerView(
             .map(|member| (member.id, member))
             .collect::<BTreeMap<_, _>>()
     });
+    // channels and categories, kept live from the server's events so the sidebar follows
+    // what admins change (the Channels settings page, or another member's client)
+    let mut channels = use_signal(|| {
+        connection
+            .server
+            .channels
+            .iter()
+            .cloned()
+            .map(|channel| (channel.id, channel))
+            .collect::<BTreeMap<_, _>>()
+    });
+    let mut categories = use_signal(|| {
+        connection
+            .server
+            .categories
+            .iter()
+            .cloned()
+            .map(|category| (category.id, category))
+            .collect::<BTreeMap<_, _>>()
+    });
     let mut conversations = use_signal(|| {
         connection
             .server
@@ -181,6 +201,66 @@ pub fn ServerView(
                 while let Some(Ok(value)) = events.next().await {
                     if let Ok(member) = serde_json::from_value::<PublicUser>(value) {
                         members.write().insert(member.id, member);
+                    }
+                }
+            }
+        }
+    });
+    use_future({
+        let session = session.clone();
+        move || {
+            let session = session.clone();
+            async move {
+                let streams = ["Create", "Update", "Delete"].map(|what| {
+                    session
+                        .on_channel_change(what)
+                        .map(|stream| stream.map(move |value| (what, value)))
+                });
+                let [Ok(created), Ok(updated), Ok(deleted)] = streams else {
+                    return;
+                };
+                let mut events = futures::stream::select_all([
+                    created.boxed_local(),
+                    updated.boxed_local(),
+                    deleted.boxed_local(),
+                ]);
+                while let Some((what, Ok(value))) = events.next().await {
+                    if what == "Delete" {
+                        if let Some(id) = value.as_i64() {
+                            channels.write().remove(&id);
+                        }
+                    } else if let Ok(channel) = serde_json::from_value::<Channel>(value) {
+                        channels.write().insert(channel.id, channel);
+                    }
+                }
+            }
+        }
+    });
+    use_future({
+        let session = session.clone();
+        move || {
+            let session = session.clone();
+            async move {
+                let streams = ["Create", "Update", "Delete"].map(|what| {
+                    session
+                        .on_category_change(what)
+                        .map(|stream| stream.map(move |value| (what, value)))
+                });
+                let [Ok(created), Ok(updated), Ok(deleted)] = streams else {
+                    return;
+                };
+                let mut events = futures::stream::select_all([
+                    created.boxed_local(),
+                    updated.boxed_local(),
+                    deleted.boxed_local(),
+                ]);
+                while let Some((what, Ok(value))) = events.next().await {
+                    if what == "Delete" {
+                        if let Some(id) = value.as_i64() {
+                            categories.write().remove(&id);
+                        }
+                    } else if let Ok(category) = serde_json::from_value::<Category>(value) {
+                        categories.write().insert(category.id, category);
                     }
                 }
             }
@@ -683,11 +763,33 @@ pub fn ServerView(
         });
     };
 
-    let mut text_channels: Vec<_> = connection.server.text_channels().cloned().collect();
-    let mut voice_channels: Vec<_> = connection.server.voice_channels().cloned().collect();
+    // in category order, then channel order
+    let category_position = |category: Option<i64>| {
+        category
+            .and_then(|id| categories.read().get(&id).map(|category| category.position))
+            .unwrap_or(i64::MAX)
+    };
+    let mut text_channels: Vec<Channel> = Vec::new();
+    let mut voice_channels: Vec<Channel> = Vec::new();
+    for channel in channels.read().values().filter(|channel| !channel.is_dm) {
+        match channel.kind {
+            ChannelType::Text => text_channels.push(channel.clone()),
+            ChannelType::Voice => voice_channels.push(channel.clone()),
+        }
+    }
+    text_channels.sort_by_key(|channel| (category_position(channel.category_id), channel.position));
+    voice_channels
+        .sort_by_key(|channel| (category_position(channel.category_id), channel.position));
 
-    text_channels.sort_by_key(|channel| channel.position);
-    voice_channels.sort_by_key(|channel| channel.position);
+    // the open text channel was deleted or hidden: open the first one left
+    if let View::Text(id) = view()
+        && !channels.read().contains_key(&id)
+    {
+        let next = text_channels
+            .first()
+            .map_or(View::Voice, |channel| View::Text(channel.id));
+        view.set(next);
+    }
 
     let server = connection.server.clone();
     let name_of = move |user_id: i64| {
@@ -697,11 +799,9 @@ pub fn ServerView(
             .unwrap_or_else(|| format!("User {user_id}"))
     };
     let channel_name = |id: i64| {
-        connection
-            .server
-            .channels
-            .iter()
-            .find(|channel| channel.id == id)
+        channels
+            .read()
+            .get(&id)
             .map(|channel| channel.name.clone())
             .unwrap_or_default()
     };
@@ -974,6 +1074,8 @@ pub fn ServerView(
                         crate::settings::SettingsView {
                             connection: connection.clone(),
                             members,
+                            channels,
+                            categories,
                             page,
                             on_page: move |page| view.set(View::Settings(page)),
                             branding: branding.read().clone(),

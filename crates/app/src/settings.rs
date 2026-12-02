@@ -11,7 +11,7 @@ use crate::{
 };
 use accordance_api::{
     AdminMember, GeneralSettings, Invite, MemberSession, NewInvite, RoleDetails, RoleUpdate,
-    types::{OWNER_ROLE_ID, PublicUser},
+    types::{Category, Channel, ChannelType, OWNER_ROLE_ID, PublicUser},
 };
 use dioxus::prelude::*;
 use serde_json::{Map, Value};
@@ -19,10 +19,14 @@ use std::collections::BTreeMap;
 
 /// every member by id, kept live by the workspace (role changes arrive as user updates)
 pub type Members = Signal<BTreeMap<i64, PublicUser>>;
+/// channels and categories by id, kept live by the workspace from the server's events
+pub type Channels = Signal<BTreeMap<i64, Channel>>;
+pub type Categories = Signal<BTreeMap<i64, Category>>;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SettingsPage {
     Overview,
+    Channels,
     Roles,
     Invites,
     Moderation,
@@ -34,6 +38,7 @@ impl SettingsPage {
     fn label(self) -> &'static str {
         match self {
             SettingsPage::Overview => "Overview",
+            SettingsPage::Channels => "Channels",
             SettingsPage::Roles => "Roles",
             SettingsPage::Invites => "Invites",
             SettingsPage::Moderation => "Moderation",
@@ -45,6 +50,7 @@ impl SettingsPage {
     fn icon(self) -> Icon {
         match self {
             SettingsPage::Overview => Icon::Overview,
+            SettingsPage::Channels => Icon::Hash,
             SettingsPage::Roles => Icon::Shield,
             SettingsPage::Invites => Icon::Link,
             SettingsPage::Moderation => Icon::Gavel,
@@ -57,6 +63,7 @@ impl SettingsPage {
     fn permission(self) -> &'static str {
         match self {
             SettingsPage::Overview => "MANAGE_SETTINGS",
+            SettingsPage::Channels => "MANAGE_CHANNELS",
             SettingsPage::Roles => "MANAGE_ROLES",
             SettingsPage::Invites => "MANAGE_INVITES",
             SettingsPage::Moderation => "MANAGE_USERS",
@@ -68,6 +75,7 @@ impl SettingsPage {
 
 const SERVER_PAGES: &[SettingsPage] = &[
     SettingsPage::Overview,
+    SettingsPage::Channels,
     SettingsPage::Roles,
     SettingsPage::Invites,
     SettingsPage::Moderation,
@@ -80,7 +88,10 @@ pub fn available_pages(connection: &Connection) -> Vec<SettingsPage> {
     SERVER_PAGES
         .iter()
         .copied()
-        .filter(|page| connection.server.can(page.permission()))
+        .filter(|page| {
+            connection.server.can(page.permission())
+                || (*page == SettingsPage::Channels && connection.server.can("MANAGE_CATEGORIES"))
+        })
         .collect()
 }
 
@@ -88,6 +99,8 @@ pub fn available_pages(connection: &Connection) -> Vec<SettingsPage> {
 pub fn SettingsView(
     connection: Connection,
     members: Members,
+    channels: Channels,
+    categories: Categories,
     page: SettingsPage,
     on_page: EventHandler<SettingsPage>,
     branding: Branding,
@@ -125,6 +138,9 @@ pub fn SettingsView(
                 match page {
                     SettingsPage::Overview => rsx! {
                         OverviewPage { connection: connection.clone(), branding, on_edit_branding }
+                    },
+                    SettingsPage::Channels => rsx! {
+                        ChannelsPage { connection: connection.clone(), channels, categories }
                     },
                     SettingsPage::Roles => rsx! {
                         RolesPage { connection: connection.clone(), members }
@@ -2273,6 +2289,447 @@ fn StorageForm(
     }
 }
 
+/// `ids` with the item at `index` swapped one place up (`-1`) or down (`1`), or `None`
+/// at the ends
+fn moved(ids: &[i64], index: usize, step: isize) -> Option<Vec<i64>> {
+    let target = index.checked_add_signed(step)?;
+    if target >= ids.len() {
+        return None;
+    }
+    let mut order = ids.to_vec();
+    order.swap(index, target);
+    Some(order)
+}
+
+fn channel_icon(kind: ChannelType) -> Icon {
+    match kind {
+        ChannelType::Text => Icon::Hash,
+        ChannelType::Voice => Icon::Speaker,
+    }
+}
+
+/// what a failed call says, for the page's status line
+type Problem = Signal<Option<String>>;
+
+#[component]
+fn ChannelsPage(connection: Connection, channels: Channels, categories: Categories) -> Element {
+    let can_channels = connection.server.can("MANAGE_CHANNELS");
+    let can_categories = connection.server.can("MANAGE_CATEGORIES");
+    let problem: Problem = use_signal(|| None);
+    let mut new_category = use_signal(String::new);
+
+    let mut ordered: Vec<Category> = categories.read().values().cloned().collect();
+    ordered.sort_by_key(|category| (category.position, category.id));
+    let category_ids: Vec<i64> = ordered.iter().map(|category| category.id).collect();
+
+    let create_category = {
+        let session = connection.session.clone();
+        let mut problem = problem;
+        move |_| {
+            let name = new_category.read().trim().to_owned();
+            let session = session.clone();
+            problem.set(None);
+            spawn(async move {
+                match session.create_category(&name).await {
+                    Ok(_) => new_category.set(String::new()),
+                    Err(error) => problem.set(Some(error.to_string())),
+                }
+            });
+        }
+    };
+    let category_name_ok = (1..=32).contains(&new_category.read().trim().chars().count());
+
+    rsx! {
+        header { class: "settings-header",
+            div {
+                h2 { "Channels" }
+                p { class: "secondary", "Categories and their channels, in the order members see them." }
+            }
+        }
+        if let Some(message) = problem() {
+            p { class: "error", role: "alert", "{message}" }
+        }
+        for (index, category) in ordered.into_iter().enumerate() {
+            CategoryCard {
+                key: "{category.id}",
+                connection: connection.clone(),
+                channels,
+                category,
+                index,
+                category_ids: category_ids.clone(),
+                can_channels,
+                can_categories,
+                problem,
+            }
+        }
+        if can_categories {
+            section { class: "settings-card invite-form",
+                h3 { "Create category" }
+                div { class: "emoji-add",
+                    label { class: "field emoji-name",
+                        "Name"
+                        input {
+                            maxlength: "32",
+                            value: "{new_category}",
+                            oninput: move |event| new_category.set(event.value()),
+                        }
+                    }
+                    button { class: "primary", disabled: !category_name_ok, onclick: create_category,
+                        Svg { icon: Icon::Plus }
+                        "Create category"
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn CategoryCard(
+    connection: Connection,
+    channels: Channels,
+    category: Category,
+    index: usize,
+    category_ids: Vec<i64>,
+    can_channels: bool,
+    can_categories: bool,
+    problem: Problem,
+) -> Element {
+    let mut renaming = use_signal(|| false);
+    let mut name = use_signal(|| category.name.clone());
+    let mut confirm_delete = use_signal(|| false);
+    let mut new_kind = use_signal(|| ChannelType::Text);
+    let mut new_name = use_signal(String::new);
+
+    let mut inside: Vec<Channel> = channels
+        .read()
+        .values()
+        .filter(|channel| channel.category_id == Some(category.id) && !channel.is_dm)
+        .cloned()
+        .collect();
+    inside.sort_by_key(|channel| (channel.position, channel.id));
+    let channel_ids: Vec<i64> = inside.iter().map(|channel| channel.id).collect();
+    let category_id = category.id;
+
+    // runs a call; a failure goes to the page's status line
+    let run = move |call: std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<(), accordance_api::Error>>>,
+    >| {
+        let mut problem = problem;
+        problem.set(None);
+        spawn(async move {
+            if let Err(error) = call.await {
+                problem.set(Some(error.to_string()));
+            }
+        });
+    };
+    let session = connection.session.clone();
+
+    let move_category = {
+        let session = session.clone();
+        let ids = category_ids.clone();
+        move |step: isize| {
+            if let Some(order) = moved(&ids, index, step) {
+                let session = session.clone();
+                run(Box::pin(
+                    async move { session.reorder_categories(&order).await },
+                ));
+            }
+        }
+    };
+    let rename = {
+        let session = session.clone();
+        move |_| {
+            let session = session.clone();
+            let text = name.read().trim().to_owned();
+            renaming.set(false);
+            run(Box::pin(async move {
+                session.rename_category(category_id, &text).await
+            }));
+        }
+    };
+    let delete = {
+        let session = session.clone();
+        move |_| {
+            if !confirm_delete() {
+                confirm_delete.set(true);
+                return;
+            }
+            let session = session.clone();
+            run(Box::pin(async move {
+                session.delete_category(category_id).await
+            }));
+        }
+    };
+    let add_channel = {
+        let session = session.clone();
+        move |_| {
+            let session = session.clone();
+            let text = new_name.read().trim().to_owned();
+            let kind = new_kind();
+            new_name.set(String::new());
+            run(Box::pin(async move {
+                session
+                    .create_channel(kind, &text, category_id)
+                    .await
+                    .map(|_| ())
+            }));
+        }
+    };
+    let rename_ok = (1..=32).contains(&name.read().trim().chars().count());
+    let new_ok = (1..=27).contains(&new_name.read().trim().chars().count());
+
+    rsx! {
+        section { class: "settings-card",
+            div { class: "list-row category-row",
+                if renaming() {
+                    input {
+                        class: "list-main",
+                        aria_label: "Category name",
+                        maxlength: "32",
+                        value: "{name}",
+                        oninput: move |event| name.set(event.value()),
+                    }
+                    button { class: "quiet", onclick: move |_| renaming.set(false), "Cancel" }
+                    button { class: "primary", disabled: !rename_ok, onclick: rename, "Save" }
+                } else {
+                    strong { class: "list-main category-name", "{category.name}" }
+                    if can_categories {
+                        button {
+                            class: "icon-button",
+                            aria_label: "Move {category.name} up",
+                            title: "Move up",
+                            disabled: index == 0,
+                            onclick: {
+                                let move_category = move_category.clone();
+                                move |_| move_category(-1)
+                            },
+                            Svg { icon: Icon::ChevronUp }
+                        }
+                        button {
+                            class: "icon-button",
+                            aria_label: "Move {category.name} down",
+                            title: "Move down",
+                            disabled: index + 1 >= category_ids.len(),
+                            onclick: {
+                                let move_category = move_category.clone();
+                                move |_| move_category(1)
+                            },
+                            Svg { icon: Icon::ChevronDown }
+                        }
+                        button { class: "quiet", onclick: move |_| renaming.set(true), "Rename" }
+                        button {
+                            class: if confirm_delete() { "danger-button" } else { "icon-button danger" },
+                            aria_label: "Delete category {category.name}",
+                            title: "Delete category and its channels",
+                            onclick: delete,
+                            Svg { icon: Icon::Trash }
+                            if confirm_delete() { "Delete with its channels" }
+                        }
+                    }
+                }
+            }
+            ul { class: "settings-list",
+                for (position, channel) in inside.into_iter().enumerate() {
+                    ChannelRow {
+                        key: "{channel.id}",
+                        connection: connection.clone(),
+                        channel,
+                        category_id,
+                        position,
+                        channel_ids: channel_ids.clone(),
+                        can_channels,
+                        problem,
+                    }
+                }
+            }
+            if can_channels {
+                div { class: "add-member card-body",
+                    select {
+                        aria_label: "New channel type",
+                        onchange: move |event| {
+                            new_kind.set(if event.value() == "VOICE" { ChannelType::Voice } else { ChannelType::Text });
+                        },
+                        option { value: "TEXT", selected: new_kind() == ChannelType::Text, "Text" }
+                        option { value: "VOICE", selected: new_kind() == ChannelType::Voice, "Voice" }
+                    }
+                    input {
+                        aria_label: "New channel name in {category.name}",
+                        placeholder: "Add a channel…",
+                        maxlength: "27",
+                        value: "{new_name}",
+                        oninput: move |event| new_name.set(event.value()),
+                    }
+                    button { class: "quiet", disabled: !new_ok, onclick: add_channel,
+                        Svg { icon: Icon::Plus }
+                        "Add"
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn ChannelRow(
+    connection: Connection,
+    channel: Channel,
+    category_id: i64,
+    position: usize,
+    channel_ids: Vec<i64>,
+    can_channels: bool,
+    problem: Problem,
+) -> Element {
+    let mut editing = use_signal(|| false);
+    let mut confirm_delete = use_signal(|| false);
+    let mut name = use_signal(|| channel.name.clone());
+    let mut topic = use_signal(|| channel.topic.clone().unwrap_or_default());
+    let mut private = use_signal(|| channel.private);
+    let channel_id = channel.id;
+    let session = connection.session.clone();
+
+    let run = move |call: std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<(), accordance_api::Error>>>,
+    >| {
+        let mut problem = problem;
+        problem.set(None);
+        spawn(async move {
+            if let Err(error) = call.await {
+                problem.set(Some(error.to_string()));
+            }
+        });
+    };
+    let move_channel = {
+        let session = session.clone();
+        let ids = channel_ids.clone();
+        move |step: isize| {
+            if let Some(order) = moved(&ids, position, step) {
+                let session = session.clone();
+                run(Box::pin(async move {
+                    session.reorder_channels(category_id, &order).await
+                }));
+            }
+        }
+    };
+    let save = {
+        let session = session.clone();
+        let original = channel.clone();
+        move |_| {
+            let session = session.clone();
+            let new_name = name.read().trim().to_owned();
+            let new_topic = topic.read().trim().to_owned();
+            let new_private = private();
+            let original = original.clone();
+            editing.set(false);
+            run(Box::pin(async move {
+                let name = (new_name != original.name).then_some(new_name.as_str());
+                let topic = (new_topic != original.topic.clone().unwrap_or_default())
+                    .then_some((!new_topic.is_empty()).then_some(new_topic.as_str()));
+                let private = (new_private != original.private).then_some(new_private);
+                if name.is_none() && topic.is_none() && private.is_none() {
+                    return Ok(());
+                }
+                session
+                    .update_channel(channel_id, name, topic, private)
+                    .await
+            }));
+        }
+    };
+    let delete = {
+        let session = session.clone();
+        move |_| {
+            if !confirm_delete() {
+                confirm_delete.set(true);
+                return;
+            }
+            let session = session.clone();
+            run(Box::pin(
+                async move { session.delete_channel(channel_id).await },
+            ));
+        }
+    };
+    let name_ok = (2..=27).contains(&name.read().trim().chars().count());
+    let topic_ok = topic.read().trim().chars().count() <= 128;
+
+    rsx! {
+        li { class: "list-row",
+            span { class: "list-icon", Svg { icon: channel_icon(channel.kind) } }
+            if editing() {
+                span { class: "list-main channel-edit",
+                    input {
+                        aria_label: "Channel name",
+                        maxlength: "27",
+                        value: "{name}",
+                        oninput: move |event| name.set(event.value()),
+                    }
+                    if channel.kind == ChannelType::Text {
+                        input {
+                            aria_label: "Topic",
+                            placeholder: "Topic (optional)",
+                            maxlength: "128",
+                            value: "{topic}",
+                            oninput: move |event| topic.set(event.value()),
+                        }
+                    }
+                    label { class: "check",
+                        input {
+                            r#type: "checkbox",
+                            checked: private(),
+                            onchange: move |event| private.set(event.checked()),
+                        }
+                        "Private: only roles and members given access see it"
+                    }
+                }
+                button { class: "quiet", onclick: move |_| editing.set(false), "Cancel" }
+                button { class: "primary", disabled: !name_ok || !topic_ok, onclick: save, "Save" }
+            } else {
+                span { class: "list-main",
+                    strong { "{channel.name}" }
+                    if let Some(text) = channel.topic.clone().filter(|text| !text.is_empty()) {
+                        small { class: "secondary", "{text}" }
+                    }
+                }
+                if channel.private {
+                    span { class: "chip", "Private" }
+                }
+                if can_channels {
+                    button {
+                        class: "icon-button",
+                        aria_label: "Move {channel.name} up",
+                        title: "Move up",
+                        disabled: position == 0,
+                        onclick: {
+                            let move_channel = move_channel.clone();
+                            move |_| move_channel(-1)
+                        },
+                        Svg { icon: Icon::ChevronUp }
+                    }
+                    button {
+                        class: "icon-button",
+                        aria_label: "Move {channel.name} down",
+                        title: "Move down",
+                        disabled: position + 1 >= channel_ids.len(),
+                        onclick: {
+                            let move_channel = move_channel.clone();
+                            move |_| move_channel(1)
+                        },
+                        Svg { icon: Icon::ChevronDown }
+                    }
+                    button { class: "quiet", onclick: move |_| editing.set(true), "Edit" }
+                    button {
+                        class: if confirm_delete() { "danger-button" } else { "icon-button danger" },
+                        aria_label: "Delete channel {channel.name}",
+                        title: "Delete channel",
+                        onclick: delete,
+                        Svg { icon: Icon::Trash }
+                        if confirm_delete() { "Confirm delete" }
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2333,6 +2790,14 @@ mod tests {
         assert_eq!(storage_value(hours, "24"), Ok(Value::from(86_400)));
         assert!(storage_value(hours, "200").is_err());
         assert_eq!(human_size(3 * 1024 * 1024 * 1024), "3.0 GiB");
+    }
+
+    #[test]
+    fn moving_items() {
+        assert_eq!(moved(&[1, 2, 3], 1, -1), Some(vec![2, 1, 3]));
+        assert_eq!(moved(&[1, 2, 3], 1, 1), Some(vec![1, 3, 2]));
+        assert_eq!(moved(&[1, 2, 3], 0, -1), None);
+        assert_eq!(moved(&[1, 2, 3], 2, 1), None);
     }
 
     #[test]

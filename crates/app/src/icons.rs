@@ -34,6 +34,8 @@ pub enum Icon {
     Users,
     ChevronRight,
     ChevronLeft,
+    ChevronUp,
+    ChevronDown,
     Gavel,
     Smile,
     Database,
@@ -126,6 +128,8 @@ impl Icon {
             ],
             Icon::ChevronRight => &["M9 6l6 6-6 6"],
             Icon::ChevronLeft => &["M15 6l-6 6 6 6"],
+            Icon::ChevronUp => &["M6 15l6-6 6 6"],
+            Icon::ChevronDown => &["M6 9l6 6 6-6"],
             Icon::Gavel => &[
                 "M14 13l-7.5 7.5a2.1 2.1 0 0 1-3-3L11 10",
                 "M16 16l6-6",

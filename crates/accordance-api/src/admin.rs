@@ -2,7 +2,10 @@
 //! server checks (MANAGE_SETTINGS, MANAGE_ROLES, ...); the app shows a page only to
 //! members who hold it.
 
-use crate::{Error, NO_INPUT, Session, types::MessageFile};
+use crate::{
+    Error, NO_INPUT, Session,
+    types::{ChannelType, MessageFile},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -165,6 +168,105 @@ pub struct DiskMetrics {
 }
 
 impl Session {
+    /// MANAGE_CHANNELS: a channel at the end of a category; answers its id
+    pub async fn create_channel(
+        &self,
+        kind: ChannelType,
+        name: &str,
+        category_id: i64,
+    ) -> Result<i64, Error> {
+        self.client
+            .mutation(
+                "channels.add",
+                Some(json!({ "type": kind, "name": name, "categoryId": category_id })),
+            )
+            .await
+    }
+
+    /// only the values given change; `topic: Some(None)` clears the topic
+    pub async fn update_channel(
+        &self,
+        channel_id: i64,
+        name: Option<&str>,
+        topic: Option<Option<&str>>,
+        private: Option<bool>,
+    ) -> Result<(), Error> {
+        let mut input = json!({ "channelId": channel_id });
+        if let Some(name) = name {
+            input["name"] = json!(name);
+        }
+        if let Some(topic) = topic {
+            input["topic"] = json!(topic);
+        }
+        if let Some(private) = private {
+            input["private"] = json!(private);
+        }
+        self.client
+            .mutation::<Value>("channels.update", Some(input))
+            .await?;
+        Ok(())
+    }
+
+    pub async fn delete_channel(&self, channel_id: i64) -> Result<(), Error> {
+        self.client
+            .mutation::<Value>("channels.delete", Some(json!({ "channelId": channel_id })))
+            .await?;
+        Ok(())
+    }
+
+    /// the category's channels in their new order (channels from elsewhere move in)
+    pub async fn reorder_channels(
+        &self,
+        category_id: i64,
+        channel_ids: &[i64],
+    ) -> Result<(), Error> {
+        self.client
+            .mutation::<Value>(
+                "channels.reorder",
+                Some(json!({ "categoryId": category_id, "channelIds": channel_ids })),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// MANAGE_CATEGORIES; answers the new category's id
+    pub async fn create_category(&self, name: &str) -> Result<i64, Error> {
+        self.client
+            .mutation("categories.add", Some(json!({ "name": name })))
+            .await
+    }
+
+    pub async fn rename_category(&self, category_id: i64, name: &str) -> Result<(), Error> {
+        self.client
+            .mutation::<Value>(
+                "categories.update",
+                Some(json!({ "categoryId": category_id, "name": name })),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// deletes the category and every channel in it
+    pub async fn delete_category(&self, category_id: i64) -> Result<(), Error> {
+        self.client
+            .mutation::<Value>(
+                "categories.delete",
+                Some(json!({ "categoryId": category_id })),
+            )
+            .await?;
+        Ok(())
+    }
+
+    pub async fn reorder_categories(&self, category_ids: &[i64]) -> Result<(), Error> {
+        self.client
+            .mutation::<Value>(
+                "categories.reorder",
+                Some(json!({ "categoryIds": category_ids })),
+            )
+            .await?;
+        Ok(())
+    }
+
     pub async fn storage_overview(&self) -> Result<StorageOverview, Error> {
         self.client
             .query("others.getStorageSettings", NO_INPUT)
