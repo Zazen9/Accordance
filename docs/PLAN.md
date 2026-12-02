@@ -2392,6 +2392,8 @@ quality if the stream falls back to 1080p30.
   `p384/.cargo-ok: File exists`. The parallel web and native stages shared
   writable cache mounts while Cargo's lock file lived outside them. The
   Dockerfile now isolates caches by stage and architecture and locks each cache.
+  A cold local build also hit the Dioxus metadata timeout during dependency
+  downloads, so Cargo fetches the locked dependencies explicitly before Dioxus.
   Next: rerun the Docker publish workflow from the updated commit.
 
 - 2026-12-02: Bundled the 11 website guides for offline browsing from an

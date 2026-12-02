@@ -34,6 +34,7 @@ RUN --mount=type=cache,id=accordance-web-registry-${BUILDARCH},target=/usr/local
     --mount=type=cache,id=accordance-web-target-${BUILDARCH},target=/src/target,sharing=locked \
     rm -rf /src/target/dx/accordance/release/web/public \
     && cd crates/app \
+    && cargo fetch --locked \
     && dx build --locked --release --platform web \
     && cp -r /src/target/dx/accordance/release/web/public /web
 
