@@ -504,12 +504,21 @@ Mark the step being worked on with **(in progress)**.
           hosts and the sign-in screen warns on `http://` LAN servers. The React
           client in `../accordance` is not changed. `docs/REVERSE_PROXY.md`,
           `docker/compose.yaml` and `docker/Caddyfile` are the example.
-          **Remaining for F**: the end-to-end test through Caddy over HTTPS
-          (needs the `caddy:2` image, waiting for the user's OK to download),
-          and switching the client WebSocket from bundled Mozilla roots
-          (`rustls-tls-webpki-roots`) to the system's trusted certificates, as
-          its HTTPS already does, so self-hosted certificate authorities work
-          and the local test certificate can be trusted.
+          End-to-end through Caddy (2026-12-01): the client WebSocket now trusts
+          the system's certificates plus the bundled Mozilla list (it used only
+          the bundled list), so self-hosted certificate authorities work. With
+          the Rust server behind `caddy:2` serving `https://localhost:8443` from
+          Caddy's local CA (`SSL_CERT_FILE` holding the system bundle plus that
+          root): responses carried HSTS over HTTP/2; all three `accordance-api`
+          live tests (sign-in, join, token renewal, voice join) and both
+          `voice-engine` live tests (a listener hears the speaker, screen share
+          start/stop/start) passed over HTTPS and WSS, with media on the
+          directly published port. The test Caddyfile is the scratchpad
+          `caddy-test/Caddyfile`. Running the live suites back to back hits the
+          5-per-minute login limit; restart the server between them.
+          **Left for the user to test (their call)**: chat and the desktop and
+          web apps through a real proxy with a public certificate. When that
+          passes, F is done.
       - **E. Web and identity**: serving the web interface at `/` with
         `/manifest.json`, and OIDC sign-in (`/oidc/login`, `/oidc/callback`,
         `/oidc/exchange`, `/oidc/backchannel-logout`) through the
@@ -2137,6 +2146,9 @@ quality if the stream falls back to 1080p30.
 
 ## Status log
 
+- 2026-12-01: S4.F: sign-in and calls pass through Caddy over HTTPS; the client
+  WebSocket trusts system certificates. Chat and the apps through a real proxy are
+  left for the user to test.
 - 2026-12-01: S4.F: server transport rules, client address rule and the reverse
   proxy example done; the end-to-end proxy test remains.
 - 2026-12-01: The user asked for a simple config file editable alongside the admin

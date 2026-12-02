@@ -25,7 +25,9 @@ tracing = "0.1"
 # native only
 libwebrtc = "0.4.2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
-tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
+# system certificates first (self-hosted authorities, as reqwest's HTTPS uses), with
+# the bundled Mozilla list for systems whose store is empty
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots", "rustls-tls-webpki-roots"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 
 # web only
