@@ -14,7 +14,7 @@ pub struct SessionDetails {
     pub last_active_at: i64,
     pub voice_channel_id: Option<i64>,
     pub ip: Option<IpAddr>,
-    // Live geolocation needs an external lookup and is deferred to the login-history work.
+    // always null: the reference's outside IP location lookup was dropped
     pub location: Option<()>,
     os: Option<String>,
     device: Option<String>,
@@ -58,7 +58,7 @@ impl SessionDetails {
 }
 
 /// Common browser and desktop user agents. Unknown fields stay null.
-fn describe_agent(agent: &str) -> (Option<String>, Option<String>, Option<String>) {
+pub fn describe_agent(agent: &str) -> (Option<String>, Option<String>, Option<String>) {
     if agent.is_empty() {
         return (None, None, None);
     }

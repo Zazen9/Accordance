@@ -1028,20 +1028,25 @@ async fn join_server(session: &Session, input: Option<Value>) -> Result<Value> {
 }
 
 /// `enqueueLogin`, off the request path: the join in the user's login history (which
-/// also decides `showWelcomeDialog`). The reference server adds the operating system and
-/// device from the user agent and location from an IP lookup service; neither is ported
+/// also decides `showWelcomeDialog`), with the operating system and device from the user
+/// agent. The reference also asks an outside IP lookup service for the location; that
+/// was dropped (the user's call), so the location columns stay empty
 fn record_login(session: &Session) {
     let pool = session.state.pool.clone();
     let user_id = session.user.id;
     let ip = session.address.ip().to_canonical().to_string();
-    let user_agent = session.user_agent.clone();
+    let user_agent = session.user_agent.clone().filter(|agent| !agent.is_empty());
+    let (os, device, _) =
+        crate::sessions::describe_agent(user_agent.as_deref().unwrap_or_default());
 
     tokio::spawn(async move {
         let result = sqlx::query(
-            "INSERT INTO logins (user_id, ip, user_agent, created_at) VALUES (?, ?, ?, ?)",
+            "INSERT INTO logins (user_id, ip, os, device, user_agent, created_at) VALUES (?, ?, ?, ?, ?, ?)",
         )
         .bind(user_id)
         .bind(ip)
+        .bind(os)
+        .bind(device)
         .bind(user_agent)
         .bind(crate::db::now_millis())
         .execute(&pool)

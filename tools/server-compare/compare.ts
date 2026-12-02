@@ -64,7 +64,11 @@ const connect = async (base: string, loginIdentity = identity, loginPassword = p
     body: JSON.stringify({ identity: loginIdentity, password: loginPassword })
   });
   const { token } = (await response.json()) as { token: string };
-  const ws = new WebSocket(`${base.replace(/^http/, 'ws')}/?connectionParams=1`);
+  // COMPARE_USER_AGENT: the user agent the socket sends, for the sign-in history
+  const userAgent = process.env.COMPARE_USER_AGENT;
+  const ws = userAgent
+    ? new WebSocket(`${base.replace(/^http/, 'ws')}/?connectionParams=1`, { headers: { 'user-agent': userAgent } } as never)
+    : new WebSocket(`${base.replace(/^http/, 'ws')}/?connectionParams=1`);
   let nextId = 1;
   const pending = new Map<number, (value: unknown) => void>();
 

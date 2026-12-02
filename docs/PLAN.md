@@ -446,8 +446,20 @@ Mark the step being worked on with **(in progress)**.
           server process, so the worker CPU and memory fields would be null (the
           reference's value when it cannot read the worker); process and system
           figures would come from `/proc` on Linux.
-        - **Next in D: login history details**, which needs the user's decision
-          on login location lookups (below) first. Then slice E or F.
+        - **Login history details done (2026-12-01)**: each join's `logins` row
+          now carries the OS and device parsed from the user agent (the same
+          parser as session details). **Decision (the user's, 2026-12-01): the
+          outside IP location lookup is dropped**, so the location columns stay
+          empty and session `location` is always null. Compared on copies with
+          no user agent, a Windows Chrome agent and an iPhone Safari agent: OS,
+          device and user agent identical. Deliberate difference: for a loopback
+          or private client the reference stores the machine's public address
+          (looked up from the same outside service) and its city; Rust stores
+          the real client address. `compare.ts` takes `COMPARE_USER_AGENT`.
+        - **Slice D done except metrics** (deferred). **Next: slice F**
+          (transport encryption behind a reverse proxy, the ship gate for S6),
+          then E (web interface at `/`, which needs the decision on which client
+          it serves, and OIDC).
       - **F. Transport encryption behind a reverse proxy (ship gate for S6)**:
         TLS is terminated by the user's reverse proxy (Caddy, Traefik, nginx);
         the server keeps serving HTTP and WS behind it. Requests count as secure
@@ -470,9 +482,7 @@ Mark the step being worked on with **(in progress)**.
       - which client `/` serves: the React client as the reference does, the
         Rust web client, or both (React at `/`, Rust at `/rust/` as the current
         image does) (E);
-      - login location lookups: the reference asks an external IP information
-        service for each sign-in's city and country; keep, make optional, or
-        drop (D);
+      - login location lookups: **answered 2026-12-01, dropped** (D);
       - `others.getUpdate` and autoupdate: the reference updates its own
         binary, which does not apply to a Docker image; likely answer "no
         update" until releases exist (C).
@@ -2055,6 +2065,8 @@ quality if the stream falls back to 1080p30.
 
 ## Status log
 
+- 2026-12-01: The user dropped the login location lookup. S4.D: login history now
+  records OS and device; slice D done except metrics (deferred).
 - 2026-12-01: S4.D: orphaned file cleanup ported; metrics deferred (the user's
   call).
 - 2026-12-01: S4.D: activity log ported and matched the reference across the
