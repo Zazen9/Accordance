@@ -40,17 +40,15 @@ Always current: updated after every completed step, so work can resume from here
 session ends without warning (usage limits, crashes). Each step names what "done" means.
 Mark the step being worked on with **(in progress)**.
 
-- **Resume here (2026-12-02): admin screens in the Rust client, slice 7b channel
-  permissions (next, the last part).** This is S6 blocker 1 (see S6 under the Rust
-  server item). Slices 1 to 6 and 7a (live channels and the Channels page) are done.
-  7b: channel permission overrides for roles and members on `VIEW_CHANNEL`,
-  `SEND_MESSAGES`, `JOIN`, `SPEAK`, `SHARE_SCREEN`, `WEBCAM`
-  (`channels.getPermissions`, `channels.updatePermissions` with `isCreate` for a new
-  target, `channels.deletePermissions`), MANAGE_CHANNEL_PERMISSIONS, opened from each
-  channel on the Channels page and from the Roles page's "Channel permissions"
-  button. Add the client calls to `crates/accordance-api/src/admin.rs`. Another
-  Claude session is working on a separate storage folder (`ACCORDANCE_STORAGE_PATH`)
-  in `crates/server`, `docker/` and `templates/`, and on sign-in field labels in
+- **Resume here (2026-12-02): the admin screens are built (S6 blocker 1).** All seven
+  slices are in the Rust client's Settings view (Overview, Channels with channel
+  permissions, Roles, Invites, Moderation, Emojis, Storage). Left: a browser check of
+  channel permissions (open a channel's Permissions, add the Member role, untick "Send
+  messages", save, confirm a member cannot post, remove the override), and the
+  category actions on the Channels page. Then the remaining S6 blockers: plugins (S5),
+  the user's manual ship checks, and the first GitHub workflow run. Another Claude
+  session is working on a separate storage folder (`ACCORDANCE_STORAGE_PATH`) in
+  `crates/server`, `docker/` and `templates/`, and on sign-in field labels in
   `crates/app/src/login.rs`; leave those files to it.
 - **Session handoff (2026-12-01, end of day)**:
   - Git: `main` is ahead of `origin/main` (not pushed; the user pushes). Two changes
@@ -651,7 +649,8 @@ Mark the step being worked on with **(in progress)**.
       - The user's manual ship checks are in the local `docs/POST_DEPLOY_TESTING.md`
         ("Rust server ship checks").
     - **Blockers, the user's decisions**:
-      1. Admin screens: **the user chose to add them to the Rust client**
+      1. Admin screens (**built 2026-12-02**, see the slices): **the user chose to
+         add them to the Rust client**
          (2026-12-01), in the Settings view of
          `docs/design/archsage-sapphire-voice-settings.png`, in slices:
          1. **(done 2026-12-01)** Settings view and Server › Overview: name and
@@ -719,7 +718,7 @@ Mark the step being worked on with **(in progress)**.
             upload limit as 2048 MiB), changes to 100 MiB and 5 files per message
             were stored, written to `config.ini` and logged, and "Saved." stays
             after the form reloads.
-         7. **(7a done 2026-12-02; 7b channel permissions next)** Channels.
+         7. **(done 2026-12-02; 7b not yet checked in the browser)** Channels.
             7a: the workspace now keeps channels and categories live from
             `channels.on*` and `categories.on*` (the sidebar used the sign-in
             snapshot, so admin changes would not have shown), ordered by category
@@ -737,6 +736,14 @@ Mark the step being worked on with **(in progress)**.
             commit also carries two small CSS rules another Claude session had
             written in `main.css` (a `.field-label` padding and the server name's
             wrapping); that session's matching `login.rs` change is left to it.
+            7b: channel permissions (MANAGE_CHANNEL_PERMISSIONS, which also shows
+            the Channels page): a Permissions button on each channel and the
+            design's "Channel permissions" button on the Roles page. The editor
+            lists each role's or member's override with a tick box per
+            permission (text channels show only "See the channel" and "Send
+            messages"; voice channels all six), Save and Remove, and adds a role
+            or member with nothing allowed (`isCreate`). Built, linted and unit
+            tested; not checked in the browser (the user was using the pane).
          Plugins stay hidden until S5; the Personal group (Account, Voice & Video,
          Appearance, Notifications, Hotkeys) comes after the server pages.
       2. Plugins (S5) are not ported: servers using plugins cannot switch.
@@ -2348,6 +2355,8 @@ quality if the stream falls back to 1080p30.
 
 ## Status log
 
+- 2026-12-02: Admin screens slice 7b (channel permissions) done; all admin screens
+  built. 7b not yet checked in the browser.
 - 2026-12-02: Admin screens slice 7a (live channels in the workspace, the Channels
   page) done.
 - 2026-12-02: Admin screens slice 6 (Storage) done.

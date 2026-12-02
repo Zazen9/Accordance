@@ -167,7 +167,95 @@ pub struct DiskMetrics {
     pub accordance_used_space: i64,
 }
 
+/// one row of a channel's permission overrides: a role's or a member's setting for
+/// one channel permission (`VIEW_CHANNEL`, `SEND_MESSAGES`, `JOIN`, `SPEAK`,
+/// `SHARE_SCREEN`, `WEBCAM`)
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionOverride {
+    #[serde(default)]
+    pub role_id: Option<i64>,
+    #[serde(default)]
+    pub user_id: Option<i64>,
+    pub permission: String,
+    pub allow: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ChannelPermissionLists {
+    role_permissions: Vec<PermissionOverride>,
+    user_permissions: Vec<PermissionOverride>,
+}
+
+/// whose override: a role or one member
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum OverrideTarget {
+    Role(i64),
+    Member(i64),
+}
+
+impl OverrideTarget {
+    fn input(self, channel_id: i64) -> Value {
+        match self {
+            OverrideTarget::Role(id) => json!({ "channelId": channel_id, "roleId": id }),
+            OverrideTarget::Member(id) => json!({ "channelId": channel_id, "userId": id }),
+        }
+    }
+}
+
 impl Session {
+    /// MANAGE_CHANNEL_PERMISSIONS: every override row of a channel
+    pub async fn channel_permissions(
+        &self,
+        channel_id: i64,
+    ) -> Result<Vec<PermissionOverride>, Error> {
+        let lists: ChannelPermissionLists = self
+            .client
+            .query(
+                "channels.getPermissions",
+                Some(json!({ "channelId": channel_id })),
+            )
+            .await?;
+        Ok(lists
+            .role_permissions
+            .into_iter()
+            .chain(lists.user_permissions)
+            .collect())
+    }
+
+    /// sets a target's override: the permissions named are allowed, the rest denied.
+    /// `create` adds a new target with nothing allowed
+    pub async fn set_channel_permissions(
+        &self,
+        channel_id: i64,
+        target: OverrideTarget,
+        allowed: &[String],
+        create: bool,
+    ) -> Result<(), Error> {
+        let mut input = target.input(channel_id);
+        input["permissions"] = json!(allowed);
+        if create {
+            input["isCreate"] = json!(true);
+        }
+        self.client
+            .mutation::<Value>("channels.updatePermissions", Some(input))
+            .await?;
+        Ok(())
+    }
+
+    /// removes a target's override, so the role's or member's usual rights apply again
+    pub async fn remove_channel_permissions(
+        &self,
+        channel_id: i64,
+        target: OverrideTarget,
+    ) -> Result<(), Error> {
+        self.client
+            .mutation::<Value>("channels.deletePermissions", Some(target.input(channel_id)))
+            .await?;
+        Ok(())
+    }
+
     /// MANAGE_CHANNELS: a channel at the end of a category; answers its id
     pub async fn create_channel(
         &self,

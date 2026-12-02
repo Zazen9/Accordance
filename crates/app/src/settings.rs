@@ -10,7 +10,8 @@ use crate::{
     icons::{Icon, Svg},
 };
 use accordance_api::{
-    AdminMember, GeneralSettings, Invite, MemberSession, NewInvite, RoleDetails, RoleUpdate,
+    AdminMember, GeneralSettings, Invite, MemberSession, NewInvite, OverrideTarget, RoleDetails,
+    RoleUpdate,
     types::{Category, Channel, ChannelType, OWNER_ROLE_ID, PublicUser},
 };
 use dioxus::prelude::*;
@@ -90,7 +91,9 @@ pub fn available_pages(connection: &Connection) -> Vec<SettingsPage> {
         .copied()
         .filter(|page| {
             connection.server.can(page.permission())
-                || (*page == SettingsPage::Channels && connection.server.can("MANAGE_CATEGORIES"))
+                || (*page == SettingsPage::Channels
+                    && (connection.server.can("MANAGE_CATEGORIES")
+                        || connection.server.can("MANAGE_CHANNEL_PERMISSIONS")))
         })
         .collect()
 }
@@ -140,10 +143,14 @@ pub fn SettingsView(
                         OverviewPage { connection: connection.clone(), branding, on_edit_branding }
                     },
                     SettingsPage::Channels => rsx! {
-                        ChannelsPage { connection: connection.clone(), channels, categories }
+                        ChannelsPage { connection: connection.clone(), channels, categories, members }
                     },
                     SettingsPage::Roles => rsx! {
-                        RolesPage { connection: connection.clone(), members }
+                        RolesPage {
+                            connection: connection.clone(),
+                            members,
+                            on_channel_permissions: move |_| on_page.call(SettingsPage::Channels),
+                        }
                     },
                     SettingsPage::Invites => rsx! {
                         InvitesPage { connection: connection.clone() }
@@ -775,7 +782,11 @@ fn role_icon(role: &RoleDetails) -> Icon {
 }
 
 #[component]
-fn RolesPage(connection: Connection, members: Members) -> Element {
+fn RolesPage(
+    connection: Connection,
+    members: Members,
+    on_channel_permissions: EventHandler<()>,
+) -> Element {
     let session = connection.session.clone();
     let mut roles = use_resource(move || {
         let session = session.clone();
@@ -830,6 +841,15 @@ fn RolesPage(connection: Connection, members: Members) -> Element {
             div {
                 h2 { "Roles" }
                 p { class: "secondary", "Manage server roles and their permissions." }
+            }
+            if connection.server.can("MANAGE_CHANNEL_PERMISSIONS") {
+                button {
+                    class: "quiet",
+                    title: "Per-channel access for roles and members, on the Channels page",
+                    onclick: move |_| on_channel_permissions.call(()),
+                    Svg { icon: Icon::Sliders }
+                    "Channel permissions"
+                }
             }
         }
         ul { class: "settings-card settings-list",
@@ -2312,11 +2332,30 @@ fn channel_icon(kind: ChannelType) -> Icon {
 type Problem = Signal<Option<String>>;
 
 #[component]
-fn ChannelsPage(connection: Connection, channels: Channels, categories: Categories) -> Element {
+fn ChannelsPage(
+    connection: Connection,
+    channels: Channels,
+    categories: Categories,
+    members: Members,
+) -> Element {
     let can_channels = connection.server.can("MANAGE_CHANNELS");
     let can_categories = connection.server.can("MANAGE_CATEGORIES");
+    let can_permissions = connection.server.can("MANAGE_CHANNEL_PERMISSIONS");
     let problem: Problem = use_signal(|| None);
     let mut new_category = use_signal(String::new);
+    let mut permissions_for = use_signal(|| None::<i64>);
+
+    if let Some(channel) = permissions_for().and_then(|id| channels.read().get(&id).cloned()) {
+        return rsx! {
+            ChannelPermissionsEditor {
+                key: "{channel.id}",
+                connection,
+                channel,
+                members,
+                on_back: move |_| permissions_for.set(None),
+            }
+        };
+    }
 
     let mut ordered: Vec<Category> = categories.read().values().cloned().collect();
     ordered.sort_by_key(|category| (category.position, category.id));
@@ -2359,6 +2398,8 @@ fn ChannelsPage(connection: Connection, channels: Channels, categories: Categori
                 category_ids: category_ids.clone(),
                 can_channels,
                 can_categories,
+                can_permissions,
+                on_permissions: move |id| permissions_for.set(Some(id)),
                 problem,
             }
         }
@@ -2393,6 +2434,8 @@ fn CategoryCard(
     category_ids: Vec<i64>,
     can_channels: bool,
     can_categories: bool,
+    can_permissions: bool,
+    on_permissions: EventHandler<i64>,
     problem: Problem,
 ) -> Element {
     let mut renaming = use_signal(|| false);
@@ -2539,6 +2582,8 @@ fn CategoryCard(
                         position,
                         channel_ids: channel_ids.clone(),
                         can_channels,
+                        can_permissions,
+                        on_permissions,
                         problem,
                     }
                 }
@@ -2578,6 +2623,8 @@ fn ChannelRow(
     position: usize,
     channel_ids: Vec<i64>,
     can_channels: bool,
+    can_permissions: bool,
+    on_permissions: EventHandler<i64>,
     problem: Problem,
 ) -> Element {
     let mut editing = use_signal(|| false);
@@ -2692,6 +2739,14 @@ fn ChannelRow(
                 if channel.private {
                     span { class: "chip", "Private" }
                 }
+                if can_permissions {
+                    button {
+                        class: "quiet",
+                        title: "Who can see and use this channel",
+                        onclick: move |_| on_permissions.call(channel_id),
+                        "Permissions"
+                    }
+                }
                 if can_channels {
                     button {
                         class: "icon-button",
@@ -2725,6 +2780,267 @@ fn ChannelRow(
                         if confirm_delete() { "Confirm delete" }
                     }
                 }
+            }
+        }
+    }
+}
+
+/// channel permissions: (name, label, voice channels only)
+const CHANNEL_PERMISSIONS: &[(&str, &str, bool)] = &[
+    ("VIEW_CHANNEL", "See the channel", false),
+    ("SEND_MESSAGES", "Send messages", false),
+    ("JOIN", "Join the call", true),
+    ("SPEAK", "Speak", true),
+    ("SHARE_SCREEN", "Share screen", true),
+    ("WEBCAM", "Use a camera", true),
+];
+
+#[component]
+fn ChannelPermissionsEditor(
+    connection: Connection,
+    channel: Channel,
+    members: Members,
+    on_back: EventHandler<()>,
+) -> Element {
+    let channel_id = channel.id;
+    let session = connection.session.clone();
+    let mut rows = use_resource(move || {
+        let session = session.clone();
+        async move {
+            session
+                .channel_permissions(channel_id)
+                .await
+                .map_err(|error| error.to_string())
+        }
+    });
+    let mut adding = use_signal(String::new);
+    let mut problem = use_signal(|| None::<String>);
+
+    let roles: BTreeMap<i64, String> = connection
+        .server
+        .roles
+        .iter()
+        .filter(|role| role.id != OWNER_ROLE_ID)
+        .map(|role| (role.id, role.name.clone()))
+        .collect();
+    let target_name = {
+        let roles = roles.clone();
+        move |target: OverrideTarget| match target {
+            OverrideTarget::Role(id) => format!(
+                "Role: {}",
+                roles.get(&id).cloned().unwrap_or_else(|| format!("#{id}"))
+            ),
+            OverrideTarget::Member(id) => members
+                .read()
+                .get(&id)
+                .map(|member| member.name.clone())
+                .unwrap_or_else(|| format!("Member #{id}")),
+        }
+    };
+
+    let current = rows.read().clone();
+    let list = match current {
+        None => return rsx! { p { class: "secondary", "Loading…" } },
+        Some(Err(message)) => return rsx! { p { class: "error", role: "alert", "{message}" } },
+        Some(Ok(list)) => list,
+    };
+
+    // each target's allowed permissions
+    let mut targets: BTreeMap<OverrideTarget, Vec<String>> = BTreeMap::new();
+    for row in &list {
+        let target = match (row.role_id, row.user_id) {
+            (Some(id), _) => OverrideTarget::Role(id),
+            (_, Some(id)) => OverrideTarget::Member(id),
+            _ => continue,
+        };
+        let allowed = targets.entry(target).or_default();
+        if row.allow {
+            allowed.push(row.permission.clone());
+        }
+    }
+    let shown: Vec<(&str, &str)> = CHANNEL_PERMISSIONS
+        .iter()
+        .filter(|(_, _, voice_only)| channel.kind == ChannelType::Voice || !voice_only)
+        .map(|(name, label, _)| (*name, *label))
+        .collect();
+
+    let add = {
+        let session = connection.session.clone();
+        move |_| {
+            let choice = adding.read().clone();
+            let target = if let Some(id) = choice.strip_prefix("role:") {
+                id.parse().ok().map(OverrideTarget::Role)
+            } else {
+                choice
+                    .strip_prefix("member:")
+                    .and_then(|id| id.parse().ok())
+                    .map(OverrideTarget::Member)
+            };
+            let Some(target) = target else { return };
+            let session = session.clone();
+            adding.set(String::new());
+            problem.set(None);
+            spawn(async move {
+                match session
+                    .set_channel_permissions(channel_id, target, &[], true)
+                    .await
+                {
+                    Ok(()) => rows.restart(),
+                    Err(error) => problem.set(Some(error.to_string())),
+                }
+            });
+        }
+    };
+
+    rsx! {
+        header { class: "settings-header",
+            div {
+                button {
+                    class: "link-back",
+                    onclick: move |_| on_back.call(()),
+                    Svg { icon: Icon::ChevronLeft, size: 16 }
+                    "Channels"
+                }
+                h2 {
+                    Svg { icon: channel_icon(channel.kind) }
+                    " {channel.name}"
+                }
+                p { class: "secondary",
+                    if channel.private {
+                        "Private: only the roles and members below with \"See the channel\" can find it."
+                    } else {
+                        "Overrides here replace a role's or member's usual rights in this channel."
+                    }
+                }
+            }
+        }
+        if let Some(message) = problem() {
+            p { class: "error", role: "alert", "{message}" }
+        }
+        if targets.is_empty() {
+            p { class: "secondary", "No overrides: everyone's usual rights apply." }
+        }
+        for (target, allowed) in targets.clone() {
+            OverrideCard {
+                key: "{target:?}",
+                connection: connection.clone(),
+                channel_id,
+                target,
+                name: target_name.clone()(target),
+                allowed,
+                shown: shown.iter().map(|(name, label)| (name.to_string(), label.to_string())).collect::<Vec<_>>(),
+                on_changed: move |_| rows.restart(),
+            }
+        }
+        section { class: "settings-card add-member card-body",
+            select {
+                aria_label: "Role or member to add",
+                onchange: move |event| adding.set(event.value()),
+                option { value: "", selected: adding.read().is_empty(), "Add a role or member…" }
+                for (id, name) in roles.iter().filter(|(id, _)| !targets.contains_key(&OverrideTarget::Role(**id))) {
+                    option { value: "role:{id}", "Role: {name}" }
+                }
+                for member in members.read().values().filter(|member| !targets.contains_key(&OverrideTarget::Member(member.id))) {
+                    option { value: "member:{member.id}", "{member.name}" }
+                }
+            }
+            button { class: "quiet", disabled: adding.read().is_empty(), onclick: add,
+                Svg { icon: Icon::Plus }
+                "Add"
+            }
+        }
+    }
+}
+
+#[component]
+fn OverrideCard(
+    connection: Connection,
+    channel_id: i64,
+    target: OverrideTarget,
+    name: String,
+    allowed: Vec<String>,
+    shown: Vec<(String, String)>,
+    on_changed: EventHandler<()>,
+) -> Element {
+    let mut granted = use_signal(|| allowed.clone());
+    let mut status = use_signal(|| None::<Result<&'static str, String>>);
+    let changed = *granted.read() != allowed;
+
+    let save = {
+        let session = connection.session.clone();
+        move |_| {
+            let session = session.clone();
+            let list = granted.read().clone();
+            status.set(None);
+            spawn(async move {
+                match session
+                    .set_channel_permissions(channel_id, target, &list, false)
+                    .await
+                {
+                    Ok(()) => {
+                        status.set(Some(Ok("Saved.")));
+                        on_changed.call(());
+                    }
+                    Err(error) => status.set(Some(Err(error.to_string()))),
+                }
+            });
+        }
+    };
+    let remove = {
+        let session = connection.session.clone();
+        move |_| {
+            let session = session.clone();
+            spawn(async move {
+                match session.remove_channel_permissions(channel_id, target).await {
+                    Ok(()) => on_changed.call(()),
+                    Err(error) => status.set(Some(Err(error.to_string()))),
+                }
+            });
+        }
+    };
+
+    rsx! {
+        section { class: "settings-card",
+            div { class: "list-row category-row",
+                span { class: "list-icon",
+                    Svg { icon: if matches!(target, OverrideTarget::Role(_)) { Icon::Shield } else { Icon::Users } }
+                }
+                strong { class: "list-main", "{name}" }
+                button {
+                    class: "quiet",
+                    title: "Remove this override; their usual rights apply again",
+                    onclick: remove,
+                    "Remove"
+                }
+            }
+            div { class: "permission-grid card-body",
+                for (permission, label) in shown {
+                    label { key: "{permission}", class: "check",
+                        input {
+                            r#type: "checkbox",
+                            checked: granted.read().contains(&permission),
+                            onchange: {
+                                let permission = permission.clone();
+                                move |event: FormEvent| {
+                                    let mut list = granted.write();
+                                    list.retain(|held| *held != permission);
+                                    if event.checked() {
+                                        list.push(permission.clone());
+                                    }
+                                }
+                            },
+                        }
+                        "{label}"
+                    }
+                }
+            }
+            div { class: "settings-actions card-body",
+                match status() {
+                    Some(Ok(message)) => rsx! { span { class: "secondary", role: "status", "{message}" } },
+                    Some(Err(message)) => rsx! { span { class: "error", role: "alert", "{message}" } },
+                    None => rsx! {},
+                }
+                button { class: "primary", disabled: !changed, onclick: save, "Save" }
             }
         }
     }
