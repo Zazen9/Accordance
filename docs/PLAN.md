@@ -51,11 +51,10 @@ Mark the step being worked on with **(in progress)**.
   `crates/accordance-api/src/admin.rs`. Then check in the browser, update this plan
   and commit. After that: slices 5 to 7.
 - **Session handoff (2026-12-01, end of day)**:
-  - Git: `main` is ahead of `origin/main` (not pushed; the user pushes). Two
-    uncommitted changes are not from this session and were left alone:
-    `.github/workflows/ci.yml` (frees runner disk, no debug info) and
-    `crates/server/src/db/seed.rs` (new servers named "Accordance" instead of the
-    reference's "Accordance Server").
+  - Git: `main` is ahead of `origin/main` (not pushed; the user pushes). Two changes
+    from another Claude session were committed at the user's request: CI frees
+    runner disk space and skips debug info, and new servers are seeded with the name
+    "Accordance" (the reference uses "Accordance Server"; a deliberate difference).
   - The user's manual tests: "Rust server ship checks" in the local
     `docs/POST_DEPLOY_TESTING.md` (HTTPS through a real proxy, a browser call using the
     DNS name, the web client at `/`, `config.ini` both ways, moving a production data
