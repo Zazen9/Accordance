@@ -377,10 +377,24 @@ Mark the step being worked on with **(in progress)**.
           the longest device-backed mount containing the data path, else the
           first device-backed mount (tmpfs, overlay and squashfs are skipped),
           read from `/proc/self/mounts` with `statvfs` in whole KiB.
-        - **Next:** port `others.updateServer` and `others.useSecretToken`
-          (claiming the server with the first-run token), comparing as owner,
-          member and a fresh account. Then `dms.close`, `files.delete`,
-          `files.deleteTemporary` and `files.refreshTokens`.
+        - `others.updateServer` and `others.useSecretToken` are implemented
+          (2026-12-01). `updateServer` checks `MANAGE_UPDATES` and does nothing,
+          as the reference does in Docker. `useSecretToken` compares the SHA-256
+          of the token with `settings.secret_token`, refuses existing owners, adds
+          the owner role, publishes the user update (no channel list change, as
+          the reference) and returns `showServerWizard`. The new `claim`
+          comparison is identical: permission error, wrong and non-string
+          tokens, a member claiming, an owner refused, `users.onUpdate` for both
+          accounts and the resulting owner rows. Comparison note: a development
+          reference build (`bun src/index.ts`) skips every tRPC rate limit and
+          `NODE_ENV=test` switches it to another database, so limits cannot be
+          compared that way; scenarios stay under them. Kill both comparison
+          servers before `reset-compare.sh`: a server left running keeps the
+          deleted database open.
+        - **Next:** `dms.close`, then `files.delete`, `files.deleteTemporary` and
+          `files.refreshTokens`, each compared as owner and member.
+          `others.getUpdate` waits for the decision below (it asks GitHub for
+          the latest release).
       - **D. Background work**: the activity log (every event the reference
         queues), the scheduled jobs (orphaned file cleanup, metrics sampling and
         rollup), `others.getMetrics`, and login history details.
@@ -1991,6 +2005,8 @@ quality if the stream falls back to 1080p30.
 
 ## Status log
 
+- 2026-12-01: S4.C: `others.updateServer` and `others.useSecretToken` ported and
+  matched the reference (`compare.ts ... claim`).
 - 2026-12-01: S4.C: `others.getSettings` and `others.getStorageSettings` ported and
   matched the reference (`compare.ts ... settings`).
 - 2026-12-01: The user chose a reverse proxy for TLS and per-hop encryption only:

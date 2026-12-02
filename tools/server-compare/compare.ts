@@ -20,6 +20,11 @@
 //   access, and both accounts' role, user and channel events (writes; owner as channels)
 // - settings: others.getSettings and others.getStorageSettings as owner and as a member
 //   (read only; owner as channels). Disk usage that changes between calls is normalized
+// - claim: others.updateServer, and others.useSecretToken with bad input, a wrong token,
+//   a member claiming ownership and an owner claiming again, with both accounts' user
+//   events (writes; owner as channels, and settings.secret_token set to
+//   sha256('compare-secret') on both copies). Each account stays within the limit of two
+//   attempts: a development reference build skips rate limits
 // values that legitimately differ per call (handshake hashes, versions, tokens, signed
 // link expiries, presence, timestamps of rows written during the run, temporary file
 // ids and paths) are normalized before comparing
@@ -244,6 +249,28 @@ const run = async (base: string) => {
       results.memberGetSettings = await member.call('query', 'others.getSettings');
       results.memberGetStorageSettings = await member.call('query', 'others.getStorageSettings');
       console.error(base, JSON.stringify((results.getStorageSettings as any).result?.data?.diskMetrics));
+    } finally {
+      member.ws.close();
+    }
+  }
+
+  if (scenario === 'claim') {
+    const member = await connect(base, env.ACCORDANCE_TEST_IDENTITY_2, env.ACCORDANCE_TEST_PASSWORD_2);
+    try {
+      const handshake = await member.call('query', 'others.handshake');
+      await member.call('query', 'others.joinServer', { handshakeHash: handshake.result.data.handshakeHash });
+      results['owner users.onUpdate'] = await subscribe('users.onUpdate');
+      results['member users.onUpdate'] = await member.subscribe('users.onUpdate');
+      results.updateServer = await call('mutation', 'others.updateServer');
+      results.memberUpdateServer = await member.call('mutation', 'others.updateServer');
+      results.ownerWrongToken = await call('mutation', 'others.useSecretToken', { token: 'wrong' });
+      results.ownerClaim = await call('mutation', 'others.useSecretToken', { token: 'compare-secret' });
+      results.memberNumberToken = await member.call('mutation', 'others.useSecretToken', { token: 5 });
+      results.memberClaim = await member.call('mutation', 'others.useSecretToken', { token: 'compare-secret' });
+      results.memberSettingsAfter = await member.call('query', 'others.getSettings');
+      await Bun.sleep(150);
+      results.ownerEvents = events;
+      results.memberEvents = member.events;
     } finally {
       member.ws.close();
     }

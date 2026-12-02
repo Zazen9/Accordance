@@ -1,8 +1,15 @@
-//! Server administration procedures from `routers/others`: `getSettings` and
-//! `getStorageSettings`.
+//! Server administration procedures from `routers/others`: `getSettings`,
+//! `getStorageSettings`, `updateServer` and `useSecretToken`.
 
-use super::{Session, TrpcError};
-use crate::{permissions, settings, state::AppState};
+use super::{Session, TrpcError, error::invariant, validation};
+use crate::{
+    auth,
+    db::now_millis,
+    permissions, publishers,
+    queries::OWNER_ROLE_ID,
+    settings,
+    state::{AppState, events},
+};
 use serde_json::{Map, Value, json};
 use sqlx::Row;
 use std::path::{Path, PathBuf};
@@ -60,6 +67,65 @@ pub async fn get_storage_settings(session: &Session) -> Result<Value> {
         "diskMetrics": disk_metrics(state).await?,
         "pluginStorage": plugin_storage(state).await?,
     }))
+}
+
+/// `others.updateServer`: the reference updates its own binary only in a production
+/// build outside Docker and otherwise does nothing. This server is shipped as a Docker
+/// image (and standalone binaries without a self-updater yet), so it never updates itself
+pub async fn update_server(session: &Session) -> Result<()> {
+    permissions::needs_permission(&session.state.pool, session.user.id, "MANAGE_UPDATES").await
+}
+
+/// `others.useSecretToken`: claiming the server's owner role with the first-run token,
+/// whose SHA-256 is stored in `settings.secret_token`
+pub async fn use_secret_token(session: &Session, input: Option<Value>) -> Result<Value> {
+    let object = input
+        .as_ref()
+        .and_then(Value::as_object)
+        .ok_or_else(|| validation::invalid_type("object", input.as_ref(), json!([])))?;
+    let token = object.get("token");
+    let token = token
+        .and_then(Value::as_str)
+        .ok_or_else(|| validation::invalid_type("string", token, json!(["token"])))?;
+
+    let state = &session.state;
+    let settings = settings::get(state).await?;
+    let stored = settings.get("secretToken").and_then(Value::as_str);
+    invariant(
+        stored.is_some_and(|stored| auth::safe_compare(&auth::sha256_hex(token), stored)),
+        "FORBIDDEN",
+        "Invalid secret token",
+    )?;
+
+    let user_id = session.user.id;
+    let already_owner: Option<i64> = sqlx::query_scalar(
+        "SELECT user_id FROM user_roles WHERE user_id = ? AND role_id = ? LIMIT 1",
+    )
+    .bind(user_id)
+    .bind(OWNER_ROLE_ID)
+    .fetch_optional(&state.pool)
+    .await?;
+    invariant(
+        already_owner.is_none(),
+        "CONFLICT",
+        "You already have the owner role.",
+    )?;
+
+    sqlx::query("INSERT INTO user_roles (user_id, role_id, created_at) VALUES (?, ?, ?)")
+        .bind(user_id)
+        .bind(OWNER_ROLE_ID)
+        .bind(now_millis())
+        .execute(&state.pool)
+        .await?;
+
+    // as the reference: only the user update, no channel list change for the new owner
+    publishers::publish_user(state, user_id, events::USER_UPDATE).await?;
+
+    let completed = settings
+        .get("serverWizardCompleted")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    Ok(json!({ "showServerWizard": !completed }))
 }
 
 /// `getUsedFileQuota`: the size of every stored file

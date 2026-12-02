@@ -402,6 +402,8 @@ pub async fn call(
             | ("query", "others.getRateLimits")
             | ("query", "others.getSettings")
             | ("query", "others.getStorageSettings")
+            | ("mutation", "others.updateServer")
+            | ("mutation", "others.useSecretToken")
             | ("mutation", "others.updateRateLimits")
             | ("query", "roles.getAll")
             | ("mutation", "roles.add")
@@ -566,6 +568,10 @@ pub async fn call(
         "emojis.delete" => nothing(super::emojis::delete(session, parse(input)?).await),
         "others.getRateLimits" => others_get_rate_limits(session).await.map(Some),
         "others.getSettings" => super::server_admin::get_settings(session).await.map(Some),
+        "others.updateServer" => nothing(super::server_admin::update_server(session).await),
+        "others.useSecretToken" => super::server_admin::use_secret_token(session, input)
+            .await
+            .map(Some),
         "others.getStorageSettings" => super::server_admin::get_storage_settings(session)
             .await
             .map(Some),
