@@ -84,7 +84,7 @@ pub async fn run(pool: &SqlitePool) -> Result<(), sqlx::Error> {
         ) VALUES (?, ?, '', 0, ?, ?, 1, 1, 1, ?, ?, ?, ?, 10, 1, 0, 'prevent', 0, 1, 1, 1, 0, 1,
                   0, 3600, 0, 80, 1, ?, 10, 86400, 3)",
     )
-    .bind("Accordance Server")
+    .bind("Accordance")
     .bind("This is the default Accordance server description. Change me in the server settings!")
     .bind(uuid::Uuid::now_v7().to_string())
     .bind(sha256_hex(&original_token))
