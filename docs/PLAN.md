@@ -494,6 +494,22 @@ Mark the step being worked on with **(in progress)**.
         outside the proxy and already DTLS-SRTP. Done when the clients sign in,
         chat and call through the example proxy over HTTPS, and plain HTTP from
         a public address is refused.
+        - **F progress (2026-12-01)**: the server rules are done and checked
+          with simulated clients (loopback, LAN and public clients through a
+          trusted proxy over HTTP and HTTPS, `Forwarded: proto=https`, an
+          untrusted peer claiming HTTPS, `/healthz`, `allowInsecureHttp`).
+          New `[server] allowInsecureHttp` (`ACCORDANCE_ALLOW_INSECURE_HTTP`).
+          Local means loopback, private, link-local and 100.64/10 (Tailscale).
+          The Rust client (`ServerUrl::parse`) refuses `http://` to non-local
+          hosts and the sign-in screen warns on `http://` LAN servers. The React
+          client in `../accordance` is not changed. `docs/REVERSE_PROXY.md`,
+          `docker/compose.yaml` and `docker/Caddyfile` are the example.
+          **Remaining for F**: the end-to-end test through Caddy over HTTPS
+          (needs the `caddy:2` image, waiting for the user's OK to download),
+          and switching the client WebSocket from bundled Mozilla roots
+          (`rustls-tls-webpki-roots`) to the system's trusted certificates, as
+          its HTTPS already does, so self-hosted certificate authorities work
+          and the local test certificate can be trusted.
       - **E. Web and identity**: serving the web interface at `/` with
         `/manifest.json`, and OIDC sign-in (`/oidc/login`, `/oidc/callback`,
         `/oidc/exchange`, `/oidc/backchannel-logout`) through the
@@ -2121,6 +2137,8 @@ quality if the stream falls back to 1080p30.
 
 ## Status log
 
+- 2026-12-01: S4.F: server transport rules, client address rule and the reverse
+  proxy example done; the end-to-end proxy test remains.
 - 2026-12-01: The user asked for a simple config file editable alongside the admin
   panel: `config.ini` gains commented `[settings]` and `[storage]` sections kept in
   sync both ways.

@@ -1,0 +1,43 @@
+# Accordance behind Caddy. See docs/REVERSE_PROXY.md.
+#
+#   docker compose -f docker/compose.yaml up -d
+#
+# Caddy terminates HTTPS on 80/443 and forwards to the server over the private compose
+# network. The voice and video port is published directly: media is UDP/TCP outside
+# the proxy and is already encrypted (DTLS-SRTP).
+
+services:
+  accordance:
+    # the Rust server image; to build it here instead:
+    #   build: { context: .., dockerfile: docker/server.Dockerfile }
+    image: zazen9/accordance-rs:rust-server-dev
+    restart: unless-stopped
+    environment:
+      # your user and group IDs, so the data folder stays yours
+      PUID: "1000"
+      PGID: "1000"
+      # the address clients reach the media port on; empty looks the public address up
+      # ACCORDANCE_WEBRTC_ANNOUNCED_ADDRESS: chat.example.com
+    volumes:
+      - accordance-data:/home/bun/.config/accordance
+    ports:
+      # not 4991: HTTP only reaches the server through Caddy
+      - "40000:40000/udp"
+      - "40000:40000/tcp"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  accordance-data:
+  caddy-data:
+  caddy-config:
