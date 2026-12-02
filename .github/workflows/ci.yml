@@ -41,6 +41,17 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang pkg-config libasound2-dev libwebkit2gtk-4.1-dev libxdo-dev
 
+      # webrtc-sys ships a hermetic libc++ that needs clang 21 or later; Ubuntu 24.04 has 18
+      - name: Install clang 21
+        if: runner.os == 'Linux'
+        run: |
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc
+          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" | sudo tee /etc/apt/sources.list.d/llvm-21.list
+          sudo apt-get update
+          sudo apt-get install -y clang-21 lld-21
+          echo "CC=clang-21" >> "$GITHUB_ENV"
+          echo "CXX=clang++-21" >> "$GITHUB_ENV"
+
       # mediasoup-sys (the server's voice) installs its build tools with pip; the
       # runner's system Python is externally managed
       - name: Install Python for the mediasoup build
