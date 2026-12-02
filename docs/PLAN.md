@@ -112,11 +112,12 @@ Mark the step being worked on with **(in progress)**.
   AppImage fails on systems without the Debian WebKit helper path. The manual
   workflow now packages the Blitz desktop client with VA-API and checks that
   its window opens under Xvfb before uploading the artifact. A local CachyOS
-  XWayland launch reached the sign-in screen. Run **Linux x64
-  AppImage** on the updated branch and verify the downloaded artifact on
-  CachyOS, including chat editing, attachments, and device controls. Verify
+  XWayland launch reached the sign-in screen. Run **Linux AppImage** on the
+  updated branch and confirm both native jobs pass. Verify chat editing,
+  attachments, and device controls with the x64 artifact on CachyOS. Verify
   taskbar and title-bar icon display on Wayland after registering the launcher
-  and icon using the README's Linux AppImage instructions.
+  and icon using the README's Linux AppImage instructions. Install and test the
+  ARM64 artifact on an ARM64 desktop, including voice and screen sharing.
 - **Session handoff (2026-12-02, checkpoint)**:
   - Local changes are held back until the user says to push. New servers are seeded with
     the name "Accordance" (the reference uses "Accordance Server"; a deliberate
@@ -1486,9 +1487,10 @@ Mark the step being worked on with **(in progress)**.
   Next: start the local amd64 backend image once its build succeeds and repeat the chat
   flow at `/rust/index.html`, then run the same flow in the rebuilt AppImage.
 
-- Linux x64 packaging: the manual **Linux x64 AppImage** workflow builds the Blitz
-  desktop client with VA-API on Ubuntu 24.04 and uploads the AppImage and its SHA-256
-  checksum after a startup smoke test. Earlier WebKitGTK packaging on CachyOS x64 used
+- Linux AppImage packaging: the manual **Linux AppImage** workflow builds the Blitz
+  desktop client with VA-API on native Ubuntu 24.04 x64 and ARM64 runners and uploads
+  each AppImage and its SHA-256 checksum after a startup smoke test. Earlier
+  WebKitGTK packaging on CachyOS x64 used
   `dx bundle --locked --release
   --platform desktop --package-types appimage` with the pinned runtime produced an image
   that passed the runtime and checksum checks. Extraction confirmed the desktop binary
@@ -2771,6 +2773,8 @@ quality if the stream falls back to 1080p30.
   XDG data directory, and `desktop-file-validate` passed. Visual verification
   of the integrated launcher on Wayland remains open.
 
+- 2026-12-02: Added a native ARM64 job to the Linux AppImage workflow with its own
+  pinned runtime, startup smoke test, and artifact. CI and ARM64 desktop validation are pending.
 - 2026-12-02: Switched Linux AppImage packaging to Blitz with VA-API to avoid
   the WebKitGTK helper-path crash. On CachyOS x64, Dioxus CLI 0.7.10 bundled with
   `--renderer native --no-default-features --features "native vaapi"` and the

@@ -6,8 +6,9 @@ the web client at `/`. Desktop clients connect to the same server.
 
 ## Linux desktop AppImage
 
-Download the artifact from **Linux x64 AppImage** in GitHub Actions. Make
-`accordance-linux-x64.AppImage` executable and run it.
+Download the artifact for your architecture from **Linux AppImage** in GitHub Actions.
+Make `accordance-linux-x64.AppImage` or `accordance-linux-arm64.AppImage` executable
+and run it.
 
 On Wayland, use your desktop's AppImage integration if available so it can
 find the bundled launcher and icon. To register them manually, place the
@@ -16,7 +17,7 @@ the following commands in Bash. They use `desktop-file-install` and
 `xdg-icon-resource`, provided by `desktop-file-utils` and `xdg-utils`.
 
 ```bash
-appimage="$PWD/accordance-linux-x64.AppImage"
+appimage="$PWD/accordance-linux-x64.AppImage" # Use the arm64 filename on ARM64.
 chmod +x "$appimage"
 (
     set -e
