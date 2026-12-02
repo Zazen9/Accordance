@@ -61,6 +61,52 @@ impl ProxyRange {
     }
 }
 
+/// the socket peer is one of `server.trustedProxies`
+pub fn is_trusted(peer: IpAddr, trusted: &[ProxyRange]) -> bool {
+    let peer = peer.to_canonical();
+    trusted.iter().any(|range| range.contains(peer))
+}
+
+/// loopback, private, shared (CGNAT, as Tailscale uses) and link-local addresses:
+/// clients on the server's own machine or network
+pub fn is_local(address: IpAddr) -> bool {
+    match address.to_canonical() {
+        IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || (a == 100 && (64..128).contains(&b))
+        }
+        IpAddr::V6(v6) => {
+            let first = v6.segments()[0];
+            v6.is_loopback() || (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
+        }
+    }
+}
+
+/// the scheme the client used, as a trusted proxy reports it: `X-Forwarded-Proto`, else
+/// `proto=` in `Forwarded` (the first entry: the client side of the chain)
+pub fn forwarded_proto(headers: &HeaderMap) -> Option<String> {
+    if let Some(value) = headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+    {
+        return value
+            .split(',')
+            .next()
+            .map(|proto| proto.trim().to_ascii_lowercase());
+    }
+    let forwarded = headers.get("forwarded")?.to_str().ok()?;
+    let first = forwarded.split(',').next()?;
+    first.split(';').find_map(|pair| {
+        let (key, value) = pair.split_once('=')?;
+        key.trim()
+            .eq_ignore_ascii_case("proto")
+            .then(|| value.trim().trim_matches('"').to_ascii_lowercase())
+    })
+}
+
 fn normalize(input: &str) -> Option<IpAddr> {
     let mut value = input.trim();
     if value
@@ -149,6 +195,48 @@ pub fn resolve(peer: IpAddr, headers: &HeaderMap, trusted: &[ProxyRange]) -> IpA
 mod tests {
     use super::*;
     use axum::http::HeaderValue;
+
+    #[test]
+    fn local_addresses() {
+        for local in [
+            "127.0.0.1",
+            "10.1.2.3",
+            "172.20.0.5",
+            "192.168.1.9",
+            "100.101.102.103",
+            "169.254.1.1",
+            "::1",
+            "fd00::1",
+            "fe80::1",
+            "::ffff:192.168.1.2",
+        ] {
+            assert!(is_local(local.parse().unwrap()), "{local}");
+        }
+        for public in [
+            "8.8.8.8",
+            "100.128.0.1",
+            "172.32.0.1",
+            "2001:db8::1",
+            "::ffff:8.8.8.8",
+        ] {
+            assert!(!is_local(public.parse().unwrap()), "{public}");
+        }
+    }
+
+    #[test]
+    fn reads_the_forwarded_scheme() {
+        let mut headers = HeaderMap::new();
+        assert_eq!(forwarded_proto(&headers), None);
+        headers.insert(
+            "forwarded",
+            "for=1.2.3.4;proto=HTTPS, for=10.0.0.1;proto=http"
+                .parse()
+                .unwrap(),
+        );
+        assert_eq!(forwarded_proto(&headers).as_deref(), Some("https"));
+        headers.insert("x-forwarded-proto", "http, https".parse().unwrap());
+        assert_eq!(forwarded_proto(&headers).as_deref(), Some("http"));
+    }
 
     #[test]
     fn stops_at_the_first_untrusted_hop_from_the_right() {

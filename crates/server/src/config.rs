@@ -85,6 +85,8 @@ pub struct ServerConfig {
     pub backup_database: bool,
     pub trusted_proxies: Vec<crate::client_address::ProxyRange>,
     pub rate_limiters_enabled: bool,
+    /// plain HTTP from public addresses that did not come through a trusted proxy
+    pub allow_insecure_http: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -107,6 +109,7 @@ const DEFAULTS: &[(&str, &str, &str)] = &[
     ("server", "backupDatabase", "true"),
     ("server", "maxRequestBodyBytes", "262144"),
     ("server", "rateLimitersEnabled", "true"),
+    ("server", "allowInsecureHttp", "false"),
     ("oidc", "enabled", "false"),
     ("oidc", "issuer", ""),
     ("oidc", "clientId", ""),
@@ -193,6 +196,11 @@ const ENV_OVERRIDES: &[(&str, &str, &str)] = &[
         "ACCORDANCE_RATE_LIMITERS_ENABLED",
     ),
     ("server", "host", "ACCORDANCE_HOST"),
+    (
+        "server",
+        "allowInsecureHttp",
+        "ACCORDANCE_ALLOW_INSECURE_HTTP",
+    ),
     ("server", "port", "ACCORDANCE_PORT"),
     ("server", "debug", "ACCORDANCE_DEBUG"),
     ("server", "backupDatabase", "ACCORDANCE_BACKUP_DATABASE"),
@@ -248,15 +256,15 @@ pub fn load(paths: &Paths) -> Result<Config, String> {
         u16::try_from(number(section, key)?)
             .map_err(|_| format!("config: {section}.{key} is not a valid port"))
     };
-    let rate_limiters_enabled = match get("server", "rateLimitersEnabled")
-        .trim()
-        .to_ascii_lowercase()
-        .as_str()
-    {
-        "true" | "1" | "yes" | "on" => true,
-        "false" | "0" | "no" | "off" => false,
-        _ => return Err("config: server.rateLimitersEnabled must be a boolean".into()),
+    let boolean = |section: &str, key: &str| -> Result<bool, String> {
+        match get(section, key).trim().to_ascii_lowercase().as_str() {
+            "true" | "1" | "yes" | "on" => Ok(true),
+            "false" | "0" | "no" | "off" => Ok(false),
+            _ => Err(format!("config: {section}.{key} must be a boolean")),
+        }
     };
+    let rate_limiters_enabled = boolean("server", "rateLimitersEnabled")?;
+    let allow_insecure_http = boolean("server", "allowInsecureHttp")?;
     let env_proxies = env::var("ACCORDANCE_TRUSTED_PROXIES").ok();
     let configured: Vec<_> = if let Some(value) = env_proxies.as_deref() {
         value.split(',').collect()
@@ -279,6 +287,7 @@ pub fn load(paths: &Paths) -> Result<Config, String> {
             port: port("server", "port")?,
             backup_database: get("server", "backupDatabase") != "false",
             rate_limiters_enabled,
+            allow_insecure_http,
             trusted_proxies: configured
                 .into_iter()
                 .filter_map(crate::client_address::ProxyRange::parse)

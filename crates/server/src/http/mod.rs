@@ -45,6 +45,10 @@ pub fn router(state: AppState) -> Router {
         )
         .fallback(not_found)
         .layer(axum::middleware::from_fn(preflight))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            transport_security,
+        ))
         .layer(axum::middleware::map_response(common_headers))
         .with_state(state)
 }
@@ -80,6 +84,53 @@ async fn limit_http(
         return too_many_requests(wait, message);
     }
     next.run(request).await
+}
+
+/// HSTS for a year on requests a trusted proxy received over HTTPS
+const HSTS: &str = "max-age=31536000";
+
+/// transport encryption behind a reverse proxy (S4 slice F, `docs/REVERSE_PROXY.md`):
+/// a request counts as secure when a trusted proxy reports it arrived over HTTPS, and
+/// then carries HSTS. Plain HTTP is accepted from clients on the server's own machine or
+/// network; from a public address it is refused unless `server.allowInsecureHttp` is on.
+/// `/healthz` answers either way, for uptime checks
+async fn transport_security(
+    State(state): State<AppState>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let Some(ConnectInfo(peer)) = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .copied()
+    else {
+        return next.run(request).await;
+    };
+    let server = &state.config.server;
+    let headers = request.headers();
+    let secure = crate::client_address::is_trusted(peer.ip(), &server.trusted_proxies)
+        && crate::client_address::forwarded_proto(headers).as_deref() == Some("https");
+    let client = client_ip(&state, peer, headers);
+
+    if !secure
+        && !server.allow_insecure_http
+        && !crate::client_address::is_local(client)
+        && request.uri().path() != "/healthz"
+    {
+        return json_error(
+            StatusCode::FORBIDDEN,
+            "This server only accepts encrypted connections from the internet. Connect with https:// through its address.",
+        );
+    }
+
+    let mut response = next.run(request).await;
+    if secure {
+        response.headers_mut().insert(
+            header::STRICT_TRANSPORT_SECURITY,
+            HeaderValue::from_static(HSTS),
+        );
+    }
+    response
 }
 
 /// an `OPTIONS` request is answered with 204 and the CORS headers, whatever the path, as
