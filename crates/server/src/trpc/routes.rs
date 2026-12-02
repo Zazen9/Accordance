@@ -349,6 +349,10 @@ pub async fn call(
             | ("query", "messages.search")
             | ("mutation", "messages.send")
             | ("mutation", "dms.open")
+            | ("mutation", "dms.close")
+            | ("mutation", "files.delete")
+            | ("mutation", "files.deleteTemporary")
+            | ("mutation", "files.refreshTokens")
             | ("mutation", "others.updateSettings")
             | ("mutation", "others.changeLogo")
             | ("mutation", "messages.edit")
@@ -583,6 +587,14 @@ pub async fn call(
         "roles.setDefault" => nothing(super::roles::set_default(session, parse(input)?).await),
         "users.addRole" => nothing(super::roles::assign(session, parse(input)?).await),
         "users.removeRole" => nothing(super::roles::remove(session, parse(input)?).await),
+        "dms.close" => nothing(procedures::close_direct_message(session, parse(input)?).await),
+        "files.delete" => nothing(super::file_routes::delete(session, parse(input)?).await),
+        "files.deleteTemporary" => {
+            nothing(super::file_routes::delete_temporary(session, parse(input)?).await)
+        }
+        "files.refreshTokens" => super::file_routes::refresh_tokens(session, input)
+            .await
+            .map(Some),
         "dms.open" => procedures::open_direct_message(session, parse(input)?)
             .await
             .map(Some),

@@ -83,6 +83,14 @@ impl TempFiles {
     }
 }
 
+/// `fileManager.removeTemporaryFile`: forgets the upload and deletes it from disk. Its
+/// expiry timer finds nothing left to remove
+pub async fn remove_temporary_file(state: &AppState, id: &str) {
+    if let Some(temp) = state.temp_files.take(id) {
+        let _ = tokio::fs::remove_file(&temp.path).await;
+    }
+}
+
 /// `getSafeFileName`
 fn safe_file_name(name: &str) -> String {
     let safe: String = name

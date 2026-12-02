@@ -20,6 +20,9 @@
 //   access, and both accounts' role, user and channel events (writes; owner as channels)
 // - settings: others.getSettings and others.getStorageSettings as owner and as a member
 //   (read only; owner as channels). Disk usage that changes between calls is normalized
+// - files: files.refreshTokens (disabled, validation, valid, forged, a member), files.delete
+//   (keeping and removing the message), files.deleteTemporary and dms.close, with both
+//   accounts' message, DM and read-state events (writes; owner as channels)
 // - claim: others.updateServer, and others.useSecretToken with bad input, a wrong token,
 //   a member claiming ownership and an owner claiming again, with both accounts' user
 //   events (writes; owner as channels, and settings.secret_token set to
@@ -249,6 +252,82 @@ const run = async (base: string) => {
       results.memberGetSettings = await member.call('query', 'others.getSettings');
       results.memberGetStorageSettings = await member.call('query', 'others.getStorageSettings');
       console.error(base, JSON.stringify((results.getStorageSettings as any).result?.data?.diskMetrics));
+    } finally {
+      member.ws.close();
+    }
+  }
+
+  if (scenario === 'files') {
+    const member = await connect(base, env.ACCORDANCE_TEST_IDENTITY_2, env.ACCORDANCE_TEST_PASSWORD_2);
+    try {
+      const handshake = await member.call('query', 'others.handshake');
+      await member.call('query', 'others.joinServer', { handshakeHash: handshake.result.data.handshakeHash });
+      for (const topic of ['messages.onUpdate', 'messages.onDelete', 'dms.onConversationUpdate', 'channels.onReadStateUpdate']) {
+        results[`owner ${topic}`] = await subscribe(topic);
+        results[`member ${topic}`] = await member.subscribe(topic);
+      }
+
+      results.refreshDisabled = await call('mutation', 'files.refreshTokens', { files: [{ id: 1, token: 'x', expiresAt: 1 }] });
+      results.refreshInvalid = await call('mutation', 'files.refreshTokens', {
+        files: [{ id: 0, token: 't'.repeat(129), expiresAt: 1.5 }, 'x', { id: -1.5 }]
+      });
+      results.refreshNotArray = await call('mutation', 'files.refreshTokens', { files: 'x' });
+      results.refreshTooMany = await call('mutation', 'files.refreshTokens', {
+        files: Array.from({ length: 501 }, (_, i) => ({ id: i + 1, token: 'x', expiresAt: 1 }))
+      });
+      results.enableSigned = await call('mutation', 'others.updateSettings', { storageSignedUrlsEnabled: true });
+
+      const bytes = (text: string) => new TextEncoder().encode(text);
+      const fileA = (await upload(base, token, 'a.txt', bytes('file a'))).body.id;
+      const fileB = (await upload(base, token, 'b.txt', bytes('file b'))).body.id;
+      results.sendKeep = await call('mutation', 'messages.send', { channelId: 1, content: '<p>keep</p>', files: [fileA] });
+      results.sendOnlyFile = await call('mutation', 'messages.send', { channelId: 1, content: '<p></p>', files: [fileB] });
+      const history = await call('query', 'messages.get', { channelId: 1, limit: 2 });
+      results.history = history;
+      const sent = history.result?.data?.messages ?? [];
+      const attachments = sent.flatMap((message: any) => message.files ?? []);
+      if (attachments.length !== 2) throw new Error(`attachment setup failed on ${base}: ${JSON.stringify(history)}`);
+      const signed = attachments.map((file: any) => ({ id: file.id, token: file._accessToken, expiresAt: file._accessTokenExpiresAt }));
+
+      const refreshed = await call('mutation', 'files.refreshTokens', {
+        files: [...signed, { ...signed[0], token: 'f'.repeat(64) }, { ...signed[1], expiresAt: signed[1].expiresAt + 1 }]
+      });
+      results.refresh = refreshed;
+      results.memberRefresh = await member.call('mutation', 'files.refreshTokens', { files: signed });
+      const fresh = refreshed.result?.data?.[0];
+      const named = attachments.find((file: any) => file.id === fresh?.id);
+      if (fresh && named) {
+        const response = await fetch(`${base}/public/${encodeURIComponent(named.name)}?accessToken=${fresh.token}&expires=${fresh.expiresAt}`);
+        results.refreshedLinkWorks = { status: response.status, body: await response.text() };
+      }
+
+      const [keep, onlyFile] = [...attachments].sort((a: any, b: any) => a.originalName.localeCompare(b.originalName));
+      results.memberDeleteFile = await member.call('mutation', 'files.delete', { fileId: keep.id });
+      results.deleteUnknownFile = await call('mutation', 'files.delete', { fileId: 99999 });
+      results.deleteFileKeep = await call('mutation', 'files.delete', { fileId: keep.id });
+      results.deleteFileOnly = await call('mutation', 'files.delete', { fileId: onlyFile.id });
+      results.deleteFileAgain = await call('mutation', 'files.delete', { fileId: onlyFile.id });
+      results.historyAfter = await call('query', 'messages.get', { channelId: 1, limit: 2 });
+      const removed = await fetch(`${base}/public/${encodeURIComponent(keep.name)}`);
+      results.removedFileStatus = removed.status;
+
+      const temporary = (await upload(base, token, 'c.txt', bytes('file c'))).body.id;
+      results.memberDeleteTemporary = await member.call('mutation', 'files.deleteTemporary', { fileId: temporary });
+      results.deleteTemporaryUnknown = await call('mutation', 'files.deleteTemporary', { fileId: 'nope' });
+      results.deleteTemporary = await call('mutation', 'files.deleteTemporary', { fileId: temporary });
+      results.deleteTemporaryAgain = await call('mutation', 'files.deleteTemporary', { fileId: temporary });
+      results.sendDeletedTemporary = await call('mutation', 'messages.send', { channelId: 1, content: '<p>x</p>', files: [temporary] });
+
+      results.closeTextChannel = await call('mutation', 'dms.close', { channelId: 1 });
+      results.closeUnknown = await call('mutation', 'dms.close', { channelId: 9999 });
+      results.closeDm = await call('mutation', 'dms.close', { channelId: 5 });
+      results.closeDmAgain = await call('mutation', 'dms.close', { channelId: 5 });
+      results.memberCloseDm = await member.call('mutation', 'dms.close', { channelId: 5 });
+      results.reopenDm = await call('mutation', 'dms.open', { userId: 2 });
+
+      await Bun.sleep(150);
+      results.ownerEvents = events;
+      results.memberEvents = member.events;
     } finally {
       member.ws.close();
     }
@@ -750,6 +829,9 @@ const normalize = (value: unknown, key = ''): unknown => {
   }
   if (scenario === 'settings' && (key === 'usedSpace' || key === 'freeSpace') && typeof value === 'number' && value > 1e9) {
     return '<disk usage>';
+  }
+  if (scenario === 'files' && key === 'expiresAt' && typeof value === 'number' && value > RUN_STARTED) {
+    return '<signed link expiry>';
   }
   if (key === 'id' && typeof value === 'string' && /^[0-9a-f-]{36}$/.test(value)) {
     return '<temporary id>';

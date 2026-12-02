@@ -320,6 +320,54 @@ pub struct OpenDirectMessageInput {
     user_id: i64,
 }
 
+/// `dms.close` (`close-direct-message.ts`): hides the conversation from the caller's
+/// list until either side writes or reopens it, and marks it read
+pub async fn close_direct_message(session: &Session, input: ChannelIdInput) -> Result<()> {
+    let state = session.state();
+    let me = session.user.id;
+    let dm = sqlx::query(
+        "SELECT user_one_id, user_two_id FROM direct_messages WHERE channel_id = ? LIMIT 1",
+    )
+    .bind(input.channel_id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let one = dm.as_ref().map(|dm| dm.get::<i64, _>("user_one_id"));
+    let two = dm.as_ref().map(|dm| dm.get::<i64, _>("user_two_id"));
+    invariant(
+        one == Some(me) || two == Some(me),
+        "NOT_FOUND",
+        "Conversation not found",
+    )?;
+
+    let settings = settings::get(state).await?;
+    invariant(
+        settings
+            .get("directMessagesEnabled")
+            .and_then(Value::as_bool)
+            == Some(true),
+        "FORBIDDEN",
+        "Direct messages are disabled on this server",
+    )?;
+
+    // `getClosedAtKey`
+    let column = if one == Some(me) {
+        "user_one_closed_at"
+    } else {
+        "user_two_closed_at"
+    };
+    sqlx::query(&format!(
+        "UPDATE direct_messages SET {column} = ? WHERE channel_id = ?"
+    ))
+    .bind(now_millis())
+    .bind(input.channel_id)
+    .execute(&state.pool)
+    .await?;
+
+    mark_as_read(state, me, input.channel_id).await?;
+    publishers::publish_dm_conversation(state, me, input.channel_id).await?;
+    Ok(())
+}
+
 /// `dms.open`: the DM channel with that user, reopened for the caller or created (the
 /// other side only sees it once a message arrives)
 pub async fn open_direct_message(
@@ -778,13 +826,13 @@ pub async fn change_logo(session: &Session, input: ChangeLogoInput) -> Result<()
 }
 
 /// `loadMessageForWrite`: the message, after checking the caller can see its channel
-struct MessageForWrite {
-    id: i64,
-    user_id: Option<i64>,
-    channel_id: i64,
-    parent_id: Option<i64>,
-    editable: bool,
-    pinned: bool,
+pub(super) struct MessageForWrite {
+    pub(super) id: i64,
+    pub(super) user_id: Option<i64>,
+    pub(super) channel_id: i64,
+    pub(super) parent_id: Option<i64>,
+    pub(super) editable: bool,
+    pub(super) pinned: bool,
 }
 
 async fn load_message_for_write(session: &Session, message_id: i64) -> Result<MessageForWrite> {
@@ -813,7 +861,7 @@ async fn load_message_for_write(session: &Session, message_id: i64) -> Result<Me
 }
 
 /// `assertCanModifyMessage`: the author, or someone who manages messages
-async fn assert_can_modify(
+pub(super) async fn assert_can_modify(
     session: &Session,
     message: &MessageForWrite,
     action: &str,
@@ -912,7 +960,15 @@ pub async fn delete_message(session: &Session, input: MessageIdInput) -> Result<
     let message = load_message_for_write(session, input.message_id).await?;
 
     assert_can_modify(session, &message, "delete this message").await?;
+    remove_message(state, &message).await
+}
 
+/// `deleteMessage` (`db/mutations/messages.ts`): the message, its attachments, and the
+/// events
+pub(super) async fn remove_message(
+    state: &crate::state::AppState,
+    message: &MessageForWrite,
+) -> Result<()> {
     let file_ids: Vec<i64> =
         sqlx::query_scalar("SELECT file_id FROM message_files WHERE message_id = ?")
             .bind(message.id)
@@ -1211,11 +1267,19 @@ pub async fn mark_channel_as_read(session: &Session, input: ChannelIdInput) -> R
     let state = session.state();
     let user_id = session.user.id;
     permissions::assert_channel_access(state, input.channel_id, user_id).await?;
+    mark_as_read(state, user_id, input.channel_id).await
+}
 
+/// `markChannelAsRead` (`helpers/mark-channel-as-read.ts`)
+pub(super) async fn mark_as_read(
+    state: &crate::state::AppState,
+    user_id: i64,
+    channel_id: i64,
+) -> Result<()> {
     let newest: Option<i64> = sqlx::query_scalar(
         "SELECT id FROM messages WHERE channel_id = ? AND parent_message_id IS NULL ORDER BY id DESC LIMIT 1",
     )
-    .bind(input.channel_id)
+    .bind(channel_id)
     .fetch_optional(&state.pool)
     .await?;
     let Some(newest) = newest else {
@@ -1228,7 +1292,7 @@ pub async fn mark_channel_as_read(session: &Session, input: ChannelIdInput) -> R
          ON CONFLICT (user_id, channel_id)
          DO UPDATE SET last_read_message_id = excluded.last_read_message_id, last_read_at = excluded.last_read_at",
     )
-    .bind(input.channel_id)
+    .bind(channel_id)
     .bind(user_id)
     .bind(newest)
     .bind(now_millis())
@@ -1237,14 +1301,14 @@ pub async fn mark_channel_as_read(session: &Session, input: ChannelIdInput) -> R
 
     let states = crate::queries::get_channels_read_states_for_user(&state.pool, user_id).await?;
     let count = states
-        .get(input.channel_id.to_string())
+        .get(channel_id.to_string())
         .and_then(Value::as_i64)
         .unwrap_or(0);
 
     state.pubsub.publish_for(
         vec![user_id],
         events::CHANNEL_READ_STATES_UPDATE,
-        json!({ "channelId": input.channel_id, "count": count }),
+        json!({ "channelId": channel_id, "count": count }),
     );
     Ok(())
 }

@@ -26,30 +26,7 @@ fn number(input: &Map<String, Value>, key: &str) -> Result<Option<f64>> {
 }
 
 fn integer(value: f64, key: &str) -> Result<i64> {
-    const MAX: i64 = 9_007_199_254_740_991;
-    if value.fract() != 0.0 {
-        return Err(validation::issue_error(json!({
-            "expected": "int", "format": "safeint", "code": "invalid_type", "path": [key],
-            "message": "Invalid input: expected int, received number"
-        })));
-    }
-    if value.abs() > MAX as f64 {
-        let (code, bound_key, bound, direction) = if value < 0.0 {
-            (
-                "too_small",
-                "minimum",
-                -MAX,
-                "Too small: expected int to be >=",
-            )
-        } else {
-            ("too_big", "maximum", MAX, "Too big: expected int to be <=")
-        };
-        return Err(validation::issue_error(json!({
-            "code": code, (bound_key): bound, "note": "Integers must be within the safe integer range.",
-            "origin": "int", "inclusive": true, "path": [key], "message": format!("{direction}{bound}"),
-        })));
-    }
-    Ok(value as i64)
+    validation::safe_int_at(value, json!([key]))
 }
 
 fn collect_issue<T>(issues: &mut validation::Issues, result: Result<T>) -> Option<T> {

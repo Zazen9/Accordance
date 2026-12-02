@@ -361,7 +361,7 @@ Mark the step being worked on with **(in progress)**.
           closure and delete events. SQLite checks matched reassignment to the
           Deleted User placeholder, reaction deduplication and wipe cascades.
           Wipe retains uploaded files, as on the reference server.
-      - **C. Server administration (in progress)**:
+      - **C. Server administration (done except `others.getUpdate`)**:
         - `invites.add/delete/getAll` are implemented. The live comparison
           matched permissions, role checks, validation, creator and role data,
           registration, single-use exhaustion and deletion. Rust generates
@@ -391,10 +391,30 @@ Mark the step being worked on with **(in progress)**.
           compared that way; scenarios stay under them. Kill both comparison
           servers before `reset-compare.sh`: a server left running keeps the
           deleted database open.
-        - **Next:** `dms.close`, then `files.delete`, `files.deleteTemporary` and
-          `files.refreshTokens`, each compared as owner and member.
-          `others.getUpdate` waits for the decision below (it asks GitHub for
-          the latest release).
+        - `dms.close`, `files.delete`, `files.deleteTemporary` and
+          `files.refreshTokens` are implemented (2026-12-01; files in
+          `trpc/file_routes.rs`). The message delete and mark-as-read bodies are
+          now shared helpers (`remove_message`, `mark_as_read`), as the reference's
+          `deleteMessage` and `markChannelAsRead`. The new `files` comparison is
+          identical: refresh with signed links off, every validation issue (zod
+          skips `.positive()` after a failed `.int()`), 501 items, valid and
+          forged tokens, a member's refresh, a refreshed link that downloads,
+          deleting an attachment (message kept, then a file-only message
+          removed), the deleted file's 404, temporary file ownership and
+          removal, closing a text channel, an unknown channel and the DM from
+          both sides, reopening, and both accounts' message, DM and read-state
+          events. Both databases ended identical. `threads`, `chat`, `settings`
+          and `claim` still match.
+          Comparison runner: the scratchpad `run-compare.sh <scenario>` stops
+          both servers, resets the copies (owner role for user 3, secret token
+          `compare-secret`), starts them on 4801 (TypeScript) and 4802 (Rust) and
+          runs the scenario.
+        - **Slice C done except `others.getUpdate`**, which waits for the
+          decision below. **Next: slice D** (activity log, scheduled jobs,
+          `others.getMetrics`, login history details). Start by reading the
+          reference's `queues/activity-log.ts`, `crons/` and
+          `routers/others/get-metrics.ts`, and settle the login location
+          lookup decision with the user before porting login details.
       - **D. Background work**: the activity log (every event the reference
         queues), the scheduled jobs (orphaned file cleanup, metrics sampling and
         rollup), `others.getMetrics`, and login history details.
@@ -2005,6 +2025,8 @@ quality if the stream falls back to 1080p30.
 
 ## Status log
 
+- 2026-12-01: S4.C: `dms.close` and the `files` router ported and matched the
+  reference (`compare.ts ... files`). Slice C is done except `others.getUpdate`.
 - 2026-12-01: S4.C: `others.updateServer` and `others.useSecretToken` ported and
   matched the reference (`compare.ts ... claim`).
 - 2026-12-01: S4.C: `others.getSettings` and `others.getStorageSettings` ported and
