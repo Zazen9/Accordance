@@ -8,8 +8,8 @@ mod http;
 pub mod types;
 
 pub use admin::{
-    AdminMember, EmojiCreator, EmojiDetails, GeneralSettings, Invite, InviteCreator, InviteRole,
-    MemberSession, NewInvite, RoleDetails, RoleUpdate,
+    AdminMember, DiskMetrics, EmojiCreator, EmojiDetails, GeneralSettings, Invite, InviteCreator,
+    InviteRole, MemberSession, NewInvite, RoleDetails, RoleUpdate, StorageOverview,
 };
 pub use http::{LoginError, login, login_with_invite, server_info};
 pub use trpc_client::{CloseInfo, Error, Subscription};

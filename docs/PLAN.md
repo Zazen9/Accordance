@@ -40,17 +40,21 @@ Always current: updated after every completed step, so work can resume from here
 session ends without warning (usage limits, crashes). Each step names what "done" means.
 Mark the step being worked on with **(in progress)**.
 
-- **Resume here (2026-12-02): admin screens in the Rust client, slice 6 Storage
-  (next).** This is S6 blocker 1 (see S6 under the Rust server item). Slices 1 to 5
-  (Overview, Roles, Invites, Moderation, Emojis) are done. Slice 6: a Storage page
-  (MANAGE_STORAGE) in `crates/app/src/settings.rs`: disk usage and per-plugin usage
-  from `others.getStorageSettings`, and its storage settings (uploads on or off, files
-  in DMs, server quota, largest upload, avatar and banner sizes, files per message,
-  quota per member, overflow action, signed links and their lifetime, image
-  recompression, media proxy limits) saved with `others.updateSettings`, in sizes
-  people read (MiB, GiB). Add the client calls to
-  `crates/accordance-api/src/admin.rs`. Then check in the browser, update this plan
-  and commit. After that: slice 7 (channel permissions and channel management).
+- **Resume here (2026-12-02): admin screens in the Rust client, slice 7 channels
+  (next, the last slice).** This is S6 blocker 1 (see S6 under the Rust server item).
+  Slices 1 to 6 (Overview, Roles, Invites, Moderation, Emojis, Storage) are done.
+  Slice 7: a Channels page in `crates/app/src/settings.rs` (MANAGE_CHANNELS or
+  MANAGE_CATEGORIES): categories and their channels in order, create a category or a
+  text or voice channel, rename, set a topic, make private, reorder (move up or down,
+  `channels.reorder` and `categories.reorder`), delete with a confirm step; and channel
+  permissions (MANAGE_CHANNEL_PERMISSIONS; also the design's "Channel permissions"
+  button on the Roles page): per channel, overrides for roles and members on
+  `VIEW_CHANNEL`, `SEND_MESSAGES`, `JOIN`, `SPEAK`, `SHARE_SCREEN`, `WEBCAM`
+  (`channels.getPermissions`, `channels.updatePermissions`,
+  `channels.deletePermissions`). Add the client calls to
+  `crates/accordance-api/src/admin.rs`. Another Claude session is working on a
+  separate storage folder (`ACCORDANCE_STORAGE_PATH`) in `crates/server`, `docker/`
+  and `templates/`; leave those files to it.
 - **Session handoff (2026-12-01, end of day)**:
   - Git: `main` is ahead of `origin/main` (not pushed; the user pushes). Two changes
     from another Claude session were committed at the user's request: CI frees
@@ -710,7 +714,14 @@ Mark the step being worked on with **(in progress)**.
             saved as `big_red`, and delete removed it (database and activity log
             agree). Not exercised: adding through the page, since the browser
             pane cannot drive a system file chooser.
-         6. Storage: settings and disk usage.
+         6. **(done 2026-12-02)** Storage (MANAGE_STORAGE): disk use with a bar
+            and Accordance's own share, then every storage setting in groups
+            (Uploads, Space, File links, Images, Media proxy) in readable units
+            (MiB, GiB, minutes, hours), checked before saving and sent as bytes
+            and seconds. Checked in the browser: values read correctly (2 GiB
+            upload limit as 2048 MiB), changes to 100 MiB and 5 files per message
+            were stored, written to `config.ini` and logged, and "Saved." stays
+            after the form reloads.
          7. Channel permissions (the Roles page button), and creating, renaming,
             reordering and deleting channels and categories.
          Plugins stay hidden until S5; the Personal group (Account, Voice & Video,
@@ -2324,6 +2335,7 @@ quality if the stream falls back to 1080p30.
 
 ## Status log
 
+- 2026-12-02: Admin screens slice 6 (Storage) done.
 - 2026-12-02: Admin screens slice 5 (Emojis) done.
 - 2026-12-02: Admin screens slice 4 (Moderation) done.
 - 2026-12-01: End-of-day handoff notes added to "Immediate next steps".

@@ -27,6 +27,7 @@ pub enum SettingsPage {
     Invites,
     Moderation,
     Emojis,
+    Storage,
 }
 
 impl SettingsPage {
@@ -37,6 +38,7 @@ impl SettingsPage {
             SettingsPage::Invites => "Invites",
             SettingsPage::Moderation => "Moderation",
             SettingsPage::Emojis => "Emojis",
+            SettingsPage::Storage => "Storage",
         }
     }
 
@@ -47,6 +49,7 @@ impl SettingsPage {
             SettingsPage::Invites => Icon::Link,
             SettingsPage::Moderation => Icon::Gavel,
             SettingsPage::Emojis => Icon::Smile,
+            SettingsPage::Storage => Icon::Database,
         }
     }
 
@@ -58,6 +61,7 @@ impl SettingsPage {
             SettingsPage::Invites => "MANAGE_INVITES",
             SettingsPage::Moderation => "MANAGE_USERS",
             SettingsPage::Emojis => "MANAGE_EMOJIS",
+            SettingsPage::Storage => "MANAGE_STORAGE",
         }
     }
 }
@@ -68,6 +72,7 @@ const SERVER_PAGES: &[SettingsPage] = &[
     SettingsPage::Invites,
     SettingsPage::Moderation,
     SettingsPage::Emojis,
+    SettingsPage::Storage,
 ];
 
 /// the server pages this member may open, in list order
@@ -132,6 +137,9 @@ pub fn SettingsView(
                     },
                     SettingsPage::Emojis => rsx! {
                         EmojisPage { connection: connection.clone() }
+                    },
+                    SettingsPage::Storage => rsx! {
+                        StoragePage { connection: connection.clone() }
                     },
                 }
             }
@@ -627,28 +635,96 @@ type PermissionChoice = (&'static str, &'static str, &'static str);
 
 const MEMBER_PERMISSIONS: &[PermissionChoice] = &[
     ("SEND_MESSAGES", "Send messages", "Write in text channels."),
-    ("REACT_TO_MESSAGES", "React to messages", "Add emoji reactions."),
+    (
+        "REACT_TO_MESSAGES",
+        "React to messages",
+        "Add emoji reactions.",
+    ),
     ("PIN_MESSAGES", "Pin messages", "Pin and unpin messages."),
     ("UPLOAD_FILES", "Upload files", "Attach files to messages."),
-    ("SET_PROFILE_IMAGE", "Change profile image", "Set an avatar and banner."),
-    ("JOIN_VOICE_CHANNELS", "Join voice channels", "Talk in voice channels."),
+    (
+        "SET_PROFILE_IMAGE",
+        "Change profile image",
+        "Set an avatar and banner.",
+    ),
+    (
+        "JOIN_VOICE_CHANNELS",
+        "Join voice channels",
+        "Talk in voice channels.",
+    ),
     ("SHARE_SCREEN", "Share screen", "Share a screen in calls."),
-    ("ENABLE_WEBCAM", "Enable webcam", "Turn on a camera in calls."),
-    ("SEND_VOICE_REACTION", "React in voice", "Send emoji reactions in calls."),
+    (
+        "ENABLE_WEBCAM",
+        "Enable webcam",
+        "Turn on a camera in calls.",
+    ),
+    (
+        "SEND_VOICE_REACTION",
+        "React in voice",
+        "Send emoji reactions in calls.",
+    ),
 ];
 const ADMIN_PERMISSIONS: &[PermissionChoice] = &[
-    ("MANAGE_CHANNELS", "Manage channels", "Create, rename and delete channels."),
-    ("MANAGE_CHANNEL_PERMISSIONS", "Manage channel permissions", "Set channel access for roles and members."),
-    ("MANAGE_CATEGORIES", "Manage categories", "Create, rename and delete categories."),
-    ("MANAGE_ROLES", "Manage roles", "Create, edit and delete roles, and assign them."),
-    ("MANAGE_EMOJIS", "Manage emojis", "Add, rename and delete server emojis."),
-    ("MANAGE_SETTINGS", "Manage server settings", "Change the name, emblem and server options."),
-    ("MANAGE_USERS", "Manage members", "Kick, ban and remove members, and see their sessions."),
-    ("MOVE_MEMBERS", "Move members", "Move members between voice channels."),
-    ("MANAGE_MESSAGES", "Manage messages", "Edit or delete anyone's messages."),
-    ("MANAGE_STORAGE", "Manage storage", "Change upload limits and quotas."),
-    ("MANAGE_INVITES", "Manage invites", "Create and delete invites."),
-    ("VIEW_USER_SENSITIVE_DATA", "See sensitive member data", "See members' sign-in names and addresses."),
+    (
+        "MANAGE_CHANNELS",
+        "Manage channels",
+        "Create, rename and delete channels.",
+    ),
+    (
+        "MANAGE_CHANNEL_PERMISSIONS",
+        "Manage channel permissions",
+        "Set channel access for roles and members.",
+    ),
+    (
+        "MANAGE_CATEGORIES",
+        "Manage categories",
+        "Create, rename and delete categories.",
+    ),
+    (
+        "MANAGE_ROLES",
+        "Manage roles",
+        "Create, edit and delete roles, and assign them.",
+    ),
+    (
+        "MANAGE_EMOJIS",
+        "Manage emojis",
+        "Add, rename and delete server emojis.",
+    ),
+    (
+        "MANAGE_SETTINGS",
+        "Manage server settings",
+        "Change the name, emblem and server options.",
+    ),
+    (
+        "MANAGE_USERS",
+        "Manage members",
+        "Kick, ban and remove members, and see their sessions.",
+    ),
+    (
+        "MOVE_MEMBERS",
+        "Move members",
+        "Move members between voice channels.",
+    ),
+    (
+        "MANAGE_MESSAGES",
+        "Manage messages",
+        "Edit or delete anyone's messages.",
+    ),
+    (
+        "MANAGE_STORAGE",
+        "Manage storage",
+        "Change upload limits and quotas.",
+    ),
+    (
+        "MANAGE_INVITES",
+        "Manage invites",
+        "Create and delete invites.",
+    ),
+    (
+        "VIEW_USER_SENSITIVE_DATA",
+        "See sensitive member data",
+        "See members' sign-in names and addresses.",
+    ),
 ];
 
 /// role colours to pick from; any `#rrggbb` can be typed too
@@ -840,7 +916,6 @@ fn RoleEditor(
         .cloned()
         .collect();
 
-
     let save = {
         let session = connection.session.clone();
         let role = role.clone();
@@ -908,8 +983,10 @@ fn RoleEditor(
         }
     };
 
-    let groups: [(&str, &[PermissionChoice]); 2] =
-        [("Members", MEMBER_PERMISSIONS), ("Administration", ADMIN_PERMISSIONS)];
+    let groups: [(&str, &[PermissionChoice]); 2] = [
+        ("Members", MEMBER_PERMISSIONS),
+        ("Administration", ADMIN_PERMISSIONS),
+    ];
 
     rsx! {
         header { class: "settings-header",
@@ -1106,7 +1183,12 @@ fn ModerationPage(connection: Connection) -> Element {
     let session = connection.session.clone();
     let mut members = use_resource(move || {
         let session = session.clone();
-        async move { session.admin_members().await.map_err(|error| error.to_string()) }
+        async move {
+            session
+                .admin_members()
+                .await
+                .map_err(|error| error.to_string())
+        }
     });
     let mut open = use_signal(|| None::<i64>);
 
@@ -1124,7 +1206,8 @@ fn ModerationPage(connection: Connection) -> Element {
         .map(|role| (role.id, (role.name.clone(), role.color.clone())))
         .collect();
 
-    if let Some(member) = open().and_then(|id| list.iter().find(|member| member.id == id).cloned()) {
+    if let Some(member) = open().and_then(|id| list.iter().find(|member| member.id == id).cloned())
+    {
         return rsx! {
             MemberDetail {
                 key: "{member.id}",
@@ -1198,7 +1281,12 @@ fn MemberDetail(
     let session = connection.session.clone();
     let mut sessions = use_resource(move || {
         let session = session.clone();
-        async move { session.member_sessions(user_id).await.map_err(|error| error.to_string()) }
+        async move {
+            session
+                .member_sessions(user_id)
+                .await
+                .map_err(|error| error.to_string())
+        }
     });
     let mut reason = use_signal(String::new);
     let mut wipe = use_signal(|| false);
@@ -1221,8 +1309,14 @@ fn MemberDetail(
             spawn(async move {
                 let reason = Some(text.as_str());
                 let (result, done) = match action {
-                    "kick" => (session.remove_member(user_id, false, reason).await, "Kicked."),
-                    "ban" => (session.remove_member(user_id, true, reason).await, "Banned."),
+                    "kick" => (
+                        session.remove_member(user_id, false, reason).await,
+                        "Kicked.",
+                    ),
+                    "ban" => (
+                        session.remove_member(user_id, true, reason).await,
+                        "Banned.",
+                    ),
                     "unban" => (session.unban_member(user_id).await, "Unbanned."),
                     _ => (session.delete_member(user_id, wipe).await, "Removed."),
                 };
@@ -1401,7 +1495,11 @@ fn SessionRow(
     .flatten()
     .collect::<Vec<_>>()
     .join(" · ");
-    let device = if device.is_empty() { "Unknown device".to_string() } else { device };
+    let device = if device.is_empty() {
+        "Unknown device".to_string()
+    } else {
+        device
+    };
 
     rsx! {
         li { class: "list-row",
@@ -1514,7 +1612,10 @@ fn EmojisPage(connection: Connection) -> Element {
                         .upload_file(&file.name, file.bytes)
                         .await
                         .map_err(|e| e.to_string())?;
-                    session.add_emoji(&id, &name).await.map_err(|e| e.to_string())
+                    session
+                        .add_emoji(&id, &name)
+                        .await
+                        .map_err(|e| e.to_string())
                 }
                 .await;
                 busy.set(false);
@@ -1677,6 +1778,501 @@ fn EmojiItem(connection: Connection, emoji: EmojiRow, on_changed: EventHandler<(
     }
 }
 
+/// how a storage setting is shown and entered
+#[derive(Clone, Copy, PartialEq)]
+enum StorageKind {
+    Toggle,
+    /// shown in `unit` (bytes per unit, its name), stored in bytes; `0` reads "no limit"
+    /// when `zero_is_unlimited`
+    Size {
+        unit: f64,
+        name: &'static str,
+        max: Option<f64>,
+        min: f64,
+        zero_is_unlimited: bool,
+    },
+    /// a whole number shown in display units, stored times `scale`
+    Whole {
+        scale: i64,
+        min: i64,
+        max: i64,
+        suffix: &'static str,
+    },
+    Choice(&'static [(&'static str, &'static str)]),
+}
+
+const MIB: f64 = 1024.0 * 1024.0;
+
+/// (group, server key, label, explanation, kind), in page order
+const STORAGE_FIELDS: &[(&str, &str, &str, &str, StorageKind)] = &[
+    (
+        "Uploads",
+        "storageUploadEnabled",
+        "Allow uploads",
+        "Members can attach files to messages.",
+        StorageKind::Toggle,
+    ),
+    (
+        "Uploads",
+        "storageFileSharingInDirectMessages",
+        "Files in direct messages",
+        "Allow attachments in private conversations too.",
+        StorageKind::Toggle,
+    ),
+    (
+        "Uploads",
+        "storageUploadMaxFileSize",
+        "Largest upload",
+        "One file, in MiB.",
+        StorageKind::Size {
+            unit: MIB,
+            name: "MiB",
+            max: None,
+            min: 0.0,
+            zero_is_unlimited: false,
+        },
+    ),
+    (
+        "Uploads",
+        "storageMaxFilesPerMessage",
+        "Files per message",
+        "0 to 20.",
+        StorageKind::Whole {
+            scale: 1,
+            min: 0,
+            max: 20,
+            suffix: "",
+        },
+    ),
+    (
+        "Uploads",
+        "storageMaxAvatarSize",
+        "Largest avatar",
+        "In MiB.",
+        StorageKind::Size {
+            unit: MIB,
+            name: "MiB",
+            max: None,
+            min: 0.0,
+            zero_is_unlimited: false,
+        },
+    ),
+    (
+        "Uploads",
+        "storageMaxBannerSize",
+        "Largest profile banner",
+        "In MiB.",
+        StorageKind::Size {
+            unit: MIB,
+            name: "MiB",
+            max: None,
+            min: 0.0,
+            zero_is_unlimited: false,
+        },
+    ),
+    (
+        "Space",
+        "storageQuota",
+        "Server quota",
+        "All uploads together, in GiB; 0 for no limit.",
+        StorageKind::Size {
+            unit: GIB,
+            name: "GiB",
+            max: None,
+            min: 0.0,
+            zero_is_unlimited: true,
+        },
+    ),
+    (
+        "Space",
+        "storageSpaceQuotaByUser",
+        "Quota per member",
+        "In GiB; 0 for no limit. Roles can override it.",
+        StorageKind::Size {
+            unit: GIB,
+            name: "GiB",
+            max: None,
+            min: 0.0,
+            zero_is_unlimited: true,
+        },
+    ),
+    (
+        "Space",
+        "storageOverflowAction",
+        "When the server quota is full",
+        "",
+        StorageKind::Choice(&[
+            ("prevent", "Refuse new uploads"),
+            ("delete", "Delete the oldest files"),
+        ]),
+    ),
+    (
+        "File links",
+        "storageSignedUrlsEnabled",
+        "Expiring file links",
+        "File links stop working after a while, so shared links do not last forever.",
+        StorageKind::Toggle,
+    ),
+    (
+        "File links",
+        "storageSignedUrlsTtlSeconds",
+        "Link lifetime",
+        "In minutes.",
+        StorageKind::Whole {
+            scale: 60,
+            min: 0,
+            max: 525_600,
+            suffix: "min",
+        },
+    ),
+    (
+        "File links",
+        "storageSignedUrlsIncludeAssets",
+        "Expire avatars and emojis too",
+        "Also sign avatars, banners, emojis and the server emblem.",
+        StorageKind::Toggle,
+    ),
+    (
+        "Images",
+        "storageImageOptimizationEnabled",
+        "Recompress images",
+        "Shrink uploaded images to save space.",
+        StorageKind::Toggle,
+    ),
+    (
+        "Images",
+        "storageImageOptimizationQuality",
+        "Quality",
+        "1 to 100.",
+        StorageKind::Whole {
+            scale: 1,
+            min: 1,
+            max: 100,
+            suffix: "",
+        },
+    ),
+    (
+        "Media proxy",
+        "storageMediaProxyEnabled",
+        "Fetch linked media through the server",
+        "Members' apps load linked images and video from this server instead of the linked site.",
+        StorageKind::Toggle,
+    ),
+    (
+        "Media proxy",
+        "storageMediaProxyMaxSize",
+        "Largest proxied file",
+        "1 to 2048 MiB.",
+        StorageKind::Size {
+            unit: MIB,
+            name: "MiB",
+            max: Some(2048.0),
+            min: 1.0,
+            zero_is_unlimited: false,
+        },
+    ),
+    (
+        "Media proxy",
+        "storageMediaProxyTimeoutSeconds",
+        "Fetch timeout",
+        "1 to 60 seconds.",
+        StorageKind::Whole {
+            scale: 1,
+            min: 1,
+            max: 60,
+            suffix: "s",
+        },
+    ),
+    (
+        "Media proxy",
+        "storageMediaProxyCacheSeconds",
+        "Cache time",
+        "How long apps keep proxied media, 0 to 168 hours.",
+        StorageKind::Whole {
+            scale: 3600,
+            min: 0,
+            max: 168,
+            suffix: "h",
+        },
+    ),
+    (
+        "Media proxy",
+        "storageMediaProxyMaxRedirects",
+        "Redirects followed",
+        "0 to 10.",
+        StorageKind::Whole {
+            scale: 1,
+            min: 0,
+            max: 10,
+            suffix: "",
+        },
+    ),
+];
+
+/// a stored value as the field shows it
+fn storage_display(kind: StorageKind, value: &Value) -> String {
+    match kind {
+        StorageKind::Toggle => (value.as_bool() == Some(true)).to_string(),
+        StorageKind::Size { unit, .. } => {
+            let shown = value.as_f64().unwrap_or(0.0) / unit;
+            let rounded = (shown * 100.0).round() / 100.0;
+            format!("{rounded}")
+        }
+        StorageKind::Whole { scale, .. } => (value.as_i64().unwrap_or(0) / scale).to_string(),
+        StorageKind::Choice(_) => value.as_str().unwrap_or_default().to_owned(),
+    }
+}
+
+/// what the field holds, as the server stores it, or why it cannot be saved
+fn storage_value(kind: StorageKind, text: &str) -> Result<Value, String> {
+    match kind {
+        StorageKind::Toggle => Ok(Value::from(text == "true")),
+        StorageKind::Size {
+            unit,
+            name,
+            max,
+            min,
+            ..
+        } => {
+            let number: f64 = text
+                .trim()
+                .parse()
+                .map_err(|_| format!("Enter a number of {name}."))?;
+            if number < min || max.is_some_and(|max| number > max) {
+                return Err(match max {
+                    Some(max) => format!("Use {min} to {max} {name}."),
+                    None => format!("Use {min} {name} or more."),
+                });
+            }
+            Ok(Value::from((number * unit).round() as i64))
+        }
+        StorageKind::Whole {
+            scale, min, max, ..
+        } => {
+            let number: i64 = text
+                .trim()
+                .parse()
+                .map_err(|_| "Enter a whole number.".to_string())?;
+            if !(min..=max).contains(&number) {
+                return Err(format!("Use {min} to {max}."));
+            }
+            Ok(Value::from(number * scale))
+        }
+        StorageKind::Choice(_) => Ok(Value::from(text)),
+    }
+}
+
+/// bytes as "12.3 GiB", "512 MiB" or "900 KiB"
+fn human_size(bytes: i64) -> String {
+    let bytes = bytes as f64;
+    if bytes >= GIB {
+        format!("{:.1} GiB", bytes / GIB)
+    } else if bytes >= MIB {
+        format!("{:.0} MiB", bytes / MIB)
+    } else {
+        format!("{:.0} KiB", bytes / 1024.0)
+    }
+}
+
+#[component]
+fn StoragePage(connection: Connection) -> Element {
+    let session = connection.session.clone();
+    let mut loaded = use_resource(move || {
+        let session = session.clone();
+        async move {
+            session
+                .storage_overview()
+                .await
+                .map_err(|error| error.to_string())
+        }
+    });
+
+    // kept here: the form starts again from the stored values after a save
+    let status = use_signal(|| None::<Result<&'static str, String>>);
+
+    let current = loaded.read().clone();
+    let overview = match current {
+        None => return rsx! { p { class: "secondary", "Loading…" } },
+        Some(Err(message)) => return rsx! { p { class: "error", role: "alert", "{message}" } },
+        Some(Ok(overview)) => overview,
+    };
+    let disk = overview.disk_metrics;
+    let used_percent = if disk.total_space > 0 {
+        (disk.used_space as f64 / disk.total_space as f64 * 100.0).round() as i64
+    } else {
+        0
+    };
+
+    rsx! {
+        header { class: "settings-header",
+            div {
+                h2 { "Storage" }
+                p { class: "secondary", "Uploads, space limits, file links and the media proxy." }
+            }
+        }
+        section { class: "settings-card card-body disk-usage",
+            div { class: "disk-line",
+                strong { "{human_size(disk.used_space)} of {human_size(disk.total_space)} used" }
+                span { class: "secondary", "{human_size(disk.free_space)} free" }
+            }
+            div { class: "meter", role: "meter", aria_valuenow: "{used_percent}", aria_valuemin: "0", aria_valuemax: "100",
+                div { class: "meter-fill", style: "width: {used_percent}%" }
+            }
+            small { class: "secondary", "Accordance's files: {human_size(disk.accordance_used_space)}" }
+        }
+        // keyed by the stored values, so a save starts the form again from them
+        {
+            let key = serde_json::to_string(&overview.storage_settings).unwrap_or_default();
+            rsx! {
+                StorageForm {
+                    key: "{key}",
+                    connection,
+                    stored: overview.storage_settings,
+                    status,
+                    on_saved: move |_| loaded.restart(),
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn StorageForm(
+    connection: Connection,
+    stored: Map<String, Value>,
+    status: Signal<Option<Result<&'static str, String>>>,
+    on_saved: EventHandler<()>,
+) -> Element {
+    let original: BTreeMap<&'static str, String> = STORAGE_FIELDS
+        .iter()
+        .map(|(_, key, _, _, kind)| {
+            (
+                *key,
+                storage_display(*kind, stored.get(*key).unwrap_or(&Value::Null)),
+            )
+        })
+        .collect();
+    let mut values = use_signal(|| original.clone());
+    let mut saving = use_signal(|| false);
+    let mut status = status;
+
+    let mut changes = Map::new();
+    let mut problems: BTreeMap<&'static str, String> = BTreeMap::new();
+    for (_, key, _, _, kind) in STORAGE_FIELDS {
+        let text = values.read().get(key).cloned().unwrap_or_default();
+        if original.get(key) == Some(&text) {
+            continue;
+        }
+        match storage_value(*kind, &text) {
+            Ok(value) => {
+                changes.insert((*key).into(), value);
+            }
+            Err(message) => {
+                problems.insert(key, message);
+            }
+        }
+    }
+    let can_save = !changes.is_empty() && problems.is_empty() && !saving();
+
+    let save = {
+        let session = connection.session.clone();
+        let changes = changes.clone();
+        move |_| {
+            let session = session.clone();
+            let changes = changes.clone();
+            saving.set(true);
+            status.set(None);
+            spawn(async move {
+                let result = session.update_settings(changes).await;
+                saving.set(false);
+                match result {
+                    Ok(()) => {
+                        status.set(Some(Ok("Saved.")));
+                        on_saved.call(());
+                    }
+                    Err(error) => status.set(Some(Err(error.to_string()))),
+                }
+            });
+        }
+    };
+
+    let mut groups: Vec<&str> = Vec::new();
+    for (group, ..) in STORAGE_FIELDS {
+        if !groups.contains(group) {
+            groups.push(group);
+        }
+    }
+
+    rsx! {
+        for group in groups {
+            section { key: "{group}", class: "settings-card switch-list",
+                h3 { class: "card-title", "{group}" }
+                for (_, key, label, help, kind) in STORAGE_FIELDS.iter().filter(|field| field.0 == group) {
+                    match *kind {
+                        StorageKind::Toggle => rsx! {
+                            label { key: "{key}", class: "switch-row",
+                                input {
+                                    r#type: "checkbox",
+                                    checked: values.read().get(key).map(String::as_str) == Some("true"),
+                                    onchange: move |event| {
+                                        values.write().insert(key, event.checked().to_string());
+                                    },
+                                }
+                                span { class: "switch-text",
+                                    strong { "{label}" }
+                                    small { class: "secondary", "{help}" }
+                                }
+                            }
+                        },
+                        StorageKind::Choice(options) => rsx! {
+                            label { key: "{key}", class: "field storage-field",
+                                "{label}"
+                                select {
+                                    onchange: move |event| {
+                                        values.write().insert(key, event.value());
+                                    },
+                                    for (value, text) in options.iter() {
+                                        option {
+                                            value: "{value}",
+                                            selected: values.read().get(key).map(String::as_str) == Some(*value),
+                                            "{text}"
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ => rsx! {
+                            label { key: "{key}", class: "field storage-field",
+                                span { "{label} " small { class: "secondary", "{help}" } }
+                                input {
+                                    inputmode: "decimal",
+                                    value: "{values.read().get(key).cloned().unwrap_or_default()}",
+                                    oninput: move |event| {
+                                        values.write().insert(key, event.value());
+                                    },
+                                }
+                                if let Some(problem) = problems.get(key) {
+                                    small { class: "error", "{problem}" }
+                                }
+                            }
+                        },
+                    }
+                }
+            }
+        }
+        div { class: "settings-actions",
+            match status() {
+                Some(Ok(message)) => rsx! { span { class: "secondary", role: "status", "{message}" } },
+                Some(Err(message)) => rsx! { span { class: "error", role: "alert", "{message}" } },
+                None => rsx! {},
+            }
+            button { class: "primary", disabled: !can_save, onclick: save,
+                if saving() { "Saving…" } else { "Save changes" }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1712,6 +2308,31 @@ mod tests {
         assert_eq!(emoji_name("  cool--cat!!.png "), "cool_cat");
         assert_eq!(emoji_name("ok"), "ok");
         assert_eq!(emoji_name("ü.png"), "");
+    }
+
+    #[test]
+    fn storage_values_round_trip() {
+        let mib = StorageKind::Size {
+            unit: MIB,
+            name: "MiB",
+            max: Some(2048.0),
+            min: 1.0,
+            zero_is_unlimited: false,
+        };
+        assert_eq!(storage_display(mib, &Value::from(10_485_760)), "10");
+        assert_eq!(storage_value(mib, "10"), Ok(Value::from(10_485_760)));
+        assert!(storage_value(mib, "0.5").is_err());
+        assert!(storage_value(mib, "abc").is_err());
+        let hours = StorageKind::Whole {
+            scale: 3600,
+            min: 0,
+            max: 168,
+            suffix: "h",
+        };
+        assert_eq!(storage_display(hours, &Value::from(86_400)), "24");
+        assert_eq!(storage_value(hours, "24"), Ok(Value::from(86_400)));
+        assert!(storage_value(hours, "200").is_err());
+        assert_eq!(human_size(3 * 1024 * 1024 * 1024), "3.0 GiB");
     }
 
     #[test]

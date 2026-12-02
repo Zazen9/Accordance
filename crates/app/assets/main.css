@@ -1629,3 +1629,41 @@ input[type="checkbox"] {
   height: 32px;
   object-fit: contain;
 }
+
+/* storage */
+
+.disk-usage {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.disk-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.meter {
+  height: 8px;
+  overflow: hidden;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+
+.meter-fill {
+  height: 100%;
+  background: var(--accent);
+}
+
+.storage-field {
+  padding: 10px 16px;
+}
+
+.storage-field + .storage-field,
+.switch-row + .storage-field,
+.storage-field + .switch-row {
+  border-top: 1px solid var(--line);
+}

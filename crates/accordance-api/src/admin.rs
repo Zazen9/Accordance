@@ -144,7 +144,33 @@ pub struct EmojiCreator {
     pub name: String,
 }
 
+/// `others.getStorageSettings` (MANAGE_STORAGE): the storage settings, keyed as the
+/// server names them (`storageQuota`, ...; sizes in bytes), and the disk they live on
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageOverview {
+    pub storage_settings: Map<String, Value>,
+    pub disk_metrics: DiskMetrics,
+}
+
+/// bytes on the data folder's disk
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiskMetrics {
+    pub total_space: i64,
+    pub used_space: i64,
+    pub free_space: i64,
+    /// what Accordance's own files take
+    pub accordance_used_space: i64,
+}
+
 impl Session {
+    pub async fn storage_overview(&self) -> Result<StorageOverview, Error> {
+        self.client
+            .query("others.getStorageSettings", NO_INPUT)
+            .await
+    }
+
     /// MANAGE_EMOJIS
     pub async fn emojis(&self) -> Result<Vec<EmojiDetails>, Error> {
         self.client.query("emojis.getAll", NO_INPUT).await
