@@ -40,21 +40,18 @@ Always current: updated after every completed step, so work can resume from here
 session ends without warning (usage limits, crashes). Each step names what "done" means.
 Mark the step being worked on with **(in progress)**.
 
-- **Resume here (2026-12-02): admin screens in the Rust client, slice 7 channels
-  (next, the last slice).** This is S6 blocker 1 (see S6 under the Rust server item).
-  Slices 1 to 6 (Overview, Roles, Invites, Moderation, Emojis, Storage) are done.
-  Slice 7: a Channels page in `crates/app/src/settings.rs` (MANAGE_CHANNELS or
-  MANAGE_CATEGORIES): categories and their channels in order, create a category or a
-  text or voice channel, rename, set a topic, make private, reorder (move up or down,
-  `channels.reorder` and `categories.reorder`), delete with a confirm step; and channel
-  permissions (MANAGE_CHANNEL_PERMISSIONS; also the design's "Channel permissions"
-  button on the Roles page): per channel, overrides for roles and members on
-  `VIEW_CHANNEL`, `SEND_MESSAGES`, `JOIN`, `SPEAK`, `SHARE_SCREEN`, `WEBCAM`
-  (`channels.getPermissions`, `channels.updatePermissions`,
-  `channels.deletePermissions`). Add the client calls to
-  `crates/accordance-api/src/admin.rs`. Another Claude session is working on a
-  separate storage folder (`ACCORDANCE_STORAGE_PATH`) in `crates/server`, `docker/`
-  and `templates/`; leave those files to it.
+- **Resume here (2026-12-02): admin screens in the Rust client, slice 7b channel
+  permissions (next, the last part).** This is S6 blocker 1 (see S6 under the Rust
+  server item). Slices 1 to 6 and 7a (live channels and the Channels page) are done.
+  7b: channel permission overrides for roles and members on `VIEW_CHANNEL`,
+  `SEND_MESSAGES`, `JOIN`, `SPEAK`, `SHARE_SCREEN`, `WEBCAM`
+  (`channels.getPermissions`, `channels.updatePermissions` with `isCreate` for a new
+  target, `channels.deletePermissions`), MANAGE_CHANNEL_PERMISSIONS, opened from each
+  channel on the Channels page and from the Roles page's "Channel permissions"
+  button. Add the client calls to `crates/accordance-api/src/admin.rs`. Another
+  Claude session is working on a separate storage folder (`ACCORDANCE_STORAGE_PATH`)
+  in `crates/server`, `docker/` and `templates/`, and on sign-in field labels in
+  `crates/app/src/login.rs`; leave those files to it.
 - **Session handoff (2026-12-01, end of day)**:
   - Git: `main` is ahead of `origin/main` (not pushed; the user pushes). Two changes
     from another Claude session were committed at the user's request: CI frees
@@ -722,8 +719,24 @@ Mark the step being worked on with **(in progress)**.
             upload limit as 2048 MiB), changes to 100 MiB and 5 files per message
             were stored, written to `config.ini` and logged, and "Saved." stays
             after the form reloads.
-         7. Channel permissions (the Roles page button), and creating, renaming,
-            reordering and deleting channels and categories.
+         7. **(7a done 2026-12-02; 7b channel permissions next)** Channels.
+            7a: the workspace now keeps channels and categories live from
+            `channels.on*` and `categories.on*` (the sidebar used the sign-in
+            snapshot, so admin changes would not have shown), ordered by category
+            then channel; an open text channel that disappears falls back to the
+            first one. `Channel` gained topic and private (and reads
+            `isDmChannel`); `JoinedServer` gained `categories`. A Channels page
+            (MANAGE_CHANNELS or MANAGE_CATEGORIES): categories in order with
+            rename, move up/down and delete (confirm, warns its channels go too),
+            channels with their topic and a Private chip, Edit (name, topic,
+            private), move up/down and delete (confirm), "Add a channel" (text or
+            voice) per category, and "Create category". Checked in the browser:
+            a new channel appeared on the page and in the sidebar at once, moved
+            up, took a topic and became private, then was deleted; database and
+            activity log agree. Not exercised: the category actions. The 7a
+            commit also carries two small CSS rules another Claude session had
+            written in `main.css` (a `.field-label` padding and the server name's
+            wrapping); that session's matching `login.rs` change is left to it.
          Plugins stay hidden until S5; the Personal group (Account, Voice & Video,
          Appearance, Notifications, Hotkeys) comes after the server pages.
       2. Plugins (S5) are not ported: servers using plugins cannot switch.
@@ -2335,6 +2348,8 @@ quality if the stream falls back to 1080p30.
 
 ## Status log
 
+- 2026-12-02: Admin screens slice 7a (live channels in the workspace, the Channels
+  page) done.
 - 2026-12-02: Admin screens slice 6 (Storage) done.
 - 2026-12-02: Admin screens slice 5 (Emojis) done.
 - 2026-12-02: Admin screens slice 4 (Moderation) done.
