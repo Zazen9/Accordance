@@ -14,6 +14,8 @@ mod blitz_screen_stage;
 mod brand;
 mod chat;
 mod file_picker;
+#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+mod fullscreen;
 mod icons;
 mod local_time;
 mod login;
@@ -159,7 +161,7 @@ fn main() {
     // Wayland comes from the packaged .desktop entry, not from the window
     #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
     {
-        use blitz_shell::{Icon, LogicalPosition, WindowEvent};
+        use blitz_shell::{ElementState, Icon, Key, LogicalPosition, NamedKey, WindowEvent};
         use dioxus_native::{Config, LogicalSize, WindowAttributes};
 
         let icon = image::load_from_memory_with_format(
@@ -198,7 +200,18 @@ fn main() {
         };
 
         blitz_shell::set_window_event_hook(Box::new(move |window, event| match event {
+            WindowEvent::KeyboardInput { event, .. }
+                if event.state == ElementState::Pressed
+                    && event.logical_key == Key::Named(NamedKey::Escape) =>
+            {
+                fullscreen::escape_pressed();
+            }
             WindowEvent::Resized(size) => {
+                fullscreen::remember(window);
+                // a full-screen share is not the size to reopen at
+                if window.fullscreen().is_some() {
+                    return;
+                }
                 let logical = size.to_logical::<f64>(window.scale_factor());
                 let monitor = window.current_monitor();
                 let screen = monitor.as_ref().map(|monitor| {
@@ -259,6 +272,8 @@ fn App() -> Element {
         not(target_arch = "wasm32")
     ))]
     blitz_screen_stage::use_screen_surface();
+
+    let share_fullscreen = use_context_provider(|| voice::ShareFullscreen(Signal::new(false))).0;
 
     // one copy of the saved preferences for every view, so a save never writes back
     // another view's stale copy
@@ -480,7 +495,11 @@ fn App() -> Element {
         document::Title { "Accordance" }
         document::Style { {STYLE} }
         document::Link { rel: "icon", r#type: "image/svg+xml", href: FAVICON }
-        div { class: "themed", "data-theme": preferences.read().theme.attribute(), {view} }
+        div {
+            class: if share_fullscreen() { "themed share-fullscreen" } else { "themed" },
+            "data-theme": preferences.read().theme.attribute(),
+            {view}
+        }
     }
 }
 

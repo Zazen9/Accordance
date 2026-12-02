@@ -80,6 +80,15 @@ Mark the step being worked on with **(in progress)**.
   - [ ] **Recovery.** Restore the database, configuration and attachment
     backup into a separate instance. Verify sign-in, history and attachment
     access, then rehearse an image update and rollback with disposable data.
+- **Full screen and collapse for a watched share (done 2026-12-02, the user's
+  request).** Blitz desktop only. Full screen: the button or a double-click on the
+  picture; Esc, the button, a double-click or the share ending leaves it. Collapse: a
+  slim bar, kept while visiting other channels; it still decodes the video. The
+  blitz-shell hook now passes `&Arc<Window>` (`fullscreen.rs`); the full-screen size is
+  not saved as the window size. Checked in a nested X display without a window manager,
+  so the layout and controls are checked but the window covering the monitor is not.
+  **Next:** check that on real Wayland and X11 desktops. Not done: choosing between
+  several shares, collapse on the web.
 - **Gradient themes (done 2026-12-02, the user's request).** Pearl, Rose Opal, Abalone,
   Black Pearl and Dusk, beside the design's four. Each sets `--*-sheen` gradient tokens
   over the plain ones; text keeps 4.5:1 or better on every gradient stop (measured;
@@ -2460,6 +2469,7 @@ quality if the stream falls back to 1080p30.
 
 ## Status log
 
+- 2026-12-02: Full screen and collapse for a watched screen share in the Blitz app.
 - 2026-12-02: Five gradient themes; the theme now also applies on the Blitz desktop app.
 - 2026-12-02: Message times and rules between days in the client's chat; `jiff` added
   for the desktop's time zone.

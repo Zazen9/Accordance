@@ -298,6 +298,10 @@ mod tests {
     }
 }
 
+/// a watched screen share fills the window (Blitz; set by its stage, read by the layout)
+#[derive(Clone, Copy)]
+pub struct ShareFullscreen(pub Signal<bool>);
+
 /// Keep video elements independent of the participant and speaking updates.
 #[component]
 pub fn ScreenShareStage(

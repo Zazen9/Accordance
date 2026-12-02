@@ -1488,6 +1488,65 @@ input[type="checkbox"] {
   background: #000;
 }
 
+.share-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.share-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.screen-share.collapsed {
+  padding: 4px 8px 4px 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.screen-share.collapsed .share-bar {
+  margin: 0;
+}
+
+/* a share in full screen: everything else in the workspace makes way */
+.share-fullscreen .sidebar,
+.share-fullscreen .side-panel,
+.share-fullscreen .toolbar,
+.share-fullscreen .voice-chat,
+.share-fullscreen .stage,
+.share-fullscreen .controls {
+  display: none;
+}
+
+.share-fullscreen .workspace {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.share-fullscreen .voice-main {
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+
+.share-fullscreen .screen-share {
+  width: 100%;
+}
+
+.share-fullscreen .share-bar {
+  height: 40px;
+  margin: 0;
+  padding: 0 8px 0 14px;
+}
+
+.share-fullscreen .screen-share .blitz-screen {
+  height: calc(100vh - 40px);
+}
+
 /* settings (docs/design/archsage-sapphire-voice-settings.png): a list of pages beside
    the open page, in place of the main pane */
 

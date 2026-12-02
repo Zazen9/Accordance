@@ -41,9 +41,10 @@ use blitz_traits::shell::FileDialogFilter;
 use blitz_traits::shell::ShellProvider;
 use std::sync::Arc;
 pub use winit::event_loop::{ControlFlow, EventLoop, EventLoopProxy};
-pub use winit::window::{CursorIcon, Icon, Window};
+pub use winit::window::{CursorIcon, Fullscreen, Icon, Window};
 pub use winit::dpi::{LogicalPosition, LogicalSize};
-pub use winit::event::WindowEvent;
+pub use winit::event::{ElementState, WindowEvent};
+pub use winit::keyboard::{Key, NamedKey};
 // accordance-rs patch: set the Linux application ID through Blitz's winit version.
 #[cfg(target_os = "linux")]
 pub use winit::platform::wayland::WindowAttributesExtWayland;
@@ -51,7 +52,7 @@ pub use winit::platform::wayland::WindowAttributesExtWayland;
 /// accordance-rs patch: a function the app registers to see each window event with its
 /// window, before Blitz handles it (the app saves and restores the window's size and
 /// maximized state with it; Blitz keeps its windows private otherwise)
-pub type WindowEventHook = Box<dyn Fn(&Window, &WindowEvent) + Send + Sync>;
+pub type WindowEventHook = Box<dyn Fn(&std::sync::Arc<Window>, &WindowEvent) + Send + Sync>;
 
 static WINDOW_EVENT_HOOK: std::sync::OnceLock<WindowEventHook> = std::sync::OnceLock::new();
 
@@ -60,7 +61,7 @@ pub fn set_window_event_hook(hook: WindowEventHook) {
     let _ = WINDOW_EVENT_HOOK.set(hook);
 }
 
-pub(crate) fn call_window_event_hook(window: &Window, event: &WindowEvent) {
+pub(crate) fn call_window_event_hook(window: &std::sync::Arc<Window>, event: &WindowEvent) {
     if let Some(hook) = WINDOW_EVENT_HOOK.get() {
         hook(window, event);
     }

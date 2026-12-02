@@ -39,6 +39,11 @@ pub enum Icon {
     Gavel,
     Smile,
     Database,
+    // only the Blitz build's screen share uses these two
+    #[allow(dead_code)]
+    Expand,
+    #[allow(dead_code)]
+    Shrink,
 }
 
 impl Icon {
@@ -109,6 +114,8 @@ impl Icon {
                 "M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7",
                 "M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7",
             ],
+            Icon::Expand => &["M9 4H4v5", "M15 4h5v5", "M20 15v5h-5", "M4 15v5h5"],
+            Icon::Shrink => &["M4 9h5V4", "M20 9h-5V4", "M15 20v-5h5", "M9 20v-5H4"],
             Icon::Plus => &["M12 5v14", "M5 12h14"],
             Icon::Trash => &[
                 "M4 7h16",
