@@ -331,13 +331,28 @@ Mark the step being worked on with **(in progress)**.
           The live comparison also covered six recent logins, the shared-IP cap,
           omitted credentials, signed files and avatar, role quota, DM exclusion,
           and invalid or missing user IDs.
-        - **Next:** port `users.getSessions` and `users.getOwnSessions` with
-          per-connection metadata, then compare self and administrator access
-          across two sockets. Carry on with session disconnection afterward.
-        - sessions: `getSessions`, `getOwnSessions`, `disconnectSession`,
-          `disconnectOwnSession`;
-        - moderation: `kick`, `ban`, `unban`, which close connections with
-          4000/4001 and remove the user from voice;
+        - `users.getSessions` and `users.getOwnSessions` are implemented.
+          The live reference comparison covered two sockets for one account,
+          the current flag, activity timestamps, trusted proxy IPs, shared-IP
+          matches, moderator redaction, voice ownership transfer and close
+          cleanup. User-agent parsing covers common browsers and devices.
+          The reference's external geolocation lookup is deferred with login
+          history enrichment in S4.D. Session location is currently null.
+        - `users.disconnectSession` and `users.disconnectOwnSession` close only
+          the targeted socket with code 4000. The live comparison matched
+          authorization, validation, ordinary close reasons and surviving
+          sessions. Rust preserves voice ownership until close cleanup, so
+          disconnecting the voice-owning socket clears the call even when
+          another socket remains. The reference left the call active in that
+          case. Close reasons are clipped to 123 bytes at a UTF-8 boundary.
+          Admin disconnect activity logging belongs to S4.D.
+        - `users.kick`, `users.ban` and `users.unban` are implemented.
+          The Rust server build and all 24 server tests passed. Moderation
+          activity logging and plugin events are deferred to S4.D and S5.
+        - **Next:** run `bash /tmp/accordance-s4-moderation-check.sh` against
+          disposable TypeScript and Rust servers. Compare owner protection,
+          close codes 4000 and 4001, voice cleanup, user updates, sign-in
+          before and after a ban, and rejection of invalidated tokens.
         - account removal: `delete`, `deleteOwn`, with the Deleted User
           placeholder and the reference's data handling.
       - **C. Server administration**: invites (`invites.add/delete/getAll`, used
@@ -1900,6 +1915,23 @@ let users select supported resolution and frame rate combinations, and show the 
 quality if the stream falls back to 1080p30.
 
 ## Status log
+
+- 2026-12-01: Ported kick, ban and unban. `cargo build --locked -p server`
+  and `cargo test --locked -p server` passed. The live reference comparison
+  is pending.
+
+- 2026-12-01: Ported administrator and own session disconnection.
+  `cargo build --locked -p server` succeeded, all 24 server tests passed with
+  `cargo test --locked -p server`, and
+  `bash /tmp/accordance-s4-disconnect-check.sh` passed the live comparison.
+  Rust additionally verified voice cleanup and truncation of a long Unicode
+  close reason. Next: kick, ban and unban.
+
+- 2026-12-01: Ported administrator and own session listings.
+  `cargo build --locked -p server` succeeded and `cargo test --locked -p server`
+  passed all 24 tests. `bash /tmp/accordance-s4-sessions-check.sh` passed the
+  live TypeScript comparison on copied test volumes with external geolocation
+  disabled in the fixture. Next: session disconnection.
 
 - **2026-12-01**: Ported `users.getInfo` and reused the role storage quota
   calculation from uploads. `cargo test --locked -p server` passed all 24

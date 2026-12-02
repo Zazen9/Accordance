@@ -93,7 +93,11 @@ async fn assert_can_modify_owner_role(
 }
 
 /// `assertCanActOnUser`: only owners act on an owner
-async fn assert_can_act_on_user(state: &AppState, actor: i64, target: i64) -> Result<()> {
+pub(super) async fn assert_can_act_on_user(
+    state: &AppState,
+    actor: i64,
+    target: i64,
+) -> Result<()> {
     if !is_owner(state, target).await? {
         return Ok(());
     }

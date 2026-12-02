@@ -63,17 +63,18 @@ pub struct SessionState {
     /// set by `others.joinServer`; protected procedures need it
     pub authenticated: bool,
     pub handshake_hash: String,
-    /// the voice room this connection joined (`ctx.currentVoiceChannelId`)
-    pub voice_channel: Option<i64>,
+    pub closed: bool,
 }
 
 impl Session {
     pub fn voice_channel(&self) -> Option<i64> {
-        self.mutable.lock().unwrap().voice_channel
+        self.state.presence.voice_channel(self.user.id, self.id)
     }
 
     pub fn set_voice_channel(&self, channel_id: Option<i64>) {
-        self.mutable.lock().unwrap().voice_channel = channel_id;
+        self.state
+            .presence
+            .mark_voice_session(self.user.id, self.id, channel_id);
     }
 
     pub fn state(&self) -> &AppState {
@@ -84,6 +85,17 @@ impl Session {
         let _ = self
             .outgoing
             .send(Message::Text(Utf8Bytes::from(value.to_string())));
+    }
+
+    pub async fn credentials_current(&self) -> Result<bool, sqlx::Error> {
+        Ok(sqlx::query_scalar::<_, i64>(
+            "SELECT 1 FROM users WHERE id = ? AND banned = 0 AND token_version = ?",
+        )
+        .bind(self.user.id)
+        .bind(self.user.token_version)
+        .fetch_optional(&self.state.pool)
+        .await?
+        .is_some())
     }
 
     pub fn is_authenticated(&self) -> bool {
@@ -118,7 +130,7 @@ pub async fn serve(
     let (mut sink, mut stream) = socket.split();
     let (outgoing, mut queue) = mpsc::unbounded_channel::<Message>();
 
-    let writer = tokio::spawn(async move {
+    let mut writer = tokio::spawn(async move {
         while let Some(message) = queue.recv().await {
             let close = matches!(message, Message::Close(_));
 
@@ -188,7 +200,12 @@ pub async fn serve(
             KEEP_ALIVE_PING
         };
 
-        let message = match tokio::time::timeout(wait, stream.next()).await {
+        let next = tokio::select! {
+            biased;
+            _ = &mut writer => break,
+            next = tokio::time::timeout(wait, stream.next()) => next,
+        };
+        let message = match next {
             Ok(Some(Ok(message))) => message,
             Ok(_) => break,
             Err(_) if awaiting_pong => break,
@@ -357,16 +374,20 @@ fn handle(
 
 /// `handleSocketClose`: the user goes offline with their last connection
 async fn on_close(session: &Session) {
-    if !session.is_authenticated() {
+    let authenticated = {
+        let mut connection = session.mutable.lock().unwrap();
+        connection.closed = true;
+        connection.authenticated
+    };
+    let (last, voice_channel) = session.state.presence.remove(session.user.id, session.id);
+    if !authenticated {
         return;
     }
-
-    let last = session.state.presence.remove(session.user.id, session.id);
 
     // `handleSocketClose`: the call goes with the last connection, or with the one that
     // joined it
     if let Some(runtime) = session.state.voice.runtime_of_user(session.user.id)
-        && (last || session.voice_channel() == Some(runtime.id))
+        && (last || voice_channel == Some(runtime.id))
     {
         voice::remove_user_from_voice(&session.state, &runtime, session.user.id).await;
     }

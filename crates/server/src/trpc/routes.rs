@@ -57,31 +57,18 @@ pub(super) fn parse<T: for<'de> Deserialize<'de>>(input: Option<Value>) -> Resul
         .map_err(|error| TrpcError::new("BAD_REQUEST", &error.to_string()))
 }
 
-async fn get_user_info(session: &Session, input: Option<Value>) -> Result<Value> {
-    let invalid_type = |expected: &str, value: Option<&Value>, path: Value| {
-        let received = match value {
-            None => "undefined",
-            Some(Value::Null) => "null",
-            Some(Value::Bool(_)) => "boolean",
-            Some(Value::Number(_)) => "number",
-            Some(Value::String(_)) => "string",
-            Some(Value::Array(_)) => "array",
-            Some(Value::Object(_)) => "object",
-        };
-        super::validation::issue_error(json!({
-            "expected": expected, "code": "invalid_type", "path": path,
-            "message": format!("Invalid input: expected {expected}, received {received}")
-        }))
-    };
+fn parse_user_id(input: Option<Value>) -> Result<f64> {
     let object = input
         .as_ref()
         .and_then(Value::as_object)
-        .ok_or_else(|| invalid_type("object", input.as_ref(), json!([])))?;
+        .ok_or_else(|| super::validation::invalid_type("object", input.as_ref(), json!([])))?;
     let id = object.get("userId");
-    let id = id
-        .and_then(Value::as_f64)
-        .ok_or_else(|| invalid_type("number", id, json!(["userId"])))?;
+    id.and_then(Value::as_f64)
+        .ok_or_else(|| super::validation::invalid_type("number", id, json!(["userId"])))
+}
 
+async fn get_user_info(session: &Session, input: Option<Value>) -> Result<Value> {
+    let id = parse_user_id(input)?;
     let pool = &session.state.pool;
     permissions::needs_permission(pool, session.user.id, "MANAGE_USERS").await?;
     let sensitive =
@@ -89,6 +76,233 @@ async fn get_user_info(session: &Session, input: Option<Value>) -> Result<Value>
     queries::get_user_info(&session.state, id, sensitive)
         .await?
         .ok_or_else(|| TrpcError::new("NOT_FOUND", "User not found"))
+}
+
+async fn get_user_sessions(session: &Session, input: Option<Value>) -> Result<Value> {
+    let target = parse_user_id(input)?;
+    let pool = &session.state.pool;
+    permissions::needs_permission(pool, session.user.id, "MANAGE_USERS").await?;
+    let user_id: i64 = sqlx::query_scalar("SELECT id FROM users WHERE id = ?")
+        .bind(target)
+        .fetch_optional(pool)
+        .await?
+        .ok_or_else(|| TrpcError::new("NOT_FOUND", "User not found"))?;
+    let sensitive =
+        permissions::user_can(pool, session.user.id, "VIEW_USER_SENSITIVE_DATA").await?;
+    Ok(session_list(session, user_id, Some(sensitive)))
+}
+
+async fn disconnect_session(session: &Session, input: Option<Value>, admin: bool) -> Result<()> {
+    use super::validation::{Issues, invalid_type, size_error};
+
+    let object = input
+        .as_ref()
+        .and_then(Value::as_object)
+        .ok_or_else(|| invalid_type("object", input.as_ref(), json!([])))?;
+    let mut issues = Issues::default();
+    let mut user_id = session.user.id;
+    if admin {
+        let field = object.get("userId");
+        match field.and_then(Value::as_f64) {
+            Some(id) if id.fract() == 0.0 && id >= 1.0 && id < i64::MAX as f64 => {
+                user_id = id as i64;
+            }
+            Some(_) => user_id = 0,
+            None => issues.check(Err(invalid_type("number", field, json!(["userId"])))),
+        }
+    }
+
+    let field = object.get("sessionId");
+    let session_id = field.and_then(Value::as_str);
+    match session_id {
+        Some(id) if id.encode_utf16().count() > 64 => {
+            issues.check(Err(size_error("string", "sessionId", false, 64)));
+        }
+        None => issues.check(Err(invalid_type("string", field, json!(["sessionId"])))),
+        _ => {}
+    }
+
+    let mut reason = "Disconnected from another session.";
+    if admin {
+        reason = "";
+        if let Some(field) = object.get("reason") {
+            match field.as_str() {
+                Some(value) if value.encode_utf16().count() > 256 => {
+                    issues.check(Err(size_error("string", "reason", false, 256)));
+                }
+                Some(value) => reason = value,
+                None => issues.check(Err(invalid_type("string", Some(field), json!(["reason"])))),
+            }
+        }
+    }
+    issues.finish()?;
+    let session_id = session_id.expect("session ID passed validation");
+
+    let state = &session.state;
+    if admin {
+        permissions::needs_permission(&state.pool, session.user.id, "MANAGE_USERS").await?;
+    }
+    let not_found = || TrpcError::new("NOT_FOUND", "Session not found");
+    let connection = state
+        .presence
+        .session_connection(user_id, session_id)
+        .ok_or_else(not_found)?;
+    if admin {
+        super::roles::assert_can_act_on_user(state, session.user.id, user_id).await?;
+    } else {
+        invariant(
+            connection != session.id,
+            "BAD_REQUEST",
+            "You cannot disconnect the session you are using.",
+        )?;
+    }
+
+    invariant(
+        state
+            .presence
+            .disconnect_session(user_id, connection, session_id, reason),
+        "NOT_FOUND",
+        "Session not found",
+    )
+}
+
+async fn moderate_user(session: &Session, action: &str, input: Option<Value>) -> Result<()> {
+    use super::validation::{Issues, invalid_type};
+    let object = input
+        .as_ref()
+        .and_then(Value::as_object)
+        .ok_or_else(|| invalid_type("object", input.as_ref(), json!([])))?;
+    let mut issues = Issues::default();
+    let field = object.get("userId");
+    let target = field.and_then(Value::as_f64);
+    if target.is_none() {
+        issues.check(Err(invalid_type("number", field, json!(["userId"]))));
+    }
+    let mut reason = None;
+    if action != "users.unban"
+        && let Some(field) = object.get("reason")
+    {
+        reason = field.as_str();
+        if reason.is_none() {
+            issues.check(Err(invalid_type("string", Some(field), json!(["reason"]))));
+        }
+    }
+    issues.finish()?;
+
+    let state = &session.state;
+    let pool = &state.pool;
+    permissions::needs_permission(pool, session.user.id, "MANAGE_USERS").await?;
+    let target = target.expect("user ID passed validation");
+    let user = sqlx::query_scalar::<_, i64>("SELECT id FROM users WHERE id = ?")
+        .bind(target)
+        .fetch_optional(pool)
+        .await?;
+    let kicking = action == "users.kick";
+    let banning = action == "users.ban";
+    if !kicking {
+        invariant(
+            user != Some(session.user.id),
+            "BAD_REQUEST",
+            if banning {
+                "You cannot ban yourself."
+            } else {
+                "You cannot unban yourself."
+            },
+        )?;
+    }
+    let Some(user_id) = user else {
+        return Err(TrpcError::new(
+            "NOT_FOUND",
+            if kicking {
+                "User is not connected"
+            } else {
+                "User not found."
+            },
+        ));
+    };
+    super::roles::assert_can_act_on_user(state, session.user.id, user_id).await?;
+
+    if kicking {
+        invariant(
+            state.presence.is_online(user_id),
+            "NOT_FOUND",
+            "User is not connected",
+        )?;
+        let version: i64 = sqlx::query_scalar(
+            "UPDATE users SET token_version = token_version + 1 WHERE id = ? RETURNING token_version",
+        )
+        .bind(user_id)
+        .fetch_optional(pool)
+        .await?
+        .ok_or_else(|| TrpcError::new("NOT_FOUND", "User is not connected"))?;
+        state.presence.disconnect_user_before_version(
+            user_id,
+            4000,
+            reason.unwrap_or_default(),
+            Some(version),
+        );
+    } else {
+        if banning {
+            let version: i64 = sqlx::query_scalar(
+                "UPDATE users SET banned = 1, ban_reason = ?, banned_at = ?,
+                 token_version = token_version + 1 WHERE id = ? RETURNING token_version",
+            )
+            .bind(reason)
+            .bind(crate::db::now_millis())
+            .bind(user_id)
+            .fetch_optional(pool)
+            .await?
+            .ok_or_else(|| TrpcError::new("NOT_FOUND", "User not found."))?;
+            state.presence.disconnect_user_before_version(
+                user_id,
+                4001,
+                reason.unwrap_or_default(),
+                Some(version),
+            );
+        } else {
+            let result = sqlx::query(
+                "UPDATE users SET banned = 0, ban_reason = NULL, banned_at = NULL WHERE id = ?",
+            )
+            .bind(user_id)
+            .execute(pool)
+            .await?;
+            invariant(result.rows_affected() > 0, "NOT_FOUND", "User not found.")?;
+        }
+        crate::publishers::publish_user(state, user_id, events::USER_UPDATE).await?;
+    }
+    Ok(())
+}
+
+/// An absent admin permission flag denotes the caller's own sessions.
+fn session_list(session: &Session, user_id: i64, admin_sensitive: Option<bool>) -> Value {
+    let state = &session.state;
+    let voice_channel = state
+        .voice
+        .runtime_of_user(user_id)
+        .map(|runtime| runtime.id);
+    Value::Array(
+        state
+            .presence
+            .sessions(user_id, admin_sensitive == Some(true))
+            .into_iter()
+            .map(|(id, mut details, shared)| {
+                details.voice_channel_id = details
+                    .voice_channel_id
+                    .filter(|channel| Some(*channel) == voice_channel);
+                if admin_sensitive == Some(false) {
+                    details.ip = None;
+                    details.location = None;
+                }
+                let mut value = json!(details);
+                if admin_sensitive.is_some() {
+                    value["sharedIpUserIds"] = json!(shared);
+                } else {
+                    value["current"] = json!(id == session.id);
+                }
+                value
+            })
+            .collect(),
+    )
 }
 
 /// a procedure's answer: `Some` is sent as `data`; `None` (a procedure that returns
@@ -119,6 +333,13 @@ pub async fn call(
         ("mutation", "users.renewToken")
             | ("query", "users.getAll")
             | ("query", "users.getInfo")
+            | ("query", "users.getSessions")
+            | ("query", "users.getOwnSessions")
+            | ("mutation", "users.disconnectSession")
+            | ("mutation", "users.disconnectOwnSession")
+            | ("mutation", "users.kick")
+            | ("mutation", "users.ban")
+            | ("mutation", "users.unban")
             | ("query", "messages.get")
             | ("query", "messages.search")
             | ("mutation", "messages.send")
@@ -189,6 +410,7 @@ pub async fn call(
     }
 
     authenticated(session)?;
+    session.state.presence.touch(session.user.id, session.id);
     check_rate_limit(session, path)?;
 
     let nothing = |result: Result<()>| result.map(|()| None);
@@ -202,6 +424,13 @@ pub async fn call(
             )))
         }
         "users.getInfo" => get_user_info(session, input).await.map(Some),
+        "users.getSessions" => get_user_sessions(session, input).await.map(Some),
+        "users.getOwnSessions" => Ok(Some(session_list(session, session.user.id, None))),
+        "users.disconnectSession" => nothing(disconnect_session(session, input, true).await),
+        "users.disconnectOwnSession" => nothing(disconnect_session(session, input, false).await),
+        "users.kick" | "users.ban" | "users.unban" => {
+            nothing(moderate_user(session, path, input).await)
+        }
         "users.renewToken" => renew_token(session).await.map(Some),
         "channels.add" => channel_admin::add_channel(session, parse(input)?)
             .await
@@ -409,6 +638,7 @@ pub fn subscribe(
 
     if let Some(topic) = room_topic {
         authenticated(session)?;
+        session.state.presence.touch(session.user.id, session.id);
         return Ok(match session.voice_channel() {
             Some(channel) => topic_stream(session, topic, Listener::Room(channel)).boxed(),
             None => futures::stream::pending().boxed(),
@@ -420,6 +650,7 @@ pub fn subscribe(
     };
 
     authenticated(session)?;
+    session.state.presence.touch(session.user.id, session.id);
     let listener = if own {
         Listener::Own(session.user.id)
     } else {
@@ -520,15 +751,24 @@ struct JoinInput {
     password: Option<String>,
     #[allow(dead_code)]
     locale: Option<String>,
-    #[allow(dead_code)]
     client_version: Option<String>,
 }
 
 /// `others.joinServer` (public: it is what authenticates the connection). Not yet
-/// ported: the join rate limit, session details (location, device), the login and
-/// activity log queues, plugins, and voice and external stream state (empty until S3).
+/// ported: the external session geolocation lookup, activity log queue and plugins.
 async fn join_server(session: &Session, input: Option<Value>) -> Result<Value> {
     let input: JoinInput = parse(input)?;
+    if let Some(version) = &input.client_version {
+        let length = version.encode_utf16().count();
+        if length > 32 {
+            return Err(super::validation::size_error(
+                "string",
+                "clientVersion",
+                false,
+                32,
+            ));
+        }
+    }
     let state = &session.state;
     let user_id = session.user.id;
     let settings = settings::get(state).await?;
@@ -555,12 +795,39 @@ async fn join_server(session: &Session, input: Option<Value>) -> Result<Value> {
 
     invariant(!ask || password_matches, "FORBIDDEN", "Invalid password")?;
 
-    session.mutable.lock().unwrap().authenticated = true;
-    state
-        .presence
-        .add(user_id, session.id, session.outgoing.clone());
+    let details = crate::sessions::SessionDetails::new(
+        session.address.ip(),
+        session.user_agent.as_deref(),
+        input.client_version,
+        session.user.token_version,
+    );
+    {
+        let connection = session.mutable.lock().unwrap();
+        invariant(
+            !connection.closed
+                && state
+                    .presence
+                    .add(user_id, session.id, session.outgoing.clone(), details),
+            "UNAUTHORIZED",
+            "Connection closed",
+        )?;
+    }
 
     let pool = &state.pool;
+    let valid = session.credentials_current().await;
+    if !matches!(valid, Ok(true)) {
+        state.presence.remove(user_id, session.id);
+        valid?;
+        return Err(TrpcError::new(
+            "UNAUTHORIZED",
+            "Invalid authentication token",
+        ));
+    }
+    {
+        let mut connection = session.mutable.lock().unwrap();
+        invariant(!connection.closed, "UNAUTHORIZED", "Connection closed")?;
+        connection.authenticated = true;
+    }
     let (
         categories,
         channels,
@@ -715,7 +982,9 @@ fn record_login(session: &Session) {
 /// `users.renewToken`: a fresh token for the signed-in user, same `tokenVersion`
 async fn renew_token(session: &Session) -> Result<Value> {
     let user = queries::get_user_by_id(&session.state.pool, session.user.id).await?;
-    let Some(user) = user.filter(|user| !user.banned) else {
+    let Some(user) =
+        user.filter(|user| !user.banned && user.token_version == session.user.token_version)
+    else {
         return Err(TrpcError::new("UNAUTHORIZED", "User not found"));
     };
 

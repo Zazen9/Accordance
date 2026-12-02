@@ -14,6 +14,22 @@ pub fn issue_error(issue: Value) -> TrpcError {
     )
 }
 
+pub fn invalid_type(expected: &str, value: Option<&Value>, path: Value) -> TrpcError {
+    let received = match value {
+        None => "undefined",
+        Some(Value::Null) => "null",
+        Some(Value::Bool(_)) => "boolean",
+        Some(Value::Number(_)) => "number",
+        Some(Value::String(_)) => "string",
+        Some(Value::Array(_)) => "array",
+        Some(Value::Object(_)) => "object",
+    };
+    issue_error(json!({
+        "expected": expected, "code": "invalid_type", "path": path,
+        "message": format!("Invalid input: expected {expected}, received {received}")
+    }))
+}
+
 /// `z.string().regex(pattern, message)`
 pub fn regex_error(field: &str, pattern: &str, message: &str) -> TrpcError {
     issue_error(json!({

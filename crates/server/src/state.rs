@@ -4,12 +4,13 @@
 use crate::{
     config::{Config, Paths},
     files::TempFiles,
+    sessions::SessionDetails,
     voice::Voice,
 };
 use serde_json::Value;
 use sqlx::SqlitePool;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
 };
 use tokio::sync::broadcast;
@@ -92,56 +93,196 @@ impl AppState {
 /// queue, so the server can close a user's connections (`disconnectUser`)
 #[derive(Default)]
 pub struct Presence {
-    sockets: Mutex<HashMap<i64, HashMap<u64, Outgoing>>>,
+    sockets: Mutex<HashMap<i64, HashMap<u64, Connection>>>,
 }
 
 pub type Outgoing = tokio::sync::mpsc::UnboundedSender<axum::extract::ws::Message>;
 
+struct Connection {
+    outgoing: Outgoing,
+    details: SessionDetails,
+    closing: bool,
+}
+
 impl Presence {
-    pub fn add(&self, user_id: i64, connection: u64, outgoing: Outgoing) {
+    pub fn add(
+        &self,
+        user_id: i64,
+        connection: u64,
+        outgoing: Outgoing,
+        details: SessionDetails,
+    ) -> bool {
+        let mut sockets = self.sockets.lock().unwrap();
+        let connections = sockets.entry(user_id).or_default();
+        if connections
+            .get(&connection)
+            .is_some_and(|socket| socket.closing)
+        {
+            return false;
+        }
+        connections.insert(
+            connection,
+            Connection {
+                outgoing,
+                details,
+                closing: false,
+            },
+        );
+        true
+    }
+
+    pub fn touch(&self, user_id: i64, connection: u64) {
+        if let Some(socket) = self
+            .sockets
+            .lock()
+            .unwrap()
+            .get_mut(&user_id)
+            .and_then(|connections| connections.get_mut(&connection))
+        {
+            socket.details.last_active_at = crate::db::now_millis();
+        }
+    }
+
+    pub fn mark_voice_session(&self, user_id: i64, connection: u64, channel: Option<i64>) {
+        if let Some(connections) = self.sockets.lock().unwrap().get_mut(&user_id) {
+            for (&id, socket) in connections {
+                if id == connection || channel.is_some() {
+                    socket.details.voice_channel_id = if id == connection { channel } else { None };
+                }
+            }
+        }
+    }
+
+    pub fn voice_channel(&self, user_id: i64, connection: u64) -> Option<i64> {
         self.sockets
             .lock()
             .unwrap()
-            .entry(user_id)
-            .or_default()
-            .insert(connection, outgoing);
+            .get(&user_id)?
+            .get(&connection)?
+            .details
+            .voice_channel_id
+    }
+
+    pub fn sessions(
+        &self,
+        user_id: i64,
+        include_shared_ip: bool,
+    ) -> Vec<(u64, SessionDetails, Vec<i64>)> {
+        let sockets = self.sockets.lock().unwrap();
+        let Some(connections) = sockets.get(&user_id) else {
+            return Vec::new();
+        };
+
+        let mut sessions = connections
+            .iter()
+            .filter(|(_, socket)| !socket.closing)
+            .map(|(&id, socket)| (id, socket.details.clone(), Vec::new()))
+            .collect::<Vec<_>>();
+        sessions.sort_unstable_by(|a, b| a.1.id.cmp(&b.1.id));
+        if include_shared_ip {
+            let ips: HashSet<_> = sessions
+                .iter()
+                .filter_map(|(_, details, _)| details.ip)
+                .collect();
+            let mut users_by_ip = HashMap::<_, Vec<(u64, i64)>>::new();
+            for (&other_id, connections) in sockets.iter().filter(|&(&id, _)| id != user_id) {
+                let first = connections.keys().copied().min().unwrap_or_default();
+                let matching_ips: HashSet<_> = connections
+                    .values()
+                    .filter(|socket| !socket.closing)
+                    .filter_map(|socket| socket.details.ip)
+                    .filter(|ip| ips.contains(ip))
+                    .collect();
+                for ip in matching_ips {
+                    users_by_ip.entry(ip).or_default().push((first, other_id));
+                }
+            }
+            for users in users_by_ip.values_mut() {
+                users.sort_unstable();
+            }
+            for (_, details, shared) in &mut sessions {
+                if let Some(users) = details.ip.and_then(|ip| users_by_ip.get(&ip)) {
+                    shared.extend(users.iter().map(|&(_, id)| id));
+                }
+            }
+        }
+        sessions
     }
 
     /// true when that was the user's last connection
-    pub fn remove(&self, user_id: i64, connection: u64) -> bool {
+    pub fn remove(&self, user_id: i64, connection: u64) -> (bool, Option<i64>) {
         let mut sockets = self.sockets.lock().unwrap();
 
         let Some(connections) = sockets.get_mut(&user_id) else {
-            return false;
+            return (false, None);
         };
 
-        connections.remove(&connection);
+        let voice_channel = connections
+            .remove(&connection)
+            .and_then(|socket| socket.details.voice_channel_id);
 
         if connections.is_empty() {
             sockets.remove(&user_id);
-            return true;
+            return (true, voice_channel);
         }
 
-        false
+        (false, voice_channel)
+    }
+
+    pub fn session_connection(&self, user_id: i64, session_id: &str) -> Option<u64> {
+        self.sockets
+            .lock()
+            .unwrap()
+            .get(&user_id)?
+            .iter()
+            .find_map(|(&id, socket)| {
+                (!socket.closing && socket.details.id == session_id).then_some(id)
+            })
+    }
+
+    pub fn disconnect_session(
+        &self,
+        user_id: i64,
+        connection: u64,
+        session_id: &str,
+        reason: &str,
+    ) -> bool {
+        let frame = close_frame(4000, reason);
+        let mut sockets = self.sockets.lock().unwrap();
+        let Some(socket) = sockets
+            .get_mut(&user_id)
+            .and_then(|connections| connections.get_mut(&connection))
+            .filter(|socket| !socket.closing && socket.details.id == session_id)
+        else {
+            return false;
+        };
+        socket.closing = true;
+        // Retain voice ownership until on_close can tear down the call.
+        socket.outgoing.send(frame).is_ok()
     }
 
     /// closes every connection of the user with `code` (4000 kicked, 4001 banned)
     pub fn disconnect_user(&self, user_id: i64, code: u16, reason: &str) {
-        use axum::extract::ws::{CloseFrame, Message};
+        self.disconnect_user_before_version(user_id, code, reason, None);
+    }
 
-        let senders: Vec<Outgoing> = self
-            .sockets
-            .lock()
-            .unwrap()
-            .get(&user_id)
-            .map(|connections| connections.values().cloned().collect())
-            .unwrap_or_default();
-
-        for sender in senders {
-            let _ = sender.send(Message::Close(Some(CloseFrame {
-                code,
-                reason: reason.into(),
-            })));
+    pub fn disconnect_user_before_version(
+        &self,
+        user_id: i64,
+        code: u16,
+        reason: &str,
+        version: Option<i64>,
+    ) {
+        let frame = close_frame(code, reason);
+        let mut sockets = self.sockets.lock().unwrap();
+        if let Some(connections) = sockets.get_mut(&user_id) {
+            for socket in connections.values_mut().filter(|socket| {
+                !socket.closing
+                    && version.is_none_or(|version| socket.details.token_version < version)
+            }) {
+                socket.closing = true;
+                let _ = socket.outgoing.send(frame.clone());
+            }
         }
     }
 
@@ -161,6 +302,17 @@ impl Presence {
     pub fn is_online(&self, user_id: i64) -> bool {
         self.sockets.lock().unwrap().contains_key(&user_id)
     }
+}
+
+fn close_frame(code: u16, reason: &str) -> axum::extract::ws::Message {
+    use axum::extract::ws::{CloseFrame, Message};
+
+    // A close frame has 125 payload bytes, of which two are the status code.
+    let end = reason.floor_char_boundary(reason.len().min(123));
+    Message::Close(Some(CloseFrame {
+        code,
+        reason: reason[..end].into(),
+    }))
 }
 
 /// one published event: to every `subscribe` listener of the topic, or (with `targets`)

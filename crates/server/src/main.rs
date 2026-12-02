@@ -18,6 +18,7 @@ mod queries;
 mod rate_limits;
 mod sanitize;
 mod schema;
+mod sessions;
 mod settings;
 mod state;
 mod threads;
