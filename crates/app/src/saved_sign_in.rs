@@ -116,11 +116,7 @@ mod store {
     }
 
     pub(super) fn path() -> Option<PathBuf> {
-        Some(
-            dirs::config_dir()?
-                .join("accordance-rs")
-                .join(FILE),
-        )
+        Some(dirs::config_dir()?.join("accordance-rs").join(FILE))
     }
 
     pub async fn read() -> Option<String> {
