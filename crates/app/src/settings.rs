@@ -9,7 +9,7 @@ use crate::{
     icons::{Icon, Svg},
 };
 use accordance_api::{
-    GeneralSettings, Invite, NewInvite, RoleDetails, RoleUpdate,
+    AdminMember, GeneralSettings, Invite, MemberSession, NewInvite, RoleDetails, RoleUpdate,
     types::{OWNER_ROLE_ID, PublicUser},
 };
 use dioxus::prelude::*;
@@ -24,6 +24,7 @@ pub enum SettingsPage {
     Overview,
     Roles,
     Invites,
+    Moderation,
 }
 
 impl SettingsPage {
@@ -32,6 +33,7 @@ impl SettingsPage {
             SettingsPage::Overview => "Overview",
             SettingsPage::Roles => "Roles",
             SettingsPage::Invites => "Invites",
+            SettingsPage::Moderation => "Moderation",
         }
     }
 
@@ -40,6 +42,7 @@ impl SettingsPage {
             SettingsPage::Overview => Icon::Overview,
             SettingsPage::Roles => Icon::Shield,
             SettingsPage::Invites => Icon::Link,
+            SettingsPage::Moderation => Icon::Gavel,
         }
     }
 
@@ -49,6 +52,7 @@ impl SettingsPage {
             SettingsPage::Overview => "MANAGE_SETTINGS",
             SettingsPage::Roles => "MANAGE_ROLES",
             SettingsPage::Invites => "MANAGE_INVITES",
+            SettingsPage::Moderation => "MANAGE_USERS",
         }
     }
 }
@@ -57,6 +61,7 @@ const SERVER_PAGES: &[SettingsPage] = &[
     SettingsPage::Overview,
     SettingsPage::Roles,
     SettingsPage::Invites,
+    SettingsPage::Moderation,
 ];
 
 /// the server pages this member may open, in list order
@@ -115,6 +120,9 @@ pub fn SettingsView(
                     },
                     SettingsPage::Invites => rsx! {
                         InvitesPage { connection: connection.clone() }
+                    },
+                    SettingsPage::Moderation => rsx! {
+                        ModerationPage { connection: connection.clone() }
                     },
                 }
             }
@@ -1071,6 +1079,361 @@ fn RoleEditor(
     }
 }
 
+/// "just now", "5 minutes ago", "3 hours ago", "2 days ago"
+fn time_ago(at: i64, now: i64) -> String {
+    let seconds = (now - at).max(0) / 1000;
+    let (amount, unit) = match seconds {
+        0..=59 => return "just now".into(),
+        60..=3599 => (seconds / 60, "minute"),
+        3600..=86_399 => (seconds / 3600, "hour"),
+        _ => (seconds / 86_400, "day"),
+    };
+    let plural = if amount == 1 { "" } else { "s" };
+    format!("{amount} {unit}{plural} ago")
+}
+
+#[component]
+fn ModerationPage(connection: Connection) -> Element {
+    let session = connection.session.clone();
+    let mut members = use_resource(move || {
+        let session = session.clone();
+        async move { session.admin_members().await.map_err(|error| error.to_string()) }
+    });
+    let mut open = use_signal(|| None::<i64>);
+
+    let current = members.read().clone();
+    let mut list = match current {
+        None => return rsx! { p { class: "secondary", "Loading…" } },
+        Some(Err(message)) => return rsx! { p { class: "error", role: "alert", "{message}" } },
+        Some(Ok(list)) => list,
+    };
+    list.sort_by_key(|member| member.name.to_lowercase());
+    let role_names: BTreeMap<i64, (String, String)> = connection
+        .server
+        .roles
+        .iter()
+        .map(|role| (role.id, (role.name.clone(), role.color.clone())))
+        .collect();
+
+    if let Some(member) = open().and_then(|id| list.iter().find(|member| member.id == id).cloned()) {
+        return rsx! {
+            MemberDetail {
+                key: "{member.id}",
+                connection,
+                member,
+                on_back: move |_| open.set(None),
+                on_changed: move |_| members.restart(),
+                on_deleted: move |_| {
+                    open.set(None);
+                    members.restart();
+                },
+            }
+        };
+    }
+
+    rsx! {
+        header { class: "settings-header",
+            div {
+                h2 { "Moderation" }
+                p { class: "secondary", "Members, their sessions, and kicks, bans and removals." }
+            }
+        }
+        ul { class: "settings-card settings-list",
+            for member in list {
+                li { key: "{member.id}",
+                    button {
+                        class: "list-row list-button",
+                        onclick: move |_| open.set(Some(member.id)),
+                        span {
+                            class: "avatar tiny",
+                            style: "--hue: {crate::voice::hue(member.id)}",
+                            aria_hidden: "true",
+                            "{crate::voice::initials(&member.name)}"
+                        }
+                        span { class: "list-main",
+                            strong { "{member.name}" }
+                            span { class: "chip-row",
+                                for role_id in member.role_ids.iter() {
+                                    if let Some((name, color)) = role_names.get(role_id) {
+                                        span { key: "{role_id}", class: "chip", style: "--chip: {color}", "{name}" }
+                                    }
+                                }
+                            }
+                        }
+                        span { class: "secondary list-count",
+                            if member.banned {
+                                span { class: "error", "Banned" }
+                            } else if member.session_count > 0 {
+                                "Online"
+                            } else {
+                                "Offline"
+                            }
+                        }
+                        Svg { icon: Icon::ChevronRight }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn MemberDetail(
+    connection: Connection,
+    member: AdminMember,
+    on_back: EventHandler<()>,
+    on_changed: EventHandler<()>,
+    on_deleted: EventHandler<()>,
+) -> Element {
+    let user_id = member.id;
+    let session = connection.session.clone();
+    let mut sessions = use_resource(move || {
+        let session = session.clone();
+        async move { session.member_sessions(user_id).await.map_err(|error| error.to_string()) }
+    });
+    let mut reason = use_signal(String::new);
+    let mut wipe = use_signal(|| false);
+    let mut confirm_delete = use_signal(|| false);
+    let mut busy = use_signal(|| false);
+    let mut status = use_signal(|| None::<Result<&'static str, String>>);
+    let now = crate::now_millis();
+    let online = member.session_count > 0;
+    let is_self = user_id == connection.server.own_user_id;
+
+    // runs one moderation call; a success reloads the member list and the sessions
+    let act = {
+        let session = connection.session.clone();
+        move |action: &'static str| {
+            let session = session.clone();
+            let text = reason.read().trim().to_owned();
+            let wipe = wipe();
+            busy.set(true);
+            status.set(None);
+            spawn(async move {
+                let reason = Some(text.as_str());
+                let (result, done) = match action {
+                    "kick" => (session.remove_member(user_id, false, reason).await, "Kicked."),
+                    "ban" => (session.remove_member(user_id, true, reason).await, "Banned."),
+                    "unban" => (session.unban_member(user_id).await, "Unbanned."),
+                    _ => (session.delete_member(user_id, wipe).await, "Removed."),
+                };
+                busy.set(false);
+                match result {
+                    Ok(()) if action == "delete" => on_deleted.call(()),
+                    Ok(()) => {
+                        status.set(Some(Ok(done)));
+                        sessions.restart();
+                        on_changed.call(());
+                    }
+                    Err(error) => status.set(Some(Err(error.to_string()))),
+                }
+            });
+        }
+    };
+
+    let current_sessions = sessions.read().clone();
+
+    rsx! {
+        header { class: "settings-header",
+            div {
+                button {
+                    class: "link-back",
+                    onclick: move |_| on_back.call(()),
+                    Svg { icon: Icon::ChevronLeft, size: 16 }
+                    "Moderation"
+                }
+                h2 { "{member.name}" }
+                p { class: "secondary",
+                    "Joined {time_ago(member.created_at, now)}"
+                    if let Some(at) = member.last_login_at {
+                        " · last signed in {time_ago(at, now)}"
+                    }
+                }
+            }
+        }
+        if member.banned {
+            section { class: "settings-card card-body",
+                strong { class: "error", "Banned" }
+                if let Some(text) = member.ban_reason.clone().filter(|text| !text.is_empty()) {
+                    p { class: "secondary", "Reason: {text}" }
+                }
+            }
+        }
+        section { class: "settings-card",
+            h3 { class: "card-title", "Sessions" }
+            match current_sessions {
+                None => rsx! { p { class: "secondary card-body", "Loading…" } },
+                Some(Err(message)) => rsx! { p { class: "error card-body", "{message}" } },
+                Some(Ok(list)) if list.is_empty() => rsx! { p { class: "secondary card-body", "Not connected." } },
+                Some(Ok(list)) => rsx! {
+                    ul { class: "settings-list",
+                        for open_session in list {
+                            SessionRow {
+                                key: "{open_session.id}",
+                                connection: connection.clone(),
+                                user_id,
+                                open_session,
+                                now,
+                                on_closed: move |_| {
+                                    sessions.restart();
+                                    on_changed.call(());
+                                },
+                            }
+                        }
+                    }
+                },
+            }
+        }
+        if !is_self {
+            section { class: "settings-card invite-form",
+                h3 { "Actions" }
+                label { class: "field",
+                    "Reason (optional, shown to them)"
+                    input {
+                        maxlength: "256",
+                        value: "{reason}",
+                        oninput: move |event| reason.set(event.value()),
+                    }
+                }
+                div { class: "settings-actions role-danger",
+                    if online && !member.banned {
+                        button {
+                            class: "quiet",
+                            disabled: busy(),
+                            onclick: {
+                                let mut act = act.clone();
+                                move |_| act("kick")
+                            },
+                            "Kick"
+                        }
+                    }
+                    if member.banned {
+                        button {
+                            class: "quiet",
+                            disabled: busy(),
+                            onclick: {
+                                let mut act = act.clone();
+                                move |_| act("unban")
+                            },
+                            "Unban"
+                        }
+                    } else {
+                        button {
+                            class: "danger-button",
+                            disabled: busy(),
+                            onclick: {
+                                let mut act = act.clone();
+                                move |_| act("ban")
+                            },
+                            Svg { icon: Icon::Gavel }
+                            "Ban"
+                        }
+                    }
+                }
+            }
+            section { class: "settings-card invite-form",
+                h3 { "Remove account" }
+                p { class: "secondary", "Deletes the account. Their messages stay under a \"Deleted user\" name unless you delete them too." }
+                label { class: "check",
+                    input {
+                        r#type: "checkbox",
+                        checked: wipe(),
+                        onchange: move |event| wipe.set(event.checked()),
+                    }
+                    "Also delete their messages, files and reactions"
+                }
+                div { class: "settings-actions role-danger",
+                    button {
+                        class: if confirm_delete() { "danger-button" } else { "quiet" },
+                        disabled: busy(),
+                        onclick: {
+                            let mut act = act.clone();
+                            move |_| {
+                                if confirm_delete() {
+                                    act("delete");
+                                } else {
+                                    confirm_delete.set(true);
+                                }
+                            }
+                        },
+                        Svg { icon: Icon::Trash }
+                        if confirm_delete() { "Confirm removal" } else { "Remove account" }
+                    }
+                }
+            }
+        }
+        match status() {
+            Some(Ok(message)) => rsx! { p { class: "secondary", role: "status", "{message}" } },
+            Some(Err(message)) => rsx! { p { class: "error", role: "alert", "{message}" } },
+            None => rsx! {},
+        }
+    }
+}
+
+#[component]
+fn SessionRow(
+    connection: Connection,
+    user_id: i64,
+    open_session: MemberSession,
+    now: i64,
+    on_closed: EventHandler<()>,
+) -> Element {
+    let mut error = use_signal(|| None::<String>);
+    let device = [
+        open_session.device.clone(),
+        open_session.os.clone(),
+        open_session
+            .desktop_version
+            .clone()
+            .map(|version| format!("desktop app {version}"))
+            .or_else(|| open_session.browser.clone()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" · ");
+    let device = if device.is_empty() { "Unknown device".to_string() } else { device };
+
+    rsx! {
+        li { class: "list-row",
+            span { class: "list-main",
+                strong { "{device}" }
+                small { class: "secondary",
+                    "Active {time_ago(open_session.last_active_at, now)}"
+                    if let Some(ip) = &open_session.ip {
+                        " · {ip}"
+                    }
+                    if open_session.voice_channel_id.is_some() {
+                        " · in a call"
+                    }
+                }
+                if let Some(message) = error() {
+                    small { class: "error", "{message}" }
+                }
+            }
+            button {
+                class: "quiet",
+                title: "Disconnect this session",
+                onclick: {
+                    let session = connection.session.clone();
+                    let id = open_session.id.clone();
+                    move |_| {
+                        let session = session.clone();
+                        let id = id.clone();
+                        spawn(async move {
+                            match session.disconnect_member_session(user_id, &id, None).await {
+                                Ok(()) => on_closed.call(()),
+                                Err(e) => error.set(Some(e.to_string())),
+                            }
+                        });
+                    }
+                },
+                "Disconnect"
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1089,6 +1452,15 @@ mod tests {
             "Expires in 2 hours"
         );
         assert_eq!(expiry_text(Some(now + 90_000), now), "Expires in 2 minutes");
+    }
+
+    #[test]
+    fn time_ago_reads_naturally() {
+        let now = 10_000_000_000;
+        assert_eq!(time_ago(now - 5_000, now), "just now");
+        assert_eq!(time_ago(now - 60_000, now), "1 minute ago");
+        assert_eq!(time_ago(now - 3 * 3_600_000, now), "3 hours ago");
+        assert_eq!(time_ago(now - 2 * 86_400_000, now), "2 days ago");
     }
 
     #[test]

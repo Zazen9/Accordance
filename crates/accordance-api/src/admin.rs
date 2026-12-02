@@ -95,7 +95,102 @@ pub struct RoleUpdate {
     pub storage_space_quota: i64,
 }
 
+/// `users.getAll` (MANAGE_USERS): a member as the moderation list shows them
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminMember {
+    pub id: i64,
+    pub name: String,
+    pub banned: bool,
+    pub ban_reason: Option<String>,
+    pub created_at: i64,
+    pub last_login_at: Option<i64>,
+    #[serde(default)]
+    pub role_ids: Vec<i64>,
+    /// open connections right now
+    #[serde(default)]
+    pub session_count: i64,
+}
+
+/// `users.getSessions`: one open connection of a member. The address needs
+/// VIEW_USER_SENSITIVE_DATA and is empty otherwise
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemberSession {
+    pub id: String,
+    pub connected_at: i64,
+    pub last_active_at: i64,
+    pub ip: Option<String>,
+    pub os: Option<String>,
+    pub device: Option<String>,
+    pub browser: Option<String>,
+    pub desktop_version: Option<String>,
+    pub voice_channel_id: Option<i64>,
+}
+
 impl Session {
+    pub async fn admin_members(&self) -> Result<Vec<AdminMember>, Error> {
+        self.client.query("users.getAll", NO_INPUT).await
+    }
+
+    pub async fn member_sessions(&self, user_id: i64) -> Result<Vec<MemberSession>, Error> {
+        self.client
+            .query("users.getSessions", Some(json!({ "userId": user_id })))
+            .await
+    }
+
+    /// closes one of a member's connections; the reason is shown to them
+    pub async fn disconnect_member_session(
+        &self,
+        user_id: i64,
+        session_id: &str,
+        reason: Option<&str>,
+    ) -> Result<(), Error> {
+        let mut input = json!({ "userId": user_id, "sessionId": session_id });
+        if let Some(reason) = reason.filter(|reason| !reason.is_empty()) {
+            input["reason"] = json!(reason);
+        }
+        self.client
+            .mutation::<Value>("users.disconnectSession", Some(input))
+            .await?;
+        Ok(())
+    }
+
+    /// `users.kick` or `users.ban`, with an optional reason the member sees
+    pub async fn remove_member(
+        &self,
+        user_id: i64,
+        ban: bool,
+        reason: Option<&str>,
+    ) -> Result<(), Error> {
+        let mut input = json!({ "userId": user_id });
+        if let Some(reason) = reason.filter(|reason| !reason.is_empty()) {
+            input["reason"] = json!(reason);
+        }
+        let path = if ban { "users.ban" } else { "users.kick" };
+        self.client.mutation::<Value>(path, Some(input)).await?;
+        Ok(())
+    }
+
+    pub async fn unban_member(&self, user_id: i64) -> Result<(), Error> {
+        self.client
+            .mutation::<Value>("users.unban", Some(json!({ "userId": user_id })))
+            .await?;
+        Ok(())
+    }
+
+    /// `users.delete`: the account goes; `wipe` also deletes what they wrote, otherwise it
+    /// stays under a "Deleted user" placeholder
+    pub async fn delete_member(&self, user_id: i64, wipe: bool) -> Result<(), Error> {
+        self.client
+            .mutation::<Value>(
+                "users.delete",
+                Some(json!({ "userId": user_id, "wipe": wipe })),
+            )
+            .await?;
+        Ok(())
+    }
+
     pub async fn roles(&self) -> Result<Vec<RoleDetails>, Error> {
         self.client.query("roles.getAll", NO_INPUT).await
     }

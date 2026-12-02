@@ -343,10 +343,13 @@ input[type="checkbox"] {
   background: var(--brand-gold);
 }
 
-/* the sign in card's emblem and server name, centred as one group */
+/* the sign in card's emblem and server name, centred as one group. The emblem's own
+   transparent margin makes the group look right of centre, so the right padding is
+   larger to move it back a touch */
 .card .brand {
   justify-content: center;
   text-align: left;
+  padding: 0 16px 0 0;
 }
 
 .card .brand h1 {
@@ -1592,4 +1595,17 @@ input[type="checkbox"] {
   background: transparent;
   border: 1px solid var(--danger);
   color: var(--danger);
+}
+
+/* moderation: a member's roles under their name */
+
+.chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.chip-row .chip {
+  border-color: var(--chip, var(--line));
+  color: var(--chip, var(--secondary));
 }
