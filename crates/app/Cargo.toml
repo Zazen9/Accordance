@@ -31,6 +31,8 @@ image = { version = "=0.25.6", default-features = false, features = ["png"], opt
 tokio = { workspace = true, features = ["time"] }
 # already in the desktop build through dioxus-desktop's tray-icon; the OS config folder
 dirs = "6.0.0"
+# the system time zone for message times (pure Rust; the browser build uses JS dates)
+jiff = { version = "1.1.0", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 
 # the saved sign-in (`saved_sign_in.rs`) in the OS credential store. Linux uses the
 # pure-Rust Secret Service client over zbus 4, which the Blitz build already has

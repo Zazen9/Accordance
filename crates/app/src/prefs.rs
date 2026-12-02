@@ -16,7 +16,7 @@ pub struct Preferences {
     pub theme: Theme,
 }
 
-/// the appearance choices from `docs/design/archsage-sapphire.png`
+/// the appearance choices from `docs/design/archsage-sapphire.png`, and the gradient themes
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Theme {
@@ -24,28 +24,54 @@ pub enum Theme {
     Sapphire,
     Ink,
     Parchment,
+    Pearl,
+    #[serde(rename = "opal")]
+    RoseOpal,
+    Abalone,
+    BlackPearl,
+    Dusk,
     /// Ink or Parchment, following the system's light or dark preference
     System,
 }
 
 impl Theme {
-    pub const ALL: [Theme; 4] = [Theme::Sapphire, Theme::Ink, Theme::Parchment, Theme::System];
+    pub const ALL: [Theme; 9] = [
+        Theme::Sapphire,
+        Theme::Ink,
+        Theme::Parchment,
+        Theme::Pearl,
+        Theme::RoseOpal,
+        Theme::Abalone,
+        Theme::BlackPearl,
+        Theme::Dusk,
+        Theme::System,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
             Theme::Sapphire => "Archsage Sapphire",
             Theme::Ink => "Ink",
             Theme::Parchment => "Parchment",
+            Theme::Pearl => "Pearl",
+            Theme::RoseOpal => "Rose Opal",
+            Theme::Abalone => "Abalone",
+            Theme::BlackPearl => "Black Pearl",
+            Theme::Dusk => "Dusk",
             Theme::System => "System",
         }
     }
 
-    /// the root element's `data-theme`, which selects the stylesheet's tokens
+    /// the `data-theme` value, which selects the stylesheet's tokens
     pub fn attribute(self) -> &'static str {
         match self {
             Theme::Sapphire => "sapphire",
             Theme::Ink => "ink",
             Theme::Parchment => "parchment",
+            Theme::Pearl => "pearl",
+            Theme::RoseOpal => "opal",
+            Theme::Abalone => "abalone",
+            Theme::BlackPearl => "blackpearl",
+            Theme::Dusk => "dusk",
             Theme::System => "system",
         }
     }
@@ -188,6 +214,13 @@ mod tests {
             Preferences::from_json(r#"{"theme":"parchment"}"#).theme,
             Theme::Parchment
         );
+        // each theme is saved under the name the stylesheet uses
+        for theme in Theme::ALL {
+            assert_eq!(
+                serde_json::to_value(theme).unwrap(),
+                serde_json::json!(theme.attribute())
+            );
+        }
         // an unknown theme from a newer build falls back to every default
         assert_eq!(
             Preferences::from_json(r#"{"theme":"neon"}"#),

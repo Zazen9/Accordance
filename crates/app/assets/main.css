@@ -1,6 +1,6 @@
 /* Archsage Sapphire, from docs/design (accordance-workspace.html tokens, layout from the
-   two PNG concepts). The other palettes are kept for the appearance picker, which sets
-   data-theme on the root element. */
+   two PNG concepts). The appearance picker chooses the other palettes by setting
+   data-theme on the app's outer element (and on the page's root, in browsers). */
 
 :root {
   color-scheme: dark;
@@ -17,10 +17,16 @@
   --on-accent: #0e1730;
   --brand-gold: #e3b75f;
   --radius: 8px;
+  /* gradients laid over the plain colours; only the gradient themes set them */
+  --canvas-sheen: none;
+  --sidebar-sheen: none;
+  --panel-sheen: none;
+  --selected-sheen: none;
+  --accent-sheen: none;
 }
 
-:root[data-theme="ink"],
-:root[data-theme="system"] {
+[data-theme="ink"],
+[data-theme="system"] {
   --canvas: #191d25;
   --sidebar: #20252e;
   --panel: #262d38;
@@ -36,7 +42,7 @@
 }
 
 @media (prefers-color-scheme: light) {
-  :root[data-theme="system"] {
+  [data-theme="system"] {
     color-scheme: light;
     --canvas: #faf8f3;
     --sidebar: #f1ede3;
@@ -53,7 +59,7 @@
   }
 }
 
-:root[data-theme="parchment"] {
+[data-theme="parchment"] {
   color-scheme: light;
   --canvas: #faf8f3;
   --sidebar: #f1ede3;
@@ -69,6 +75,116 @@
   --brand-gold: #a87a2a;
 }
 
+/* pearlescent and gradient themes: every text colour keeps at least 4.5:1 contrast with
+   every stop of the surfaces it is used on */
+
+[data-theme="pearl"] {
+  color-scheme: light;
+  --canvas: #f7f4f8;
+  --sidebar: #efeaf3;
+  --panel: #fdfbfd;
+  --selected: #e2dcf1;
+  --line: #c3bdd0;
+  --text: #2a2938;
+  --secondary: #545368;
+  --accent: #57478f;
+  --presence: #2c5c46;
+  --danger: #962b42;
+  --on-accent: #fffcff;
+  --brand-gold: #9c7028;
+  --canvas-sheen: linear-gradient(135deg, #fbf5ee, #f7edf4, #eaf0fb, #ebf7f3, #faf2f5);
+  --sidebar-sheen: linear-gradient(160deg, #f3ebf3, #e6ebf7, #e6f2ef, #f5ede6);
+  --panel-sheen: linear-gradient(120deg, #fffcf9, #fbf6fc, #f5f9fd);
+  --selected-sheen: linear-gradient(100deg, #eadcee, #dae2f5, #dbeee8);
+  --accent-sheen: linear-gradient(100deg, #6a4591, #46519a, #2f6080);
+}
+
+[data-theme="opal"] {
+  color-scheme: light;
+  --canvas: #fbf0f1;
+  --sidebar: #f6e4e9;
+  --panel: #fff9f8;
+  --selected: #f3d3df;
+  --line: #d3b6c1;
+  --text: #36222e;
+  --secondary: #64495a;
+  --accent: #8a2f63;
+  --presence: #2b5947;
+  --danger: #952238;
+  --on-accent: #fffafc;
+  --brand-gold: #966422;
+  --canvas-sheen: linear-gradient(135deg, #fef3ea, #fce5ea, #f3e4f6, #e5edfa, #fdf0e9);
+  --sidebar-sheen: linear-gradient(160deg, #fbe6e2, #f6dfea, #e9e2f6, #f9ebe2);
+  --panel-sheen: linear-gradient(120deg, #fffaf5, #fef4f6, #f9f5fd);
+  --selected-sheen: linear-gradient(100deg, #f9d8d4, #f1d2e4, #dfd8f3);
+  --accent-sheen: linear-gradient(100deg, #a33a58, #8a2f6e, #5f3f92);
+}
+
+[data-theme="abalone"] {
+  color-scheme: dark;
+  --canvas: #0f2630;
+  --sidebar: #12303a;
+  --panel: #173743;
+  --selected: #235364;
+  --line: #3c6674;
+  --text: #ecf8f7;
+  --secondary: #b3d0d2;
+  --accent: #8fe0d2;
+  --presence: #a9dcb0;
+  --danger: #ffc2bd;
+  --on-accent: #08222a;
+  --brand-gold: #e6c27a;
+  --canvas-sheen: linear-gradient(135deg, #0b2329, #103740, #1a2d4b, #2c2650, #11383a);
+  --sidebar-sheen: linear-gradient(160deg, #103139, #14404a, #203557, #302b58);
+  --panel-sheen: linear-gradient(120deg, #17404a, #1c3854, #2b3159);
+  --selected-sheen: linear-gradient(100deg, #1a585e, #2c4b7c, #4a3f80);
+  --accent-sheen: linear-gradient(100deg, #8ff0cf, #8fd0f2, #c9b4fa);
+}
+
+[data-theme="blackpearl"] {
+  color-scheme: dark;
+  --canvas: #15151d;
+  --sidebar: #1b1b26;
+  --panel: #22222e;
+  --selected: #383850;
+  --line: #4b4b60;
+  --text: #f4f2f8;
+  --secondary: #bcb9ca;
+  --accent: #d5ccf2;
+  --presence: #a9d4bd;
+  --danger: #ffc0c4;
+  --on-accent: #1a1924;
+  --brand-gold: #dcbc7c;
+  --canvas-sheen: linear-gradient(135deg, #121219, #1e1b2a, #17262c, #291e2c, #14141b);
+  --sidebar-sheen: linear-gradient(160deg, #1a1a24, #242136, #1b2d33, #2b2230);
+  --panel-sheen: linear-gradient(120deg, #262533, #222f38, #312836);
+  --selected-sheen: linear-gradient(100deg, #443b5f, #2f4c58, #553c56);
+  --accent-sheen: linear-gradient(100deg, #f0d2e2, #cfcff6, #bfe6e2);
+}
+
+[data-theme="dusk"] {
+  color-scheme: dark;
+  --canvas: #221a3d;
+  --sidebar: #2a1f49;
+  --panel: #332654;
+  --selected: #553679;
+  --line: #68508a;
+  --text: #fbf1f7;
+  --secondary: #d7c0da;
+  --accent: #ffb9a3;
+  --presence: #b5deb4;
+  --danger: #ffc7c9;
+  --on-accent: #331630;
+  --brand-gold: #f2c477;
+  --canvas-sheen: linear-gradient(135deg, #17163c, #2b1c50, #481f52, #5a2444, #512e32);
+  --sidebar-sheen: linear-gradient(160deg, #1d1b47, #35215c, #4f2558);
+  --panel-sheen: linear-gradient(120deg, #2d2560, #45275f, #5a2b54);
+  --selected-sheen: linear-gradient(100deg, #4a3a92, #6c347f, #7d335d);
+  --accent-sheen: linear-gradient(100deg, #ffd08a, #ffab94, #f7a3cd);
+}
+
+/* end of the gradient themes */
+
 * {
   box-sizing: border-box;
 }
@@ -81,8 +197,17 @@
 #main {
   position: fixed;
   inset: 0;
+}
+
+/* carries `data-theme` itself: Blitz runs no script, so the attribute never reaches the
+   root element there */
+.themed {
+  position: fixed;
+  inset: 0;
   overflow-x: hidden;
   overflow-y: auto;
+  background: var(--canvas);
+  color: var(--text);
 }
 
 html,
@@ -413,7 +538,7 @@ input[type="checkbox"] {
 
 .login {
   /* `height`, not `min-height`: Blitz does not resolve a percentage `min-height`; a
-     card taller than the window still scrolls inside #main */
+     card taller than the window still scrolls inside .themed */
   height: 100%;
   display: grid;
   place-items: center;
@@ -717,6 +842,33 @@ input[type="checkbox"] {
   align-items: flex-start;
   gap: 4px;
   min-width: 0;
+}
+
+.message-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 10px;
+}
+
+.message-head time {
+  color: var(--secondary);
+  font-size: 0.8rem;
+}
+
+/* between messages sent on different days */
+.day-rule {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--secondary);
+  font-size: 0.8rem;
+}
+
+.day-line {
+  flex: 1;
+  height: 1px;
+  background: var(--line);
 }
 
 .message-body p {
@@ -1765,4 +1917,37 @@ input[type="checkbox"] {
 .profile-preview {
   width: min(100%, 360px);
   aspect-ratio: 16 / 9;
+}
+
+/* the gradient themes' surfaces (the tokens are none in the plain themes). Voice tiles
+   are left out: a member's profile background goes there */
+.themed,
+.preview-card {
+  background-image: var(--canvas-sheen);
+}
+
+.sidebar,
+.side-panel {
+  background-image: var(--sidebar-sheen);
+}
+
+.server-name,
+.card,
+.banner,
+.file-card,
+.composer,
+.dialog,
+.settings-card,
+.preview-header {
+  background-image: var(--panel-sheen);
+}
+
+.row.selected,
+.theme-card.selected {
+  background-image: var(--selected-sheen);
+}
+
+button.primary,
+.card button[type="submit"] {
+  background-image: var(--accent-sheen);
 }

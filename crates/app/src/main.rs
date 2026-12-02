@@ -15,6 +15,7 @@ mod brand;
 mod chat;
 mod file_picker;
 mod icons;
+mod local_time;
 mod login;
 mod prefs;
 mod saved_sign_in;
@@ -263,7 +264,8 @@ fn App() -> Element {
     // another view's stale copy
     let preferences = use_context_provider(|| Signal::new(prefs::Preferences::load()));
 
-    // the stylesheet's tokens follow `data-theme` on the root element
+    // the app's outer element carries `data-theme`; the page's root gets it too, for the
+    // page around it (not on Blitz, which runs no script)
     use_effect(move || {
         let theme = preferences.read().theme.attribute();
 
@@ -478,7 +480,7 @@ fn App() -> Element {
         document::Title { "Accordance" }
         document::Style { {STYLE} }
         document::Link { rel: "icon", r#type: "image/svg+xml", href: FAVICON }
-        {view}
+        div { class: "themed", "data-theme": preferences.read().theme.attribute(), {view} }
     }
 }
 

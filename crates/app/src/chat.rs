@@ -6,13 +6,17 @@ use crate::{
     Connection,
     file_picker::{ANY_FILE, FilePicker, PickedFile},
     icons::{Icon, Svg},
+    local_time::LocalTime,
+    sleep,
 };
 use accordance_api::types::{Message, MessageCursor, PublicUser};
 use dioxus::prelude::*;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
 
 const MAX_MESSAGES: usize = 500;
 const MAX_ATTACHMENT_BYTES: u64 = 10 * 1024 * 1024;
+/// how often to check whether the day has changed
+const DAY_CHECK: Duration = Duration::from_secs(30);
 
 #[component]
 pub fn Chat(
@@ -32,6 +36,18 @@ pub fn Chat(
     let mut draft = use_signal(String::new);
     let mut file = use_signal(|| None::<PickedFile>);
     let mut sending = use_signal(|| false);
+
+    // "Today" becomes "Yesterday" at midnight while the chat stays open
+    let mut today = use_signal(|| LocalTime::now().day);
+    use_future(move || async move {
+        loop {
+            sleep(DAY_CHECK).await;
+            let now = LocalTime::now().day;
+            if now != *today.peek() {
+                today.set(now);
+            }
+        }
+    });
 
     let session = connection.session.clone();
     let load_history = move |before| {
@@ -169,7 +185,7 @@ pub fn Chat(
                 if messages.read().is_empty() && !history_busy() && history_error().is_none() {
                     p { class: "secondary", "No messages yet." }
                 }
-                for message in messages.read().values() {
+                for (message, sent, new_day) in with_days(messages.read().values()) {
                     {
                         let member = members.read().get(&message.user_id).cloned();
                         let author = member.as_ref()
@@ -178,25 +194,37 @@ pub fn Chat(
                             .and_then(|member| member.avatar)
                             .map(|file| connection.session.message_file_url(&file));
                         rsx! {
-                            article { key: "{message.id}", class: "message",
-                                crate::voice::Avatar {
-                                    user_id: message.user_id,
-                                    name: author.clone(),
-                                    url: photo,
-                                    size: "",
+                            Fragment { key: "{message.id}",
+                                if new_day {
+                                    div { class: "day-rule", role: "separator",
+                                        span { class: "day-line" }
+                                        span { "{sent.day.label(today())}" }
+                                        span { class: "day-line" }
+                                    }
                                 }
-                                div { class: "message-body",
-                                    strong { "{author}" }
-                                    p { "{plain_text(&message.content)}" }
-                                    for attachment in &message.files {
-                                        a {
-                                            key: "{attachment.name}",
-                                            class: "file-card",
-                                            href: connection.session.message_file_url(attachment),
-                                            target: "_blank",
-                                            rel: "noopener noreferrer",
-                                            Svg { icon: Icon::Paperclip, size: 22 }
-                                            span { "{attachment.original_name}" }
+                                article { class: "message",
+                                    crate::voice::Avatar {
+                                        user_id: message.user_id,
+                                        name: author.clone(),
+                                        url: photo,
+                                        size: "",
+                                    }
+                                    div { class: "message-body",
+                                        div { class: "message-head",
+                                            strong { "{author}" }
+                                            time { "{sent.label(today())}" }
+                                        }
+                                        p { "{plain_text(&message.content)}" }
+                                        for attachment in &message.files {
+                                            a {
+                                                key: "{attachment.name}",
+                                                class: "file-card",
+                                                href: connection.session.message_file_url(attachment),
+                                                target: "_blank",
+                                                rel: "noopener noreferrer",
+                                                Svg { icon: Icon::Paperclip, size: 22 }
+                                                span { "{attachment.original_name}" }
+                                            }
                                         }
                                     }
                                 }
@@ -269,6 +297,22 @@ pub fn Chat(
             }
         }
     }
+}
+
+/// Each message with its local time, and whether its day differs from the message before.
+fn with_days<'a>(
+    messages: impl Iterator<Item = &'a Message>,
+) -> Vec<(&'a Message, LocalTime, bool)> {
+    let mut previous = None;
+    messages
+        .map(|message| {
+            let sent = LocalTime::from_millis(message.created_at);
+            let new_day = previous
+                .replace(sent.day)
+                .is_some_and(|day| day != sent.day);
+            (message, sent, new_day)
+        })
+        .collect()
 }
 
 fn insert_message(history: &mut BTreeMap<(i64, i64), Message>, message: Message) {

@@ -57,14 +57,44 @@ Always current: updated after every completed step, so work can resume from here
 session ends without warning (usage limits, crashes). Each step names what "done" means.
 Mark the step being worked on with **(in progress)**.
 
-- **Resume here (2026-12-02, paused by the user): publish the Rust server test image
-  for Unraid (S6).** Two local commits (the handoff-note fix and the profile photo
-  and background) are not pushed yet: the user said not yet. Push only on the user's
-  go-ahead; then run the image publish workflow and check the profile work live at
-  accordance.zdcc.io. The signed-in web client has seven Server Settings screens and an inline
-  first-owner claim form. The form is shown on the server's main page while
-  ownership is available. The first successful claim retires the setup token
-  and opens Server Settings. Plugin support is deferred beyond this release.
+- **Resume here (2026-12-02): validate the deployed Unraid release (S6, in progress).**
+  The user reports that the release is deployed. Record the running image tag and
+  digest and the AppImage build so test results can be tied to versions. Keep the
+  earlier hold on pushing local commits until the user gives the go-ahead.
+  Read-only HTTPS checks returned HTTP 200 at both `/` and `/healthz`.
+  - [ ] **Start here.** Open `https://accordance.zdcc.io/`, sign in as owner,
+    and open Server Settings. If already claimed, exercise the first-owner claim
+    on a disposable instance. Record HTTPS, WebSocket and restart results.
+  - [ ] **Accounts and chat.** Follow an invite in a separate browser profile
+    with a test account. Verify chosen username, profile editing, and member
+    permissions. Between the browser and AppImage, check live channel messages,
+    DMs, edits, reactions, search, and attachment upload and download. Test the
+    profile photo and background picker on a build that includes it.
+  - [ ] **Voice and screen sharing.** With one client outside the LAN, check
+    two-way voice, device selection, mute and deafen, readable 1080p30 sharing,
+    and repeat join/leave and start/stop.
+  - [ ] **Server administration.** Use disposable accounts and channels for
+    invite expiry, private-channel permissions, Kick, account removal, role
+    defaults and quotas, owner role restrictions, and emoji upload. Verify a
+    reversible server-name change in both Settings and `config.ini`.
+  - [ ] **Recovery.** Restore the database, configuration and attachment
+    backup into a separate instance. Verify sign-in, history and attachment
+    access, then rehearse an image update and rollback with disposable data.
+- **Gradient themes (done 2026-12-02, the user's request).** Pearl, Rose Opal, Abalone,
+  Black Pearl and Dusk, beside the design's four. Each sets `--*-sheen` gradient tokens
+  over the plain ones; text keeps 4.5:1 or better on every gradient stop (measured;
+  hover and disabled states not measured). Theme switching never worked on Blitz, which
+  runs no script, so the app's outer `.themed` element now carries `data-theme`.
+  Checked: all five in the browser, choosing and reloading, and all five on the Blitz
+  sign-in screen under XWayland. Not yet looked at: switching while running, the
+  signed-in view and voice tiles on Blitz, the System theme, Windows and macOS.
+- **Message times and day rules (done 2026-12-02, the user's request).**
+  Each message shows its local time beside the name, worded as the design ("Today at
+  10:24", then "Yesterday at", then the date; 24-hour). A labelled rule separates
+  messages sent on different days. `crates/app/src/local_time.rs`; the browser uses JS
+  dates and the desktop uses `jiff` (new native-only dependency) for the system time
+  zone. Unit tests pass, the Blitz build checks, and the web client was checked against
+  a local server. Not yet looked at: the desktop window, and Windows or macOS.
 - **Profile photo and background (done 2026-12-02, the user's request).** Settings ›
   Personal › Profile: a preview shaped like a voice tile, the display name (the
   existing editor), and change or remove the photo and the background
@@ -88,9 +118,7 @@ Mark the step being worked on with **(in progress)**.
   taskbar and title-bar icon display on Wayland after registering the launcher
   and icon using the README's Linux AppImage instructions.
 - **Session handoff (2026-12-02, checkpoint)**:
-  - Git: everything is committed; `main` is 2 commits ahead of `origin/main`
-    (`797bcc6` handoff note, `094cf7d` profile photo and background), held back until
-    the user says to push. No test servers are running. New servers are seeded with
+  - Local changes are held back until the user says to push. New servers are seeded with
     the name "Accordance" (the reference uses "Accordance Server"; a deliberate
     difference).
   - The user's manual tests: "Rust server ship checks" in the local
@@ -118,9 +146,9 @@ Mark the step being worked on with **(in progress)**.
     descriptions. A reference server run with `bun src/index.ts` skips rate limits
     (development build).
   - Deferred by the user: server metrics, and the update check. Dropped: OIDC, the
-    sign-in location lookup, the outside public IP lookup. Next: publish the test image with the claim form and verify it on Unraid.
+    sign-in location lookup, the outside public IP lookup.
 - Server phases S1 to S4 are done apart from the deferred items (metrics, update
-  check). S5 plugins are deferred. S6 is prepared with blockers listed.
+  check). S5 plugins are deferred. S6 is deployed on Unraid and live validation is in progress.
 
 - **TOP PRIORITY (2026-12-01, the user's call): the Rust server.** Client MVP work
   below is paused behind it. The server lives in this workspace as `crates/server`
@@ -2430,6 +2458,9 @@ quality if the stream falls back to 1080p30.
 
 ## Status log
 
+- 2026-12-02: Five gradient themes; the theme now also applies on the Blitz desktop app.
+- 2026-12-02: Message times and rules between days in the client's chat; `jiff` added
+  for the desktop's time zone.
 - 2026-12-02: Paused by the user; notes brought up to date (2 local commits not pushed,
   by the user's choice).
 - 2026-12-02: Profile photo and background: Personal › Profile, the background behind
@@ -2495,6 +2526,10 @@ quality if the stream falls back to 1080p30.
   passed, and `bash /tmp/accordance-owner-browser.sh` verified the browser
   flow and restart on a disposable local database. Next: fresh Docker
   deployment behind HTTPS and the first GitHub release workflow run.
+
+- 2026-12-02: The user confirmed that the Unraid release is deployed. HTTPS
+  requests to the root and health endpoint both returned 200. Added the live
+  verification sequence and backup/restore rehearsal to Immediate next steps.
 
 - 2026-12-02: Scoped the S6 deployment checks to a fresh Rust installation
   because the TypeScript instance was never deployed.
