@@ -7,7 +7,13 @@ use accordance_api::{
     ServerUrl, Session,
     types::{JoinedServer, StreamKind, VoiceStateUpdate},
 };
-use std::{collections::HashMap, time::Duration};
+use futures::StreamExt;
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio_tungstenite::tungstenite::Message;
 use voice_engine::{
     AudioInput, AudioOutput, VideoEncoder, VideoInput, VideoSendOptions, Voice, VoiceOptions,
 };
@@ -226,6 +232,7 @@ async fn a_screen_share_starts_stops_and_starts_again() {
         .await
         .expect("sharer joins");
     let share = VideoSendOptions {
+        audio: false,
         kind: StreamKind::Screen,
         input: VideoInput::TestPattern,
         width: 1280,
@@ -281,4 +288,107 @@ async fn a_screen_share_starts_stops_and_starts_again() {
 
     sharer.leave().await.expect("sharer leaves");
     viewer.leave().await.expect("viewer leaves");
+}
+
+/// a WebSocket relay to the dev server that renames the procedure in `broken`, so the
+/// server refuses it
+async fn relay(broken: Arc<Mutex<Option<&'static str>>>) -> ServerUrl {
+    let env = dev_env();
+    let target = env["ACCORDANCE_TEST_URL"].replace("http://", "ws://");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let client = tokio_tungstenite::accept_async(stream).await.unwrap();
+            let (server, _) =
+                tokio_tungstenite::connect_async(format!("{target}/?connectionParams=1"))
+                    .await
+                    .unwrap();
+            let (to_client, from_client) = client.split();
+            let (to_server, from_server) = server.split();
+            let broken = Arc::clone(&broken);
+
+            tokio::spawn(from_server.forward(to_client));
+            tokio::spawn(
+                from_client
+                    .map(move |message| {
+                        message.map(|message| match (&message, *broken.lock().unwrap()) {
+                            (Message::Text(text), Some(path)) => {
+                                Message::text(text.replace(path, "voice.broken"))
+                            }
+                            _ => message,
+                        })
+                    })
+                    .forward(to_server),
+            );
+        }
+    });
+
+    ServerUrl::parse(&url).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the local Accordance dev server"]
+async fn a_failed_join_leaves_the_channel_and_can_be_retried() {
+    let broken = Arc::new(Mutex::new(None));
+    let (direct, server) = signed_in(1).await;
+    let session = Session::connect(&relay(Arc::clone(&broken)).await, &direct.token())
+        .await
+        .expect("connect through the relay");
+    let handshake = session.handshake().await.expect("handshake");
+    session
+        .join_server(&handshake.handshake_hash, None)
+        .await
+        .expect("joinServer");
+
+    let (watcher, _) = signed_in(2).await;
+    let mut leaves = watcher.on_user_leave_voice().expect("subscribe");
+    assert!(leaves.wait_started().await);
+
+    let channel = server.voice_channels().next().expect("a voice channel").id;
+    let options = VoiceOptions {
+        input: AudioInput::Tone {
+            frequency_hz: 440.0,
+        },
+        output: AudioOutput::Silent,
+        ..VoiceOptions::default()
+    };
+
+    for path in [
+        "voice.createProducerTransport",
+        "voice.produce",
+        "voice.createConsumerTransport",
+        "voice.getProducers",
+    ] {
+        *broken.lock().unwrap() = Some(path);
+        assert!(
+            Voice::join(&session, channel, options.clone())
+                .await
+                .is_err(),
+            "{path} was broken"
+        );
+        *broken.lock().unwrap() = None;
+
+        let left = tokio::time::timeout(
+            Duration::from_secs(5),
+            leaves.next_as::<accordance_api::types::UserLeftVoice>(),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("no leave after {path} failed"))
+        .unwrap()
+        .unwrap();
+        assert_eq!(left.user_id, server.own_user_id);
+
+        // the connection still works, and the next join is a clean one
+        let voice = Voice::join(&session, channel, options.clone())
+            .await
+            .expect("an immediate retry");
+        voice.leave().await.expect("leave");
+        leaves
+            .next_as::<accordance_api::types::UserLeftVoice>()
+            .await
+            .unwrap()
+            .unwrap();
+    }
 }

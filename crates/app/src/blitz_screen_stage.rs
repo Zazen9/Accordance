@@ -3,7 +3,7 @@
 use crate::{
     fullscreen,
     icons::{Icon, Svg},
-    voice::ShareFullscreen,
+    voice::{ShareFullscreen, ShareMute, sharer_name},
 };
 use accordance_api::types::StreamKind;
 use dioxus::prelude::*;
@@ -21,6 +21,8 @@ struct ScreenSurface {
     frame: Rc<RefCell<Option<Arc<VideoFrame>>>>,
     /// whose share is collapsed; kept while other channels are open
     collapsed: Signal<Option<i64>>,
+    /// whose share was chosen, kept the same way
+    watching: Signal<Option<i64>>,
 }
 
 /// Register one paint source per app window. Repeated joins and shares reuse its
@@ -36,54 +38,78 @@ pub fn use_screen_surface() {
         )
     });
     let collapsed = use_signal(|| None);
+    let watching = use_signal(|| None);
     use_context_provider(|| ScreenSurface {
         source,
         frame,
         collapsed,
+        watching,
     });
 }
 
+/// whose share to show: the one being watched while it lasts, else the first
+fn pick(watching: Option<i64>, sharers: &[i64]) -> Option<i64> {
+    watching
+        .filter(|user_id| sharers.contains(user_id))
+        .or_else(|| sharers.first().copied())
+}
+
 #[component]
-pub fn ScreenStage(voice: Signal<Option<Rc<Voice>>>, connection: crate::Connection) -> Element {
-    let mut presenter = use_signal(|| None::<i64>);
-    let mut collapsed = use_context::<ScreenSurface>().collapsed;
+pub fn ScreenStage(voice: Signal<Option<Rc<Voice>>>, members: crate::settings::Members) -> Element {
+    let mut sharers = use_signal(Vec::<i64>::new);
+    let surface = use_context::<ScreenSurface>();
+    let (mut collapsed, mut watching) = (surface.collapsed, surface.watching);
     use_future(move || async move {
         loop {
-            let current = voice.peek().as_ref().and_then(|voice| {
+            // sorted by user
+            let current = voice.peek().as_ref().map_or_else(Vec::new, |voice| {
                 voice
                     .video()
                     .into_iter()
                     .filter(|video| video.kind == StreamKind::Screen)
                     .map(|video| video.user_id)
-                    .min()
+                    .collect()
             });
-            if *presenter.peek() != current {
+            let next = pick(*watching.peek(), &current);
+            if *watching.peek() != next {
                 // a share that ends or changes hands starts out shown next time
-                if presenter.peek().is_some() {
+                if watching.peek().is_some() {
                     collapsed.set(None);
                 }
-                presenter.set(current);
+                watching.set(next);
+            }
+            let joined = voice.peek().clone();
+            if let Some(joined) = joined {
+                joined.watch_share(next).await;
+            }
+            if *sharers.peek() != current {
+                sharers.set(current);
             }
             crate::sleep(Duration::from_millis(100)).await;
         }
     });
 
+    let names = sharers()
+        .into_iter()
+        .map(|user_id| (user_id, sharer_name(members, user_id)))
+        .collect::<Vec<_>>();
+
     rsx! {
-        if let Some(user_id) = presenter() {
-            ScreenTile {
-                user_id,
-                voice,
-                name: connection.server.user_name(user_id)
-                    .map_or_else(|| format!("User {user_id}"), str::to_owned),
-            }
+        if let Some(user_id) = watching().filter(|user_id| sharers.read().contains(user_id)) {
+            ScreenTile { user_id, voice, names }
         }
     }
 }
 
 /// the share's title bar and, unless collapsed, its picture
 #[component]
-fn ScreenTile(user_id: i64, voice: Signal<Option<Rc<Voice>>>, name: String) -> Element {
-    let mut collapsed = use_context::<ScreenSurface>().collapsed;
+fn ScreenTile(
+    user_id: i64,
+    voice: Signal<Option<Rc<Voice>>>,
+    names: Vec<(i64, String)>,
+) -> Element {
+    let surface = use_context::<ScreenSurface>();
+    let (mut collapsed, mut watching) = (surface.collapsed, surface.watching);
     let mut full = use_context::<ShareFullscreen>().0;
     let hidden = collapsed() == Some(user_id);
 
@@ -133,7 +159,27 @@ fn ScreenTile(user_id: i64, voice: Signal<Option<Rc<Voice>>>, name: String) -> E
                         collapsed.set(None);
                     }
                 },
-                span { class: "share-name", "{name}’s screen" }
+                if names.len() > 1 {
+                    div { class: "share-tabs", role: "group", aria_label: "Screen shares",
+                        for (id, name) in names {
+                            button {
+                                key: "{id}",
+                                class: if id == user_id { "share-tab selected" } else { "share-tab" },
+                                aria_pressed: id == user_id,
+                                title: "Watch {name}’s screen",
+                                onclick: move |_| {
+                                    collapsed.set(None);
+                                    watching.set(Some(id));
+                                },
+                                Svg { icon: Icon::Monitor, size: 16 }
+                                "{name}"
+                            }
+                        }
+                    }
+                } else if let Some((_, name)) = names.first() {
+                    span { class: "share-name", "{name}’s screen" }
+                }
+                ShareMute { user_id, voice }
                 if !full() {
                     button {
                         class: "icon-button",
@@ -172,7 +218,7 @@ fn ScreenPicture(
     let surface = use_context::<ScreenSurface>();
     let mut redraw = use_signal(|| 0u64);
     let mut presenter = use_signal(|| user_id);
-    use_effect(move || presenter.set(user_id));
+    use_effect(use_reactive!(|user_id| presenter.set(user_id)));
 
     use_drop({
         let frame = surface.frame.clone();
@@ -222,5 +268,18 @@ fn ScreenPicture(
                 }
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pick;
+
+    #[test]
+    fn keeps_the_watched_share_while_it_lasts() {
+        assert_eq!(pick(Some(5), &[2, 5]), Some(5));
+        assert_eq!(pick(Some(5), &[2, 7]), Some(2));
+        assert_eq!(pick(None, &[2]), Some(2));
+        assert_eq!(pick(Some(5), &[]), None);
     }
 }

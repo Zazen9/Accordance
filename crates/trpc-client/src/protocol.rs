@@ -68,6 +68,16 @@ impl ErrorShape {
     pub fn code_name(&self) -> Option<&str> {
         self.data.get("code").and_then(Value::as_str)
     }
+
+    /// which step of signing in failed (`startup` or `join`), when the server says
+    pub fn stage(&self) -> Option<&str> {
+        self.data.get("stage").and_then(Value::as_str)
+    }
+
+    /// why that step failed, such as `credentials_rejected`
+    pub fn reason(&self) -> Option<&str> {
+        self.data.get("reason").and_then(Value::as_str)
+    }
 }
 
 #[derive(Debug, PartialEq)]

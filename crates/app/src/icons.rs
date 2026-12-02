@@ -15,6 +15,7 @@ pub enum Icon {
     Monitor,
     Sliders,
     Speaker,
+    SpeakerOff,
     Hash,
     Voice,
     Paperclip,
@@ -92,6 +93,7 @@ impl Icon {
                 "M16 9a4 4 0 0 1 0 6",
                 "M18.5 6.5a8 8 0 0 1 0 11",
             ],
+            Icon::SpeakerOff => &["M4 9h4l5-4v14l-5-4H4z", "M17 9l5 6", "M22 9l-5 6"],
             Icon::Hash => &["M5 9h15", "M4 15h15", "M10 3 8 21", "M16 3l-2 18"],
             Icon::Voice => &["M4 10v4", "M8 7v10", "M12 4v16", "M16 7v10", "M20 10v4"],
             Icon::Paperclip => &[

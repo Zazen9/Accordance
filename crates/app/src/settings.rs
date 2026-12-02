@@ -3091,7 +3091,11 @@ fn OverrideCard(
 const MAX_PROFILE_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
 
 #[component]
-fn ProfilePage(connection: Connection, members: Members, on_edit_profile: EventHandler<()>) -> Element {
+fn ProfilePage(
+    connection: Connection,
+    members: Members,
+    on_edit_profile: EventHandler<()>,
+) -> Element {
     let own_id = connection.server.own_user_id;
     let me = members.read().get(&own_id).cloned();
     let url = |file: Option<&accordance_api::types::MessageFile>| {

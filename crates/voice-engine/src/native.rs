@@ -13,8 +13,8 @@ use crate::{
 use accordance_api::{
     Session,
     types::{
-        JoinVoiceState, NewProducer, ProducerClosed, StreamKind, TransportOptions, UserLeftVoice,
-        VoiceStateUpdate,
+        JoinVoiceState, JoinedVoice, NewProducer, ProducerClosed, StreamKind, TransportOptions,
+        UserLeftVoice, VoiceStateUpdate,
     },
 };
 use futures::StreamExt;
@@ -42,7 +42,7 @@ use libwebrtc::{
 };
 use mediasoup_signaling::{Device, RecvHandler, SendHandler, TransportParameters};
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     f32::consts::TAU,
     sync::{
         Arc, Mutex,
@@ -217,7 +217,7 @@ fn rms(samples: &[i16]) -> f32 {
 struct Consumer {
     local_id: String,
     meter: JoinHandle<()>,
-    /// an audio stream's track, disabled while deafened so libwebrtc stops playing it
+    /// an audio stream's track, disabled while deafened (or its share is muted) so libwebrtc stops playing it
     audio: Option<RtcAudioTrack>,
 }
 
@@ -309,7 +309,7 @@ fn wanted(kind: StreamKind, receive_video: bool, receive_screens: bool) -> bool 
     match kind {
         StreamKind::Audio => true,
         StreamKind::Video => receive_video,
-        StreamKind::Screen => receive_video || receive_screens,
+        StreamKind::Screen | StreamKind::ScreenAudio => receive_video || receive_screens,
         _ => false,
     }
 }
@@ -326,20 +326,22 @@ fn media_kind(kind: StreamKind) -> &'static str {
 struct Sending {
     handler: SendHandler,
     transport_id: String,
-    /// the video tracks being sent, kept alive with their source tasks
+    /// the video and share audio tracks being sent, kept alive with their source tasks
     video: Vec<SentTrack>,
 }
 
 /// a video track being sent and what feeds it
 struct SentTrack {
     kind: StreamKind,
-    _track: RtcVideoTrack,
+    track: MediaStreamTrack,
     transceiver: RtpTransceiver,
     /// the transceiver's mid, the send handler's local id
     mid: String,
     task: JoinHandle<()>,
     /// tells a source thread (the hardware encoder's) to finish
     stop: Arc<AtomicBool>,
+    /// frames are flowing: a screen was picked and its share has not ended
+    live: Arc<AtomicBool>,
 }
 
 impl SentTrack {
@@ -368,8 +370,40 @@ struct Inner {
     mic_level: Mutex<f32>,
     /// deafened: received audio is not played
     sound_muted: AtomicBool,
+    /// whose screen share audio is not played
+    muted_shares: Mutex<HashSet<i64>>,
+    /// the only screen share heard; `None` hears them all
+    watched_share: Mutex<Option<i64>>,
     /// last, so the PeerConnections and tracks above are dropped before it
     factory: Arc<PeerConnectionFactory>,
+}
+
+impl Inner {
+    /// whether a received audio stream should be heard
+    fn plays(&self, (user_id, kind): StreamKey) -> bool {
+        if self.sound_muted.load(Ordering::Relaxed) {
+            return false;
+        }
+
+        kind != StreamKind::ScreenAudio
+            || (self
+                .watched_share
+                .lock()
+                .unwrap()
+                .is_none_or(|watched| watched == user_id)
+                && !self.muted_shares.lock().unwrap().contains(&user_id))
+    }
+}
+
+/// a task that ends with the setup that started it, unless it is taken out
+struct AbortOnDrop(Option<JoinHandle<()>>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        if let Some(task) = &self.0 {
+            task.abort();
+        }
+    }
 }
 
 /// a joined voice channel; dropping it without [`Voice::leave`] stops the media but does
@@ -418,16 +452,48 @@ impl Voice {
             )
             .await?;
 
+        let result = Self::set_up(
+            session,
+            channel_id,
+            &options,
+            &joined,
+            &factory,
+            uses_device_module,
+        )
+        .await;
+
+        // the server already counts us in, so a failed setup has to leave again. The
+        // media is stopped by then: `set_up` drops what it made
+        if result.is_err() {
+            match tokio::time::timeout(crate::ROLLBACK_WAIT, session.leave_voice()).await {
+                Ok(Ok(_)) => {}
+                Ok(Err(error)) => tracing::warn!(%error, "could not leave after a failed join"),
+                Err(_) => tracing::warn!("leaving after a failed join took too long"),
+            }
+        }
+
+        result
+    }
+
+    /// everything after `voice.join`; dropping it or failing stops all it started
+    async fn set_up(
+        session: &Session,
+        channel_id: i64,
+        options: &VoiceOptions,
+        joined: &JoinedVoice,
+        factory: &Arc<PeerConnectionFactory>,
+        uses_device_module: bool,
+    ) -> Result<Self> {
         let (recv_probe, send_probe) = probes().await?;
         let device = Device::load(&joined.router_rtp_capabilities, recv_probe, send_probe)?;
 
-        let mut tasks = Vec::new();
+        let mut tone = AbortOnDrop(None);
         let (send_pc, send_track, sending) =
-            start_sending(&factory, session, &device, &options, &mut tasks).await?;
+            start_sending(factory, session, &device, options, &mut tone).await?;
 
         let consumer_transport = session.create_consumer_transport().await?;
         let receiving = Receiving {
-            pc: new_peer_connection(&factory)?,
+            pc: new_peer_connection(factory)?,
             handler: RecvHandler::new(transport_parameters(&consumer_transport)?),
             consumers: HashMap::new(),
         };
@@ -446,10 +512,21 @@ impl Voice {
             video_errors: Arc::new(Mutex::new(Vec::new())),
             mic_level: Mutex::new(0.0),
             sound_muted: AtomicBool::new(options.sound_muted),
-            factory: Arc::clone(&factory),
+            muted_shares: Mutex::new(HashSet::new()),
+            watched_share: Mutex::new(None),
+            factory: Arc::clone(factory),
         });
 
-        tasks.push(tokio::spawn(measure_mic(Arc::clone(&inner))));
+        // from here on dropping `voice` stops everything
+        let mut voice = Self {
+            inner: Arc::clone(&inner),
+            tasks: tone.0.take().into_iter().collect(),
+            uses_device_module,
+        };
+
+        voice
+            .tasks
+            .push(tokio::spawn(measure_mic(Arc::clone(&inner))));
 
         // channel scoped, so opened after voice.join, and before reading who already
         // produces so nothing slips between the two
@@ -476,12 +553,16 @@ impl Voice {
             for remote_id in existing.remote_screen_ids {
                 consume(&inner, remote_id, StreamKind::Screen).await?;
             }
+
+            for remote_id in existing.remote_screen_audio_ids {
+                consume(&inner, remote_id, StreamKind::ScreenAudio).await?;
+            }
         }
 
         let events = Arc::clone(&inner);
         let own_user_id = options.own_user_id;
 
-        tasks.push(tokio::spawn(async move {
+        voice.tasks.push(tokio::spawn(async move {
             loop {
                 tokio::select! {
                     event = new_producers.next_as::<NewProducer>() => match event {
@@ -516,11 +597,7 @@ impl Voice {
             }
         }));
 
-        Ok(Self {
-            inner,
-            tasks,
-            uses_device_module,
-        })
+        Ok(voice)
     }
 
     /// the latest audio level (RMS, 0 to 1) heard from each remote user in the channel
@@ -561,7 +638,86 @@ impl Voice {
     /// `producer.close()`: the source stops, the track leaves its transceiver, the send
     /// side renegotiates and the server closes the producer
     pub async fn stop_video(&self, kind: StreamKind) -> Result<()> {
+        // a share's sound never outlives its picture
+        if kind == StreamKind::Screen
+            && let Err(error) = stop_video(&self.inner, StreamKind::ScreenAudio).await
+        {
+            tracing::warn!(%error, "could not stop the screen share's sound");
+        }
         stop_video(&self.inner, kind).await
+    }
+
+    /// starts sending the computer's sound with the screen share being sent; `false` when
+    /// there is none to send
+    pub async fn send_screen_audio(&self) -> Result<bool> {
+        send_screen_audio(&self.inner).await
+    }
+
+    /// mutes or unmutes the sound of this client's own screen share
+    pub async fn set_screen_audio_muted(&self, muted: bool) {
+        let sending = self.inner.sending.lock().await;
+
+        for sent in &sending.video {
+            if sent.kind == StreamKind::ScreenAudio
+                && let MediaStreamTrack::Audio(track) = &sent.track
+            {
+                track.set_enabled(!muted);
+            }
+        }
+    }
+
+    /// the remote users whose screen share has sound
+    pub async fn shares_with_audio(&self) -> Vec<i64> {
+        let receiving = self.inner.receiving.lock().await;
+
+        receiving
+            .consumers
+            .keys()
+            .filter(|(_, kind)| *kind == StreamKind::ScreenAudio)
+            .map(|(user_id, _)| *user_id)
+            .collect()
+    }
+
+    /// hears only this user's screen share, the one on show; `None` hears them all
+    pub async fn watch_share(&self, user_id: Option<i64>) {
+        if std::mem::replace(&mut *self.inner.watched_share.lock().unwrap(), user_id) == user_id {
+            return;
+        }
+
+        let receiving = self.inner.receiving.lock().await;
+
+        for (key, consumer) in &receiving.consumers {
+            if key.1 == StreamKind::ScreenAudio
+                && let Some(audio) = &consumer.audio
+            {
+                audio.set_enabled(self.inner.plays(*key));
+            }
+        }
+    }
+
+    /// whether [`Voice::set_share_muted`] silenced this user's share
+    pub fn share_muted(&self, user_id: i64) -> bool {
+        self.inner.muted_shares.lock().unwrap().contains(&user_id)
+    }
+
+    /// plays or silences a remote screen share's sound, for this client only and until
+    /// it leaves the channel
+    pub async fn set_share_muted(&self, user_id: i64, muted: bool) {
+        {
+            let mut shares = self.inner.muted_shares.lock().unwrap();
+            if muted {
+                shares.insert(user_id);
+            } else {
+                shares.remove(&user_id);
+            }
+        }
+
+        let key = (user_id, StreamKind::ScreenAudio);
+        let receiving = self.inner.receiving.lock().await;
+
+        if let Some(audio) = receiving.consumers.get(&key).and_then(|c| c.audio.as_ref()) {
+            audio.set_enabled(self.inner.plays(key));
+        }
     }
 
     /// the video kinds being sent whose source is still running; a screen share drops out
@@ -741,12 +897,10 @@ impl Voice {
 
             let receiving = self.inner.receiving.lock().await;
 
-            for audio in receiving
-                .consumers
-                .values()
-                .filter_map(|c| c.audio.as_ref())
-            {
-                audio.set_enabled(!muted);
+            for (key, consumer) in &receiving.consumers {
+                if let Some(audio) = &consumer.audio {
+                    audio.set_enabled(self.inner.plays(*key));
+                }
             }
         }
 
@@ -799,7 +953,7 @@ async fn start_sending(
     session: &Session,
     device: &Device,
     options: &VoiceOptions,
-    tasks: &mut Vec<JoinHandle<()>>,
+    tone: &mut AbortOnDrop,
 ) -> Result<(PeerConnection, RtcAudioTrack, Sending)> {
     let transport = session.create_producer_transport().await?;
     let mut handler = SendHandler::new(transport_parameters(&transport)?);
@@ -811,7 +965,7 @@ async fn start_sending(
             let source = NativeAudioSource::new(AudioSourceOptions::default(), SAMPLE_RATE, 1, 100);
             let track = factory.create_audio_track("tone", source.clone());
 
-            tasks.push(tokio::spawn(play_tone(source, frequency_hz)));
+            tone.0 = Some(tokio::spawn(play_tone(source, frequency_hz)));
 
             track
         }
@@ -1077,6 +1231,8 @@ async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
         .map_err(webrtc)?;
 
     let stop = Arc::new(AtomicBool::new(false));
+    // a chosen screen sets it with its first frame; other sources have nothing to pick
+    let live = Arc::new(AtomicBool::new(options.input != VideoInput::Screen));
     #[cfg(all(target_os = "linux", feature = "vaapi"))]
     let task = match (hardware, options.input) {
         (Some(encoder), VideoInput::TestPattern) => {
@@ -1098,11 +1254,14 @@ async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
             let fps = options.fps;
             let encoder = options.encoder;
             let errors = Arc::clone(&inner.video_errors);
+            let live = Arc::clone(&live);
 
             tokio::task::spawn_blocking(move || {
-                if let Err(error) = crate::screen::capture_and_encode(
-                    source, resolution, fps, ceiling, encoder, &stop,
-                ) {
+                let result = crate::screen::capture_and_encode(
+                    source, resolution, fps, ceiling, encoder, &stop, &live,
+                );
+                live.store(false, Ordering::Relaxed);
+                if let Err(error) = result {
                     tracing::error!(%error, "screen sharing stopped");
                     errors
                         .lock()
@@ -1127,11 +1286,12 @@ async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
 
     sending.video.push(SentTrack {
         kind: options.kind,
-        _track: track,
+        track: MediaStreamTrack::Video(track),
         transceiver,
         mid,
         task,
         stop,
+        live,
     });
     inner
         .session
@@ -1139,6 +1299,128 @@ async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
         .await?;
 
     Ok(())
+}
+
+/// the computer's sound as a second audio producer, live while the screen share is
+#[cfg(target_os = "linux")]
+async fn send_screen_audio(inner: &Inner) -> Result<bool> {
+    tokio::task::spawn_blocking(crate::share_audio::check)
+        .await
+        .map_err(|error| Error::WebRtc(error.to_string()))?
+        .map_err(Error::WebRtc)?;
+
+    let mut sending = inner.sending.lock().await;
+
+    let Some(live) = sending
+        .video
+        .iter()
+        .find(|sent| sent.kind == StreamKind::Screen)
+        .map(|sent| Arc::clone(&sent.live))
+    else {
+        return Ok(false);
+    };
+    if sending
+        .video
+        .iter()
+        .any(|sent| sent.kind == StreamKind::ScreenAudio)
+    {
+        return Ok(true);
+    }
+
+    let source = NativeAudioSource::new(
+        AudioSourceOptions::default(),
+        crate::share_audio::RATE,
+        crate::share_audio::CHANNELS,
+        100,
+    );
+    let track = inner
+        .factory
+        .create_audio_track("screen-audio", source.clone());
+    // the same stream as the picture, so receivers keep them in step
+    let stream_id = format!(
+        "accordance-{:?}-{}",
+        StreamKind::Screen,
+        sending.transport_id
+    );
+    let transceiver = inner
+        .send_pc
+        .add_transceiver(
+            MediaStreamTrack::Audio(track.clone()),
+            RtpTransceiverInit {
+                direction: RtpTransceiverDirection::SendOnly,
+                stream_ids: vec![stream_id.clone()],
+                send_encodings: Vec::new(),
+            },
+        )
+        .map_err(webrtc)?;
+    let offer = inner
+        .send_pc
+        .create_offer(OfferOptions::default())
+        .await
+        .map_err(webrtc)?;
+    let offer_sdp = offer.to_string();
+    let prepared = sending
+        .handler
+        .prepare_send(&inner.device, "audio", &offer_sdp)?;
+
+    inner
+        .send_pc
+        .set_local_description(offer)
+        .await
+        .map_err(webrtc)?;
+
+    let mid = transceiver
+        .mid()
+        .ok_or_else(|| Error::WebRtc("the share audio transceiver has no mid".into()))?;
+    let completed = sending.handler.complete_send(
+        prepared,
+        &offer_sdp,
+        &mid,
+        &stream_id,
+        &track.id(),
+        Some(&crate::screen_audio_codec_options()),
+    )?;
+
+    inner
+        .send_pc
+        .set_remote_description(parse(&completed.answer_sdp, SdpType::Answer)?)
+        .await
+        .map_err(webrtc)?;
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let task = {
+        let (stop, live) = (Arc::clone(&stop), Arc::clone(&live));
+        let runtime = tokio::runtime::Handle::current();
+        tokio::task::spawn_blocking(move || {
+            crate::share_audio::capture(source, &live, &stop, &runtime);
+        })
+    };
+    let transport_id = sending.transport_id.clone();
+
+    sending.video.push(SentTrack {
+        kind: StreamKind::ScreenAudio,
+        track: MediaStreamTrack::Audio(track),
+        transceiver,
+        mid,
+        task,
+        stop,
+        live,
+    });
+    inner
+        .session
+        .produce(
+            &transport_id,
+            StreamKind::ScreenAudio,
+            completed.rtp_parameters,
+        )
+        .await?;
+
+    Ok(true)
+}
+
+#[cfg(not(target_os = "linux"))]
+async fn send_screen_audio(_inner: &Inner) -> Result<bool> {
+    Ok(false)
 }
 
 /// a webcam on its own thread, reading and converting frames until `stop`; a failure is
@@ -1455,8 +1737,13 @@ async fn consume(inner: &Arc<Inner>, remote_id: i64, kind: StreamKind) -> Result
 
     let (meter, audio) = match track {
         MediaStreamTrack::Audio(track) => {
-            track.set_enabled(!inner.sound_muted.load(Ordering::Relaxed));
-            let meter = tokio::spawn(measure(track.clone(), remote_id, Arc::clone(&inner.levels)));
+            track.set_enabled(inner.plays((remote_id, kind)));
+            // only voices light up the speaking indicators
+            let meter = if kind == StreamKind::Audio {
+                tokio::spawn(measure(track.clone(), remote_id, Arc::clone(&inner.levels)))
+            } else {
+                tokio::spawn(async {})
+            };
 
             (meter, Some(track))
         }
@@ -1614,6 +1901,8 @@ async fn measure_mic(inner: Arc<Inner>) {
         for stats in inner.send_pc.get_stats().await.unwrap_or_default() {
             if let RtcStats::MediaSource(source) = stats
                 && source.source.kind == "audio"
+                // not a screen share's sound
+                && source.source.track_identifier == inner.send_track.id()
             {
                 *inner.mic_level.lock().unwrap() = source.audio.audio_level as f32;
             }

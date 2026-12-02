@@ -1,7 +1,5 @@
-//! The Accordance server in Rust. It speaks the reference TypeScript server's contracts
-//! (`../accordance/apps/server`): the same tRPC procedures over WebSocket, the same HTTP
-//! routes, and the same SQLite database, so the Rust and React clients and existing data
-//! volumes work with either server. See `docs/PLAN.md`, "Immediate next steps", S1–S6.
+//! The Accordance server in Rust. Its tRPC procedures, HTTP routes and SQLite database
+//! began as those of the TypeScript server, which "reference" means in this code. See `docs/PLAN.md`, "Immediate next steps", S1–S6.
 
 mod activity_log;
 mod auth;

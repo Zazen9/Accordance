@@ -12,6 +12,8 @@ mod native;
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::{Voice, audio_devices, video_devices};
 
+#[cfg(target_os = "linux")]
+mod share_audio;
 #[cfg(all(target_os = "linux", feature = "vaapi"))]
 mod vaapi;
 
@@ -28,6 +30,9 @@ mod web;
 pub use web::{Voice, audio_devices};
 
 use mediasoup_signaling::CodecOptions;
+
+/// how long a failed join waits for the server to take it out of the channel again
+const ROLLBACK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// whether this build can send a screen share: the browser's `getDisplayMedia` on the
 /// web, and on Linux desktop the portal capture with the `vaapi` feature's H264 encoder
@@ -170,6 +175,9 @@ pub struct VideoSendOptions {
     /// `Hardware` with H264 encodes with FFmpeg's VA-API encoder in this crate instead
     /// (LiveKit's VA-API encoder crashes Mesa's radeonsi driver)
     pub encoder: VideoEncoder,
+    /// ask for the computer's sound with a screen share; [`Voice::send_screen_audio`]
+    /// then sends it
+    pub audio: bool,
 }
 
 /// what the encoder of a sent video stream is doing, from WebRTC's outbound statistics
@@ -283,6 +291,18 @@ pub(crate) fn mic_codec_options() -> CodecOptions {
         ..CodecOptions::default()
     }
 }
+
+/// music and game sound: stereo, as the server's Opus codec offers
+pub(crate) fn screen_audio_codec_options() -> CodecOptions {
+    CodecOptions {
+        opus_stereo: Some(true),
+        ..mic_codec_options()
+    }
+}
+
+/// this build can send the computer's sound with a screen share (the browser may still
+/// not offer it)
+pub const SCREEN_AUDIO_SUPPORTED: bool = cfg!(any(target_arch = "wasm32", target_os = "linux"));
 
 #[cfg(test)]
 mod tests {

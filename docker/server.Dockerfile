@@ -1,9 +1,9 @@
 # The Accordance server in Rust, with mediasoup's worker built in. Build from the
 # workspace root: docker build -f docker/server.Dockerfile .
 #
-# Drop-in for the reference image: the same data path (/home/bun/.config/accordance)
-# and UID 1000, PUID/PGID remapping, ACCORDANCE_* configuration, HTTP on 4991 and
-# WebRTC on 40000 (UDP and TCP). The Rust web client is served at /.
+# Data is in /home/bun/.config/accordance. The server does not use Bun: the path is kept
+# so existing volumes still work. Runs as UID 1000 (PUID/PGID change it), with HTTP on
+# 4991 and WebRTC on 40000 (UDP and TCP). The Rust web client is served at /.
 
 # the web client (WebAssembly) is the same for every architecture, so it builds once
 # on the build machine

@@ -38,6 +38,9 @@ pub enum Error {
     Connect(String),
     #[error("{}", .0.message)]
     Server(ErrorShape),
+    /// the server refused the connection itself, before any request
+    #[error("{}", .0.message)]
+    Startup(ErrorShape),
     #[error("connection closed ({code}{})", if reason.is_empty() { String::new() } else { format!(": {reason}") })]
     Closed { code: u16, reason: String },
     #[error("unexpected response: {0}")]
@@ -62,6 +65,22 @@ struct State {
     calls: HashMap<u64, oneshot::Sender<Reply>>,
     subscriptions: HashMap<u64, SubscriptionSender>,
     closed: Option<CloseInfo>,
+    /// why the server refused the connection; wins over the close that follows
+    refused: Option<ErrorShape>,
+}
+
+impl State {
+    /// why nothing more can be sent
+    fn ended(&self) -> Option<Error> {
+        if let Some(error) = &self.refused {
+            return Some(Error::Startup(error.clone()));
+        }
+
+        self.closed.as_ref().map(|info| Error::Closed {
+            code: info.code,
+            reason: info.reason.clone(),
+        })
+    }
 }
 
 struct Inner {
@@ -78,12 +97,7 @@ impl Inner {
     }
 
     fn closed_error(&self) -> Option<Error> {
-        let state = self.state.lock().unwrap();
-
-        state.closed.as_ref().map(|info| Error::Closed {
-            code: info.code,
-            reason: info.reason.clone(),
-        })
+        self.state.lock().unwrap().ended()
     }
 }
 
@@ -147,17 +161,23 @@ impl Client {
         let (tx, rx) = mpsc::unbounded();
         let (started_tx, started) = oneshot::channel();
 
-        if let Some(error) = self.inner.closed_error() {
-            return Err(error);
+        {
+            // checked and added under one lock, so a close in between cannot miss it
+            let mut state = self.inner.state.lock().unwrap();
+
+            if let Some(error) = state.ended() {
+                return Err(error);
+            }
+
+            state.subscriptions.insert(
+                id,
+                SubscriptionSender {
+                    events: tx,
+                    started: Some(started_tx),
+                },
+            );
         }
 
-        self.inner.state.lock().unwrap().subscriptions.insert(
-            id,
-            SubscriptionSender {
-                events: tx,
-                started: Some(started_tx),
-            },
-        );
         self.inner
             .send(protocol::request(id, Method::Subscription, path, input));
 
@@ -189,11 +209,16 @@ impl Client {
         let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
 
-        if let Some(error) = self.inner.closed_error() {
-            return Err(error);
+        {
+            let mut state = self.inner.state.lock().unwrap();
+
+            if let Some(error) = state.ended() {
+                return Err(error);
+            }
+
+            state.calls.insert(id, tx);
         }
 
-        self.inner.state.lock().unwrap().calls.insert(id, tx);
         self.inner.send(protocol::request(id, method, path, input));
 
         let value = match rx.await {
@@ -341,6 +366,12 @@ fn dispatch(inner: &Inner, text: &str) {
                 let _ = sub.events.unbounded_send(Err(Error::Server(error)));
             }
         }
+        Response::Error { id: None, error } if error.stage() == Some("startup") => {
+            // dropping the senders fails every waiting call with this error
+            state.refused = Some(error);
+            state.calls.clear();
+            state.subscriptions.clear();
+        }
         Response::Error { id: None, error } => {
             tracing::warn!(message = %error.message, "server error without a request id");
         }
@@ -360,5 +391,91 @@ async fn keep_alive(inner: std::sync::Weak<Inner>) {
         }
 
         inner.send(protocol::PING.into());
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use futures::SinkExt;
+    use serde_json::json;
+    use tokio_tungstenite::tungstenite::Message;
+
+    const REFUSED: &str = r#"{"id":null,"error":{"message":"no","code":-32001,"data":{"code":"UNAUTHORIZED","stage":"startup","reason":"credentials_rejected"}}}"#;
+    const UNRELATED: &str =
+        r#"{"id":null,"error":{"message":"bad","code":-32700,"data":{"code":"PARSE_ERROR"}}}"#;
+
+    /// connects to a server that sends `frames` after the client's first `reads` frames,
+    /// then closes
+    async fn connect(reads: usize, frames: Vec<&'static str>) -> Client {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/", listener.local_addr().unwrap());
+
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+
+            for _ in 0..reads {
+                socket.next().await;
+            }
+            for frame in frames {
+                socket.send(Message::text(frame)).await.unwrap();
+            }
+            let _ = socket.close(None).await;
+            while let Some(Ok(_)) = socket.next().await {}
+        });
+
+        Client::connect(&url, json!({ "token": "t" }))
+            .await
+            .unwrap()
+    }
+
+    async fn call(client: &Client) -> Result<Value, Error> {
+        client.query("others.handshake", None::<()>).await
+    }
+
+    fn is_refusal(result: Result<Value, Error>) -> bool {
+        matches!(result, Err(Error::Startup(error)) if error.reason() == Some("credentials_rejected"))
+    }
+
+    #[tokio::test]
+    async fn a_refusal_reaches_a_waiting_call() {
+        let client = connect(2, vec![REFUSED]).await;
+
+        assert!(is_refusal(call(&client).await));
+    }
+
+    #[tokio::test]
+    async fn a_refusal_before_the_first_call_is_kept() {
+        let client = connect(1, vec![REFUSED]).await;
+
+        client.closed().await;
+        assert!(is_refusal(call(&client).await));
+        assert!(matches!(
+            client.subscribe("x", None::<()>),
+            Err(Error::Startup(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn other_errors_without_an_id_and_a_lost_socket_are_not_refusals() {
+        for frames in [vec![UNRELATED], vec![]] {
+            let client = connect(2, frames).await;
+
+            assert!(matches!(call(&client).await, Err(Error::Closed { .. })));
+        }
+
+        let answer = r#"{"id":1,"result":{"type":"data","data":7}}"#;
+        let client = connect(2, vec![UNRELATED, answer]).await;
+        assert_eq!(call(&client).await.unwrap(), json!(7));
+    }
+
+    #[tokio::test]
+    async fn an_error_with_an_id_stays_with_its_call() {
+        let denied =
+            r#"{"id":1,"error":{"message":"no","code":-32003,"data":{"code":"FORBIDDEN"}}}"#;
+        let client = connect(2, vec![denied]).await;
+
+        assert!(matches!(call(&client).await, Err(Error::Server(_))));
     }
 }

@@ -13,8 +13,8 @@ use crate::{
 use accordance_api::{
     Session,
     types::{
-        JoinVoiceState, NewProducer, ProducerClosed, StreamKind, TransportOptions, UserLeftVoice,
-        VoiceStateUpdate,
+        JoinVoiceState, JoinedVoice, NewProducer, ProducerClosed, StreamKind, TransportOptions,
+        UserLeftVoice, VoiceStateUpdate,
     },
 };
 use futures::{
@@ -26,7 +26,7 @@ use js_sys::{Array, Reflect};
 use mediasoup_signaling::{CodecOptions, Device, RecvHandler, SendHandler, TransportParameters};
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     rc::Rc,
     time::Duration,
 };
@@ -279,6 +279,10 @@ struct SentScreen {
     /// set when the browser ends the capture (its own stop button, a closed window)
     ended: Rc<Cell<bool>>,
     _on_ended: Closure<dyn FnMut()>,
+    /// the sound captured with it, when the user shared some
+    audio: Option<MediaStreamTrack>,
+    stream_id: String,
+    audio_sent: Option<(RtcRtpTransceiver, String)>,
 }
 
 struct Inner {
@@ -301,8 +305,19 @@ struct Inner {
     screens: RefCell<HashMap<i64, MediaStream>>,
     /// deafened: received audio elements are muted
     sound_muted: Cell<bool>,
+    /// whose screen share audio is not played
+    muted_shares: RefCell<HashSet<i64>>,
     /// the speakers' `deviceId`, for `setSinkId`
     output_device: Option<String>,
+}
+
+impl Inner {
+    /// whether a received audio stream should be heard
+    fn plays(&self, user_id: i64, kind: StreamKind) -> bool {
+        self.output != AudioOutput::Silent
+            && !self.sound_muted.get()
+            && !(kind == StreamKind::ScreenAudio && self.muted_shares.borrow().contains(&user_id))
+    }
 }
 
 /// a joined voice channel; dropping it without [`Voice::leave`] stops the media but does
@@ -324,8 +339,14 @@ impl Voice {
         // join button gives
         let _ = JsFuture::from(context.resume().map_err(webrtc)?).await;
 
-        let (send_track, tone) =
-            input_track(&context, options.input, options.input_device.as_deref()).await?;
+        let input = input_track(&context, options.input, options.input_device.as_deref()).await;
+        let (send_track, tone) = match input {
+            Ok(input) => input,
+            Err(error) => {
+                let _ = context.close();
+                return Err(error);
+            }
+        };
 
         send_track.set_enabled(!options.mic_muted);
 
@@ -342,19 +363,70 @@ impl Voice {
         let joined = match joined {
             Ok(joined) => joined,
             Err(error) => {
-                send_track.stop();
+                release(&context, &send_track, tone.as_ref());
                 return Err(error.into());
             }
         };
 
+        let result = match new_peer_connection() {
+            Ok(send_pc) => {
+                let result = Self::set_up(
+                    session,
+                    channel_id,
+                    &options,
+                    &joined,
+                    context.clone(),
+                    (send_track.clone(), tone.clone()),
+                    send_pc.clone(),
+                )
+                .await;
+
+                if result.is_err() {
+                    send_pc.close();
+                }
+
+                result
+            }
+            Err(error) => Err(error),
+        };
+
+        // the server already counts us in, so a failed setup has to leave again
+        if result.is_err() {
+            release(&context, &send_track, tone.as_ref());
+
+            let leave = std::pin::pin!(session.leave_voice());
+            let wait = std::pin::pin!(gloo_timers::future::sleep(crate::ROLLBACK_WAIT));
+
+            match futures::future::select(leave, wait).await {
+                futures::future::Either::Left((Ok(_), _)) => {}
+                futures::future::Either::Left((Err(error), _)) => {
+                    tracing::warn!(%error, "could not leave after a failed join");
+                }
+                futures::future::Either::Right(_) => {
+                    tracing::warn!("leaving after a failed join took too long");
+                }
+            }
+        }
+
+        result
+    }
+
+    /// everything after `voice.join`; the caller releases what it passed in on failure
+    async fn set_up(
+        session: &Session,
+        channel_id: i64,
+        options: &VoiceOptions,
+        joined: &JoinedVoice,
+        context: AudioContext,
+        (send_track, tone): (MediaStreamTrack, Option<OscillatorNode>),
+        send_pc: RtcPeerConnection,
+    ) -> Result<Self> {
         let (recv_probe, send_probe) = probes().await?;
         let device = Device::load(&joined.router_rtp_capabilities, &recv_probe, &send_probe)?;
-        let (send_pc, sending) = start_sending(session, &device, &send_track).await?;
+        let sending = start_sending(session, &device, &send_track, &send_pc).await?;
 
         let (mic_source, mic_analyser) = analyse(&context, &send_track)?;
         let mic_level = Rc::new(Cell::new(0.0));
-        let level = Rc::clone(&mic_level);
-        let mic_meter = spawn(measure(mic_analyser, move |value| level.set(value)));
 
         let consumer_transport = session.create_consumer_transport().await?;
         let receiving = Receiving {
@@ -373,13 +445,21 @@ impl Voice {
             send_track,
             tone,
             mic_source,
-            mic_level,
+            mic_level: Rc::clone(&mic_level),
             receiving: AsyncMutex::new(receiving),
             levels: Rc::new(RefCell::new(HashMap::new())),
             sound_muted: Cell::new(options.sound_muted),
+            muted_shares: RefCell::new(HashSet::new()),
             screens: RefCell::new(HashMap::new()),
             output_device: options.output_device.clone(),
         });
+
+        // from here on dropping `voice` stops everything
+        let mic_meter = spawn(measure(mic_analyser, move |value| mic_level.set(value)));
+        let mut voice = Self {
+            inner: Rc::clone(&inner),
+            tasks: vec![mic_meter],
+        };
 
         // channel scoped, so opened after voice.join, and before reading who already
         // produces so nothing slips between the two
@@ -403,10 +483,17 @@ impl Voice {
                     tracing::warn!(%error, remote_id, "could not consume screen share");
                 }
             }
+
+            for remote_id in existing.remote_screen_audio_ids {
+                if let Err(error) = consume(&inner, remote_id, StreamKind::ScreenAudio).await {
+                    tracing::warn!(%error, remote_id, "could not consume screen share audio");
+                }
+            }
         }
 
         let wanted = move |kind| {
-            kind == StreamKind::Audio || (receive_screens && kind == StreamKind::Screen)
+            kind == StreamKind::Audio
+                || (receive_screens && matches!(kind, StreamKind::Screen | StreamKind::ScreenAudio))
         };
 
         enum Event {
@@ -423,6 +510,7 @@ impl Voice {
             .map(|reply| Event::Left(reply.ok().and_then(|v| serde_json::from_value(v).ok())));
         let mut events = futures::stream::select(futures::stream::select(new, closed), left);
         let weak = Rc::downgrade(&inner);
+        let own_user_id = options.own_user_id;
 
         let task = spawn(async move {
             while let Some(event) = events.next().await {
@@ -432,7 +520,7 @@ impl Voice {
                     Event::New(Some(event))
                         if event.channel_id == channel_id
                             && wanted(event.kind)
-                            && Some(event.remote_id) != options.own_user_id =>
+                            && Some(event.remote_id) != own_user_id =>
                     {
                         if let Err(error) = consume(&inner, event.remote_id, event.kind).await {
                             tracing::warn!(%error, remote_id = event.remote_id, "could not consume");
@@ -448,7 +536,11 @@ impl Voice {
                         }
                     }
                     Event::Left(Some(event)) if event.channel_id == channel_id => {
-                        for kind in [StreamKind::Audio, StreamKind::Screen] {
+                        for kind in [
+                            StreamKind::Audio,
+                            StreamKind::Screen,
+                            StreamKind::ScreenAudio,
+                        ] {
                             if let Err(error) = stop_consuming(&inner, event.user_id, kind).await {
                                 tracing::warn!(%error, remote_id = event.user_id, "could not stop consuming");
                             }
@@ -459,10 +551,9 @@ impl Voice {
             }
         });
 
-        Ok(Self {
-            inner,
-            tasks: vec![task, mic_meter],
-        })
+        voice.tasks.push(task);
+
+        Ok(voice)
     }
 
     /// the latest audio level (RMS, 0 to 1) heard from each remote user in the channel
@@ -561,12 +652,11 @@ impl Voice {
         if let Some(muted) = update.sound_muted {
             self.inner.sound_muted.set(muted);
 
-            let silent = self.inner.output == AudioOutput::Silent;
             let receiving = self.inner.receiving.lock().await;
 
-            for consumer in receiving.consumers.values() {
+            for ((user_id, kind), consumer) in &receiving.consumers {
                 if let Some(audio) = &consumer.audio {
-                    audio.element.set_muted(silent || muted);
+                    audio.element.set_muted(!self.inner.plays(*user_id, *kind));
                 }
             }
         }
@@ -596,6 +686,59 @@ impl Voice {
         }
 
         stop_screen(&self.inner).await
+    }
+
+    /// starts sending the sound the browser captured with the screen share; `false` when
+    /// the user shared none
+    pub async fn send_screen_audio(&self) -> Result<bool> {
+        send_screen_audio(&self.inner).await
+    }
+
+    /// mutes or unmutes the sound of this client's own screen share
+    pub async fn set_screen_audio_muted(&self, muted: bool) {
+        let sending = self.inner.sending.lock().await;
+
+        if let Some(audio) = sending.screen.as_ref().and_then(|s| s.audio.as_ref()) {
+            audio.set_enabled(!muted);
+        }
+    }
+
+    /// the remote users whose screen share has sound
+    pub async fn shares_with_audio(&self) -> Vec<i64> {
+        let receiving = self.inner.receiving.lock().await;
+
+        receiving
+            .consumers
+            .keys()
+            .filter(|(_, kind)| *kind == StreamKind::ScreenAudio)
+            .map(|(user_id, _)| *user_id)
+            .collect()
+    }
+
+    /// whether [`Voice::set_share_muted`] silenced this user's share
+    pub fn share_muted(&self, user_id: i64) -> bool {
+        self.inner.muted_shares.borrow().contains(&user_id)
+    }
+
+    /// plays or silences a remote screen share's sound, for this client only and until
+    /// it leaves the channel
+    pub async fn set_share_muted(&self, user_id: i64, muted: bool) {
+        if muted {
+            self.inner.muted_shares.borrow_mut().insert(user_id);
+        } else {
+            self.inner.muted_shares.borrow_mut().remove(&user_id);
+        }
+
+        let kind = StreamKind::ScreenAudio;
+        let receiving = self.inner.receiving.lock().await;
+
+        if let Some(audio) = receiving
+            .consumers
+            .get(&(user_id, kind))
+            .and_then(|consumer| consumer.audio.as_ref())
+        {
+            audio.element.set_muted(!self.inner.plays(user_id, kind));
+        }
     }
 
     /// the video kinds being sent whose capture is still running; a share the browser
@@ -637,6 +780,9 @@ impl Voice {
         {
             screen.track.set_onended(None);
             screen.track.stop();
+            if let Some(audio) = &screen.audio {
+                audio.stop();
+            }
         }
 
         if let Some(mut receiving) = self.inner.receiving.try_lock() {
@@ -664,6 +810,20 @@ impl Voice {
 impl Drop for Voice {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+/// lets go of the microphone and the audio context of a join that failed
+fn release(context: &AudioContext, track: &MediaStreamTrack, tone: Option<&OscillatorNode>) {
+    if let Some(tone) = tone {
+        let _ = tone.stop();
+    }
+
+    track.stop();
+
+    // a dropped `Voice` closes it already
+    if context.state() != web_sys::AudioContextState::Closed {
+        let _ = context.close();
     }
 }
 
@@ -739,10 +899,10 @@ async fn start_sending(
     session: &Session,
     device: &Device,
     track: &MediaStreamTrack,
-) -> Result<(RtcPeerConnection, Sending)> {
+    pc: &RtcPeerConnection,
+) -> Result<Sending> {
     let transport = session.create_producer_transport().await?;
     let mut handler = SendHandler::new(transport_parameters(&transport)?);
-    let pc = new_peer_connection()?;
 
     let stream = MediaStream::new_with_tracks(&Array::of1(track)).map_err(webrtc)?;
     let transceiver = pc.add_transceiver_with_media_stream_track_and_init(
@@ -750,14 +910,14 @@ async fn start_sending(
         &transceiver_init(RtcRtpTransceiverDirection::Sendonly, &[&stream]),
     );
 
-    let offer = create(&pc, true).await?;
+    let offer = create(pc, true).await?;
     let prepared = handler.prepare_send(device, "audio", &sdp_of(&offer))?;
 
     if let Some(dtls) = &prepared.dtls_parameters {
         session.connect_producer_transport(dtls.clone()).await?;
     }
 
-    set_local(&pc, &offer).await?;
+    set_local(pc, &offer).await?;
 
     let mid = transceiver
         .mid()
@@ -776,20 +936,17 @@ async fn start_sending(
         Some(&mic_codec_options()),
     )?;
 
-    set_remote(&pc, &description(RtcSdpType::Answer, &completed.answer_sdp)).await?;
+    set_remote(pc, &description(RtcSdpType::Answer, &completed.answer_sdp)).await?;
 
     session
         .produce(&transport.id, StreamKind::Audio, completed.rtp_parameters)
         .await?;
 
-    Ok((
-        pc,
-        Sending {
-            handler,
-            transport_id: transport.id.clone(),
-            screen: None,
-        },
-    ))
+    Ok(Sending {
+        handler,
+        transport_id: transport.id.clone(),
+        screen: None,
+    })
 }
 
 /// `{ ideal: value }`, a constraint the browser may adjust
@@ -822,7 +979,17 @@ async fn send_screen(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
     let constraints = js_sys::Object::new();
 
     Reflect::set(&constraints, &"video".into(), &video).map_err(webrtc)?;
-    Reflect::set(&constraints, &"audio".into(), &JsValue::FALSE).map_err(webrtc)?;
+    Reflect::set(
+        &constraints,
+        &"audio".into(),
+        &share_audio_constraints(options.audio)?,
+    )
+    .map_err(webrtc)?;
+
+    if options.audio {
+        // Chrome offers the whole computer's sound next to a tab's
+        Reflect::set(&constraints, &"systemAudio".into(), &"include".into()).map_err(webrtc)?;
+    }
 
     let devices = web_sys::window()
         .ok_or_else(|| Error::WebRtc("no window".into()))?
@@ -842,6 +1009,8 @@ async fn send_screen(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
         .get(0)
         .dyn_into()
         .map_err(|_| Error::WebRtc("the screen share has no video".into()))?;
+    // the user may leave sound out in the picker, and some browsers never offer it
+    let audio: Option<MediaStreamTrack> = stream.get_audio_tracks().get(0).dyn_into().ok();
 
     // Chrome scales and drops frames for "motion" and keeps detail for text otherwise
     let _ = Reflect::set(&track, &"contentHint".into(), &"detail".into());
@@ -939,17 +1108,23 @@ async fn send_screen(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
                 mid,
                 ended,
                 _on_ended: on_ended,
+                audio,
+                stream_id: stream.id(),
+                audio_sent: None,
             });
             Ok(())
         }
         Err(error) => {
             track.stop();
+            if let Some(audio) = audio {
+                audio.stop();
+            }
             Err(error)
         }
     }
 }
 
-/// Chrome111.stopSending for the screen share, then `closeProducer`
+/// stops the screen share and its sound, then `closeProducer`
 async fn stop_screen(inner: &Inner) -> Result<()> {
     let mut sending = inner.sending.lock().await;
     let Some(screen) = sending.screen.take() else {
@@ -959,26 +1134,127 @@ async fn stop_screen(inner: &Inner) -> Result<()> {
     screen.track.set_onended(None);
     screen.track.stop();
 
-    let sender = screen.transceiver.sender();
+    if let Some(audio) = &screen.audio {
+        audio.stop();
+    }
+    if let Some((transceiver, mid)) = &screen.audio_sent {
+        stop_sending(inner, &mut sending, transceiver, mid).await?;
+        inner
+            .session
+            .close_producer(StreamKind::ScreenAudio)
+            .await?;
+    }
+
+    stop_sending(inner, &mut sending, &screen.transceiver, &screen.mid).await?;
+    drop(sending);
+
+    inner.session.close_producer(StreamKind::Screen).await?;
+
+    Ok(())
+}
+
+/// Chrome111.stopSending for one transceiver
+async fn stop_sending(
+    inner: &Inner,
+    sending: &mut Sending,
+    transceiver: &RtcRtpTransceiver,
+    mid: &str,
+) -> Result<()> {
+    let sender = transceiver.sender();
     let _ = sender.replace_track(None);
 
     inner.send_pc.remove_track(&sender);
 
-    let (closed, answer) = sending.handler.stop_send(&screen.mid)?;
+    let (closed, answer) = sending.handler.stop_send(mid)?;
 
     if closed {
-        screen.transceiver.stop();
+        transceiver.stop();
     }
 
     let offer = create(&inner.send_pc, true).await?;
 
     set_local(&inner.send_pc, &offer).await?;
     set_remote(&inner.send_pc, &description(RtcSdpType::Answer, &answer)).await?;
-    drop(sending);
-
-    inner.session.close_producer(StreamKind::Screen).await?;
 
     Ok(())
+}
+
+/// what `getDisplayMedia` is asked for: the sound as it is, without the processing meant
+/// for microphones, and without this page's own where the browser can leave it out
+fn share_audio_constraints(wanted: bool) -> Result<JsValue> {
+    if !wanted {
+        return Ok(JsValue::FALSE);
+    }
+    let audio = js_sys::Object::new();
+
+    for key in ["echoCancellation", "noiseSuppression", "autoGainControl"] {
+        Reflect::set(&audio, &key.into(), &JsValue::FALSE).map_err(webrtc)?;
+    }
+    Reflect::set(&audio, &"restrictOwnAudio".into(), &JsValue::TRUE).map_err(webrtc)?;
+
+    Ok(audio.into())
+}
+
+/// sends the sound captured with the screen share as a second audio producer
+async fn send_screen_audio(inner: &Inner) -> Result<bool> {
+    let mut sending = inner.sending.lock().await;
+    let Some((track, stream_id)) = sending.screen.as_ref().and_then(|screen| {
+        // MediaStreamTrack::clone() would make a second track
+        Some((
+            Clone::clone(screen.audio.as_ref()?),
+            screen.stream_id.clone(),
+        ))
+    }) else {
+        return Ok(false);
+    };
+    let stream = MediaStream::new_with_tracks(&Array::of1(&track)).map_err(webrtc)?;
+    let init = transceiver_init(RtcRtpTransceiverDirection::Sendonly, &[&stream]);
+    let transceiver = inner
+        .send_pc
+        .add_transceiver_with_media_stream_track_and_init(&track, &init);
+    let offer = create(&inner.send_pc, true).await?;
+    let prepared = sending
+        .handler
+        .prepare_send(&inner.device, "audio", &sdp_of(&offer))?;
+
+    set_local(&inner.send_pc, &offer).await?;
+
+    let mid = transceiver
+        .mid()
+        .ok_or_else(|| Error::WebRtc("the share audio transceiver has no mid".into()))?;
+    let local_sdp = inner
+        .send_pc
+        .local_description()
+        .map(|description| description.sdp())
+        .unwrap_or_else(|| sdp_of(&offer));
+    let completed = sending.handler.complete_send(
+        prepared,
+        &local_sdp,
+        &mid,
+        &stream_id,
+        &track.id(),
+        Some(&crate::screen_audio_codec_options()),
+    )?;
+
+    set_remote(
+        &inner.send_pc,
+        &description(RtcSdpType::Answer, &completed.answer_sdp),
+    )
+    .await?;
+
+    if let Some(screen) = &mut sending.screen {
+        screen.audio_sent = Some((transceiver, mid));
+    }
+    inner
+        .session
+        .produce(
+            &sending.transport_id,
+            StreamKind::ScreenAudio,
+            completed.rtp_parameters,
+        )
+        .await?;
+
+    Ok(true)
 }
 
 /// `consume`, then the receive side of `Chrome111.receive()`
@@ -1000,7 +1276,7 @@ async fn consume(inner: &Rc<Inner>, remote_id: i64, kind: StreamKind) -> Result<
 
     let prepared = receiving.handler.prepare_receive(
         &inner.device,
-        if kind == StreamKind::Audio {
+        if matches!(kind, StreamKind::Audio | StreamKind::ScreenAudio) {
             "audio"
         } else {
             "video"
@@ -1042,8 +1318,8 @@ async fn consume(inner: &Rc<Inner>, remote_id: i64, kind: StreamKind) -> Result<
 
     let stream = MediaStream::new_with_tracks(&Array::of1(&track)).map_err(webrtc)?;
 
-    let audio = if kind == StreamKind::Audio {
-        Some(play_audio(inner, remote_id, &track, &stream)?)
+    let audio = if matches!(kind, StreamKind::Audio | StreamKind::ScreenAudio) {
+        Some(play_audio(inner, remote_id, kind, &track, &stream)?)
     } else {
         inner.screens.borrow_mut().insert(remote_id, stream);
         None
@@ -1058,6 +1334,7 @@ async fn consume(inner: &Rc<Inner>, remote_id: i64, kind: StreamKind) -> Result<
 fn play_audio(
     inner: &Inner,
     remote_id: i64,
+    kind: StreamKind,
     track: &MediaStreamTrack,
     stream: &MediaStream,
 ) -> Result<ReceivedAudio> {
@@ -1066,7 +1343,7 @@ fn play_audio(
     let element = HtmlAudioElement::new().map_err(webrtc)?;
 
     element.set_autoplay(true);
-    element.set_muted(inner.output == AudioOutput::Silent || inner.sound_muted.get());
+    element.set_muted(!inner.plays(remote_id, kind));
     element.set_src_object(Some(stream));
 
     // `setSinkId` is missing in some browsers (Firefox before 116, Safari), which keep
@@ -1095,7 +1372,10 @@ fn play_audio(
     let (source, analyser) = analyse(&inner.context, track)?;
     let levels = Rc::clone(&inner.levels);
     let meter = spawn(measure(analyser, move |level| {
-        levels.borrow_mut().insert(remote_id, level);
+        // only voices light up the speaking indicators
+        if kind == StreamKind::Audio {
+            levels.borrow_mut().insert(remote_id, level);
+        }
     }));
 
     Ok(ReceivedAudio {
@@ -1114,7 +1394,7 @@ async fn stop_consuming(inner: &Rc<Inner>, remote_id: i64, kind: StreamKind) -> 
     drop(audio);
     if kind == StreamKind::Audio {
         inner.levels.borrow_mut().remove(&remote_id);
-    } else {
+    } else if kind == StreamKind::Screen {
         inner.screens.borrow_mut().remove(&remote_id);
     }
 

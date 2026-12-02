@@ -76,7 +76,9 @@ pub(crate) fn capture_and_encode(
     _ceiling_bps: u64,
     _encoder_mode: crate::VideoEncoder,
     stop: &AtomicBool,
+    live: &std::sync::Arc<AtomicBool>,
 ) -> Result<(), String> {
+    live.store(true, Ordering::Relaxed);
     let mut options = DesktopCapturerOptions::new(DesktopCaptureSourceType::Generic);
 
     // a screen share shows the pointer, as the browser's does

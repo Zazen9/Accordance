@@ -22,6 +22,7 @@ mod login;
 mod prefs;
 mod saved_sign_in;
 mod server;
+mod server_picker;
 mod settings;
 mod voice;
 #[cfg(not(target_arch = "wasm32"))]
@@ -88,8 +89,10 @@ enum Startup {
     /// reading the saved sign-in
     Loading,
     Connecting,
-    /// the server could not be reached; the saved sign-in is kept for a retry
+    /// not signed in, but the saved sign-in is kept for a retry
     Unreachable {
+        /// the server answered and said no, rather than being out of reach
+        denied: bool,
         saved: saved_sign_in::SavedSignIn,
         message: String,
     },
@@ -296,6 +299,10 @@ fn App() -> Element {
     // sign-in again after it was cleared
     let mut remembering = use_signal(|| None::<dioxus::core::Task>);
     let mut reconnect = use_signal(|| None::<Reconnect>);
+    // the saved servers, for the picker
+    let mut servers = use_context_provider(|| Signal::new(saved_sign_in::SavedServers::default()));
+    // what the sign-in card starts with; `None` is the default server
+    let mut login_address = use_signal(|| None::<String>);
     // the voice session to rejoin once reconnected
     let mut resume = use_signal(|| None::<server::VoiceResume>);
     // bumped to stop a reconnect loop (cancel, or a new one starting)
@@ -314,12 +321,16 @@ fn App() -> Element {
         if matches!(info.code, KICKED | BANNED) {
             resume.set(None);
             notice.set(Some(close_message(&info)));
-            spawn(saved_sign_in::clear());
+            let address = lost.session.server().as_str().to_owned();
+            login_address.set(Some(address.clone()));
+            startup.set(Startup::Done);
+            spawn(async move { saved_sign_in::clear(&address).await });
             return;
         }
 
         generation += 1;
         let mine = *generation.peek();
+        login_address.set(Some(lost.session.server().as_str().to_owned()));
 
         spawn(async move {
             for (attempt, delay) in RECONNECT_DELAYS.iter().enumerate() {
@@ -338,6 +349,7 @@ fn App() -> Element {
                     connecting: true,
                 }));
 
+                let token = lost.session.token();
                 let result = match lost.session.reconnect().await {
                     Ok(session) => login::join(session).await,
                     Err(error) => Err(error.into()),
@@ -354,10 +366,13 @@ fn App() -> Element {
                         connection.set(Some(restored));
                         return;
                     }
-                    Err(error) if error.fatal => {
+                    Err(error) if error.failure != login::Failure::Temporary => {
                         reconnect.set(None);
                         notice.set(Some(format!("Could not reconnect: {}", error.message)));
-                        saved_sign_in::clear().await;
+                        if error.failure == login::Failure::Rejected {
+                            let address = lost.session.server().as_str();
+                            saved_sign_in::clear_rejected(address, &token).await;
+                        }
                         return;
                     }
                     Err(_) => {}
@@ -375,22 +390,60 @@ fn App() -> Element {
         resume.set(None);
         startup.set(Startup::Done);
         remembering.set(Some(spawn(login::remember(current.session.clone()))));
+        let address = current.session.server().as_str().to_owned();
+        let known = servers
+            .peek()
+            .servers
+            .iter()
+            .find(|server| server.address == address)
+            .map(|server| server.name.clone());
+        // without a picker (web) only the latest sign-in is kept
+        if !server_picker::SUPPORTED {
+            let old: Vec<_> = servers
+                .peek()
+                .servers
+                .iter()
+                .map(|server| server.address.clone())
+                .filter(|old| *old != address)
+                .collect();
+
+            for old in old {
+                servers.write().remove(&old);
+                spawn(async move { saved_sign_in::clear(&old).await });
+            }
+        }
+        // the server view reports the real name once it is open
+        servers
+            .write()
+            .open(&address, known.as_deref().unwrap_or(&address));
+        spawn(save_servers(servers));
         connection.set(Some(current));
     };
 
     let mut sign_in_saved = move |saved: saved_sign_in::SavedSignIn| {
         startup.set(Startup::Connecting);
+        generation += 1;
+        let mine = *generation.peek();
+        login_address.set(Some(saved.address.clone()));
 
         spawn(async move {
-            match login::resume(&saved).await {
+            let result = login::resume(&saved).await;
+
+            // cancelled, or another server was chosen meanwhile
+            if *generation.peek() != mine {
+                return;
+            }
+
+            match result {
                 Ok(current) => signed_in(current),
-                Err(error) if error.fatal => {
-                    saved_sign_in::clear().await;
+                Err(error) if error.failure == login::Failure::Rejected => {
+                    saved_sign_in::clear_rejected(&saved.address, &saved.token).await;
                     notice.set(Some(format!("Please sign in again: {}", error.message)));
                     startup.set(Startup::Done);
                 }
                 Err(error) => startup.set(Startup::Unreachable {
                     saved,
+                    denied: error.failure == login::Failure::Denied,
                     message: error.message,
                 }),
             }
@@ -399,14 +452,108 @@ fn App() -> Element {
 
     use_hook(move || {
         spawn(async move {
-            match saved_sign_in::load().await {
+            let list = saved_sign_in::load_servers().await;
+            let active = list.active.clone();
+            servers.set(list);
+
+            let saved = match &active {
+                Some(address) => saved_sign_in::load(address).await,
+                None => None,
+            };
+            match saved {
                 Some(saved) => sign_in_saved(saved),
-                None => startup.set(Startup::Done),
+                None => {
+                    login_address.set(active);
+                    startup.set(Startup::Done);
+                }
             }
         });
     });
 
+    // leaves the current server (if any), keeping its saved sign-in
+    let mut leave = move || {
+        generation += 1;
+        if let Some(task) = remembering.take() {
+            task.cancel();
+        }
+        reconnect.set(None);
+        resume.set(None);
+        notice.set(None);
+        connection.set(None);
+    };
+
+    let mut open_server = move |address: String| {
+        leave();
+        let mine = *generation.peek();
+
+        startup.set(Startup::Connecting);
+        login_address.set(Some(address.clone()));
+        servers.write().active = Some(address.clone());
+        spawn(save_servers(servers));
+        spawn(async move {
+            let saved = saved_sign_in::load(&address).await;
+
+            if *generation.peek() != mine {
+                return;
+            }
+
+            match saved {
+                Some(saved) => sign_in_saved(saved),
+                None => startup.set(Startup::Done),
+            }
+        });
+    };
+
+    let on_server = move |action: server_picker::ServerAction| match action {
+        server_picker::ServerAction::Open(address) => open_server(address),
+        server_picker::ServerAction::Add => {
+            leave();
+            login_address.set(Some(String::new()));
+            startup.set(Startup::Done);
+        }
+        server_picker::ServerAction::Remove(address) => {
+            let current = connection
+                .peek()
+                .as_ref()
+                .is_some_and(|current| current.session.server().as_str() == address);
+
+            servers.write().remove(&address);
+            if current {
+                leave();
+                login_address.set(Some(String::new()));
+                startup.set(Startup::Done);
+            }
+            spawn(save_servers(servers));
+            spawn(async move { saved_sign_in::clear(&address).await });
+        }
+    };
+
+    let on_name = move |name: String| {
+        let Some(address) = connection
+            .peek()
+            .as_ref()
+            .map(|current| current.session.server().as_str().to_owned())
+        else {
+            return;
+        };
+        let changed = servers
+            .peek()
+            .servers
+            .iter()
+            .any(|server| server.address == address && server.name != name);
+
+        if changed {
+            servers.write().open(&address, &name);
+            spawn(save_servers(servers));
+        }
+    };
+
     let on_sign_out = move |()| {
+        let address = connection
+            .peek()
+            .as_ref()
+            .map(|current| current.session.server().as_str().to_owned());
+
         // stops a reconnect loop, then unmounts the server view, which drops the voice
         // session and the connection
         generation += 1;
@@ -418,12 +565,34 @@ fn App() -> Element {
         notice.set(None);
         connection.set(None);
         startup.set(Startup::Done);
-        spawn(saved_sign_in::clear());
+        if let Some(address) = address {
+            login_address.set(Some(address.clone()));
+            spawn(async move { saved_sign_in::clear(&address).await });
+        }
+    };
+
+    // the other servers to offer on the sign-in cards
+    let others = move || {
+        let here = login_address();
+        servers
+            .read()
+            .servers
+            .iter()
+            .filter(|server| Some(&server.address) != here.as_ref())
+            .cloned()
+            .collect::<Vec<_>>()
     };
 
     let view = match (connection(), reconnect()) {
         (Some(current), _) => rsx! {
-            server::ServerView { connection: current, resume: resume(), on_disconnected, on_sign_out }
+            server::ServerView {
+                connection: current,
+                resume: resume(),
+                on_disconnected,
+                on_sign_out,
+                on_server,
+                on_name,
+            }
         },
         (None, Some(state)) => rsx! {
             main { class: "login",
@@ -460,15 +629,32 @@ fn App() -> Element {
                         icons::BrandMark { size: 56 }
                         h1 { "Signing in…" }
                         p { class: "muted", "Connecting to your server." }
+                        button {
+                            onclick: move |_| {
+                                generation += 1;
+                                startup.set(Startup::Done);
+                            },
+                            "Cancel"
+                        }
                     }
                 }
             },
-            Startup::Unreachable { saved, message } => rsx! {
+            Startup::Unreachable {
+                denied,
+                saved,
+                message,
+            } => rsx! {
                 main { class: "login",
                     div { class: "card reconnecting", role: "alertdialog", aria_live: "polite",
                         icons::BrandMark { size: 56 }
                         h1 { "Could not connect" }
-                        p { "{saved.address} is not reachable right now." }
+                        p {
+                            if denied {
+                                "{saved.address} did not let you in."
+                            } else {
+                                "{saved.address} is not available right now."
+                            }
+                        }
                         p { class: "muted", "{message}" }
                         button {
                             class: "primary",
@@ -479,12 +665,19 @@ fn App() -> Element {
                             onclick: move |_| startup.set(Startup::Done),
                             "Sign in manually"
                         }
+                        server_picker::ServerChoices {
+                            servers: others(),
+                            on_open: move |address: String| open_server(address),
+                        }
                     }
                 }
             },
             Startup::Done => rsx! {
                 login::Login {
                     notice: notice(),
+                    initial_address: login_address(),
+                    saved: others(),
+                    on_open: move |address: String| open_server(address),
                     on_connected: move |current: Connection| signed_in(current),
                 }
             },
@@ -501,6 +694,15 @@ fn App() -> Element {
             {view}
         }
     }
+}
+
+/// saves the server list as it is when its turn comes, so an older copy never lands last
+async fn save_servers(servers: Signal<saved_sign_in::SavedServers>) {
+    static TURN: futures::lock::Mutex<()> = futures::lock::Mutex::new(());
+    let _turn = TURN.lock().await;
+    let list = servers.peek().clone();
+
+    saved_sign_in::save_servers(&list).await;
 }
 
 /// the WebView desktop build's side of `window_state`: size a first window to the screen

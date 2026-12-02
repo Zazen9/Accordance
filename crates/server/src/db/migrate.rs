@@ -1,4 +1,4 @@
-//! Drizzle's SQLite migrator, reproduced so one data volume works under either server
+//! Drizzle's SQLite migrator, reproduced so existing databases keep working
 //! (`drizzle-orm/sqlite-core/dialect.js` `migrate`, `migrator.js` `readMigrationFiles`):
 //!
 //! - `__drizzle_migrations(id, hash, created_at)` records each migration with the SHA-256
@@ -186,7 +186,6 @@ async fn report_foreign_key_violations(connection: &mut SqliteConnection) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
 
     #[test]
     fn embeds_every_migration_in_journal_order() {
@@ -198,48 +197,29 @@ mod tests {
         );
     }
 
-    /// the reference server's own record of the same migrations, when its dev database
-    /// is present: the hashes and timestamps must be identical, or a data volume would
-    /// re-run (or skip) migrations when it moves between servers
-    #[tokio::test]
-    async fn records_match_the_reference_server() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../accordance/apps/server/data/db.sqlite");
-
-        if !path.exists() {
-            eprintln!("skipped: no reference database at {}", path.display());
-            return;
+    /// the hashes and times existing databases recorded. Changing a migration that has
+    /// already run would make a database run it again or skip it, so add a new one instead
+    #[test]
+    fn released_migrations_have_not_changed() {
+        #[derive(serde::Deserialize)]
+        struct Recorded {
+            when: i64,
+            hash: String,
         }
 
-        let options = sqlx::sqlite::SqliteConnectOptions::new()
-            .filename(&path)
-            .read_only(true);
-        let mut connection = SqliteConnection::connect_with(&options).await.unwrap();
-        let rows = sqlx::query(
-            "SELECT hash, CAST(created_at AS INTEGER) AS created_at FROM __drizzle_migrations",
-        )
-        .fetch_all(&mut connection)
-        .await
+        let recorded: Vec<Recorded> = serde_json::from_str(include_str!(
+            "../../../../tools/fixtures/migration-ledger.json"
+        ))
         .unwrap();
-        let reference: HashMap<i64, String> = rows
-            .iter()
-            .map(|row| (row.get("created_at"), row.get("hash")))
-            .collect();
 
-        for migration in MIGRATIONS {
-            let Some(hash) = reference.get(&migration.when) else {
-                continue;
-            };
+        assert_eq!(recorded.len(), 45);
 
-            assert_eq!(
-                hash,
-                &hex::encode(Sha256::digest(migration.sql.as_bytes())),
-                "{}",
-                migration.tag
-            );
+        for (recorded, migration) in recorded.iter().zip(MIGRATIONS) {
+            let hash = hex::encode(Sha256::digest(migration.sql.as_bytes()));
+
+            assert_eq!(recorded.when, migration.when, "{}", migration.tag);
+            assert_eq!(recorded.hash, hash, "{}", migration.tag);
         }
-
-        assert!(!reference.is_empty());
     }
 
     #[tokio::test]

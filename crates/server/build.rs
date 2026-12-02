@@ -1,5 +1,4 @@
-//! embeds the reference server's Drizzle migrations (`migrations/`, copied from
-//! `../accordance/apps/server/src/db/migrations`) in journal order, so the binary carries
+//! embeds the Drizzle migrations (`migrations/`) in journal order, so the binary carries
 //! them and applies them the way Drizzle does (`src/db/migrate.rs`)
 
 use std::{env, fmt::Write, fs, path::Path};

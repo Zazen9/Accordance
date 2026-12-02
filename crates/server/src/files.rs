@@ -429,6 +429,7 @@ fn plain(message: impl Into<String>) -> TrpcError {
     TrpcError {
         code: "INTERNAL_SERVER_ERROR",
         message: message.into(),
+        cause: None,
     }
 }
 

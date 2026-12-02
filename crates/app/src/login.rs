@@ -1,6 +1,6 @@
 //! Sign in: server address, identity and password, then the handshake and `joinServer`.
 
-use crate::Connection;
+use crate::{Connection, saved_sign_in::SavedServer, server_picker::ServerChoices};
 use accordance_api::{ServerUrl, Session};
 use dioxus::prelude::*;
 use std::rc::Rc;
@@ -88,25 +88,43 @@ fn forget_invite() {
     }
 }
 
-/// why joining failed, and whether retrying with the same token can help
+/// what a failed join means for the saved sign-in
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Failure {
+    /// the server said the token itself is no good: forget it and sign in again
+    Rejected,
+    /// the server said no for another reason: keep the token, but do not retry
+    Denied,
+    /// a network or server problem: keep the token and retry
+    Temporary,
+}
+
 pub struct JoinError {
     pub message: String,
-    pub fatal: bool,
+    pub failure: Failure,
+}
+
+/// goes by the step and reason the server sends, never by the message text. A server too
+/// old to send them never costs the user their sign-in
+fn failure(error: &accordance_api::Error) -> Failure {
+    use accordance_api::Error;
+
+    match error {
+        Error::Startup(shape) | Error::Server(shape) => match shape.reason() {
+            Some("credentials_rejected") => Failure::Rejected,
+            Some("credentials_missing" | "malformed_params") => Failure::Denied,
+            _ if shape.code_name() == Some("FORBIDDEN") => Failure::Denied,
+            _ => Failure::Temporary,
+        },
+        _ => Failure::Temporary,
+    }
 }
 
 impl From<accordance_api::Error> for JoinError {
     fn from(error: accordance_api::Error) -> Self {
-        // the token was refused or the account can no longer join, as the React client
-        // treats UNAUTHORIZED and FORBIDDEN while reconnecting
-        let fatal = matches!(
-            &error,
-            accordance_api::Error::Server(shape)
-                if matches!(shape.code_name(), Some("UNAUTHORIZED" | "FORBIDDEN"))
-        );
-
         Self {
+            failure: failure(&error),
             message: error.to_string(),
-            fatal,
         }
     }
 }
@@ -118,7 +136,7 @@ pub async fn join(session: Session) -> Result<Connection, JoinError> {
     if handshake.has_password {
         return Err(JoinError {
             message: "password-protected servers are not supported yet".into(),
-            fatal: true,
+            failure: Failure::Denied,
         });
     }
 
@@ -130,12 +148,11 @@ pub async fn join(session: Session) -> Result<Connection, JoinError> {
     })
 }
 
-/// signs in again with a saved token, at launch. A refused token is `fatal`; an
-/// unreachable server is not, so the saved sign-in is kept for a retry
+/// signs in again with a saved token, at launch
 pub async fn resume(saved: &crate::saved_sign_in::SavedSignIn) -> Result<Connection, JoinError> {
     let server = ServerUrl::parse(&saved.address).map_err(|message| JoinError {
         message,
-        fatal: true,
+        failure: Failure::Denied,
     })?;
     let session = Session::connect(&server, &saved.token).await?;
 
@@ -146,6 +163,9 @@ pub async fn resume(saved: &crate::saved_sign_in::SavedSignIn) -> Result<Connect
 /// sign-in and reconnect. A server without renewal keeps the token it has, which then
 /// lasts until it expires
 pub async fn remember(session: Session) {
+    // saved before the renewal too, so switching servers meanwhile keeps the sign-in
+    save_token(&session, session.token().to_string()).await;
+
     let token = match session.renew_token().await {
         Ok(token) => token,
         Err(error) => {
@@ -154,9 +174,13 @@ pub async fn remember(session: Session) {
         }
     };
 
+    save_token(&session, token.to_string()).await;
+}
+
+async fn save_token(session: &Session, token: String) {
     crate::saved_sign_in::save(crate::saved_sign_in::SavedSignIn {
         address: session.server().as_str().to_owned(),
-        token: token.to_string(),
+        token,
     })
     .await;
 }
@@ -191,8 +215,16 @@ fn needs_display_name(username: &str) -> bool {
 }
 
 #[component]
-pub fn Login(notice: Option<String>, on_connected: EventHandler<Connection>) -> Element {
-    let mut address = use_signal(default_address);
+pub fn Login(
+    notice: Option<String>,
+    /// the server to sign in to; `None` is the default one
+    initial_address: Option<String>,
+    /// servers to go to instead
+    saved: Vec<SavedServer>,
+    on_open: EventHandler<String>,
+    on_connected: EventHandler<Connection>,
+) -> Element {
+    let mut address = use_signal(|| initial_address.unwrap_or_else(default_address));
     let server_preview = crate::brand::use_server_preview(address);
     let mut identity = use_signal(String::new);
     let mut display_name = use_signal(String::new);
@@ -314,6 +346,7 @@ pub fn Login(notice: Option<String>, on_connected: EventHandler<Connection>) -> 
                         "Sign in"
                     }
                 }
+                ServerChoices { servers: saved, on_open }
             }
         }
     }
@@ -333,5 +366,64 @@ fn block_password_copy(event: KeyboardEvent) {
 
     if command && copies {
         event.prevent_default();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use accordance_api::{Error, ErrorShape};
+
+    fn shape(data: serde_json::Value) -> ErrorShape {
+        ErrorShape {
+            message: "Invalid authentication token".into(),
+            code: 0,
+            data,
+        }
+    }
+
+    #[test]
+    fn only_a_rejected_token_ends_the_saved_sign_in() {
+        let of = |code: &str, reason: Option<&str>| {
+            let data = serde_json::json!({ "code": code, "reason": reason });
+            failure(&Error::Server(shape(data)))
+        };
+
+        assert_eq!(
+            of("UNAUTHORIZED", Some("credentials_rejected")),
+            Failure::Rejected
+        );
+        assert_eq!(
+            of("UNAUTHORIZED", Some("credentials_missing")),
+            Failure::Denied
+        );
+        assert_eq!(of("BAD_REQUEST", Some("malformed_params")), Failure::Denied);
+        assert_eq!(of("FORBIDDEN", None), Failure::Denied);
+        assert_eq!(
+            of("INTERNAL_SERVER_ERROR", Some("backend_failure")),
+            Failure::Temporary
+        );
+        assert_eq!(
+            of("CLIENT_CLOSED_REQUEST", Some("connection_closed")),
+            Failure::Temporary
+        );
+        // an older server's "Connection closed"
+        assert_eq!(of("UNAUTHORIZED", None), Failure::Temporary);
+
+        let closed = Error::Closed {
+            code: 1006,
+            reason: String::new(),
+        };
+        assert_eq!(failure(&closed), Failure::Temporary);
+        assert_eq!(
+            failure(&Error::Connect("refused".into())),
+            Failure::Temporary
+        );
+        assert_eq!(
+            failure(&Error::Startup(shape(
+                serde_json::json!({ "stage": "startup", "reason": "credentials_rejected" })
+            ))),
+            Failure::Rejected
+        );
     }
 }

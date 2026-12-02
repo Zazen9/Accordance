@@ -86,6 +86,8 @@ pub struct ScreenShareSettings {
     pub height: u32,
     pub fps: u32,
     pub bitrate_kbps: u32,
+    /// share the computer's sound too
+    pub audio: bool,
 }
 
 impl Default for ScreenShareSettings {
@@ -94,6 +96,7 @@ impl Default for ScreenShareSettings {
             height: 1080,
             fps: 30,
             bitrate_kbps: 6000,
+            audio: false,
         }
     }
 }

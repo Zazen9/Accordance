@@ -306,7 +306,7 @@ pub struct ShareFullscreen(pub Signal<bool>);
 #[component]
 pub fn ScreenShareStage(
     voice: Signal<Option<std::rc::Rc<voice_engine::Voice>>>,
-    connection: crate::Connection,
+    members: crate::settings::Members,
 ) -> Element {
     #[cfg(target_arch = "wasm32")]
     {
@@ -329,7 +329,9 @@ pub fn ScreenShareStage(
                 ScreenShare {
                     key: "{stream.id()}",
                     stream,
-                    name: connection.server.user_name(user_id).map_or_else(|| format!("User {user_id}"), str::to_owned),
+                    user_id,
+                    voice,
+                    name: sharer_name(members, user_id),
                 }
             }
         }
@@ -341,7 +343,7 @@ pub fn ScreenShareStage(
         not(target_arch = "wasm32")
     ))]
     rsx! {
-        crate::blitz_screen_stage::ScreenStage { voice, connection }
+        crate::blitz_screen_stage::ScreenStage { voice, members }
     }
 
     #[cfg(not(any(
@@ -353,7 +355,7 @@ pub fn ScreenShareStage(
         )
     )))]
     {
-        let _ = (voice, connection);
+        let _ = (voice, members);
         rsx! {}
     }
 }
@@ -361,7 +363,12 @@ pub fn ScreenShareStage(
 /// Display a decoded WebRTC track directly in the browser.
 #[cfg(target_arch = "wasm32")]
 #[component]
-pub fn ScreenShare(stream: web_sys::MediaStream, name: String) -> Element {
+pub fn ScreenShare(
+    stream: web_sys::MediaStream,
+    user_id: i64,
+    voice: Signal<Option<std::rc::Rc<voice_engine::Voice>>>,
+    name: String,
+) -> Element {
     use std::{cell::RefCell, rc::Rc};
     use wasm_bindgen::JsCast;
     use web_sys::{Element as DomElement, HtmlVideoElement};
@@ -379,7 +386,10 @@ pub fn ScreenShare(stream: web_sys::MediaStream, name: String) -> Element {
 
     rsx! {
         figure { class: "screen-share",
-            figcaption { "{name}’s screen" }
+            figcaption { class: "share-bar",
+                span { class: "share-name", "{name}’s screen" }
+                ShareMute { user_id, voice }
+            }
             video {
                 autoplay: true,
                 muted: true,
@@ -396,6 +406,62 @@ pub fn ScreenShare(stream: web_sys::MediaStream, name: String) -> Element {
                     }
                 },
             }
+        }
+    }
+}
+
+#[cfg_attr(not(any(target_arch = "wasm32", feature = "native")), allow(dead_code))]
+pub fn sharer_name(members: crate::settings::Members, user_id: i64) -> String {
+    members
+        .read()
+        .get(&user_id)
+        .map_or_else(|| format!("User {user_id}"), |member| member.name.clone())
+}
+
+/// mutes a share's sound for this client; shown only for a share that has some
+#[component]
+pub fn ShareMute(user_id: i64, voice: Signal<Option<std::rc::Rc<voice_engine::Voice>>>) -> Element {
+    let mut watched = use_signal(|| user_id);
+    // (whether the share has sound, whether it is muted)
+    let mut sound = use_signal(|| (false, false));
+
+    use_effect(use_reactive!(|user_id| watched.set(user_id)));
+    use_future(move || async move {
+        loop {
+            let joined = voice.peek().clone();
+            let id = *watched.peek();
+            let current = match joined {
+                Some(voice) => (
+                    voice.shares_with_audio().await.contains(&id),
+                    voice.share_muted(id),
+                ),
+                None => (false, false),
+            };
+            if *sound.peek() != current {
+                sound.set(current);
+            }
+            crate::sleep(std::time::Duration::from_millis(250)).await;
+        }
+    });
+
+    let (has_sound, muted) = sound();
+    if !has_sound {
+        return rsx! {};
+    }
+    rsx! {
+        button {
+            class: "icon-button",
+            aria_label: if muted { "Unmute stream" } else { "Mute stream" },
+            aria_pressed: muted,
+            title: if muted { "Unmute stream" } else { "Mute stream" },
+            onclick: move |event| {
+                event.stop_propagation();
+                sound.set((true, !muted));
+                if let Some(joined) = voice() {
+                    spawn(async move { joined.set_share_muted(user_id, !muted).await });
+                }
+            },
+            Svg { icon: if muted { Icon::SpeakerOff } else { Icon::Speaker }, size: 18 }
         }
     }
 }

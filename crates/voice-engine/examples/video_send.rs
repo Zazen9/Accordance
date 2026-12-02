@@ -14,6 +14,8 @@
 //! `--input screen` shares the desktop or a window chosen in the system's share picker,
 //! scaled to fit inside the size (needs `--features vaapi` and H264).
 //!
+//! `--audio yes` sends the computer's sound with it (Linux).
+//!
 //! `LIVEKIT_PREFERRED_HW_ENCODER=vaapi` asks for VA-API encoding (H264 only).
 
 use accordance_api::{
@@ -86,6 +88,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     )
     .await?;
     let options = VideoSendOptions {
+        audio: false,
         kind: match argument("--kind").as_deref() {
             Some("video") => StreamKind::Video,
             _ => StreamKind::Screen,
@@ -126,6 +129,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let kind = options.kind;
 
     voice.send_video(options).await?;
+
+    // `--audio yes`: the computer's sound with it
+    if argument("--audio").as_deref() == Some("yes") {
+        println!("share audio: {:?}", voice.send_screen_audio().await);
+    }
 
     // as the clients do, so others show the share
     let flag = |on: bool| match kind {

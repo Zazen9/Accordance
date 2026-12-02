@@ -24,8 +24,9 @@ See `docs/MOBILE_ROADMAP.md` for detailed mobile platform considerations.
 
 ## Goal
 
-Rebuild Accordance with Rust as the primary language, using the existing TypeScript
-project (`../accordance`) as the reference for layout and functionality:
+Develop and deploy the current Rust Accordance stack. The TypeScript project
+(`../accordance`) is a historical behavioral reference where needed, with no
+deployment or cross-stack migration requirement:
 
 - **Server**: axum + tokio, SQLite (sqlx), mediasoup's official Rust crate.
 - **Backend deployment (hard requirement)**: the Accordance server must be deployable and
@@ -57,66 +58,132 @@ Always current: updated after every completed step, so work can resume from here
 session ends without warning (usage limits, crashes). Each step names what "done" means.
 Mark the step being worked on with **(in progress)**.
 
-- **Resume here (2026-12-02): validate the deployed Unraid release (S6, in progress).**
+- **Rust-only release checks (2026-12-02).**
+  1. **Retire the TypeScript migration path (paused before Docker validation).**
+     Removed `docs/MIGRATING.md`, the server comparison and schema tools, and
+     `tools/fixtures/capture-chat.ts`. Backup, update and restore instructions
+     are in `website/docs/clients/docker.md`, linked from the README, with refreshed
+     `docs-data.js`. The migration test now runs against all 45 reference entries
+     in `tools/fixtures/migration-ledger.json`. Keep that ledger and the SQL history
+     for Rust upgrades, and keep `/home/bun/...` for existing volumes.
+     All 37 server tests, server Clippy and formatting passed. On copied data,
+     upgrade 44→45 passed, including a second upgrade after restoring the automatic
+     snapshot. The new image build was stopped partway, before Docker validation.
+
+     1. Run `docker build -f docker/server.Dockerfile -t accordance-rs-server:step1-test .`.
+     2. Use throwaway Compose volumes with a separate project name (`-p`). Check
+        fresh install and restart, then run the guide's backup and restore commands
+        and verify users, history and uploads.
+     3. Upgrade a copy of data from the older `accordance-rs-server:local` image
+        and check restart on copied Rust data.
+     4. Tick “Cover both volumes” in `CLEANUP.md` after the recovery rehearsal. Confirm normal build, release, validation and recovery work without
+        the TypeScript checkout or Bun. Keep browser WebRTC and independent browser
+        reference tooling where they provide coverage.
+
+     `../accordance` is only in the Trash. Before emptying it, decide whether to
+     keep or retire `tools/fixtures/replay.ts` and `tools/video-sender`, which import
+     from it. `CLAUDE.md`, `AGENTS.md`, and the Setup and Local dev server sections
+     still reference that checkout.
+  2. **Preserve startup errors end to end (built and tested 2026-12-02).** When the server refuses a connection it now says which step failed
+     and why (`data.stage`, `data.reason`). `trpc-client` passes this on as
+     `Error::Startup`, even if it arrives before the first request or just before the
+     close. The app forgets a saved sign-in only on `credentials_rejected`, and only
+     if no newer one was saved since. Kicks and bans still clear it, as before.
+     Network and server problems are retried; other refusals keep the sign-in but stop
+     retrying. `joinServer` "Connection closed" is now `CLIENT_CLOSED_REQUEST`.
+     Checked against a throwaway server: accepted, missing, invalid, expired and
+     revoked tokens, a broken database, and refusal before the first request. Unit
+     tests cover malformed params, permission denial and a lost socket. Not checked: in
+     the running app, or through the Unraid proxy. A server without this change sends
+     no reason, so the app keeps the sign-in: deploy the server too.
+  3. **Reproduce and fix desktop voice join.** Record the deployed server
+     image/digest, AppImage build, Linux session, and observed symptom; compare the
+     AppImage and browser using the same account and channel in succession. Trace
+     `voice.join`, native audio capability/device setup, transport creation,
+     ICE/DTLS and media setup, and first audio. If signaling succeeds but media
+     does not, check the SFU's advertised address and port reachability from
+     inside and outside the LAN. Verify repeat join/leave and two-way audio on
+     the packaged app.
+     **Failed-join cleanup (fixed 2026-12-02):** server voice membership
+     and the mic meter could survive a native setup failure. A failed setup now stops its
+     media and tasks and leaves the channel, on desktop and web. A live test breaks four
+     different requests after `voice.join` and checks the leave and an immediate retry
+     each time. Not checked: web in a browser, the packaged app. The reported join
+     problem itself is not reproduced yet.
+  4. **Confirm disconnect behavior before implementing any change.** The current
+     server already sends a WebSocket `PING` after 30 seconds of silence, then
+     closes after 10 more seconds without an incoming frame. Close cleanup removes
+     the session from presence, removes its voice state when applicable, and marks
+     the user offline when their last session ends. Proposed default: keep 30s + 10s,
+     clean up just the dead session and any voice resources it owns, preserve
+     other sessions and saved sign-in, and allow normal reconnect/voice rejoin.
+     A failed voice setup on a healthy WebSocket should only leave voice. After
+     user confirmation, test abrupt loss behind the Unraid proxy, graceful
+     close, two sessions, and reconnect racing with old-session cleanup. Fix
+     gaps in the existing timeout/cleanup path if reproduced. Treat media-only
+     failure while chat still works as a separate case.
+
+  Local builds of the server need `PYTHON=<venv>/bin/python` (a `python3 -m venv`). The
+  live tests need `ACCORDANCE_RATE_LIMITERS_ENABLED=false` on the test server.
+- **Validate the deployed Unraid release (S6, in progress).**
   The user reports that the release is deployed. Record the running image tag and
   digest and the AppImage build so test results can be tied to versions. Keep the
-  earlier hold on pushing local commits until the user gives the go-ahead.
+  current deployed version separate from the next build under test.
   Read-only HTTPS checks returned HTTP 200 at both `/` and `/healthz`.
   - [ ] **Start here.** Open `https://accordance.zdcc.io/`, sign in as owner,
-    and open Server Settings. If already claimed, exercise the first-owner claim
-    on a disposable instance. Record HTTPS, WebSocket and restart results.
-  - [ ] **Accounts and chat.** Follow an invite in a separate browser profile
+    and open Server Settings. See “Rust server ship checks” in
+    `docs/POST_DEPLOY_TESTING.md`. This deployment started with an empty data volume.
+    If already claimed, exercise the first-owner claim on a disposable instance. Record HTTPS, WebSocket and restart results.
+  - [ ] **Accounts and chat.** Follow a link-only invite in a separate browser profile
     with a test account. Verify chosen username, profile editing, and member
     permissions. Between the browser and AppImage, check live channel messages,
     DMs, edits, reactions, search, and attachment upload and download. Test the
     profile photo and background picker on a build that includes it.
   - [ ] **Voice and screen sharing.** With one client outside the LAN, check
     two-way voice, device selection, mute and deafen, readable 1080p30 sharing,
-    and repeat join/leave and start/stop.
+    and repeat join/leave and start/stop. The user’s AppImage/browser comparison
+    in step 3 above is the next action for the reported voice join problem.
   - [ ] **Server administration.** Use disposable accounts and channels for
     invite expiry, private-channel permissions, Kick, account removal, role
     defaults and quotas, owner role restrictions, and emoji upload. Verify a
     reversible server-name change in both Settings and `config.ini`.
   - [ ] **Recovery.** Restore the database, configuration and attachment
-    backup into a separate instance. Verify sign-in, history and attachment
-    access, then rehearse an image update and rollback with disposable data.
-- **Full screen and collapse for a watched share (done 2026-12-02, the user's
-  request).** Blitz desktop only. Full screen: the button or a double-click on the
-  picture; Esc, the button, a double-click or the share ending leaves it. Collapse: a
-  slim bar, kept while visiting other channels; it still decodes the video. The
-  blitz-shell hook now passes `&Arc<Window>` (`fullscreen.rs`); the full-screen size is
-  not saved as the window size. Checked in a nested X display without a window manager,
-  so the layout and controls are checked but the window covering the monitor is not.
-  **Next:** check that on real Wayland and X11 desktops. Not done: choosing between
-  several shares, collapse on the web.
-- **Gradient themes (done 2026-12-02, the user's request).** Pearl, Rose Opal, Abalone,
-  Black Pearl and Dusk, beside the design's four. Each sets `--*-sheen` gradient tokens
-  over the plain ones; text keeps 4.5:1 or better on every gradient stop (measured;
-  hover and disabled states not measured). Theme switching never worked on Blitz, which
-  runs no script, so the app's outer `.themed` element now carries `data-theme`.
-  Checked: all five in the browser, choosing and reloading, and all five on the Blitz
-  sign-in screen under XWayland. Not yet looked at: switching while running, the
-  signed-in view and voice tiles on Blitz, the System theme, Windows and macOS.
-- **Message times and day rules (done 2026-12-02, the user's request).**
-  Each message shows its local time beside the name, worded as the design ("Today at
-  10:24", then "Yesterday at", then the date; 24-hour). A labelled rule separates
-  messages sent on different days. `crates/app/src/local_time.rs`; the browser uses JS
-  dates and the desktop uses `jiff` (new native-only dependency) for the system time
-  zone. Unit tests pass, the Blitz build checks, and the web client was checked against
-  a local server. Not yet looked at: the desktop window, and Windows or macOS.
-- **Profile photo and background (done 2026-12-02, the user's request).** Settings ›
-  Personal › Profile: a preview shaped like a voice tile, the display name (the
-  existing editor), and change or remove the photo and the background
-  (`users.changeAvatar` / `users.changeBanner`, SET_PROFILE_IMAGE; the server already
-  supported both). In a voice call each member's tile is filled with their background
-  (darkened so the name and badges stay readable) with their photo in the middle;
-  chat messages and the sidebar's voice list show the photo too, initials otherwise.
-  `PublicUser` now carries `avatar` and `banner`, kept live through `users.onUpdate`.
-  Checked in the browser with a photo and background set on test account 1 from a
-  script (the pane cannot use a file chooser): the profile page preview, chat, and a
-  voice call joined with the test tone showed the background behind the centred
-  photo. Not exercised: choosing a file through the page. Live check:
-  accordance.zdcc.io once a new image is published and deployed.
+     backup into a separate instance. Verify sign-in, history and attachment
+     access, then rehearse an image update and rollback with disposable data.
+     The follow-up review found that migration accepts an empty pre-upgrade
+     snapshot and that the local Docker image is killed after the stop timeout.
+     See [CLEANUP.md](../CLEANUP.md) for the review findings.
+     Start with a known-good disposable snapshot and confirm it restores before
+     testing the interrupted-backup case.
+- **Screen share target: 2560×1440 at 60 fps (decided 2026-12-02 by the user; not
+  started).** 1080p30 stays the minimum and the default; 4K30 is tested afterwards and
+  4K60 is not a target. The menu already offers 1440p60 up to 16 Mbps. Proposed order:
+  - [ ] AppImage `libva`: the Ubuntu-built AppImage bundles `libva.so.2`, which looks
+    for drivers in `/usr/lib/x86_64-linux-gnu/dri`. On CachyOS, `vainfo` with the
+    bundled libraries fails `vaInitialize`, also with `LIBVA_DRIVERS_PATH=/usr/lib/dri`
+    (no `__vaDriverInit_1_0`); the system's own works. VA-API in the AppImage probably
+    falls back to libx264 (not confirmed with a real share). Use the host's `libva`,
+    and still start where it is missing. Done when the AppImage logs `h264_vaapi` with
+    `ACCORDANCE_DEBUG_ENCODE=1` on CachyOS.
+  - [ ] Baseline: 1440p60 over VA-API on the Radeon 780M: captured, encoded, sent and
+    displayed fps, drops, latency, CPU and memory on both sides.
+  - [ ] NVIDIA: try `h264_vaapi`, then `h264_nvenc`, then `libx264`. The AppImage's
+    FFmpeg already has `h264_nvenc` and `scale_cuda` and loads the host's driver. Needs
+    a tester with an NVIDIA card.
+  - [ ] Show the running encoder and the actual quality in the app.
+  - [ ] Only if measurements call for it: frames kept on the GPU, hardware decode.
+- **Client follow-up checks** (see [Built client features](#built-client-features)).
+  - Start with a real Linux share through the portal with sound. Check Mute share,
+    music quality and A/V sync, then check web and AppImage. Check fullscreen
+    monitor coverage on Wayland and X11.
+  - Check theme switching in the signed-in Blitz view, including voice tiles and
+    System theme. Check message times and day rules in the desktop window.
+    Windows and macOS checks remain open for both.
+  - Verify saved servers on Wayland and AppImage,
+    including real and locked wallets and expired sign-ins. Check the voice panel
+    overflow with the picker open in a short window.
+  - Check profile image selection on the deployed site once an image containing
+    the feature is published and deployed.
 - **Linux AppImage checkpoint (2026-12-02).** The Ubuntu-built WebKitGTK
   AppImage fails on systems without the Debian WebKit helper path. The manual
   workflow now packages the Blitz desktop client with VA-API and checks that
@@ -127,44 +194,13 @@ Mark the step being worked on with **(in progress)**.
   taskbar and title-bar icon display on Wayland after registering the launcher
   and icon using the README's Linux AppImage instructions. Install and test the
   ARM64 artifact on an ARM64 desktop, including voice and screen sharing.
-- **Session handoff (2026-12-02, checkpoint)**:
-  - Local changes are held back until the user says to push. New servers are seeded with
-    the name "Accordance" (the reference uses "Accordance Server"; a deliberate
-    difference).
-  - The user's manual tests: "Rust server ship checks" in the local
-    `docs/POST_DEPLOY_TESTING.md` (HTTPS through a real proxy, a browser call using the
-    DNS name, the web client at `/`, and `config.ini` both ways). This is a
-    fresh deployment with an empty data volume. Not yet exercised in the browser: link-only invite sign-up after its last
-    change, Kick, Remove account, the role editor's make default and storage quota,
-    editing the owner role, and choosing a file through the page for an emoji or a
-    profile photo or background (the pane has no file chooser).
-  - Comparison and test tools live in a temporary scratchpad that a reboot clears:
-    `/tmp/claude-1000/-home-bruce-Projects/993fa784-31d9-4711-bec4-ce239654db58/scratchpad/`
-    holds `reset-compare.sh` (copies `baseline/` into `rust-server-data/` and
-    `ts-compare-data/`, and restores both `config.ini` files), `run-compare.sh
-    <scenario>` (stops both servers, resets, makes user 3 an owner, sets the secret
-    token to sha256 of `compare-secret`, starts TypeScript on 4801 and Rust on 4802,
-    runs `tools/server-compare/compare.ts`), `compare-activity.py` (compares new
-    `activity_log` rows), `mediasoup-venv` (the Python for building mediasoup), and
-    small Bun scripts for admin checks: `member-online.ts` (keeps test account 2
-    signed in), `member-post.ts` (test account 2 posts in channel 1),
-    `add-emoji.ts` (adds an emoji as test account 1), `set-images.ts` (gives test
-    account 1 the scratchpad's `avatar.png` and `banner.png` as photo and
-    background). If they are gone: rebuild the
-    baseline from a migrated reference volume with the two test accounts from
-    `tools/dev-server.env.example`, and recreate the scripts from these
-    descriptions. A reference server run with `bun src/index.ts` skips rate limits
-    (development build).
-  - Deferred by the user: server metrics, and the update check. Dropped: OIDC, the
-    sign-in location lookup, the outside public IP lookup.
-- Server phases S1 to S4 are done apart from the deferred items (metrics, update
-  check). S5 plugins are deferred. S6 is deployed on Unraid and live validation is in progress.
+- New servers are seeded with the name “Accordance” (“Accordance Server” in
+  the reference). Use disposable Rust data and Rust client tests for new checks.
 
-- **TOP PRIORITY (2026-12-01, the user's call): the Rust server.** Client MVP work
-  below is paused behind it. The server lives in this workspace as `crates/server`
-  (binary `accordance-server`). It must speak the reference server's exact tRPC and
-  HTTP contracts, so the Rust client, the React client, and existing data volumes
-  keep working; the Rust client's live tests are the compatibility check.
+- **Rust server implementation history (2026-12-01 onward).** The server lives in
+  `crates/server` (binary `accordance-server`). Initial phases used the reference tRPC
+  and HTTP contracts. The deployed Rust client's behavior and existing Rust data are
+  the release baseline now; the Rust client's live tests are the compatibility check.
   Reference size: about 28k lines of TypeScript (`../accordance/apps/server/src`,
   313 files), about 152 tRPC procedures in 13 routers, 15 HTTP routes, mediasoup,
   JavaScript plugins, OIDC, crons and queues, and 45 Drizzle migrations.
@@ -211,7 +247,7 @@ Mark the step being worked on with **(in progress)**.
       appear as idle runtimes until S3. Joins now record login history
       (`logins`), which decides `showWelcomeDialog`.
     - How it is built: `schema.json` (generated by
-      `tools/server-schema/dump-schema.ts` from the reference `schema.ts`)
+      the retired `tools/server-schema/dump-schema.ts` from the reference `schema.ts`)
       gives every column's JSON key and type, so rows serialize exactly as
       Drizzle returns them. Queries are ported one function per reference query
       in `crates/server/src/queries.rs`. `accordance-server migrate` migrates
@@ -225,14 +261,8 @@ Mark the step being worked on with **(in progress)**.
       - serving the web interface at `/`.
       Of the subscriptions, only `users.onJoin`, `onLeave` and `onCreate`
       exist, so the Rust client app cannot run against this server until S2.
-    - Local handoff fixtures:
-      `/tmp/accordance-s1-baseline.NIxUwr/data` is the migrated reference volume.
-      Copy `/tmp/accordance-s1-pre0018.5i6gz5v4/db.sqlite` for the populated
-      pre-0018 upgrade and run `python /tmp/accordance-s1-check-volume.py
-      <copy>/db.sqlite --pre0018-fixture` after boot. The checker verified all
-      45 hash/timestamp pairs, foreign keys and message relations on a reference
-      upgrade. The fixture can be regenerated with
-      `python /tmp/accordance-s1-pre0018.py` from the workspace root.
+    - The populated pre-0018 upgrade check verified all 45 hash/timestamp
+      pairs, foreign keys and message relations.
   - **S2 Text (done 2026-12-01)**: roles and permissions, channels, categories, messages, DMs,
     threads, uploads and `/public`, files, pub/sub events.
     - Slice 1 done (2026-12-01): what the Rust client uses. Ported:
@@ -906,7 +936,7 @@ Mark the step being worked on with **(in progress)**.
   - Fixed in passing: `21bdc25` committed both `voice-engine/src/screen.rs`
     (an unfinished stub) and `screen/mod.rs`, which broke the `vaapi` build.
     Removed the stub; the `vaapi` lint now passes.
-- **(in progress) Linux release packaging**: the AppImage desktop entry now
+- **Earlier Linux packaging checks**: the AppImage desktop entry now
   uses the `accordance` executable and icon name. The Blitz window reports the
   same Wayland application ID. The bundled icon uses the same Chord emblem as
   the app's default branding, in the fixed Archsage Sapphire colours.
@@ -916,8 +946,8 @@ Mark the step being worked on with **(in progress)**.
   passed and the local AppImage includes libx264 and libswscale.
   Next, select a test window through the live portal with VA-API disabled
   and confirm browser playback against the disposable reference backend.
-  Repeat the Blitz memory comparison with the canvas visible before making
-  Blitz the release default.
+  The current AppImage workflow packages Blitz. Repeat-share memory validation
+  remains open.
 - **Subsequent priority: finish the core GUI**. After the current packaging,
   account and messaging work and core voice/chat checks, finish the workspace
   settings and customization on web and Linux desktop. Reuse the existing
@@ -1071,13 +1101,9 @@ Mark the step being worked on with **(in progress)**.
     the larger growth to the desktop path but leaves its cause open. Next action:
     run the shared paint source through repeated synthetic stream starts and
     stops without WebRTC, and measure idle as well as peak RSS at fixed window size.
-- **Resume here (2026-12-01):** everything below in this item is done and verified
-  but **not committed** (vendor/blitz-paint, vendor/blitz-shell, crates/app file
-  picker, window memory, layout, centring, copy guard, emblem, and the new
-  `tools/blitz-video/examples/cycle_memory.rs`). All checks pass (`cargo fmt
-  --check`, workspace clippy and tests, `--features native`, wasm `--features web`).
-  The 4998 test backend was restarted today with data in
-  `/tmp/accordance-screen-smoke.OHthZu`.
+- **Blitz layout and memory checkpoint (2026-12-01).** Layout, file picker,
+  window memory, centring, copy guard and emblem checks passed, along with
+  `cargo fmt --check`, workspace Clippy and tests, native and wasm web checks.
   - Blitz memory growth across share cycles, bisected (same CachyOS laptop, Vulkan via
     XWayland):
     - Paint path alone is flat. `cargo run --release -p blitz-video --example
@@ -1129,18 +1155,15 @@ Mark the step being worked on with **(in progress)**.
     frames allocated per frame on decoder threads (the dynamic mmap threshold moves
     them into arenas, which fragment), not a GPU leak. The synthetic `cycle_memory`
     test allocates frames on the main thread and stays flat.
-  - **(in progress, 2026-12-01)** Next memory action: rerun the same three shares with
+  - **Open memory check from 2026-12-01.** rerun the same three shares with
     `MALLOC_MMAP_THRESHOLD_=1048576 MALLOC_ARENA_MAX=4`; if growth stops, fix by reusing
     frame buffers in the receiver or a pinned allocator setting, else look for retained
-    frames. Earlier wording: confirm that the canvas paints, then repeat with the tile
-    mounted and its frame-driven Dioxus updates suppressed. The large RSS increase
+    frames. The large RSS increase
     depends on mounting the tile in this run. The comparison leaves the exact
     allocation source open.
-- **(in progress)** Clear the Blitz release blockers. The renderer spike is a no-go
-  for changing the default build today. Device and share-quality pickers have a
-  Blitz implementation, and mute and screen-share handlers enforce their disabled
-  conditions. Native file selection is complete. Keep the WebView
-  desktop build as the release default while the blockers are open.
+- **Blitz release blocker checks (2026-12-01).** Device and share-quality pickers
+  have Blitz implementations, and mute and screen-share handlers enforce their
+  disabled conditions. The current AppImage checkpoint above tracks release validation.
   - Done (2026-12-01): password masking. `vendor/blitz-paint` (blitz-paint 0.2.1 via
     `[patch.crates-io]`, changes marked `accordance-rs patch`, see its `PATCHED.md`)
     paints `<input type="password">` as evenly spaced dots in the text colour; the
@@ -1159,8 +1182,6 @@ Mark the step being worked on with **(in progress)**.
     `currentColor` with the accent set in CSS, and the gold point is a positioned
     circle. The sign in card centres the emblem and server name as one group. The user
     confirmed it in the Blitz build; the web build matches.
-  - Open follow-up: Blitz still allows copying a password field's selection to the
-    clipboard (browsers block it); needs a `blitz-dom` patch or an app-level guard.
   - Done (2026-12-01): native file picker. Blitz opens a dialog for `<input
     type="file">` but dioxus-native 0.7.10 never passes the file on (`files()` is
     always empty and no change event is sent). `crates/app/src/file_picker.rs` is a
@@ -1232,9 +1253,7 @@ Mark the step being worked on with **(in progress)**.
     tile with participants stacked beside it, at most four; unit-tested). Web build:
     the lone tile's centre equals the stage's (551 = 551). Also fixed: `#main` scrolls
     only vertically and banners wrap long words (a long server error had shown a
-    sideways scrollbar). The 4998 test backend's mediasoup worker had died ("Channel
-    closed ... ROUTER_CREATE_WEBRTCTRANSPORT"); restarted with the user's approval and
-    its same port, media port and data path (`/tmp/accordance-screen-smoke.OHthZu`).
+    sideways scrollbar).
     Blitz build, user joined alone: the tile is centred in the main pane (centre
     ~1139 of a pane spanning 436 to 1843 physical px), with no hairlines and the
     layout filling the window.
@@ -1504,16 +1523,15 @@ Mark the step being worked on with **(in progress)**.
   --platform desktop --package-types appimage` with the pinned runtime produced an image
   that passed the runtime and checksum checks. Extraction confirmed the desktop binary
   and stylesheet. The workflow now downloads the checksum-verified Dioxus CLI 0.7.10 to
-  match `Cargo.lock`. The rebuilt chat AppImage at
-  `/tmp/accordance-chat-appimage/accordance-linux-x64.AppImage` passed the runtime and
-  checksum checks. The desktop chat flow and a fresh GitHub Actions run remain open.
+  match `Cargo.lock`. The rebuilt chat AppImage passed the runtime and checksum
+  checks. See the current AppImage checkpoint for outstanding checks.
 
 - Backend packaging: **Publish Rust Server Docker Image** builds the Rust server
   and web client and publishes the multi-architecture image to
   `zazen9/accordance`. Use `rust-server-dev` for the Unraid verification.
   The old prototype image packaged the TypeScript server with both web clients.
 
-1. **(in progress)** Desktop-to-desktop 1080p60 (Prototype B done criterion 2). Reached
+1. **Prototype checkpoint: desktop-to-desktop 1080p60** (Prototype B done criterion 2). Reached
    with a synthetic native sender and software encoding (results under "Already done").
    Next, in order:
    - 0. Done: browser viewer page (`tools/video-sender/viewer.html`); Chrome shows the
@@ -1526,7 +1544,7 @@ Mark the step being worked on with **(in progress)**.
      frames are not lost, and recovery after the limit is lifted. Also open: below the
      250 kb/s floor, a lower frame rate or size would be better than the encoder
      overshooting.
-   - b. **(in progress)** Real screen sharing works end to end (see "Already done"). Left:
+   - b. **Real screen sharing** works end to end (see "Already done"). Left:
      - 2026-11-30 regression check on the CachyOS Ryzen 7 8840U/Radeon 780M host:
        the native VA-API H.264 synthetic screen stream decoded 584 frames at 1920×1080 in
        10 s over the local TypeScript SFU (57–65 fps after the first startup sample,
@@ -1901,6 +1919,7 @@ is the latest stable; 0.8 is still alpha), Cargo workspace with the five crates.
 | Native WebRTC through LiveKit's `libwebrtc` crate (desktop) | Wraps Google's WebRTC (Chrome's engine): echo cancellation, noise suppression and every codec Accordance uses. webrtc-rs was the alternative but lacks audio processing and codecs. Confirm in Prototype A. |
 | Browser WebRTC through `web-sys` (web) | The only option in a browser. |
 | First web and Linux release uses the Dockerized Rust server | Ship screen sharing, voice calls, channel chat, customization and core settings on web and Linux first. Camera sharing and Spotify server music are follow-up work. |
+| Support the current Rust deployment and its data upgrades | Retire the TypeScript-to-Rust deployment path. The Rust server already uses the existing SQL history and migration ledger, so preserve those for Rust installs and upgrades. Earlier compatibility checkpoints below are historical. |
 | Audio leads screen-share timing | Keep video on the live clock with adaptive video bitrate, quality fallback and bounded late-frame handling. Verify sync through bandwidth changes. |
 | Screen sharing is a must have, both viewing and sending | User requirement. Any video display approach that cannot handle 1080p screen shares is rejected. |
 | Camera and screen share quality targets | Target 1920×1080 at 30 fps for cameras. Let users select screen share resolution and frame rate, with 1920×1080 at 30 fps as the default and fallback. Target selectable 1920×1080 at 60 fps and 3840×2160 at 30 fps on supported systems. |
@@ -1913,6 +1932,7 @@ is the latest stable; 0.8 is still alpha), Cargo workspace with the five crates.
 | Desktop audio through WebRTC's own platform audio device module, not `cpal` | libwebrtc 0.4.2 includes it (`acquire_platform_adm`, `create_device_audio_track`, ADM playout), so microphone, speakers, echo cancellation and noise suppression work as in Chrome. `cpal` was dropped. Tests use a pushed tone source and the synthetic device (playout off), which still decodes for measuring. |
 | Probe engine capabilities in a separate, short-lived PeerConnectionFactory | libwebrtc 0.4.2 bug: closing a PeerConnection whose audio transceiver was never negotiated stops every later receiver in that factory from decoding. Reproduced without mediasoup in `voice-engine/examples/loopback.rs`; negotiated PeerConnections are fine to close, so leave and rejoin work. |
 | Prove the risky parts first with prototypes | The mediasoup client port and desktop video display are the two things most likely to fail. |
+| A dead mediasoup worker ends the server process (2026-12-02) | Docker (`restart: unless-stopped`) or another supervisor starts the process again, which starts a new worker. Routers and transports belong to the worker, so the server does not respawn it in-process. Clients reconnect once the process is back. |
 
 ## Roadmap
 
@@ -1921,15 +1941,15 @@ is the latest stable; 0.8 is still alpha), Cargo workspace with the five crates.
 | Prototype A | Voice (audio only) on web and Linux desktop against the **existing** Accordance server | Complete; manual React-client interop deferred |
 | Prototype B | Display remote screen shares (1080p@30fps minimum) and webcams in Dioxus desktop | In progress |
 | Prototype C | Send screen shares from Linux desktop (PipeWire portal, optional system audio) | In progress: app share flow on web and Linux (`vaapi`); desktop check and system audio open |
-| Server rewrite | axum server reusing the existing SQLite schema and the 45 migrations, route by route | **Top priority** (2026-12-01): S1, S2 and S3 done; S4 next |
+| Server rewrite | axum server reusing the existing SQLite schema and the 45 migrations, route by route | S1–S4 done with metrics and update checks deferred. S5 plugins deferred. S6 deployed on Unraid, live validation in progress |
 | Client rewrite | Chat UI, settings, etc. in Dioxus | In progress: workspace to the design, text and voice channels |
 | Video and screen share | Webcam sending, simulcast, quality switching, hardware-encoding preference, screen capture on Windows and macOS | Not started |
 | Windows and macOS | Desktop builds, screen capture, permissions, signing and notarisation | Not started |
-| Saved servers | Sign in to multiple Accordance servers and switch between them in the web and desktop clients | Planned after client MVP |
+| Saved servers | Sign in to multiple Accordance servers and switch between them in the web and desktop clients | First desktop version built. See Built client features and web follow-up. |
 | Member profiles | Editable display name, avatar, banner and bio on web and desktop. Add a Steam Community profile link, then an opt-in most-played games card if the Valve API checks pass. | Planned after the first Rust release |
 | Spotify server music | Evaluate supported Spotify playback options for music in servers after the first client MVP | Deferred |
 | Plugins | Develop needed features in Accordance. Revisit a capability-scoped WebAssembly host if warranted by a concrete use case. | Deferred beyond the first Rust release |
-| Transport encryption | HTTPS/WSS on every hop through the user's reverse proxy; trusted forwarded headers; clients refuse plain HTTP to non-local hosts; media stays DTLS-SRTP | Planned, S4 slice F |
+| Transport encryption | HTTPS/WSS on every hop through the user's reverse proxy; trusted forwarded headers; clients refuse plain HTTP to non-local hosts; media stays DTLS-SRTP | Implemented in S4 slice F. Deployed proxy validation in S6 |
 
 ## Client feature parity
 
@@ -1955,8 +1975,7 @@ with DMs, threads, reactions, pins and search using the same timeline and compos
 The first slice shows root messages as escaped plain text and supports one attachment
 up to 10 MiB per message. It keeps the last 500 messages in memory. The captured fixture
 in `tools/fixtures/reference-chat.json` covers three cursor pages and a live reply with a
-file. Recreate it with `bun tools/fixtures/capture-chat.ts` against a fresh disposable
-reference backend on HTTP port 4998. The local Chromium verification used the production
+file. The script that captured it is retired. The local Chromium verification used the production
 WASM bundle under `/rust/index.html` and a same-origin proxy to that backend.
 
 The sidebar holds categories, channels and DMs, and the main pane switches between text
@@ -2011,7 +2030,7 @@ layout were verified in Chromium.
   when Steam data is private or unavailable. Steam linking is independent
   of Accordance sign-in.
 
-### Saved servers (post-MVP)
+### Saved servers (first version built 2026-12-02, desktop)
 
 - Add a server by URL, sign in to that server, and optionally give it a nickname.
   Put the server picker at the top of the sidebar. Reopen the last active server at
@@ -2027,6 +2046,72 @@ layout were verified in Chromium.
   Compare switching on web and desktop, including expired sessions and a switch
   during active voice or screen sharing. Background connections, cross-server
   unread badges and notifications can follow later.
+
+## Built client features
+
+- **Choosing a share, share sound and stream mute (built 2026-12-02, the user's request).** Blitz: a tab per sharer, also in full screen; only the watched
+  share's sound plays, with a mute button kept per sharer for the call. Web: all shares
+  with a mute button each. Sharing: a Sound choice in the dialog (off at first, then
+  remembered) and Mute share in the call controls. Linux mixes every program's audio but
+  this app's (`share_audio.rs`, through the host's `pactl` and `parec`; they must be
+  installed), only once a screen was picked. The web uses the browser's picker.
+  Checked with isolated sound servers, pattern senders and a 440 Hz tone: tabs, full
+  screen, sound heard, mute, switching, and silence when the program stopped.
+  Not checked: the portal with sound, Mute share, the web, music quality, picture and
+  sound in step, the AppImage. Windows and macOS share no sound.
+- **Full screen and collapse for a watched share (done 2026-12-02, the user's
+  request).** Blitz desktop only. Full screen: the button or a double-click on the
+  picture; Esc, the button, a double-click or the share ending leaves it. Collapse: a
+  slim bar, kept while visiting other channels; it still decodes the video. The
+  blitz-shell hook now passes `&Arc<Window>` (`fullscreen.rs`); the full-screen size is
+  not saved as the window size. Checked in a nested X display without a window manager,
+  so the layout and controls are checked but the window covering the monitor is not.
+  Web collapse remains open.
+- **Gradient themes (done 2026-12-02, the user's request).** Pearl, Rose Opal, Abalone,
+  Black Pearl and Dusk, beside the design's four. Each sets `--*-sheen` gradient tokens
+  over the plain ones; text keeps 4.5:1 or better on every gradient stop (measured;
+  hover and disabled states not measured). Theme switching never worked on Blitz, which
+  runs no script, so the app's outer `.themed` element now carries `data-theme`.
+  Checked: all five in the browser, choosing and reloading, and all five on the Blitz
+  sign-in screen under XWayland. Not yet looked at: switching while running, the
+  signed-in view and voice tiles on Blitz, the System theme, Windows and macOS.
+- **Message times and day rules (done 2026-12-02, the user's request).**
+  Each message shows its local time beside the name, worded as the design ("Today at
+  10:24", then "Yesterday at", then the date; 24-hour). A labelled rule separates
+  messages sent on different days. `crates/app/src/local_time.rs`; the browser uses JS
+  dates and the desktop uses `jiff` (new native-only dependency) for the system time
+  zone. Unit tests pass, the Blitz build checks, and the web client was checked against
+  a local server. Not yet looked at: the desktop window, and Windows or macOS.
+- **Saved servers (built 2026-12-02, the user's request).** The sidebar's
+  server name opens a menu (desktop only) to switch, add or remove servers
+  (`server_picker.rs`). Each server keeps its own sign-in, and the last one opens at
+  launch. One connection at a time; during a call the menu asks before leaving. A
+  single-server sign-in from an older build is moved over. Checked in a temporary web
+  build with the menu turned on, against two throwaway servers: add, switch, reload,
+  remove, sign out, and switching during a call with the test tone. Checked in the native
+  Linux (Blitz) build on 2026-12-02, in a nested X display with a throwaway KWallet and
+  two throwaway servers: the move of a single-server sign-in, add, switch, relaunch, the
+  call prompt (Cancel and Switch), remove, and sign out. The five `saved_sign_in` tests
+  pass. Fixed: the server name was centred in the sidebar card. Not checked: Wayland,
+  the AppImage, the user's real wallet, a locked wallet, an expired sign-in. Seen, not
+  fixed: with the menu open in an 800 px window, the sidebar's voice panel runs below
+  the window (the claim card was also showing).
+  Not done: nicknames, remembering the last channel per
+  server, and the web (needs a cross-origin policy). The `settings.rs` change
+  is formatting only. Local cleanup candidates are `target/server-dropdown` and
+  the scratchpad worktree listed by `git worktree list`.
+- **Profile photo and background (done 2026-12-02, the user's request).** Settings ›
+  Personal › Profile: a preview shaped like a voice tile, the display name (the
+  existing editor), and change or remove the photo and the background
+  (`users.changeAvatar` / `users.changeBanner`, SET_PROFILE_IMAGE; the server already
+  supported both). In a voice call each member's tile is filled with their background
+  (darkened so the name and badges stay readable) with their photo in the middle;
+  chat messages and the sidebar's voice list show the photo too, initials otherwise.
+  `PublicUser` now carries `avatar` and `banner`, kept live through `users.onUpdate`.
+  Checked in the browser with a photo and background set on test account 1 from a
+  script (the pane cannot use a file chooser): the profile page preview, chat, and a
+  voice call joined with the test tone showed the background behind the centred
+  photo. Choosing a file through the page remains untested.
 
 ## Prototype A: scope
 
@@ -2373,6 +2458,13 @@ server. Standalone server binaries are also published for people who don't use D
   - a `/healthz` endpoint for the container health check.
 - **Unraid:** keep a Community Applications template, as `templates/accordance.xml` does
   in the current repository.
+- **Media worker recovery (decided 2026-12-02):** when the mediasoup worker dies, the
+  server process exits. Docker Compose uses `restart: unless-stopped`, so the container
+  starts again and brings up a new worker. A standalone binary needs the same kind of
+  supervisor outside the process. The server does not restart the worker itself.
+  Clients reconnect on their own after the process is back. Stopping the server on
+  purpose still needs the `SIGTERM` handling in `CLEANUP.md`, so a supervisor can shut
+  it down without waiting out the stop timeout.
 - **Data compatibility:** the server rewrite reuses the existing SQLite schema and
   migrations, so a current Accordance data volume should start under the Rust server
   unchanged. This gets a migration test before the first release.
@@ -2469,7 +2561,35 @@ quality if the stream falls back to 1080p30.
 
 ## Status log
 
+- 2026-12-02: Prepared the client and server changes for the Linux AppImage and
+  Rust Docker workflows. Check artifacts before the packaged and recovery tests.
+
+- 2026-12-02: Website screenshots open in a popup. The X, Escape or a click outside
+  closes it. Not committed or published. Step 1's Docker tests are on hold at the user's
+  request and will start over.
+- 2026-12-02: Consolidated release handoffs and client feature checkpoints, and
+  retired superseded resume labels and disposable setup notes.
+
+- 2026-12-02: A dead mediasoup worker keeps ending the server process. Docker or another
+  supervisor starts it again. No in-process worker restart.
+- 2026-12-02: Step 1 (retire the TypeScript path) is mostly done; paused before the
+  Docker checks. See the Rust-only release checks in "Immediate next steps".
+- 2026-12-02: Sign-in refusals now carry a reason from server to app, and a failed voice
+  join cleans up after itself. Tested against a throwaway server; not committed.
+- 2026-12-02: Recorded the Rust-only deployment scope, the startup authorization
+  and desktop voice investigation, and the proposed disconnect behavior pending
+  user confirmation.
+- 2026-12-02: Continued the code review from the handoff. Strict workspace Clippy
+  passed; reproduced the migration backup and Docker stop issues on disposable data
+  and recorded a separate attachment cleanup issue from source review.
+- 2026-12-02: Choosing which share to watch, share sound on Linux and web, stream mute.
 - 2026-12-02: Full screen and collapse for a watched screen share in the Blitz app.
+- 2026-12-02: The user set 1440p60 as the screen share target. NVIDIA encoding and
+  the AppImage's bundled `libva` problem are recorded in Immediate next steps.
+- 2026-12-02: Saved servers checked in the native Linux build with an isolated wallet;
+  server name alignment fixed.
+- 2026-12-02: Saved servers on desktop, moved up from post-MVP by the user: a server
+  menu at the top of the sidebar, with one saved sign-in per server.
 - 2026-12-02: Five gradient themes; the theme now also applies on the Blitz desktop app.
 - 2026-12-02: Message times and rules between days in the client's chat; `jiff` added
   for the desktop's time zone.
@@ -2514,6 +2634,8 @@ quality if the stream falls back to 1080p30.
   exported the full amd64 image locally. Next: rerun the publish workflow for
   amd64 and arm64 from the updated commit.
 
+- 2026-12-02: Added a workspace preview for all nine client theme choices to the
+  static website and moved the existing screenshots into the feature gallery.
 - 2026-12-02: Bundled the 11 website guides for offline browsing from an
   extracted ZIP and as a fallback for hosts that fail to serve Markdown or
   JSON. The package workflow regenerates the bundle from the source guides.

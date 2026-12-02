@@ -4,7 +4,8 @@
 //!
 //! - with `?connectionParams=1` the first frame is `{"method":"connectionParams","data"}`
 //!   and the context (the token's user) is created from it; without, from no params. A
-//!   failed context answers `{"id":null,"error"}` and closes the socket
+//!   failed context answers `{"id":null,"error"}` and closes the socket. The error's data
+//!   has `stage: "startup"` and a `reason`, which are ours and not in the reference
 //! - `{"id","method":"query"|"mutation","params":{"path","input"}}` is answered with
 //!   `{"id","result":{"type":"data","data"}}` or `{"id","error"}`
 //! - a subscription answers `started`, then `data` per event, until
@@ -48,6 +49,8 @@ use tokio::{sync::mpsc, task::AbortHandle};
 
 const KEEP_ALIVE_PING: Duration = Duration::from_secs(30);
 const KEEP_ALIVE_PONG_WAIT: Duration = Duration::from_secs(10);
+/// how long a refused client gets to read why
+const REFUSAL_WAIT: Duration = Duration::from_secs(2);
 
 static NEXT_CONNECTION: AtomicU64 = AtomicU64::new(1);
 
@@ -156,35 +159,35 @@ pub async fn serve(
     // the context, from the first frame when params are expected
     let token = if expects_params {
         match next_text(&mut stream).await {
-            Some(text) => serde_json::from_str::<Request>(&text)
-                .ok()
-                .filter(|request| request.method == "connectionParams")
-                .and_then(|request| request.data)
-                .and_then(|data| data.get("token").and_then(Value::as_str).map(str::to_owned)),
+            Some(text) => read_token(&text),
             None => {
                 writer.abort();
                 return;
             }
         }
     } else {
-        None
+        Err(missing_token())
     };
 
     let user = match token {
-        Some(token) => queries::get_user_by_token(&state, &token)
-            .await
-            .ok()
-            .flatten(),
-        None => None,
+        Ok(token) => sign_in(&state, &token).await,
+        Err(error) => Err(error),
     };
 
-    let Some(user) = user else {
-        reject(
-            &outgoing,
-            TrpcError::new("UNAUTHORIZED", "Invalid authentication token"),
-        );
-        let _ = writer.await;
-        return;
+    let user = match user {
+        Ok(user) => user,
+        Err(error) => {
+            tracing::info!(cause = ?error.cause, "connection refused");
+            reject(&outgoing, error);
+            let _ = writer.await;
+            // closing with the client's first requests still unread would reset the
+            // connection, and the client could lose the answer
+            let _ = tokio::time::timeout(REFUSAL_WAIT, async {
+                while let Some(Ok(_)) = stream.next().await {}
+            })
+            .await;
+            return;
+        }
     };
 
     let session = Arc::new(Session {
@@ -269,6 +272,47 @@ pub async fn serve(
     drop(session);
     drop(outgoing);
     writer.abort();
+}
+
+fn missing_token() -> TrpcError {
+    TrpcError::new("UNAUTHORIZED", "Invalid authentication token")
+        .because("startup", "credentials_missing")
+}
+
+/// the token in the connection params frame
+fn read_token(text: &str) -> Result<String, TrpcError> {
+    let malformed = || {
+        TrpcError::new("BAD_REQUEST", "Invalid connection params")
+            .because("startup", "malformed_params")
+    };
+    let request = serde_json::from_str::<Request>(text).map_err(|_| malformed())?;
+
+    if request.method != "connectionParams" {
+        return Err(malformed());
+    }
+
+    match request.data {
+        None | Some(Value::Null) => Err(missing_token()),
+        Some(Value::Object(data)) => match data.get("token") {
+            None | Some(Value::Null) => Err(missing_token()),
+            Some(Value::String(token)) if token.is_empty() => Err(missing_token()),
+            Some(Value::String(token)) => Ok(token.clone()),
+            Some(_) => Err(malformed()),
+        },
+        Some(_) => Err(malformed()),
+    }
+}
+
+/// a database failure says nothing about the token, so it is not reported as a refusal
+async fn sign_in(state: &AppState, token: &str) -> Result<queries::User, TrpcError> {
+    match queries::get_user_by_token(state, token).await {
+        Ok(Some(user)) => Ok(user),
+        Ok(None) => Err(
+            TrpcError::new("UNAUTHORIZED", "Invalid authentication token")
+                .because("startup", "credentials_rejected"),
+        ),
+        Err(error) => Err(TrpcError::internal(error).because("startup", "backend_failure")),
+    }
 }
 
 async fn next_text(stream: &mut futures::stream::SplitStream<WebSocket>) -> Option<String> {
@@ -410,5 +454,43 @@ async fn on_close(session: &Session) {
             Some(session.user.id),
             crate::activity_log::empty(),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reason(text: &str) -> &'static str {
+        read_token(text).unwrap_err().cause.unwrap().1
+    }
+
+    #[test]
+    fn reads_the_token_or_says_what_is_wrong() {
+        let params = |data: &str| format!(r#"{{"method":"connectionParams","data":{data}}}"#);
+
+        assert_eq!(read_token(&params(r#"{"token":"t"}"#)).unwrap(), "t");
+
+        for data in ["null", "{}", r#"{"token":null}"#, r#"{"token":""}"#] {
+            assert_eq!(reason(&params(data)), "credentials_missing", "{data}");
+        }
+
+        for data in [r#"{"token":1}"#, "[]", r#""t""#] {
+            assert_eq!(reason(&params(data)), "malformed_params", "{data}");
+        }
+
+        assert_eq!(reason("not json"), "malformed_params");
+        assert_eq!(
+            reason(r#"{"id":1,"method":"query","params":{"path":"others.handshake"}}"#),
+            "malformed_params"
+        );
+    }
+
+    #[test]
+    fn the_cause_is_sent_with_the_error() {
+        let shape = missing_token().shape(None);
+
+        assert_eq!(shape["data"]["stage"], "startup");
+        assert_eq!(shape["data"]["reason"], "credentials_missing");
     }
 }

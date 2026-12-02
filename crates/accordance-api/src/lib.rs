@@ -13,7 +13,7 @@ pub use admin::{
     RoleUpdate, StorageOverview,
 };
 pub use http::{LoginError, login, login_with_display_name, login_with_invite, server_info};
-pub use trpc_client::{CloseInfo, Error, Subscription};
+pub use trpc_client::{CloseInfo, Error, ErrorShape, Subscription};
 
 use serde::Serialize;
 use serde_json::{Value, json};

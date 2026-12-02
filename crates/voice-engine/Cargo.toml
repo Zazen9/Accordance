@@ -76,4 +76,5 @@ camera = ["dep:v4l", "dep:zune-jpeg"]
 vaapi = ["dep:ffmpeg-sys-next"]
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["signal"] }
+tokio = { workspace = true, features = ["net", "signal"] }
+tokio-tungstenite.workspace = true

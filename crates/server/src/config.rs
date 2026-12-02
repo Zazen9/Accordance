@@ -3,7 +3,7 @@
 //! `SHARKORD_DATA_PATH`), else `<app data>/accordance`, keeping an existing
 //! `<app data>/sharkord`. `config.ini` is read over the defaults (and created when
 //! missing), and `ACCORDANCE_*` environment variables override it. S1 uses `server` and `webRtc`;
-//! the other sections are kept as they are so the TypeScript server still reads them.
+//! the other sections are kept as they are so nothing in an existing file is lost.
 
 use ini::Ini;
 use std::{

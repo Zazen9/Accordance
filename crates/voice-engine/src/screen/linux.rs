@@ -194,6 +194,7 @@ pub(crate) fn capture_and_encode(
     ceiling_bps: u64,
     encoder_mode: VideoEncoder,
     stop: &AtomicBool,
+    live: &Arc<AtomicBool>,
 ) -> Result<(), String> {
     let mut options = DesktopCapturerOptions::new(DesktopCaptureSourceType::Generic);
 
@@ -218,6 +219,7 @@ pub(crate) fn capture_and_encode(
         last_size: (0, 0),
     }));
     let callback_state = Arc::clone(&state);
+    let live = Arc::clone(live);
 
     capturer.start_capture(None, move |result| {
         let mut state = callback_state.lock().unwrap();
@@ -230,6 +232,7 @@ pub(crate) fn capture_and_encode(
                 state.last_size = (width, height);
 
                 if width >= 2 && height >= 2 {
+                    live.store(true, Ordering::Relaxed);
                     state.on_frame(width, height, frame.data(), frame.stride() as usize);
                 }
             }

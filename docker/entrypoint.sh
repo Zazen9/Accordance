@@ -1,5 +1,5 @@
 #!/bin/sh
-# As the reference image's docker-entrypoint.sh: run directly when started as non-root
+# Run directly when started as non-root
 # (Kubernetes securityContext, rootless Podman); as root, optionally remap the user to
 # PUID/PGID, own the data directory, then drop privileges.
 set -e

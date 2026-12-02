@@ -7,6 +7,9 @@ use serde_json::{Value, json};
 pub struct TrpcError {
     pub code: &'static str,
     pub message: String,
+    /// for a failed sign-in: the step that failed and why, so clients need not read the
+    /// message text
+    pub cause: Option<(&'static str, &'static str)>,
 }
 
 impl TrpcError {
@@ -14,7 +17,13 @@ impl TrpcError {
         Self {
             code,
             message: message.to_owned(),
+            cause: None,
         }
+    }
+
+    pub fn because(mut self, stage: &'static str, reason: &'static str) -> Self {
+        self.cause = Some((stage, reason));
+        self
     }
 
     pub fn internal(error: impl std::fmt::Display) -> Self {
@@ -47,6 +56,11 @@ impl TrpcError {
 
         if let Some(path) = path {
             data["path"] = Value::from(path);
+        }
+
+        if let Some((stage, reason)) = self.cause {
+            data["stage"] = Value::from(stage);
+            data["reason"] = Value::from(reason);
         }
 
         json!({ "message": self.message, "code": code, "data": data })

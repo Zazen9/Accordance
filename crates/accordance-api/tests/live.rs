@@ -133,3 +133,45 @@ async fn joins_voice_and_others_are_told() {
 
     speaker.leave_voice().await.expect("voice.leave");
 }
+
+/// the server's reason for refusing `token`, also when the refusal and the close arrive
+/// before the first request
+async fn refusal(token: &str) -> Option<String> {
+    let env = dev_env();
+    let server = ServerUrl::parse(&env["ACCORDANCE_TEST_URL"]).unwrap();
+    let mut reasons = Vec::new();
+
+    for late in [false, true] {
+        let session = Session::connect(&server, token).await.expect("connect");
+
+        if late {
+            tokio::time::timeout(Duration::from_secs(5), session.closed())
+                .await
+                .expect("the server closes a refused connection");
+        }
+
+        reasons.push(match session.handshake().await {
+            Err(accordance_api::Error::Startup(error)) => error.reason().map(str::to_owned),
+            other => panic!("expected a refusal, got {other:?}"),
+        });
+    }
+
+    assert_eq!(reasons[0], reasons[1]);
+    reasons.remove(0)
+}
+
+#[tokio::test]
+#[ignore = "needs the local Accordance dev server"]
+async fn says_why_a_token_is_refused() {
+    assert_eq!(
+        refusal("bogus").await.as_deref(),
+        Some("credentials_rejected")
+    );
+    assert_eq!(refusal("").await.as_deref(), Some("credentials_missing"));
+
+    // an expired or revoked token, or a broken database, prepared outside the test
+    if let Ok(token) = std::env::var("ACCORDANCE_TEST_REFUSED_TOKEN") {
+        let expected = std::env::var("ACCORDANCE_TEST_REFUSED_REASON").unwrap();
+        assert_eq!(refusal(&token).await, Some(expected));
+    }
+}

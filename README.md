@@ -69,6 +69,11 @@ and access to its firewall or router. The example runs Caddy for HTTPS and WebSo
 For other reverse proxies and network layouts, see the [reverse proxy guide](docs/REVERSE_PROXY.md).
 For Unraid, see the [container template](templates/accordance.xml).
 
+## Back up, update and restore
+
+See [Run or update the Docker server](website/docs/clients/docker.md). Back up the data
+and uploads together before every update.
+
 ## Verify a fresh installation
 
 - Start with empty volumes. Claim the server with the first account, restart the

@@ -111,7 +111,12 @@ pub fn ServerView(
     on_disconnected: EventHandler<(CloseInfo, Option<VoiceResume>)>,
     /// forget the saved sign-in and return to the sign-in card
     on_sign_out: EventHandler<()>,
+    /// open, add or remove a saved server
+    on_server: EventHandler<crate::server_picker::ServerAction>,
+    /// the server's name, as learned from it
+    on_name: EventHandler<String>,
 ) -> Element {
+    let mut server_menu = use_signal(|| false);
     let mut claimed = use_signal(|| None::<(Connection, Connection)>);
     let claim_pending = use_signal(|| false);
     let connection = claimed()
@@ -186,6 +191,7 @@ pub fn ServerView(
         connection.session.clone(),
         connection.server.server_name.clone(),
     );
+    use_effect(move || on_name.call(branding.read().name.clone()));
 
     let own_id = connection.server.own_user_id;
     let can_claim = connection.server.can_claim_ownership
@@ -698,6 +704,16 @@ pub fn ServerView(
         });
     };
 
+    // a share's own sound: `None` without any, else whether it is muted
+    let mut share_audio_muted = use_signal(|| None::<bool>);
+    let toggle_share_audio = move |_| {
+        let (Some(joined), Some(muted)) = (voice(), share_audio_muted()) else {
+            return;
+        };
+        share_audio_muted.set(Some(!muted));
+        spawn(async move { joined.set_screen_audio_muted(!muted).await });
+    };
+
     let mut start_share = move |settings: ScreenShareSettings| {
         let Some(joined) = voice() else {
             return;
@@ -705,10 +721,12 @@ pub fn ServerView(
 
         dialog.set(None);
         share_busy.set(true);
+        share_audio_muted.set(None);
         error.set(None);
 
         spawn(async move {
             let options = VideoSendOptions {
+                audio: settings.audio,
                 kind: StreamKind::Screen,
                 input: VideoInput::Screen,
                 width: settings.width(),
@@ -732,6 +750,19 @@ pub fn ServerView(
                         .await
                     {
                         error.set(Some(message.to_string()));
+                    }
+
+                    // the picture goes on without it
+                    if settings.audio {
+                        match joined.send_screen_audio().await {
+                            Ok(true) => share_audio_muted.set(Some(false)),
+                            Ok(false) => error.set(Some(
+                                "Sharing without sound: none was chosen in the picker, or your browser does not offer it.".into(),
+                            )),
+                            Err(failure) => error.set(Some(format!(
+                                "Sharing without sound: {failure}"
+                            ))),
+                        }
                     }
                 }
                 // the browser's picker dismissed: nothing to report
@@ -880,7 +911,21 @@ pub fn ServerView(
                 div { class: "server-name",
                     crate::brand::ServerEmblem { logo_url: branding.read().logo_url.clone(), size: 40 }
                     div { class: "server-name-text",
-                        h2 { "{branding.read().name}" }
+                        if crate::server_picker::SUPPORTED {
+                            button {
+                                class: "server-switch",
+                                title: "Switch server",
+                                aria_expanded: server_menu(),
+                                onclick: move |_| server_menu.toggle(),
+                                h2 { "{branding.read().name}" }
+                                Svg {
+                                    icon: if server_menu() { Icon::ChevronUp } else { Icon::ChevronDown },
+                                    size: 16,
+                                }
+                            }
+                        } else {
+                            h2 { "{branding.read().name}" }
+                        }
                         button {
                             class: "profile-name",
                             title: "Edit display name",
@@ -903,6 +948,14 @@ pub fn ServerView(
                         title: "Sign out",
                         onclick: move |_| on_sign_out.call(()),
                         Svg { icon: Icon::SignOut }
+                    }
+                }
+                if server_menu() {
+                    crate::server_picker::ServerMenu {
+                        current: connection.session.server().as_str().to_owned(),
+                        in_call: current_channel().is_some(),
+                        on_action: on_server,
+                        on_close: move |_| server_menu.set(false),
                     }
                 }
                 if can_claim || claim_pending() {
@@ -1164,7 +1217,7 @@ pub fn ServerView(
                                 div { class: voice_main_class,
                                     crate::voice::ScreenShareStage {
                                         voice,
-                                        connection: connection.clone(),
+                                        members,
                                     }
                                     crate::voice::VoiceGrid {
                                         participants: crate::voice::participants(
@@ -1229,6 +1282,16 @@ pub fn ServerView(
                                             },
                                             Svg { icon: Icon::Monitor }
                                             if sharing() { "Stop sharing" } else { "Share screen" }
+                                        }
+                                        if sharing() && let Some(muted) = share_audio_muted() {
+                                            button {
+                                                class: if muted { "control active" } else { "control" },
+                                                aria_pressed: muted,
+                                                title: "The sound others hear from your share",
+                                                onclick: toggle_share_audio,
+                                                Svg { icon: if muted { Icon::SpeakerOff } else { Icon::Speaker } }
+                                                if muted { "Unmute share" } else { "Mute share" }
+                                            }
                                         }
                                         button {
                                             class: "control",
@@ -1500,6 +1563,22 @@ fn ShareDialog(
                         chosen.write().bitrate_kbps = kbps;
                     }
                 },
+            }
+            if voice_engine::SCREEN_AUDIO_SUPPORTED {
+                SettingPicker {
+                    label: "Sound",
+                    current: chosen().audio.to_string(),
+                    choices: vec![
+                        ("false".to_owned(), "No sound".to_owned()),
+                        ("true".to_owned(), "Share computer sound".to_owned()),
+                    ],
+                    on_change: move |value: String| chosen.write().audio = value == "true",
+                }
+                if chosen().audio && cfg!(not(target_arch = "wasm32")) {
+                    p { class: "secondary",
+                        "Others hear every program on this computer except Accordance, even when you share one window."
+                    }
+                }
             }
             p { class: "secondary", "{picker_note}" }
             div { class: "dialog-actions",

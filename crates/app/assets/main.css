@@ -649,6 +649,65 @@ input[type="checkbox"] {
   font-size: clamp(0.8rem, 13cqi, 1.05rem);
 }
 
+.server-switch {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  text-align: left;
+  background: transparent;
+  border-color: transparent;
+  color: var(--text);
+}
+
+.server-switch h2 {
+  min-width: 0;
+}
+
+.server-switch .icon {
+  flex: none;
+  color: var(--secondary);
+}
+
+.server-menu,
+.server-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* sits against the server's name card, inside the sidebar's 20px gaps */
+.server-menu {
+  margin-top: -14px;
+  padding: 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.server-menu-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.server-label {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.server-label small {
+  font-weight: 400;
+}
+
+.server-menu-row .row {
+  flex: 1;
+  min-width: 0;
+}
+
 .row {
   display: flex;
   align-items: center;
@@ -1500,6 +1559,30 @@ input[type="checkbox"] {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.share-tabs {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.share-tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  background: transparent;
+  border-color: var(--line);
+  color: var(--secondary);
+}
+
+.share-tab.selected {
+  background: var(--selected);
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .screen-share.collapsed {

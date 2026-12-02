@@ -820,6 +820,12 @@ struct JoinInput {
 
 /// `others.joinServer` (public: it is what authenticates the connection). Not yet
 /// ported: the external session geolocation lookup, activity log queue and plugins.
+/// the socket went away during the join; the token itself is fine
+fn connection_closed() -> TrpcError {
+    TrpcError::new("CLIENT_CLOSED_REQUEST", "Connection closed")
+        .because("join", "connection_closed")
+}
+
 async fn join_server(session: &Session, input: Option<Value>) -> Result<Value> {
     let input: JoinInput = parse(input)?;
     if let Some(version) = &input.client_version {
@@ -867,14 +873,13 @@ async fn join_server(session: &Session, input: Option<Value>) -> Result<Value> {
     );
     {
         let connection = session.mutable.lock().unwrap();
-        invariant(
-            !connection.closed
-                && state
-                    .presence
-                    .add(user_id, session.id, session.outgoing.clone(), details),
-            "UNAUTHORIZED",
-            "Connection closed",
-        )?;
+        if connection.closed
+            || !state
+                .presence
+                .add(user_id, session.id, session.outgoing.clone(), details)
+        {
+            return Err(connection_closed());
+        }
     }
 
     let pool = &state.pool;
@@ -882,14 +887,16 @@ async fn join_server(session: &Session, input: Option<Value>) -> Result<Value> {
     if !matches!(valid, Ok(true)) {
         state.presence.remove(user_id, session.id);
         valid?;
-        return Err(TrpcError::new(
-            "UNAUTHORIZED",
-            "Invalid authentication token",
-        ));
+        return Err(
+            TrpcError::new("UNAUTHORIZED", "Invalid authentication token")
+                .because("join", "credentials_rejected"),
+        );
     }
     {
         let mut connection = session.mutable.lock().unwrap();
-        invariant(!connection.closed, "UNAUTHORIZED", "Connection closed")?;
+        if connection.closed {
+            return Err(connection_closed());
+        }
         connection.authenticated = true;
     }
     let (

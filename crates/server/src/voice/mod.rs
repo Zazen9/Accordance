@@ -88,7 +88,8 @@ impl Voice {
         worker
             .on_dead(|reason| {
                 tracing::error!("mediasoup worker died: {reason:?}");
-                // as the reference: without media the server is of no use
+                // Routers belong to this worker. Exit and let Docker or another
+                // supervisor start the process again (docs/PLAN.md, server deployment).
                 std::process::exit(1);
             })
             .detach();
