@@ -72,22 +72,16 @@ Mark the step being worked on with **(in progress)**.
   taskbar and title-bar icon display on Wayland after registering the launcher
   and icon using the README's Linux AppImage instructions.
 - **Session handoff (2026-12-02, checkpoint)**:
-  - Push the release changes, then start a new **Publish Rust Server Docker Image**
-    run on `main` with `rust-server-dev`. Pull
-    `zazen9/accordance:rust-server-dev` on Unraid. Keep the appdata mapping and
-    any existing storage mapping when updating the test container.
-  - The prior image was reported under the old Docker Hub repository. The
-    workflow now targets `zazen9/accordance`; the corrected image with the
-    claim form still needs a publish run and Unraid verification.
+  - Git: everything is committed and pushed (`main` matched `origin/main` on
+    2026-12-02 after the image, first-owner, username, website and AppImage commits
+    from other sessions). New servers are seeded with the name "Accordance" (the
+    reference uses "Accordance Server"; a deliberate difference).
   - The user's manual tests: "Rust server ship checks" in the local
     `docs/POST_DEPLOY_TESTING.md` (HTTPS through a real proxy, a browser call using the
     DNS name, the web client at `/`, and `config.ini` both ways). This is a
     fresh deployment with an empty data volume. Not yet exercised in the browser: link-only invite sign-up after its last
     change, Kick, Remove account, the role editor's make default and storage quota,
     editing the owner role, and adding an emoji through the page (file chooser).
-  - A Rust test server may still be running on 4802 (serving
-    `target/dx/accordance/release/web/public` over the scratchpad copy
-    `rust-server-data`); stop it before the comparison runner reuses the port.
   - Comparison and test tools live in a temporary scratchpad that a reboot clears:
     `/tmp/claude-1000/-home-bruce-Projects/993fa784-31d9-4711-bec4-ce239654db58/scratchpad/`
     holds `reset-compare.sh` (copies `baseline/` into `rust-server-data/` and
@@ -2416,6 +2410,8 @@ quality if the stream falls back to 1080p30.
 
 ## Status log
 
+- 2026-12-02: Handoff note brought up to date (all pushed; the test server on 4802
+  stopped).
 - 2026-12-02: Removed the legacy TypeScript server publish workflow from
   the Rust repository. Release validation uses the Rust image. The TypeScript
   checkout remains available for fixture capture and compatibility comparisons.
