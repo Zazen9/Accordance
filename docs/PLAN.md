@@ -1950,10 +1950,9 @@ not wanted.
 ## Open questions
 
 - Support password-protected servers in Prototype A?
-- Is transport encryption with a trusted SFU sufficient, or is end-to-end encryption for
-  voice/video required? mediasoup's DTLS-SRTP protects each client-to-server media leg,
-  while the SFU can access media to forward it. Decide before production voice/video; E2EE
-  would also require a key distribution and device lifecycle design.
+- ~~Is transport encryption with a trusted SFU sufficient, or is end-to-end encryption
+  for voice/video required?~~ Answered 2026-12-01: transport encryption per hop is
+  enough; no end-to-end encryption (see "Security: transport encryption").
 - Server rewrite: keep tRPC-compatible endpoints during the transition, or switch to
   Dioxus server functions with generated types from the start?
 - Plugin system design (WebAssembly? embedded JS engine?).
