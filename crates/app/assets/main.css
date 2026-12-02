@@ -146,6 +146,12 @@ a {
   color: var(--danger);
 }
 
+/* a heads-up rather than a failure, such as an unencrypted server on the LAN */
+.warning {
+  color: var(--secondary);
+  font-size: 0.875rem;
+}
+
 .visually-hidden {
   position: absolute;
   width: 1px;

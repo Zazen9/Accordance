@@ -30,9 +30,35 @@ impl ServerUrl {
             return Err("enter the server address with http:// or https://".into());
         }
 
-        Ok(Self {
+        let url = Self {
             http: address.to_owned(),
-        })
+        };
+
+        // every hop is encrypted (docs/PLAN.md, slice F): unencrypted HTTP only to the
+        // user's own machine or network
+        if url.unencrypted() && !is_local_host(url.host()) {
+            return Err("servers on the internet need https://".into());
+        }
+
+        Ok(url)
+    }
+
+    /// `http://`: allowed on a local network, where the app shows a warning
+    pub fn unencrypted(&self) -> bool {
+        self.http.starts_with("http://")
+    }
+
+    /// the host name or address, without port, user information or brackets
+    fn host(&self) -> &str {
+        let rest = self.http.split("://").nth(1).unwrap_or_default();
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        let authority = authority.rsplit('@').next().unwrap_or_default();
+
+        if let Some(bracketed) = authority.strip_prefix('[') {
+            return bracketed.split(']').next().unwrap_or_default();
+        }
+
+        authority.split(':').next().unwrap_or_default()
     }
 
     /// the address as entered, without a trailing `/`, for saving and parsing again
@@ -54,6 +80,37 @@ impl ServerUrl {
             format!("ws://{}/", &self.http["http://".len()..])
         }
     }
+}
+
+/// loopback, private, shared (CGNAT, as Tailscale uses) and link-local addresses, and
+/// local names: `localhost`, `.local`, `.lan`, `.home.arpa`, `.internal` and single-label
+/// names such as `myserver`
+fn is_local_host(host: &str) -> bool {
+    use std::net::IpAddr;
+
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+
+    if let Ok(address) = host.parse::<IpAddr>() {
+        return match address.to_canonical() {
+            IpAddr::V4(v4) => {
+                let [a, b, ..] = v4.octets();
+                v4.is_loopback()
+                    || v4.is_private()
+                    || v4.is_link_local()
+                    || (a == 100 && (64..128).contains(&b))
+            }
+            IpAddr::V6(v6) => {
+                let first = v6.segments()[0];
+                v6.is_loopback() || (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
+            }
+        };
+    }
+
+    !host.contains('.')
+        || host == "localhost"
+        || [".localhost", ".local", ".lan", ".home.arpa", ".internal"]
+            .iter()
+            .any(|suffix| host.ends_with(suffix))
 }
 
 /// one signed-in connection to a server
@@ -444,6 +501,40 @@ mod tests {
         assert_eq!(local.websocket(), "ws://127.0.0.1:4995/");
         assert_eq!(local.http("/login"), "http://127.0.0.1:4995/login");
         assert_eq!(hosted.websocket(), "wss://chat.example.com/");
+    }
+
+    #[test]
+    fn refuses_unencrypted_servers_on_the_internet() {
+        for local in [
+            "http://127.0.0.1:4991",
+            "http://localhost:4991",
+            "http://192.168.1.20:4991",
+            "http://10.0.0.5",
+            "http://100.101.102.103:4991",
+            "http://[::1]:4991",
+            "http://[fd00::5]:4991",
+            "http://myserver:4991",
+            "http://box.local",
+            "http://nas.home.arpa:4991/",
+        ] {
+            let url = ServerUrl::parse(local).unwrap_or_else(|e| panic!("{local}: {e}"));
+            assert!(url.unencrypted(), "{local}");
+        }
+        for public in [
+            "http://chat.example.com",
+            "http://8.8.8.8:4991",
+            "http://[2001:db8::1]:4991",
+            "http://user@chat.example.com:4991",
+            "http://100.128.0.1",
+        ] {
+            assert_eq!(
+                ServerUrl::parse(public),
+                Err("servers on the internet need https://".into()),
+                "{public}"
+            );
+        }
+        let hosted = ServerUrl::parse("https://chat.example.com").unwrap();
+        assert!(!hosted.unencrypted());
     }
 
     #[test]

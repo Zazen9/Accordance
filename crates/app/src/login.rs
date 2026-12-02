@@ -199,6 +199,9 @@ pub fn Login(notice: Option<String>, on_connected: EventHandler<Connection>) -> 
                         onkeydown: block_password_copy,
                     }
                 }
+                if ServerUrl::parse(&address()).is_ok_and(|server| server.unencrypted()) {
+                    p { class: "warning", "Unencrypted connection: fine on your own network, never over the internet." }
+                }
                 if let Some(message) = message {
                     p { class: "error", "{message}" }
                 }
