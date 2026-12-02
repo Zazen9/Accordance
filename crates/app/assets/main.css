@@ -1692,3 +1692,11 @@ input[type="checkbox"] {
 .channel-edit {
   gap: 8px;
 }
+
+/* channel permissions */
+
+.permission-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 8px 16px;
+}
