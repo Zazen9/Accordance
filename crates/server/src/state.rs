@@ -31,6 +31,8 @@ pub struct Inner {
     pub login_limits: crate::login_limits::LoginLimits,
     pub rate_limits: crate::rate_limits::RateLimits,
     pub activity: crate::activity_log::ActivityLog,
+    /// `[settings]` and `[storage]` in `config.ini`
+    pub settings_file: crate::settings_file::SettingsFile,
 }
 
 impl std::ops::Deref for AppState {
@@ -76,7 +78,10 @@ impl AppState {
 
         let activity = crate::activity_log::ActivityLog::start(pool.clone());
 
+        let settings_file = crate::settings_file::SettingsFile::new(paths.config_ini.clone());
+
         Ok(Self(Arc::new(Inner {
+            settings_file,
             activity,
             pool,
             login_limits,

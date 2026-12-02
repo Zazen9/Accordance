@@ -28,6 +28,7 @@ mod validation;
 mod voice;
 
 pub use error::TrpcError;
+pub(crate) use procedures::{parse_setting, update_settings_row};
 
 use crate::{queries, state::AppState};
 use axum::extract::ws::{Message, Utf8Bytes, WebSocket};

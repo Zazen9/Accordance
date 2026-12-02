@@ -22,6 +22,7 @@ mod sanitize;
 mod schema;
 mod sessions;
 mod settings;
+mod settings_file;
 mod state;
 mod threads;
 mod trpc;
@@ -68,6 +69,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     state
         .activity
         .log("SERVER_STARTED", None, activity_log::empty());
+    settings_file::start(&state).await?;
     jobs::start(state.clone());
     let app = http::router(state);
     let host = if config.server.host.is_empty() {

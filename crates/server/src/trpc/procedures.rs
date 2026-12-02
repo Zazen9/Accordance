@@ -667,6 +667,39 @@ const GENERAL_SETTINGS: &[(&str, Rule)] = &[
     ("serverWizardCompleted", Rule::Bool),
 ];
 
+/// a setting as written in `config.ini` (`settings_file.rs`): the text read as the
+/// setting's type and checked as an admin panel change is
+pub(crate) fn parse_setting(key: &str, text: &str) -> std::result::Result<Value, String> {
+    let rule = STORAGE_SETTINGS
+        .iter()
+        .chain(GENERAL_SETTINGS)
+        .find(|(k, _)| *k == key)
+        .map(|(_, rule)| rule)
+        .ok_or_else(|| format!("{key}: unknown setting"))?;
+    let value = match rule {
+        Rule::Bool => match text.trim().to_ascii_lowercase().as_str() {
+            "true" | "1" | "yes" | "on" => Value::Bool(true),
+            "false" | "0" | "no" | "off" => Value::Bool(false),
+            _ => return Err(format!("{key}: expected true or false")),
+        },
+        Rule::Number { .. } => {
+            let number: f64 = text
+                .trim()
+                .parse()
+                .map_err(|_| format!("{key}: expected a number"))?;
+            // whole numbers as integers, as the database and JavaScript keep them
+            if number.fract() == 0.0 && number.abs() < 9_007_199_254_740_992.0 {
+                json!(number as i64)
+            } else {
+                json!(number)
+            }
+        }
+        Rule::Text { .. } | Rule::Choice(_) => Value::String(text.to_owned()),
+    };
+    check(key, rule, &value).map_err(|error| error.message)?;
+    Ok(value)
+}
+
 fn check(key: &str, rule: &Rule, value: &Value) -> Result<()> {
     let bad = |message: String| Err(TrpcError::new("BAD_REQUEST", &format!("{key}: {message}")));
 
@@ -738,6 +771,7 @@ pub async fn update_settings(session: &Session, input: Option<Value>) -> Result<
     }
 
     update_settings_row(state, &values).await?;
+    state.settings_file.write_back(&values);
 
     if values.contains_key("enablePlugins") {
         tracing::warn!("plugins are not supported by this server yet; the setting is stored only");
@@ -758,7 +792,7 @@ pub async fn update_settings(session: &Session, input: Option<Value>) -> Result<
 
 /// `updateSettings` (`db/mutations/server.ts`): camelCase keys to columns through the
 /// schema, booleans stored as 0/1
-async fn update_settings_row(
+pub(crate) async fn update_settings_row(
     state: &crate::state::AppState,
     values: &Map<String, Value>,
 ) -> Result<()> {

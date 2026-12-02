@@ -460,6 +460,26 @@ Mark the step being worked on with **(in progress)**.
           (transport encryption behind a reverse proxy, the ship gate for S6),
           then E (web interface at `/`, which needs the decision on which client
           it serves, and OIDC).
+      - **Config file (the user's request, 2026-12-01; done)**: `config.ini`
+        stays the one config file (shared with the TypeScript server), and new
+        files are written from a commented template that explains every key and
+        names its `ACCORDANCE_*` variable. **Decision (the user's): the
+        admin-panel settings live in the file too and can be edited in either
+        place.** `settings_file.rs` mirrors the general settings in `[settings]`
+        and the storage settings in `[storage]`:
+        - at start, values the file sets are applied to the database, and
+          settings it lacks are added with their current values and a comment;
+        - an admin-panel change rewrites only those lines, keeping comments;
+        - an edit to the file is applied within about 3 seconds and published
+          to connected clients; invalid values are logged and ignored;
+        - an empty value is left to the admin panel; the join password and
+          `serverWizardCompleted` stay out of the file.
+        Checked live on a copy of an existing volume (sections appended, other
+        lines untouched), both directions with a watching client, escaping of
+        quotes and `;`, an out-of-range value, and a fresh server's template.
+        The comparison `reset-compare.sh` now also restores both `config.ini`
+        files. Follow-up (needs client work): show the restart-only settings
+        (ports, trusted proxies, WebRTC) in the admin panel too.
       - **F. Transport encryption behind a reverse proxy (ship gate for S6)**:
         TLS is terminated by the user's reverse proxy (Caddy, Traefik, nginx);
         the server keeps serving HTTP and WS behind it. Requests count as secure
@@ -2101,6 +2121,9 @@ quality if the stream falls back to 1080p30.
 
 ## Status log
 
+- 2026-12-01: The user asked for a simple config file editable alongside the admin
+  panel: `config.ini` gains commented `[settings]` and `[storage]` sections kept in
+  sync both ways.
 - 2026-12-01: The user chose link safety measures: a leaving prompt in the client,
   an admin domain blocklist/allowlist, and local threat feeds (new phase S5b; online
   lookup services left out for privacy).

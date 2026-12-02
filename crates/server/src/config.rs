@@ -120,6 +120,71 @@ const DEFAULTS: &[(&str, &str, &str)] = &[
     ("webRtc", "maxBitrate", "30000000"),
 ];
 
+/// a new `config.ini`: the reference's keys and defaults, each explained. Every value
+/// can also be set with the `ACCORDANCE_*` environment variable named beside it. The
+/// admin-panel settings (`[settings]`, `[storage]`) are added at the first start
+const TEMPLATE: &str = "\
+; Accordance server configuration.
+; Lines starting with ; are comments. Restart the server after changing [server],
+; [oidc] or [webRtc]. [settings] and [storage] (added below at the first start) are
+; the admin panel's settings: an edit here applies within a few seconds, and a change
+; in the admin panel is written back here.
+
+[server]
+; Address to listen on; empty listens on every address. (ACCORDANCE_HOST)
+host=
+; HTTP port for the API, uploads and the live connection. (ACCORDANCE_PORT)
+port=4991
+; Extra logging. (ACCORDANCE_DEBUG)
+debug=false
+; Self-update; does not apply to the Docker image.
+autoupdate=false
+; Back the database up before migrating it. (ACCORDANCE_BACKUP_DATABASE)
+backupDatabase=true
+; Largest JSON request body, in bytes.
+maxRequestBodyBytes=262144
+; Request rate limits; their values are set in the admin panel. (ACCORDANCE_RATE_LIMITERS_ENABLED)
+rateLimitersEnabled=true
+; Web origins allowed to call the API; * allows any.
+allowedOrigins[]=*
+; Reverse proxies whose X-Forwarded-For and X-Forwarded-Proto headers are trusted:
+; addresses or CIDR ranges, one per line. Put your reverse proxy's address here.
+; (ACCORDANCE_TRUSTED_PROXIES, comma separated)
+trustedProxies[]=127.0.0.1
+trustedProxies[]=::1
+trustedProxies[]=10.0.0.0/8
+trustedProxies[]=172.16.0.0/12
+trustedProxies[]=192.168.0.0/16
+trustedProxies[]=fc00::/7
+; Accept unencrypted HTTP from public addresses that did not come through a trusted
+; proxy. Leave false: HTTPS belongs in front of the server (see docs/REVERSE_PROXY.md).
+; Loopback and private network addresses are always allowed. (ACCORDANCE_ALLOW_INSECURE_HTTP)
+allowInsecureHttp=false
+
+[oidc]
+; Single sign-on through an OpenID Connect provider.
+enabled=false
+issuer=
+clientId=
+clientSecret=
+redirectUri=
+; Hide password sign-in when single sign-on is on.
+disableLocalLogin=false
+
+[webRtc]
+; UDP and TCP port for voice and video; publish it directly, not through the proxy.
+; (ACCORDANCE_WEBRTC_PORT)
+port=40000
+; Public address clients reach the media port on; empty looks it up.
+; (ACCORDANCE_WEBRTC_ANNOUNCED_ADDRESS)
+announcedAddress=
+announcedAddressV6=
+; Extra address for clients on the server's own network. (ACCORDANCE_WEBRTC_INTERNAL_ANNOUNCED_ADDRESS)
+internalAnnouncedAddress=
+; Highest video bitrate, in bits per second. (ACCORDANCE_WEBRTC_MAX_BITRATE)
+maxBitrate=30000000
+";
+
 /// `applyEnvOverrides` in the reference server
 const ENV_OVERRIDES: &[(&str, &str, &str)] = &[
     (
@@ -148,33 +213,14 @@ const ENV_OVERRIDES: &[(&str, &str, &str)] = &[
 pub fn load(paths: &Paths) -> Result<Config, String> {
     let mut ini = read_ini(&paths.config_ini);
 
-    // a missing file is created with the defaults, in the `ini` package's format. An
-    // existing one is read but not rewritten: the TypeScript server merges and rewrites
-    // it, and keeping it byte for byte here keeps both servers able to share a volume
+    // a missing file is created from the commented template. An existing one is read
+    // but only its `[settings]` and `[storage]` lines are ever rewritten
+    // (`settings_file.rs`), so both servers can share a volume
     if !paths.config_ini.exists() {
-        for (section, key, value) in DEFAULTS {
-            ini.with_section(Some(*section)).set(*key, *value);
-        }
-
-        let list = |ini: &mut Ini, key: &str, values: &[&str]| {
-            let section = ini
-                .entry(Some("server".to_owned()))
-                .or_insert_with(Default::default);
-
-            for value in values {
-                section.append(key, *value);
-            }
-        };
-        list(&mut ini, "allowedOrigins[]", &["*"]);
-        list(
-            &mut ini,
-            "trustedProxies[]",
-            crate::client_address::DEFAULT_TRUSTED_PROXIES,
-        );
-
-        if let Err(error) = ini.write_to_file(&paths.config_ini) {
+        if let Err(error) = fs::write(&paths.config_ini, TEMPLATE) {
             tracing::warn!("config.ini not written: {error}");
         }
+        ini = read_ini(&paths.config_ini);
     }
 
     for (section, key, value) in DEFAULTS {
