@@ -616,8 +616,9 @@ Mark the step being worked on with **(in progress)**.
          client (for example at `/admin/`).
       2. Plugins (S5) are not ported: servers using plugins cannot switch.
       3. The user's manual ship checks.
-      4. Pushing: five or more local commits are not on GitHub, so CI and the
-         publish workflow have never run on these changes.
+      4. The publish workflow has never run on GitHub; the first run (and CI on
+         the newest commits once pushed) will show whether the image builds there,
+         including arm64.
     - **Smaller items**: a `LICENSE` file (Cargo.toml says MIT); standalone server
       binaries (the plan promises them beside the image; the web bundle goes in a
       `web` folder beside the executable); arm64 image built only on GitHub.
