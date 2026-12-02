@@ -3,8 +3,8 @@
 //! members who hold it.
 
 use crate::{Error, NO_INPUT, Session};
-use serde::Deserialize;
-use serde_json::{Map, Value};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
 
 /// `others.getSettings`: the general settings an owner edits (MANAGE_SETTINGS). Storage
 /// settings and the logo are read elsewhere
@@ -24,7 +24,69 @@ pub struct GeneralSettings {
     pub password: Option<String>,
 }
 
+/// `invites.getAll`: an invite with who made it and the role it grants
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Invite {
+    pub id: i64,
+    pub code: String,
+    /// 0 or none for unlimited
+    pub max_uses: Option<i64>,
+    pub uses: i64,
+    /// milliseconds since 1970; none for never
+    pub expires_at: Option<i64>,
+    pub created_at: i64,
+    pub creator: InviteCreator,
+    pub role: Option<InviteRole>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct InviteCreator {
+    pub id: i64,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct InviteRole {
+    pub id: i64,
+    pub name: String,
+    pub color: String,
+}
+
+/// `invites.add`: 0 uses for unlimited, no expiry for never, an optional role to grant
+/// and an optional code (4 to 64 letters, digits, `_` or `-`; random when absent)
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewInvite {
+    pub max_uses: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+}
+
 impl Session {
+    /// MANAGE_INVITES
+    pub async fn invites(&self) -> Result<Vec<Invite>, Error> {
+        self.client.query("invites.getAll", NO_INPUT).await
+    }
+
+    pub async fn create_invite(&self, invite: &NewInvite) -> Result<(), Error> {
+        self.client
+            .mutation::<Value>("invites.add", Some(invite))
+            .await?;
+        Ok(())
+    }
+
+    pub async fn delete_invite(&self, invite_id: i64) -> Result<(), Error> {
+        self.client
+            .mutation::<Value>("invites.delete", Some(json!({ "inviteId": invite_id })))
+            .await?;
+        Ok(())
+    }
+
     pub async fn get_settings(&self) -> Result<GeneralSettings, Error> {
         self.client.query("others.getSettings", NO_INPUT).await
     }

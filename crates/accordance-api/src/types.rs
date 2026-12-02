@@ -52,6 +52,12 @@ pub struct PublicUser {
 pub struct Role {
     pub id: i64,
     #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub color: String,
+    #[serde(default)]
+    pub is_default: bool,
+    #[serde(default)]
     pub permissions: Vec<String>,
 }
 

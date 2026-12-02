@@ -7,8 +7,8 @@ mod admin;
 mod http;
 pub mod types;
 
-pub use admin::GeneralSettings;
-pub use http::{LoginError, login, server_info};
+pub use admin::{GeneralSettings, Invite, InviteCreator, InviteRole, NewInvite};
+pub use http::{LoginError, login, login_with_invite, server_info};
 pub use trpc_client::{CloseInfo, Error, Subscription};
 
 use serde::Serialize;

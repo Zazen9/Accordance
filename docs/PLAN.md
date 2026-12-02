@@ -621,7 +621,18 @@ Mark the step being worked on with **(in progress)**.
             in `crates/accordance-api/src/admin.rs`. Checked in the browser as
             owner: values loaded, a change saved to the database, `config.ini`
             and the activity log.
-         2. Invites: list, create (uses, expiry, role), delete, copy.
+         2. **(done 2026-12-01)** Invites (MANAGE_INVITES): the list (code, uses,
+            expiry, role, creator), a create form (uses, expiry, an optional role
+            other than owner and default, an optional custom code), delete, and
+            copy link (`/?invite=CODE`, through the clipboard where the renderer
+            allows it, and shown as selectable text). The sign-in card gained an
+            invite code field ("Have an invite?"), filled from `?invite=` in the
+            web build; `accordance_api::login_with_invite`. `Role` in the join
+            data now keeps its name, colour and default flag. Checked in the
+            browser: created an invite with 5 uses and a custom code, copied its
+            link, signed out, opened the link (code pre-filled) and registered a
+            new account: the invite went to 1 of 5 uses, both activity entries
+            were logged, and the new member saw no settings gear.
          3. Roles: the design's list with member counts, create, edit (name,
             colour, permissions, storage quota), delete, default role; assigning
             roles to members.
@@ -2241,6 +2252,7 @@ quality if the stream falls back to 1080p30.
 
 ## Status log
 
+- 2026-12-01: Admin screens slice 2 (Invites, and invite codes at sign-up) done.
 - 2026-12-01: The user chose admin screens in the Rust client. Slice 1 (Settings view,
   Server › Overview) done.
 - 2026-12-01: S6 prepared: publish workflow tags, Unraid template, migration guide and

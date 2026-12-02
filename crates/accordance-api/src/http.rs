@@ -64,7 +64,20 @@ pub async fn login(
     identity: &str,
     password: &str,
 ) -> Result<String, LoginError> {
-    let body = json!({ "identity": identity, "password": password });
+    login_with_invite(server, identity, password, None).await
+}
+
+/// `login`, registering with an invite code when the identity is new
+pub async fn login_with_invite(
+    server: &ServerUrl,
+    identity: &str,
+    password: &str,
+    invite: Option<&str>,
+) -> Result<String, LoginError> {
+    let mut body = json!({ "identity": identity, "password": password });
+    if let Some(invite) = invite.map(str::trim).filter(|code| !code.is_empty()) {
+        body["invite"] = json!(invite);
+    }
     let (status, text) = post_json(&server.http("/login"), &body).await?;
 
     read_answer(status, &text)

@@ -44,6 +44,7 @@ keyring = { version = "=3.6.3", default-features = false, features = ["apple-nat
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 gloo-timers.workspace = true
+js-sys.workspace = true
 wasm-bindgen.workspace = true
 web-sys = { workspace = true, features = ["HtmlVideoElement", "Location", "Storage", "Window"] }
 

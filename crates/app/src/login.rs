@@ -34,6 +34,20 @@ fn default_address() -> String {
     DEFAULT_ADDRESS.to_owned()
 }
 
+/// the `invite` query parameter of the page's address, in the web build
+fn invite_from_address() -> String {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(search) = web_sys::window().and_then(|window| window.location().search().ok()) {
+        return search
+            .trim_start_matches('?')
+            .split('&')
+            .find_map(|pair| pair.strip_prefix("invite="))
+            .map(|code| code.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').collect())
+            .unwrap_or_default();
+    }
+    String::new()
+}
+
 /// why joining failed, and whether retrying with the same token can help
 pub struct JoinError {
     pub message: String,
@@ -107,9 +121,14 @@ pub async fn remember(session: Session) {
     .await;
 }
 
-async fn connect(address: &str, identity: &str, password: &str) -> Result<Connection, String> {
+async fn connect(
+    address: &str,
+    identity: &str,
+    password: &str,
+    invite: &str,
+) -> Result<Connection, String> {
     let server = ServerUrl::parse(address)?;
-    let token = accordance_api::login(&server, identity, password)
+    let token = accordance_api::login_with_invite(&server, identity, password, Some(invite))
         .await
         .map_err(|error| error.to_string())?;
     let session = Session::connect(&server, &token)
@@ -125,6 +144,9 @@ pub fn Login(notice: Option<String>, on_connected: EventHandler<Connection>) -> 
     let server_preview = crate::brand::use_server_preview(address);
     let mut identity = use_signal(String::new);
     let mut password = use_signal(String::new);
+    // an invite link (`/?invite=CODE`) fills it in; otherwise "Have an invite?" opens it
+    let mut invite = use_signal(invite_from_address);
+    let mut show_invite = use_signal(move || !invite.peek().is_empty());
     let mut busy = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
 
@@ -139,7 +161,7 @@ pub fn Login(notice: Option<String>, on_connected: EventHandler<Connection>) -> 
         error.set(None);
 
         spawn(async move {
-            match connect(&address(), &identity(), &password()).await {
+            match connect(&address(), &identity(), &password(), &invite()).await {
                 Ok(connection) => on_connected.call(connection),
                 Err(message) => error.set(Some(message)),
             }
@@ -200,6 +222,24 @@ pub fn Login(notice: Option<String>, on_connected: EventHandler<Connection>) -> 
                         value: "{password}",
                         oninput: move |event| password.set(event.value()),
                         onkeydown: block_password_copy,
+                    }
+                }
+                if show_invite() {
+                    label {
+                        "Invite code"
+                        input {
+                            autocapitalize: "off",
+                            spellcheck: "false",
+                            value: "{invite}",
+                            oninput: move |event| invite.set(event.value()),
+                        }
+                    }
+                } else {
+                    button {
+                        r#type: "button",
+                        class: "link-button",
+                        onclick: move |_| show_invite.set(true),
+                        "Have an invite?"
                     }
                 }
                 if ServerUrl::parse(&address()).is_ok_and(|server| server.unencrypted()) {

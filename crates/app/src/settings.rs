@@ -8,25 +8,28 @@ use crate::{
     brand::{Branding, ServerEmblem},
     icons::{Icon, Svg},
 };
-use accordance_api::GeneralSettings;
+use accordance_api::{GeneralSettings, Invite, NewInvite, types::OWNER_ROLE_ID};
 use dioxus::prelude::*;
 use serde_json::{Map, Value};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SettingsPage {
     Overview,
+    Invites,
 }
 
 impl SettingsPage {
     fn label(self) -> &'static str {
         match self {
             SettingsPage::Overview => "Overview",
+            SettingsPage::Invites => "Invites",
         }
     }
 
     fn icon(self) -> Icon {
         match self {
             SettingsPage::Overview => Icon::Overview,
+            SettingsPage::Invites => Icon::Link,
         }
     }
 
@@ -34,11 +37,12 @@ impl SettingsPage {
     fn permission(self) -> &'static str {
         match self {
             SettingsPage::Overview => "MANAGE_SETTINGS",
+            SettingsPage::Invites => "MANAGE_INVITES",
         }
     }
 }
 
-const SERVER_PAGES: &[SettingsPage] = &[SettingsPage::Overview];
+const SERVER_PAGES: &[SettingsPage] = &[SettingsPage::Overview, SettingsPage::Invites];
 
 /// the server pages this member may open, in list order
 pub fn available_pages(connection: &Connection) -> Vec<SettingsPage> {
@@ -89,6 +93,9 @@ pub fn SettingsView(
                 match page {
                     SettingsPage::Overview => rsx! {
                         OverviewPage { connection: connection.clone(), branding, on_edit_branding }
+                    },
+                    SettingsPage::Invites => rsx! {
+                        InvitesPage { connection: connection.clone() }
                     },
                 }
             }
@@ -267,5 +274,307 @@ fn OverviewForm(
                 if saving() { "Saving…" } else { "Save changes" }
             }
         }
+    }
+}
+
+/// choices for a new invite: (label, value). Uses: 0 is unlimited
+const USE_CHOICES: &[(&str, i64)] = &[
+    ("No limit", 0),
+    ("1 use", 1),
+    ("5 uses", 5),
+    ("10 uses", 10),
+    ("25 uses", 25),
+    ("100 uses", 100),
+];
+/// expiry: hours from now, 0 for never
+const EXPIRY_CHOICES: &[(&str, i64)] = &[
+    ("Never", 0),
+    ("1 hour", 1),
+    ("1 day", 24),
+    ("7 days", 24 * 7),
+    ("30 days", 24 * 30),
+];
+
+const HOUR_MS: i64 = 3_600_000;
+
+/// "expires in 3 days", "expired", or "never expires"
+fn expiry_text(expires_at: Option<i64>, now: i64) -> String {
+    let Some(at) = expires_at.filter(|at| *at != 0) else {
+        return "Never expires".into();
+    };
+    let left = at - now;
+    if left <= 0 {
+        return "Expired".into();
+    }
+    // rounded up, so a fresh 7 day invite reads 7 days rather than 6
+    let up = |unit_ms: i64| (left + unit_ms - 1) / unit_ms;
+    let (amount, unit) = if left > 24 * HOUR_MS {
+        (up(24 * HOUR_MS), "day")
+    } else if left > HOUR_MS {
+        (up(HOUR_MS), "hour")
+    } else {
+        (up(60_000), "minute")
+    };
+    let plural = if amount == 1 { "" } else { "s" };
+    format!("Expires in {amount} {unit}{plural}")
+}
+
+fn uses_text(invite: &Invite) -> String {
+    match invite.max_uses.filter(|max| *max > 0) {
+        Some(max) => format!("{} of {max} uses", invite.uses),
+        None if invite.uses == 1 => "1 use".into(),
+        None => format!("{} uses", invite.uses),
+    }
+}
+
+/// what the server accepts for a custom code (`INVITE_CODE_REGEX`, 4 to 64 characters)
+fn valid_code(code: &str) -> bool {
+    (4..=64).contains(&code.chars().count())
+        && code
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+#[component]
+fn InvitesPage(connection: Connection) -> Element {
+    let session = connection.session.clone();
+    let mut invites = use_resource(move || {
+        let session = session.clone();
+        async move { session.invites().await.map_err(|error| error.to_string()) }
+    });
+    let mut creating = use_signal(|| false);
+    let mut copied = use_signal(|| None::<String>);
+    let mut error = use_signal(|| None::<String>);
+    let base = connection.session.server().as_str().to_owned();
+    let now = crate::now_millis();
+
+    let current = invites.read().clone();
+
+    rsx! {
+        header { class: "settings-header",
+            div {
+                h2 { "Invites" }
+                p { class: "secondary", "Links that let people join, with optional limits and a role." }
+            }
+        }
+        if let Some(link) = copied() {
+            div { class: "settings-card invite-link",
+                small { class: "secondary", "Invite link (copied)" }
+                input { readonly: true, value: "{link}", onfocus: move |_| { document::eval("document.activeElement.select()"); } }
+            }
+        }
+        match current {
+            None => rsx! { p { class: "secondary", "Loading…" } },
+            Some(Err(message)) => rsx! { p { class: "error", role: "alert", "{message}" } },
+            Some(Ok(list)) if list.is_empty() => rsx! {
+                p { class: "secondary", "No invites yet." }
+            },
+            Some(Ok(list)) => rsx! {
+                ul { class: "settings-card settings-list",
+                    for invite in list {
+                        li { key: "{invite.id}", class: "list-row",
+                            span { class: "list-icon", Svg { icon: Icon::Link } }
+                            div { class: "list-main",
+                                strong { class: "code", "{invite.code}" }
+                                small { class: "secondary",
+                                    "{uses_text(&invite)} · {expiry_text(invite.expires_at, now)} · by {invite.creator.name}"
+                                }
+                            }
+                            if let Some(role) = &invite.role {
+                                span { class: "chip", style: "--chip: {role.color}", "{role.name}" }
+                            }
+                            button {
+                                class: "quiet",
+                                title: "Copy invite link",
+                                onclick: {
+                                    let link = format!("{base}/?invite={}", invite.code);
+                                    move |_| {
+                                        let script = format!(
+                                            "navigator.clipboard && navigator.clipboard.writeText({})",
+                                            serde_json::to_string(&link).unwrap_or_default()
+                                        );
+                                        document::eval(&script);
+                                        copied.set(Some(link.clone()));
+                                    }
+                                },
+                                Svg { icon: Icon::Copy }
+                                "Copy link"
+                            }
+                            button {
+                                class: "icon-button danger",
+                                aria_label: "Delete invite {invite.code}",
+                                title: "Delete invite",
+                                onclick: {
+                                    let session = connection.session.clone();
+                                    let id = invite.id;
+                                    move |_| {
+                                        let session = session.clone();
+                                        spawn(async move {
+                                            match session.delete_invite(id).await {
+                                                Ok(()) => invites.restart(),
+                                                Err(e) => error.set(Some(e.to_string())),
+                                            }
+                                        });
+                                    }
+                                },
+                                Svg { icon: Icon::Trash }
+                            }
+                        }
+                    }
+                }
+            },
+        }
+        if let Some(message) = error() {
+            p { class: "error", role: "alert", "{message}" }
+        }
+        if creating() {
+            NewInviteForm {
+                connection: connection.clone(),
+                on_cancel: move |_| creating.set(false),
+                on_created: move |_| {
+                    creating.set(false);
+                    invites.restart();
+                },
+            }
+        } else {
+            div {
+                button {
+                    class: "quiet",
+                    onclick: move |_| creating.set(true),
+                    Svg { icon: Icon::Plus }
+                    "Create invite"
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn NewInviteForm(
+    connection: Connection,
+    on_cancel: EventHandler<()>,
+    on_created: EventHandler<()>,
+) -> Element {
+    let mut uses = use_signal(|| 0_i64);
+    let mut hours = use_signal(|| 24 * 7_i64);
+    let mut role = use_signal(|| None::<i64>);
+    let mut code = use_signal(String::new);
+    let mut saving = use_signal(|| false);
+    let mut error = use_signal(|| None::<String>);
+    // the default role is everyone's already; the owner role cannot be handed out
+    let roles: Vec<_> = connection
+        .server
+        .roles
+        .iter()
+        .filter(|role| role.id != OWNER_ROLE_ID && !role.is_default)
+        .cloned()
+        .collect();
+    let custom = code.read().trim().to_owned();
+    let code_ok = custom.is_empty() || valid_code(&custom);
+
+    let create = move |_| {
+        let session = connection.session.clone();
+        let invite = NewInvite {
+            max_uses: uses(),
+            expires_at: (hours() > 0).then(|| crate::now_millis() + hours() * HOUR_MS),
+            role_id: role(),
+            code: (!custom.is_empty()).then(|| custom.clone()),
+        };
+        saving.set(true);
+        error.set(None);
+        spawn(async move {
+            let result = session.create_invite(&invite).await;
+            saving.set(false);
+            match result {
+                Ok(()) => on_created.call(()),
+                Err(e) => error.set(Some(e.to_string())),
+            }
+        });
+    };
+
+    rsx! {
+        section { class: "settings-card invite-form",
+            h3 { "New invite" }
+            div { class: "form-grid",
+                label { class: "field",
+                    "Uses"
+                    select {
+                        onchange: move |event| uses.set(event.value().parse().unwrap_or(0)),
+                        for (label, value) in USE_CHOICES.iter() {
+                            option { value: "{value}", selected: uses() == *value, "{label}" }
+                        }
+                    }
+                }
+                label { class: "field",
+                    "Expires after"
+                    select {
+                        onchange: move |event| hours.set(event.value().parse().unwrap_or(0)),
+                        for (label, value) in EXPIRY_CHOICES.iter() {
+                            option { value: "{value}", selected: hours() == *value, "{label}" }
+                        }
+                    }
+                }
+                if !roles.is_empty() {
+                    label { class: "field",
+                        "Also give role"
+                        select {
+                            onchange: move |event| role.set(event.value().parse().ok()),
+                            option { value: "", selected: role().is_none(), "None" }
+                            for item in roles {
+                                option { value: "{item.id}", selected: role() == Some(item.id), "{item.name}" }
+                            }
+                        }
+                    }
+                }
+                label { class: "field",
+                    "Code (optional)"
+                    input {
+                        placeholder: "Random",
+                        maxlength: "64",
+                        autocapitalize: "off",
+                        spellcheck: "false",
+                        value: "{code}",
+                        oninput: move |event| code.set(event.value()),
+                    }
+                }
+            }
+            if !code_ok {
+                p { class: "error", "Use 4 to 64 letters, digits, _ or -." }
+            }
+            if let Some(message) = error() {
+                p { class: "error", role: "alert", "{message}" }
+            }
+            div { class: "settings-actions",
+                button { class: "quiet", onclick: move |_| on_cancel.call(()), "Cancel" }
+                button {
+                    class: "primary",
+                    disabled: saving() || !code_ok,
+                    onclick: create,
+                    if saving() { "Creating…" } else { "Create invite" }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expiry_reads_rounded_up() {
+        let now = 1_000_000;
+        assert_eq!(expiry_text(None, now), "Never expires");
+        assert_eq!(expiry_text(Some(now - 1), now), "Expired");
+        assert_eq!(expiry_text(Some(now + 7 * 24 * HOUR_MS - 5), now), "Expires in 7 days");
+        assert_eq!(expiry_text(Some(now + HOUR_MS + 1), now), "Expires in 2 hours");
+        assert_eq!(expiry_text(Some(now + 90_000), now), "Expires in 2 minutes");
+    }
+
+    #[test]
+    fn custom_codes() {
+        assert!(valid_code("friends-2026"));
+        assert!(!valid_code("abc"));
+        assert!(!valid_code("has space"));
     }
 }
