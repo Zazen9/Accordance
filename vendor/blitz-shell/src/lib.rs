@@ -41,7 +41,7 @@ use blitz_traits::shell::FileDialogFilter;
 use blitz_traits::shell::ShellProvider;
 use std::sync::Arc;
 pub use winit::event_loop::{ControlFlow, EventLoop, EventLoopProxy};
-pub use winit::window::{CursorIcon, Window};
+pub use winit::window::{CursorIcon, Icon, Window};
 pub use winit::dpi::{LogicalPosition, LogicalSize};
 pub use winit::event::WindowEvent;
 // accordance-rs patch: set the Linux application ID through Blitz's winit version.

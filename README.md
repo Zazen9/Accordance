@@ -4,6 +4,38 @@ Accordance is a self-hosted chat and voice server with text channels, direct mes
 file attachments, and screen sharing. The Rust server ships as a Docker image and serves
 the web client at `/`. Desktop clients connect to the same server.
 
+## Linux desktop AppImage
+
+Download the artifact from **Linux x64 AppImage** in GitHub Actions. Make
+`accordance-linux-x64.AppImage` executable and run it.
+
+On Wayland, use your desktop's AppImage integration if available so it can
+find the bundled launcher and icon. To register them manually, place the
+AppImage where you want to keep it, open a shell in that directory, and run
+the following commands in Bash. They use `desktop-file-install` and
+`xdg-icon-resource`, provided by `desktop-file-utils` and `xdg-utils`.
+
+```bash
+appimage="$PWD/accordance-linux-x64.AppImage"
+chmod +x "$appimage"
+(
+    set -e
+    work=$(mktemp -d)
+    trap 'rm -r -- "$work"' EXIT
+    cd "$work"
+    "$appimage" --appimage-extract 'usr/share/applications/accordance.desktop'
+    "$appimage" --appimage-extract 'usr/share/icons/hicolor/256x256/apps/accordance.png'
+    xdg-icon-resource install --novendor --mode user --size 256 \
+        squashfs-root/usr/share/icons/hicolor/256x256/apps/accordance.png accordance
+    desktop-file-install --dir="${XDG_DATA_HOME:-$HOME/.local/share}/applications" \
+        --set-key=Exec --set-value="\"$appimage\"" \
+        squashfs-root/usr/share/applications/accordance.desktop
+)
+```
+
+Open Accordance from the application menu. The desktop environment decides
+whether to show the icon in the title bar.
+
 ## Install with Docker Compose
 
 You’ll need Docker with the Compose plugin, a domain that points to your Docker host,

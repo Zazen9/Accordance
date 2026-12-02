@@ -158,8 +158,19 @@ fn main() {
     // Wayland comes from the packaged .desktop entry, not from the window
     #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
     {
-        use blitz_shell::{LogicalPosition, WindowEvent};
+        use blitz_shell::{Icon, LogicalPosition, WindowEvent};
         use dioxus_native::{Config, LogicalSize, WindowAttributes};
+
+        let icon = image::load_from_memory_with_format(
+            include_bytes!("../assets/icons/128x128.png"),
+            image::ImageFormat::Png,
+        )
+        .ok()
+        .and_then(|icon| {
+            let rgba = icon.into_rgba8();
+            let (width, height) = rgba.dimensions();
+            Icon::from_rgba(rgba.into_raw(), width, height).ok()
+        });
 
         // as it was closed: maximized or the last size; on first run the hook below
         // resizes it to a share of the screen once the monitor is known
@@ -169,6 +180,7 @@ fn main() {
             .unwrap_or(window_state::FALLBACK_SIZE);
         let window = WindowAttributes::default()
             .with_title("Accordance")
+            .with_window_icon(icon)
             .with_inner_size(LogicalSize::new(width, height))
             .with_min_inner_size(LogicalSize::new(
                 window_state::MIN_SIZE.0,

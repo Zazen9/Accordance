@@ -62,6 +62,15 @@ Mark the step being worked on with **(in progress)**.
   first-owner claim form. The form is shown on the server's main page while
   ownership is available. The first successful claim retires the setup token
   and opens Server Settings. Plugin support is deferred beyond this release.
+- **Linux AppImage checkpoint (2026-12-02).** The Ubuntu-built WebKitGTK
+  AppImage fails on systems without the Debian WebKit helper path. The manual
+  workflow now packages the Blitz desktop client with VA-API and checks that
+  its window opens under Xvfb before uploading the artifact. A local CachyOS
+  XWayland launch reached the sign-in screen. Run **Linux x64
+  AppImage** on the updated branch and verify the downloaded artifact on
+  CachyOS, including chat editing, attachments, and device controls. Verify
+  taskbar and title-bar icon display on Wayland after registering the launcher
+  and icon using the README's Linux AppImage instructions.
 - **Session handoff (2026-12-02, checkpoint)**:
   - Push the release changes, then start a new **Publish Rust Server Docker Image**
     run on `main` with `rust-server-dev`. Pull
@@ -1435,10 +1444,10 @@ Mark the step being worked on with **(in progress)**.
   Next: start the local amd64 backend image once its build succeeds and repeat the chat
   flow at `/rust/index.html`, then run the same flow in the rebuilt AppImage.
 
-- Linux x64 packaging: the manual **Linux x64 AppImage** workflow builds the current
-  Dioxus desktop client on Ubuntu 24.04 and uploads the AppImage and its SHA-256 checksum
-  as a run artifact. The prototype VA-API screen sender is an opt-in voice-engine feature
-  and is outside this client build. On CachyOS x64, `dx bundle --locked --release
+- Linux x64 packaging: the manual **Linux x64 AppImage** workflow builds the Blitz
+  desktop client with VA-API on Ubuntu 24.04 and uploads the AppImage and its SHA-256
+  checksum after a startup smoke test. Earlier WebKitGTK packaging on CachyOS x64 used
+  `dx bundle --locked --release
   --platform desktop --package-types appimage` with the pinned runtime produced an image
   that passed the runtime and checksum checks. Extraction confirmed the desktop binary
   and stylesheet. The workflow now downloads the checksum-verified Dioxus CLI 0.7.10 to
@@ -2698,6 +2707,19 @@ quality if the stream falls back to 1080p30.
 
 - 2026-12-01: Replaced the glossy desktop artwork with the flat in-app Chord
   emblem after the user reported that the taskbar showed the older icon.
+
+- 2026-12-02: Gave the Blitz window the bundled Accordance emblem. The rebuilt
+  AppImage exposed `_NET_WM_ICON` and the matching `accordance` window class
+  under XWayland. CI now checks the X11 icon property. The README's launcher
+  registration commands installed the desktop entry and icon into an isolated
+  XDG data directory, and `desktop-file-validate` passed. Visual verification
+  of the integrated launcher on Wayland remains open.
+
+- 2026-12-02: Switched Linux AppImage packaging to Blitz with VA-API to avoid
+  the WebKitGTK helper-path crash. On CachyOS x64, Dioxus CLI 0.7.10 bundled with
+  `--renderer native --no-default-features --features "native vaapi"` and the
+  pinned runtime. Verified the checksum, absence of WebKitGTK in the extracted
+  image, and sign-in screen rendering under XWayland. The Ubuntu CI run is pending.
 
 - 2026-12-01: Matched the Linux AppImage launcher and icon metadata to the Blitz
   Wayland application ID. Verified the rebuilt web bundle and updated Docker CI's

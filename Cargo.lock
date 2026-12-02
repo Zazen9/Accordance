@@ -318,6 +318,7 @@ dependencies = [
  "futures",
  "gloo-timers",
  "html-escape",
+ "image",
  "js-sys",
  "keyring",
  "rfd",

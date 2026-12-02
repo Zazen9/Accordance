@@ -23,7 +23,10 @@ jobs:
       - name: Install Linux dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang pkg-config libasound2-dev libwebkit2gtk-4.1-dev libxdo-dev libfuse2t64 libavcodec-dev libavfilter-dev libavutil-dev libswscale-dev
+          sudo apt-get install -y clang pkg-config libasound2-dev libfuse2t64 \
+            libavcodec-dev libavfilter-dev libavutil-dev libswscale-dev \
+            libxkbcommon-x11-0 libegl-mesa0 libgl1-mesa-dri libvulkan1 mesa-vulkan-drivers \
+            x11-utils xauth xdotool xvfb
 
       # webrtc-sys ships a hermetic libc++ that needs clang 21 or later; Ubuntu 24.04 has 18
       - name: Install clang 21
@@ -63,7 +66,8 @@ jobs:
           printf '%s  %s\n' 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d "$runtime" | sha256sum --check
 
           LDAI_RUNTIME_FILE="$runtime" \
-          dx bundle --locked --release --platform desktop --features vaapi --package-types appimage \
+          dx bundle --locked --release --platform desktop --renderer native \
+            --no-default-features --features "native vaapi" --package-types appimage \
             --out-dir "${RUNNER_TEMP}/accordance-appimage"
 
       - name: Verify AppImage and generate checksum
@@ -77,6 +81,27 @@ jobs:
             exit 1
           fi
           "./$appimage" --appimage-version
+          xvfb-run -a bash -e -u -o pipefail <<'SMOKE'
+          export APPIMAGE_EXTRACT_AND_RUN=1
+          export LIBGL_ALWAYS_SOFTWARE=1
+          ./accordance-linux-x64.AppImage > startup.log 2>&1 &
+          app_pid=$!
+          trap 'kill "$app_pid" 2>/dev/null || true' EXIT
+          if ! window_ids=$(timeout 30s xdotool search --sync --onlyvisible --name '^Accordance$'); then
+            cat startup.log
+            exit 1
+          fi
+          sleep 3
+          if ! kill -0 "$app_pid" || ! xdotool search --onlyvisible --name '^Accordance$'; then
+            cat startup.log
+            exit 1
+          fi
+          window_icon=$(xprop -id "${window_ids%%$'\n'*}" -notype -len 2 _NET_WM_ICON)
+          if [[ "$window_icon" != "_NET_WM_ICON = "* ]]; then
+            echo "::error::Accordance window has no X11 icon"
+            exit 1
+          fi
+          SMOKE
           sha256sum -- "$appimage" > SHA256SUMS
 
       - name: Upload AppImage
