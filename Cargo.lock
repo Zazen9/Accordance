@@ -8746,6 +8746,7 @@ dependencies = [
  "hex",
  "hmac",
  "html-escape",
+ "imagesize",
  "jsonwebtoken",
  "md-5",
  "mediasoup",

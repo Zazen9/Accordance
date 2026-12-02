@@ -17,14 +17,17 @@ fn default_address() -> String {
         return address;
     }
 
+    // a release web build is served by the Accordance server itself, at `/` (or
+    // `/rust/` beside the React client), so its own address is the server's. A debug
+    // build runs under `dx serve`, whose address is not a server
     #[cfg(target_arch = "wasm32")]
     if let Some(window) = web_sys::window() {
         let location = window.location();
-        if location
-            .pathname()
-            .is_ok_and(|path| path.starts_with("/rust/"))
-            && let Ok(origin) = location.origin()
-        {
+        let served_by_server = !cfg!(debug_assertions)
+            || location
+                .pathname()
+                .is_ok_and(|path| path.starts_with("/rust/"));
+        if served_by_server && let Ok(origin) = location.origin() {
             return origin;
         }
     }

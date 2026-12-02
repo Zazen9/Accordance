@@ -2,6 +2,7 @@
 //! `/healthz`, `/info` and `/login`; uploads, `/public`, OIDC, the media proxy and the
 //! plugin routes follow in later phases.
 
+mod interface;
 mod login;
 
 use crate::{rate_limits::HttpLimit, settings, state::AppState, trpc};
@@ -20,6 +21,9 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/", get(root))
         .route("/healthz", get(healthz))
+        .route("/manifest.json", get(interface::manifest))
+        .route("/icon-256.png", get(interface::icon_256))
+        .route("/icon-512.png", get(interface::icon_512))
         .route("/info", get(info))
         .route(
             "/login",
@@ -43,7 +47,7 @@ pub fn router(state: AppState) -> Router {
                 limit_http,
             )),
         )
-        .fallback(not_found)
+        .fallback(interface::serve)
         .layer(axum::middleware::from_fn(preflight))
         .layer(middleware::from_fn_with_state(
             state.clone(),
@@ -209,9 +213,11 @@ async fn root(
     Query(query): Query<HashMap<String, String>>,
     headers: axum::http::HeaderMap,
     upgrade: Result<WebSocketUpgrade, axum::extract::ws::rejection::WebSocketUpgradeRejection>,
+    request: Request,
 ) -> Response {
+    // a plain GET of `/` is the web client
     let Ok(upgrade) = upgrade else {
-        return not_found().await;
+        return interface::serve(request).await;
     };
 
     let expects_params = query.get("connectionParams").map(String::as_str) == Some("1");
