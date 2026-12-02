@@ -93,7 +93,7 @@ pub fn Chat(
     // a click or Enter rather than the form's submit event, which Blitz does not deliver
     let mut submit = move || {
         let text = draft().trim().to_owned();
-        let attachment = allow_attachments.then(|| file()).flatten();
+        let attachment = allow_attachments.then(&*file).flatten();
         if sending() || (text.is_empty() && attachment.is_none()) {
             return;
         }
