@@ -57,8 +57,11 @@ Always current: updated after every completed step, so work can resume from here
 session ends without warning (usage limits, crashes). Each step names what "done" means.
 Mark the step being worked on with **(in progress)**.
 
-- **Resume here (2026-12-02): publish the Rust server test image for Unraid (S6).**
-  The signed-in web client has seven Server Settings screens and an inline
+- **Resume here (2026-12-02, paused by the user): publish the Rust server test image
+  for Unraid (S6).** Two local commits (the handoff-note fix and the profile photo
+  and background) are not pushed yet: the user said not yet. Push only on the user's
+  go-ahead; then run the image publish workflow and check the profile work live at
+  accordance.zdcc.io. The signed-in web client has seven Server Settings screens and an inline
   first-owner claim form. The form is shown on the server's main page while
   ownership is available. The first successful claim retires the setup token
   and opens Server Settings. Plugin support is deferred beyond this release.
@@ -85,16 +88,18 @@ Mark the step being worked on with **(in progress)**.
   taskbar and title-bar icon display on Wayland after registering the launcher
   and icon using the README's Linux AppImage instructions.
 - **Session handoff (2026-12-02, checkpoint)**:
-  - Git: everything is committed and pushed (`main` matched `origin/main` on
-    2026-12-02 after the image, first-owner, username, website and AppImage commits
-    from other sessions). New servers are seeded with the name "Accordance" (the
-    reference uses "Accordance Server"; a deliberate difference).
+  - Git: everything is committed; `main` is 2 commits ahead of `origin/main`
+    (`797bcc6` handoff note, `094cf7d` profile photo and background), held back until
+    the user says to push. No test servers are running. New servers are seeded with
+    the name "Accordance" (the reference uses "Accordance Server"; a deliberate
+    difference).
   - The user's manual tests: "Rust server ship checks" in the local
     `docs/POST_DEPLOY_TESTING.md` (HTTPS through a real proxy, a browser call using the
     DNS name, the web client at `/`, and `config.ini` both ways). This is a
     fresh deployment with an empty data volume. Not yet exercised in the browser: link-only invite sign-up after its last
     change, Kick, Remove account, the role editor's make default and storage quota,
-    editing the owner role, and adding an emoji through the page (file chooser).
+    editing the owner role, and choosing a file through the page for an emoji or a
+    profile photo or background (the pane has no file chooser).
   - Comparison and test tools live in a temporary scratchpad that a reboot clears:
     `/tmp/claude-1000/-home-bruce-Projects/993fa784-31d9-4711-bec4-ce239654db58/scratchpad/`
     holds `reset-compare.sh` (copies `baseline/` into `rust-server-data/` and
@@ -105,7 +110,9 @@ Mark the step being worked on with **(in progress)**.
     `activity_log` rows), `mediasoup-venv` (the Python for building mediasoup), and
     small Bun scripts for admin checks: `member-online.ts` (keeps test account 2
     signed in), `member-post.ts` (test account 2 posts in channel 1),
-    `add-emoji.ts` (adds an emoji as test account 1). If they are gone: rebuild the
+    `add-emoji.ts` (adds an emoji as test account 1), `set-images.ts` (gives test
+    account 1 the scratchpad's `avatar.png` and `banner.png` as photo and
+    background). If they are gone: rebuild the
     baseline from a migrated reference volume with the two test accounts from
     `tools/dev-server.env.example`, and recreate the scripts from these
     descriptions. A reference server run with `bun src/index.ts` skips rate limits
@@ -2423,6 +2430,8 @@ quality if the stream falls back to 1080p30.
 
 ## Status log
 
+- 2026-12-02: Paused by the user; notes brought up to date (2 local commits not pushed,
+  by the user's choice).
 - 2026-12-02: Profile photo and background: Personal › Profile, the background behind
   each member's voice tile with their photo in the middle, photos in chat and the
   voice list.
