@@ -110,12 +110,6 @@ const DEFAULTS: &[(&str, &str, &str)] = &[
     ("server", "maxRequestBodyBytes", "262144"),
     ("server", "rateLimitersEnabled", "true"),
     ("server", "allowInsecureHttp", "false"),
-    ("oidc", "enabled", "false"),
-    ("oidc", "issuer", ""),
-    ("oidc", "clientId", ""),
-    ("oidc", "clientSecret", ""),
-    ("oidc", "redirectUri", ""),
-    ("oidc", "disableLocalLogin", "false"),
     ("webRtc", "port", "40000"),
     ("webRtc", "announcedAddress", ""),
     ("webRtc", "announcedAddressV6", ""),
@@ -128,8 +122,8 @@ const DEFAULTS: &[(&str, &str, &str)] = &[
 /// admin-panel settings (`[settings]`, `[storage]`) are added at the first start
 const TEMPLATE: &str = "\
 ; Accordance server configuration.
-; Lines starting with ; are comments. Restart the server after changing [server],
-; [oidc] or [webRtc]. [settings] and [storage] (added below at the first start) are
+; Lines starting with ; are comments. Restart the server after changing [server]
+; or [webRtc]. [settings] and [storage] (added below at the first start) are
 ; the admin panel's settings: an edit here applies within a few seconds, and a change
 ; in the admin panel is written back here.
 
@@ -163,16 +157,6 @@ trustedProxies[]=fc00::/7
 ; proxy. Leave false: HTTPS belongs in front of the server (see docs/REVERSE_PROXY.md).
 ; Loopback and private network addresses are always allowed. (ACCORDANCE_ALLOW_INSECURE_HTTP)
 allowInsecureHttp=false
-
-[oidc]
-; Single sign-on through an OpenID Connect provider.
-enabled=false
-issuer=
-clientId=
-clientSecret=
-redirectUri=
-; Hide password sign-in when single sign-on is on.
-disableLocalLogin=false
 
 [webRtc]
 ; UDP and TCP port for voice and video; publish it directly, not through the proxy.

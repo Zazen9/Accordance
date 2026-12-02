@@ -544,12 +544,22 @@ Mark the step being worked on with **(in progress)**.
         bookworm's. Checked locally (amd64): the image builds (183 MB), and from
         a fresh volume it serves `/` (the client started in the browser pane
         with its own address pre-filled), the bundle files, `/manifest.json`
-        and the icons. **Next in E: OIDC** (`/oidc/login`, `/oidc/callback`,
-        `/oidc/exchange`, `/oidc/backchannel-logout`).
-      - **E. Web and identity**: serving the web interface at `/` with
-        `/manifest.json`, and OIDC sign-in (`/oidc/login`, `/oidc/callback`,
-        `/oidc/exchange`, `/oidc/backchannel-logout`) through the
-        `openidconnect` crate.
+        and the icons.
+      - **OIDC dropped (the user's call, 2026-12-01)**: no single sign-on and
+        no `/oidc/*` routes. The user wants as few outside services as possible;
+        at most, a later two-factor sign-in with time-based codes from an
+        authenticator app (TOTP, computed on the server, no outside service).
+        `/info` keeps `oidcEnabled: false` and `oidcDisableLocalLogin: false`
+        for clients; the `[oidc]` keys left the config template (an existing
+        file's are ignored). **Slice E done.**
+      - **Outside services still contacted** (to review with the user against
+        that preference): the public address lookup for WebRTC when
+        `webRtc.announcedAddress` is empty (ipify, then ifconfig.me), and
+        `others.getUpdate` in the reference asks GitHub for releases (not
+        ported). Link previews and the media proxy fetch the sites members
+        link to, which is their purpose.
+      - **E. Web interface (done)**: the Rust web client at `/` with
+        `/manifest.json`. OIDC sign-in was dropped.
       Decisions to settle before the slices that need them:
       - which client `/` serves: **answered 2026-12-01, the Rust web client** (E);
       - login location lookups: **answered 2026-12-01, dropped** (D);
@@ -2171,6 +2181,8 @@ quality if the stream falls back to 1080p30.
 
 ## Status log
 
+- 2026-12-01: The user dropped OIDC single sign-on (as few outside services as
+  possible; TOTP two-factor at most, later). Slice E done.
 - 2026-12-01: The user chose the Rust web client at `/`. S4.E: the server serves it
   with an install manifest; the Docker image gains a web build stage.
 - 2026-12-01: The user raised the default login rate limit from 5 to 9 a minute.

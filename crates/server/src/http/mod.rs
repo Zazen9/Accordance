@@ -245,6 +245,7 @@ async fn info(State(state): State<AppState>) -> Response {
             "description": settings["description"],
             "logo": settings["logo"],
             "allowNewUsers": settings["allowNewUsers"],
+            // single sign-on was dropped (docs/PLAN.md); the fields stay for clients
             "oidcEnabled": false,
             "oidcDisableLocalLogin": false,
         }))
