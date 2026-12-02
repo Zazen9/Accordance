@@ -18,11 +18,11 @@ project (`../accordance`) as the reference for layout and functionality:
 - **Voice**: native WebRTC on desktop, so Linux calls no longer depend on WebKitGTK's
   WebRTC (disabled in the WebKitGTK 2.54 series). The web build must use the browser's
   WebRTC, since browsers do not allow any code to open its own media connections.
-- **Transport security (hard requirement, 2026-12-01)**: every non-local connection is
-  encrypted. HTTPS and WSS for the API, uploads, files and the live connection; media
-  already uses DTLS-SRTP. See "Security: TLS and end-to-end encryption".
-- **End-to-end encryption (planned, S7)**: opt-in per DM or channel, so the server only
-  relays what it cannot read. See the same section.
+- **Transport encryption (hard requirement, 2026-12-01)**: every hop is encrypted,
+  client to server and server to client. HTTPS and WSS for the API, uploads, files and
+  the live connection, terminated by the user's reverse proxy; media already uses
+  DTLS-SRTP. The server can read what it relays, as today; end-to-end encryption is not
+  wanted. See "Security: transport encryption".
 
 ## Immediate next steps
 
@@ -377,15 +377,20 @@ Mark the step being worked on with **(in progress)**.
       - **D. Background work**: the activity log (every event the reference
         queues), the scheduled jobs (orphaned file cleanup, metrics sampling and
         rollup), `others.getMetrics`, and login history details.
-      - **F. TLS (ship gate for S6)**: the server serves HTTPS and WSS itself
-        with `rustls` (a configured certificate, or one obtained automatically
-        through ACME/Let's Encrypt), or runs behind a reverse proxy that
-        terminates TLS (trusted through `server.trustedProxies`, slice A). Plain
-        HTTP is refused except on loopback and private LAN addresses unless a
-        setting explicitly allows it; HSTS once TLS is on. Clients refuse
-        `http://`/`ws://` to non-local addresses (the desktop app warns on a
-        LAN). Done when a fresh Docker install reaches HTTPS without a proxy,
-        and the proxy mode keeps working.
+      - **F. Transport encryption behind a reverse proxy (ship gate for S6)**:
+        TLS is terminated by the user's reverse proxy (Caddy, Traefik, nginx);
+        the server keeps serving HTTP and WS behind it. Requests count as secure
+        only from `server.trustedProxies` (slice A) that forward the original
+        scheme and client address. Plain HTTP that did not come through a
+        trusted proxy is refused except from loopback and private LAN
+        addresses, unless a setting explicitly allows it; HSTS is sent on
+        secure requests. Clients refuse `http://`/`ws://` to non-local
+        addresses (the desktop app warns on a LAN). Ship a tested proxy example
+        (WebSocket upgrade, upload size, forwarded headers) next to the Docker
+        docs, and keep the WebRTC port published directly: media is UDP/TCP
+        outside the proxy and already DTLS-SRTP. Done when the clients sign in,
+        chat and call through the example proxy over HTTPS, and plain HTTP from
+        a public address is refused.
       - **E. Web and identity**: serving the web interface at `/` with
         `/manifest.json`, and OIDC sign-in (`/oidc/login`, `/oidc/callback`,
         `/oidc/exchange`, `/oidc/backchannel-logout`) through the
@@ -404,15 +409,13 @@ Mark the step being worked on with **(in progress)**.
       `rust-server-docker.yml` publish workflow (nothing is pushed).
   - **S3 Voice**: the mediasoup Rust crate, the `voice` router, voice runtimes.
   - **S4 Administration**: slices A to F above (limits, users and sessions,
-    server administration, background work, web and identity, TLS).
+    server administration, background work, web and identity, transport encryption).
   - **S5 Plugins**: evaluate a WebAssembly host and the JavaScript plugin path. Covers
     the 16 `plugins.*` procedures and `plugins.onLog`, the plugin HTTP routes
     (`/plugin-components`, `/plugin-bundle`, `/plugin-upload`, `/plugins/...`),
     server mutes and voice disconnects, external streams, and plugin hooks.
   - **S6 Ship**: the Docker image switches to the Rust server once the web and
-    desktop clients pass against it, with TLS (S4 slice F) in place.
-  - **S7 End-to-end encryption**: opt-in encrypted DMs, DM calls, then channels, as
-    described in "Security: TLS and end-to-end encryption".
+    desktop clients pass against it, with transport encryption (S4 slice F) in place.
   Comparison method: run the same requests against both servers and compare the
   JSON responses (recorded fixtures), beside the Rust client's live tests.
   Pending from the sign-in work: `users.renewToken` and 30-day tokens are in
@@ -1496,8 +1499,7 @@ is the latest stable; 0.8 is still alpha), Cargo workspace with the five crates.
 | Saved servers | Sign in to multiple Accordance servers and switch between them in the web and desktop clients | Planned after client MVP |
 | Spotify server music | Evaluate supported Spotify playback options for music in servers after the first client MVP | Deferred |
 | Plugins | Evaluate a WebAssembly plugin host and define a path for existing JavaScript plugins | Not started |
-| Transport security | HTTPS/WSS required: built-in `rustls` with ACME or a supplied certificate, or a trusted reverse proxy; clients refuse plain HTTP to non-local hosts | Planned, S4 slice F |
-| End-to-end encryption | Opt-in per DM or channel: MLS (`openmls`) group keys with per-device keys and safety numbers; SFrame for voice and screen shares | Planned, S7 |
+| Transport encryption | HTTPS/WSS on every hop through the user's reverse proxy; trusted forwarded headers; clients refuse plain HTTP to non-local hosts; media stays DTLS-SRTP | Planned, S4 slice F |
 
 ## Client feature parity
 
@@ -1923,55 +1925,27 @@ server. Standalone server binaries are also published for people who don't use D
   migrations, so a current Accordance data volume should start under the Rust server
   unchanged. This gets a migration test before the first release.
 
-## Security: TLS and end-to-end encryption
+## Security: transport encryption
 
-Decided 2026-12-01 at the user's request; the user asked for a recommendation on
-session certificates.
+Decided 2026-12-01 by the user: TLS comes from a reverse proxy, and encryption is per
+hop (client to server, server to client). The server reads what it stores and relays,
+as the reference does, so search, link previews, moderation and history keep working.
+End-to-end encryption and server-issued session certificates were considered and are
+not wanted.
 
-**Transport (required).** WebRTC media is already encrypted hop by hop (DTLS-SRTP
-between each client and the server), as browsers require. Everything else (sign-in,
-chat, uploads, files, the tRPC WebSocket) is plain HTTP/WS today unless something in
-front adds TLS; the reference server leaves that to a reverse proxy. The Rust server
-makes TLS the default instead (S4 slice F):
-
-- built-in HTTPS/WSS with `rustls`: a configured certificate, or one obtained
-  automatically through ACME (Let's Encrypt), so a bare Docker install is secure;
-- a reverse-proxy mode for existing Caddy, Traefik or nginx setups, trusted through
-  `server.trustedProxies`;
-- plain HTTP refused except on loopback and private LAN addresses, unless a setting
-  explicitly allows it; HSTS once TLS is on;
-- clients refuse `http://`/`ws://` to non-local addresses; the desktop app warns on a
-  LAN address.
-
-**End-to-end encryption (planned, S7).** With TLS the server still reads everything
-it stores and every media frame it forwards. End-to-end encryption removes that, at a
-cost: the server can no longer search, preview links, moderate content, or give new
-members history they were not given keys for. So it is opt-in per DM or channel, not
-the default.
-
-- **No server-issued session certificates.** If the server issues or signs the
-  certificates that identify devices, it can impersonate a device and read what that
-  device would. Each device instead generates its own key pair on first sign-in, and
-  people can compare a short fingerprint (a safety number) to verify each other; a
-  new device or changed key is shown in the conversation.
-- **Messages and files: MLS** (RFC 9420) through the `openmls` crate, on desktop and
-  in the browser (WebAssembly). Group keys rotate when members join or leave; the
-  server is only the delivery service, storing ciphertext and public key packages.
-  Files are encrypted on the device before upload, with the key inside the message.
-- **Voice and screen shares: SFrame** frame encryption with keys derived from the
-  conversation's MLS group. Browsers apply it through WebRTC encoded transforms; the
-  desktop through the LiveKit libwebrtc crate's frame encryptor. mediasoup keeps
-  forwarding frames it cannot decrypt, so the SFU design stays.
-- **Order:** DMs and DM calls first (two members, simplest key handling), then opt-in
-  encrypted channels, then key backup and device management.
-- **At rest (optional, separate):** encrypting the SQLite file (for example
-  SQLCipher) only protects a copied or stolen disk, not a compromised running server;
-  host disk encryption does the same job. Not planned unless asked for.
-
-Open questions for S7: where encrypted conversations show they are encrypted and who
-is verified; whether plugins may see encrypted content (they cannot without keys);
-how the React client takes part during the transition (it cannot read encrypted
-conversations).
+- **HTTP and WebSocket**: the user's reverse proxy terminates TLS and forwards to the
+  server's HTTP port. The server trusts the forwarded scheme and client address only
+  from `server.trustedProxies` (S4 slice A), refuses plain HTTP that did not come
+  through one except from loopback and private LAN addresses (a setting can allow it),
+  and sends HSTS on secure requests.
+- **Media**: WebRTC does not go through the proxy. The WebRTC port stays published
+  directly (UDP and TCP), and every media hop is already encrypted with DTLS-SRTP
+  between each client and mediasoup.
+- **Clients**: refuse `http://` and `ws://` to non-local addresses; the desktop app
+  warns on a LAN address.
+- **Docs**: a tested proxy example (Caddy first) covering WebSocket upgrade, upload
+  size limits and the forwarded headers, beside the Docker instructions and the
+  Unraid template.
 
 ## Open questions
 
@@ -2010,6 +1984,10 @@ let users select supported resolution and frame rate combinations, and show the 
 quality if the stream falls back to 1080p30.
 
 ## Status log
+
+- 2026-12-01: The user chose a reverse proxy for TLS and per-hop encryption only:
+  slice F reworked for proxy mode; built-in TLS and the end-to-end encryption phase
+  (S7) dropped.
 
 - 2026-12-01: Transport security made a hard requirement (S4 slice F, ship gate for
   S6); end-to-end encryption planned as S7 (MLS with per-device keys, SFrame for
