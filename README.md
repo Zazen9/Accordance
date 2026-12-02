@@ -1,0 +1,61 @@
+# Accordance
+
+Accordance is a self-hosted chat and voice server with text channels, direct messages,
+file attachments, and screen sharing. The Rust server ships as a Docker image and serves
+the web client at `/`. Desktop clients connect to the same server.
+
+## Install with Docker Compose
+
+You’ll need Docker with the Compose plugin, a domain that points to your Docker host,
+and access to its firewall or router. The example runs Caddy for HTTPS and WebSockets.
+
+1. Download or check out the source for the release. From its root, open
+   [docker/compose.yaml](docker/compose.yaml) and [docker/Caddyfile](docker/Caddyfile).
+2. Set the Accordance image tag in Compose to the release version without the leading
+   `v`, or use `zazen9/accordance:latest` for the current tagged release. The
+   example Compose file defaults to `rust-server-dev` for development.
+3. Replace `chat.example.com` in both files with your domain. Open TCP ports
+   `80` and `443` for Caddy and TCP and UDP port `40000` for voice and screen
+   sharing. UDP `443` enables HTTP/3. Keep the internal HTTP port `4991` behind
+   the proxy.
+4. Start the containers:
+
+   ```sh
+   docker compose -f docker/compose.yaml up -d
+   docker compose -f docker/compose.yaml logs accordance
+   ```
+
+5. Open `https://your-domain` and sign in. On an empty volume, Accordance initializes
+   the database and writes a one-time setup message with the server claim token to the
+   container logs. Keep the token private.
+6. In the web client, paste the token into **Claim server** and submit. The app opens
+   Server Settings for the new owner. The form disappears after the first claim, and
+   the setup token can no longer claim ownership.
+
+For other reverse proxies and network layouts, see the [reverse proxy guide](docs/REVERSE_PROXY.md).
+For Unraid, see the [container template](templates/accordance.xml).
+
+## Verify a fresh installation
+
+- Start with empty volumes. Claim the server with the first account, restart the
+  containers, and verify that the same account still has access to server settings.
+- Sign in from the web and desktop apps over HTTPS. Send a message from one app and
+  verify it appears in the other.
+- Join a call from both apps using the server’s public DNS name. Check audio in both
+  directions and confirm that a screen share appears in the receiving app.
+- Change the server name in Settings and check that the server writes it to
+  `config.ini`. Edit the name in `config.ini` and verify the change reaches the apps.
+
+## Release scope
+
+The first Rust release focuses on built-in features. Third-party plugins, server
+metrics, and in-app server update checks are deferred. Update a Docker deployment by
+selecting the new image tag, pulling it, and starting Compose again.
+
+
+## Project website
+
+The static site and documentation are in [website/](website/). Run **Package
+Website** in GitHub Actions to export a ZIP for your static host. Version tags
+also attach the ZIP to the corresponding GitHub Release. See
+[preview and publishing instructions](website/PLAN.md#preview-and-publish).
