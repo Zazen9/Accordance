@@ -11,12 +11,18 @@
 FROM --platform=$BUILDPLATFORM rust:1.100-trixie AS web
 
 ARG DX_VERSION=0.7.10
-ARG DX_SHA256=4363e4ed2a3f1eb7f4d38d2d59aed59ce43271c44c16b425e92c89a64761fbe7
-RUN rustup target add wasm32-unknown-unknown \
+ARG BUILDARCH
+RUN set -eu; \
+    case "$BUILDARCH" in \
+        amd64) dx_arch=x86_64; dx_sha256=4363e4ed2a3f1eb7f4d38d2d59aed59ce43271c44c16b425e92c89a64761fbe7 ;; \
+        arm64) dx_arch=aarch64; dx_sha256=8f1a17d3218700ffbe15e6540d936a178b2556fc801121a31082e3ba4ab9ef55 ;; \
+        *) echo "Unsupported Dioxus CLI build architecture: $BUILDARCH" >&2; exit 1 ;; \
+    esac; \
+    rustup target add wasm32-unknown-unknown \
     && curl --fail --silent --show-error --location --retry 3 \
-        "https://github.com/DioxusLabs/dioxus/releases/download/v${DX_VERSION}/dx-x86_64-unknown-linux-gnu.tar.gz" \
+        "https://github.com/DioxusLabs/dioxus/releases/download/v${DX_VERSION}/dx-${dx_arch}-unknown-linux-gnu.tar.gz" \
         --output /tmp/dx.tar.gz \
-    && echo "${DX_SHA256}  /tmp/dx.tar.gz" | sha256sum --check \
+    && printf '%s  %s\n' "$dx_sha256" /tmp/dx.tar.gz | sha256sum --check \
     && tar -xzf /tmp/dx.tar.gz -C /usr/local/bin dx \
     && rm /tmp/dx.tar.gz
 
