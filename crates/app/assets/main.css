@@ -931,6 +931,9 @@ input[type="checkbox"] {
 }
 
 .message-body p {
+  /* full width: Blitz sizes shrink-to-fit text with line breaks to its last line only,
+     which squeezed a message ending in a short line into a narrow column */
+  align-self: stretch;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

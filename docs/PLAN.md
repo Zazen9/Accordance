@@ -58,6 +58,10 @@ Always current: updated after every completed step, so work can resume from here
 session ends without warning (usage limits, crashes). Each step names what "done" means.
 Mark the step being worked on with **(in progress)**.
 
+- **Narrow chat text fix (2026-12-02): done in `main.css`, not yet seen in an AppImage.**
+  Rebuild the AppImage and check that a message of several lines ending in a short line
+  fills the chat's width.
+
 - **Rust-only release checks (2026-12-02).**
   1. **Retire the TypeScript migration path (paused before Docker validation).**
      Removed `docs/MIGRATING.md`, the server comparison and schema tools, and
@@ -2562,6 +2566,10 @@ let users select supported resolution and frame rate combinations, and show the 
 quality if the stream falls back to 1080p30.
 
 ## Status log
+
+- 2026-12-02: Fixed chat messages squeezed into a narrow column in the Blitz client.
+  Parley 0.6.0 measures shrink-to-fit text by its last line; message text now stretches.
+  A headless Blitz layout of the real stylesheet went from 27 px to 1564 px wide.
 
 - 2026-12-02: Prepared the client and server changes for the Linux AppImage and
   Rust Docker workflows. Check artifacts before the packaged and recovery tests.
