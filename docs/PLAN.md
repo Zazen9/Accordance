@@ -214,7 +214,7 @@ Mark the step being worked on with **(in progress)**.
   The next build reports a failed audio backend as a join error and logs
   device recording startup failures. Compare a silent join's recording state
   and selected input with a successful join using the same AppImage.
-- **Voice join reports success only once connected (2026-12-03): built, committed on `voice-fixes`.**
+- **Voice join reports success only once connected (2026-12-03): built, committed on `dev`.**
   Join used to succeed when the voice port was unreachable, so the user appeared in the
   channel with no sound. Desktop and web now wait up to 10 seconds, then leave and show
   `Error::Unreachable`. The live test covers it on desktop; web is only compiled.
@@ -229,7 +229,7 @@ Mark the step being worked on with **(in progress)**.
   after `voice.join` fails after 25 seconds (`Error::TimedOut`). Port 40000/TCP on the
   Unraid server answers from this computer; UDP is unknown. Next: rerun the rebuilt
   AppImage and read the error shown.
-- **Server voice deadlock (found and fixed 2026-12-03, committed on `voice-fixes`, not deployed).** A
+- **Server voice deadlock (found and fixed 2026-12-03, committed on `dev`, not deployed).** A
   client whose media closed before it left voice (DTLS close notify) deadlocked the
   mediasoup worker: the state callback dropped the transport on the worker thread. Every
   later join then hung until a server restart, while chat and `/healthz` kept working.
