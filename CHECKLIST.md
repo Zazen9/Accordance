@@ -1,7 +1,8 @@
 # Accordance client MVP checklist
 
-Last updated 2026-12-02. This checklist covers the web and Linux desktop
-milestone against the Rust server in Docker. See [the plan](docs/PLAN.md) for
+Last updated 2026-12-03. This checklist covers the web and Linux desktop
+milestone against the Rust server in Docker and tracks the Windows x64 follow-up.
+See [the plan](docs/PLAN.md) for
 prototype results, open risks, and the wider platform roadmap.
 
 ## 1. Screen sharing and release packaging
@@ -111,18 +112,20 @@ verification remain open.
 - [ ] Add link previews to channel chat and DMs. Verify safe link handling and
   readable messages when a preview is unavailable.
 
-## 6. Windows support (in progress)
+## 6. Windows x64 release follow-up
 
-**Status:** Screen capture module structure refactored for platform abstractions.
-Windows Graphics Capture API implementation framework is in place. Full implementation
-requires: Windows.Graphics.Capture API integration, DirectX shared surface handling,
-and Media Foundation hardware encoder support.
+**Status:** The Windows capture scaffold counts frames. Submitting pixels to
+libwebrtc and enabling Windows screen send remain open. The first native build
+and launch are unverified. See the [Windows release checks](docs/PLAN.md#windows-x64-release-checks)
+for toolchain prerequisites and validation details.
 
-- [ ] Implement Windows Graphics Capture API for screen/window capture
-- [ ] Integrate DirectX shared surfaces for zero-copy transfers
-- [ ] Add Windows Media Foundation hardware encoder support
-- [ ] Build and test Windows desktop build
-- [ ] Code signing setup and CI integration
+- [ ] Build with `cargo build --locked --target x86_64-pc-windows-msvc -p app`
+  on Windows x64, launch the client, and add native CI once the build works.
+- [ ] Verify sign-in, chat, two-way voice, repeated join/leave, and viewing a
+  remote 1080p30 share against the Rust Docker server.
+- [ ] Complete screen/window capture and native frame delivery. Validate readable
+  1080p30 sending, source selection, cancellation, and stop/restart.
+- [ ] Validate the installer on a clean Windows machine and configure release signing.
 
 ## After the MVP
 
