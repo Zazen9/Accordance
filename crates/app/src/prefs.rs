@@ -12,6 +12,7 @@ pub struct Preferences {
     /// an `AudioDevice::id`; `None` is the system default
     pub input_device: Option<String>,
     pub output_device: Option<String>,
+    pub microphone: voice_engine::MicrophoneSettings,
     pub screen: ScreenShareSettings,
     pub theme: Theme,
 }

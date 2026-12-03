@@ -44,3 +44,6 @@ web-sys = "0.3"
 blitz-paint = { path = "vendor/blitz-paint" }
 # vendor/blitz-shell lets the app see window events (remembering size and maximized)
 blitz-shell = { path = "vendor/blitz-shell" }
+# Expose WebRTC microphone processing on the existing native audio device path.
+libwebrtc = { path = "vendor/libwebrtc" }
+webrtc-sys = { path = "vendor/webrtc-sys" }

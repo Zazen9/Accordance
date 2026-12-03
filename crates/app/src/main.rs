@@ -24,6 +24,8 @@ mod saved_sign_in;
 mod server;
 mod server_picker;
 mod settings;
+#[cfg(all(feature = "native", target_os = "linux"))]
+mod tray;
 mod voice;
 #[cfg(not(target_arch = "wasm32"))]
 mod window_state;
@@ -245,6 +247,9 @@ fn main() {
             }
             _ => {}
         }));
+
+        #[cfg(target_os = "linux")]
+        tray::start();
 
         dioxus_native::launch_cfg(
             App,

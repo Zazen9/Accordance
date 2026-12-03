@@ -10,6 +10,7 @@ publish.workspace = true
 accordance-api.workspace = true
 futures.workspace = true
 mediasoup-signaling.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
@@ -52,6 +53,7 @@ features = [
     "MediaStreamAudioDestinationNode",
     "MediaStreamAudioSourceNode",
     "MediaStreamConstraints",
+    "MediaTrackSupportedConstraints",
     "MediaStreamTrack",
     "Navigator",
     "OscillatorNode",

@@ -28,6 +28,7 @@ pub type Categories = Signal<BTreeMap<i64, Category>>;
 pub enum SettingsPage {
     Profile,
     Appearance,
+    Audio,
     Overview,
     Channels,
     Roles,
@@ -42,6 +43,7 @@ impl SettingsPage {
         match self {
             SettingsPage::Profile => "Profile",
             SettingsPage::Appearance => "Appearance",
+            SettingsPage::Audio => "Audio",
             SettingsPage::Overview => "Overview",
             SettingsPage::Channels => "Channels",
             SettingsPage::Roles => "Roles",
@@ -56,6 +58,7 @@ impl SettingsPage {
         match self {
             SettingsPage::Profile => Icon::Users,
             SettingsPage::Appearance => Icon::Palette,
+            SettingsPage::Audio => Icon::Mic,
             SettingsPage::Overview => Icon::Overview,
             SettingsPage::Channels => Icon::Hash,
             SettingsPage::Roles => Icon::Shield,
@@ -69,7 +72,7 @@ impl SettingsPage {
     /// the permission the page needs
     fn permission(self) -> Option<&'static str> {
         match self {
-            SettingsPage::Profile | SettingsPage::Appearance => None,
+            SettingsPage::Profile | SettingsPage::Appearance | SettingsPage::Audio => None,
             SettingsPage::Overview => Some("MANAGE_SETTINGS"),
             SettingsPage::Channels => Some("MANAGE_CHANNELS"),
             SettingsPage::Roles => Some("MANAGE_ROLES"),
@@ -155,6 +158,13 @@ pub fn SettingsView(
                     Svg { icon: Icon::Palette }
                     span { "Appearance" }
                 }
+                button {
+                    class: if page == SettingsPage::Audio { "row selected" } else { "row" },
+                    aria_current: if page == SettingsPage::Audio { "page" } else { "false" },
+                    onclick: move |_| on_page.call(SettingsPage::Audio),
+                    Svg { icon: Icon::Mic }
+                    span { "Audio" }
+                }
                 if !pages.is_empty() {
                     h3 { "Server" }
                 }
@@ -175,6 +185,7 @@ pub fn SettingsView(
                         ProfilePage { connection: connection.clone(), members, on_edit_profile }
                     },
                     SettingsPage::Appearance => rsx! { crate::appearance::AppearancePage {} },
+                    SettingsPage::Audio => rsx! { AudioPage {} },
                     SettingsPage::Overview => rsx! {
                         OverviewPage { connection: connection.clone(), branding, on_edit_branding }
                     },
@@ -200,6 +211,91 @@ pub fn SettingsView(
                     SettingsPage::Storage => rsx! {
                         StoragePage { connection: connection.clone() }
                     },
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn AudioPage() -> Element {
+    let mut preferences = use_context::<Signal<crate::prefs::Preferences>>();
+    let microphone = preferences.read().microphone;
+    let supported = voice_engine::microphone_controls();
+    let isolation_help = if cfg!(target_arch = "wasm32") {
+        "Uses your browser’s voice isolation or background-noise suppression."
+    } else {
+        "Uses WebRTC noise suppression to reduce background sounds."
+    };
+
+    rsx! {
+        section { class: "appearance-settings", aria_label: "Audio",
+            h2 { "Audio" }
+            if cfg!(target_arch = "wasm32") {
+                p { class: "secondary", "Saved in this browser. Changes apply the next time you join a voice channel." }
+            } else {
+                p { class: "secondary", "Saved on this device. Changes apply the next time you join a voice channel." }
+            }
+            div { class: "settings-card switch-list",
+                AudioSwitch {
+                    label: "Noise gate",
+                    help: "Silences the microphone when input drops below −48 dBFS.",
+                    checked: microphone.noise_gate,
+                    supported: supported.noise_gate,
+                    on_change: move |checked| {
+                        let mut current = preferences.write();
+                        current.microphone.noise_gate = checked;
+                        current.save();
+                    },
+                }
+                AudioSwitch {
+                    label: "Acoustic echo cancellation",
+                    help: "Reduces sound from your speakers that feeds back into your microphone.",
+                    checked: microphone.echo_cancellation,
+                    supported: supported.echo_cancellation,
+                    on_change: move |checked| {
+                        let mut current = preferences.write();
+                        current.microphone.echo_cancellation = checked;
+                        current.save();
+                    },
+                }
+                AudioSwitch {
+                    label: "Voice isolation",
+                    help: isolation_help,
+                    checked: microphone.voice_isolation,
+                    supported: supported.voice_isolation,
+                    on_change: move |checked| {
+                        let mut current = preferences.write();
+                        current.microphone.voice_isolation = checked;
+                        current.save();
+                    },
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn AudioSwitch(
+    label: &'static str,
+    help: &'static str,
+    checked: bool,
+    supported: bool,
+    on_change: EventHandler<bool>,
+) -> Element {
+    rsx! {
+        label { class: "switch-row",
+            input {
+                r#type: "checkbox",
+                checked,
+                disabled: !supported,
+                onchange: move |event| on_change.call(event.checked()),
+            }
+            span { class: "switch-text",
+                strong { "{label}" }
+                small { class: "secondary", "{help}" }
+                if !supported && cfg!(target_arch = "wasm32") {
+                    small { class: "secondary", "Unavailable in this browser" }
                 }
             }
         }

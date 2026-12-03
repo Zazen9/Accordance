@@ -7,8 +7,8 @@
 //! tracks stay in browser MediaStreams for display.
 
 use crate::{
-    AudioDevice, AudioDevices, AudioInput, AudioOutput, Error, Result, VideoInput,
-    VideoSendOptions, VoiceOptions, mic_codec_options, send_codec,
+    AudioDevice, AudioDevices, AudioInput, AudioOutput, Error, MicrophoneSettings, Result,
+    VideoInput, VideoSendOptions, VoiceOptions, mic_codec_options, send_codec,
 };
 use accordance_api::{
     Session,
@@ -30,7 +30,7 @@ use std::{
     rc::Rc,
     time::Duration,
 };
-use wasm_bindgen::{JsCast, JsValue, closure::Closure};
+use wasm_bindgen::{JsCast, JsValue, closure::Closure, prelude::wasm_bindgen};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{
     AnalyserNode, AudioContext, HtmlAudioElement, MediaStream, MediaStreamAudioSourceNode,
@@ -292,9 +292,7 @@ struct Inner {
     context: AudioContext,
     send_pc: RtcPeerConnection,
     sending: AsyncMutex<Sending>,
-    send_track: MediaStreamTrack,
-    /// keeps a tone input running; `None` for the microphone
-    tone: Option<OscillatorNode>,
+    capture: Rc<AudioCapture>,
     /// feeds the send track into the analyser behind `mic_level`
     mic_source: MediaStreamAudioSourceNode,
     /// the latest level of what is sent; a muted (disabled) track measures silence
@@ -339,16 +337,15 @@ impl Voice {
         // join button gives
         let _ = JsFuture::from(context.resume().map_err(webrtc)?).await;
 
-        let input = input_track(&context, options.input, options.input_device.as_deref()).await;
-        let (send_track, tone) = match input {
-            Ok(input) => input,
+        let capture = match input_track(&context, &options).await {
+            Ok(capture) => Rc::new(capture),
             Err(error) => {
                 let _ = context.close();
                 return Err(error);
             }
         };
 
-        send_track.set_enabled(!options.mic_muted);
+        capture.send_track.set_enabled(!options.mic_muted);
 
         let joined = session
             .join_voice(
@@ -363,23 +360,28 @@ impl Voice {
         let joined = match joined {
             Ok(joined) => joined,
             Err(error) => {
-                release(&context, &send_track, tone.as_ref());
+                capture.stop();
+                let _ = context.close();
                 return Err(error.into());
             }
         };
 
         let result = match new_peer_connection() {
             Ok(send_pc) => {
-                let result = Self::set_up(
+                let set_up = Self::set_up(
                     session,
                     channel_id,
                     &options,
                     &joined,
                     context.clone(),
-                    (send_track.clone(), tone.clone()),
+                    Rc::clone(&capture),
                     send_pc.clone(),
-                )
-                .await;
+                );
+                let wait = std::pin::pin!(gloo_timers::future::sleep(crate::SETUP_WAIT));
+                let result = match futures::future::select(std::pin::pin!(set_up), wait).await {
+                    futures::future::Either::Left((result, _)) => result,
+                    futures::future::Either::Right(_) => Err(Error::TimedOut),
+                };
 
                 if result.is_err() {
                     send_pc.close();
@@ -392,7 +394,10 @@ impl Voice {
 
         // the server already counts us in, so a failed setup has to leave again
         if result.is_err() {
-            release(&context, &send_track, tone.as_ref());
+            capture.stop();
+            if context.state() != web_sys::AudioContextState::Closed {
+                let _ = context.close();
+            }
 
             let leave = std::pin::pin!(session.leave_voice());
             let wait = std::pin::pin!(gloo_timers::future::sleep(crate::ROLLBACK_WAIT));
@@ -418,14 +423,14 @@ impl Voice {
         options: &VoiceOptions,
         joined: &JoinedVoice,
         context: AudioContext,
-        (send_track, tone): (MediaStreamTrack, Option<OscillatorNode>),
+        capture: Rc<AudioCapture>,
         send_pc: RtcPeerConnection,
     ) -> Result<Self> {
         let (recv_probe, send_probe) = probes().await?;
         let device = Device::load(&joined.router_rtp_capabilities, &recv_probe, &send_probe)?;
-        let sending = start_sending(session, &device, &send_track, &send_pc).await?;
+        let sending = start_sending(session, &device, &capture.send_track, &send_pc).await?;
 
-        let (mic_source, mic_analyser) = analyse(&context, &send_track)?;
+        let (mic_source, mic_analyser) = analyse(&context, &capture.send_track)?;
         let mic_level = Rc::new(Cell::new(0.0));
 
         let consumer_transport = session.create_consumer_transport().await?;
@@ -442,8 +447,7 @@ impl Voice {
             context,
             send_pc,
             sending: AsyncMutex::new(sending),
-            send_track,
-            tone,
+            capture,
             mic_source,
             mic_level: Rc::clone(&mic_level),
             receiving: AsyncMutex::new(receiving),
@@ -553,6 +557,8 @@ impl Voice {
 
         voice.tasks.push(task);
 
+        connected(&inner.send_pc).await?;
+
         Ok(voice)
     }
 
@@ -646,7 +652,7 @@ impl Voice {
     /// Deafening mutes every received audio element, as the React client does
     pub async fn set_state(&self, update: VoiceStateUpdate) -> Result<()> {
         if let Some(muted) = update.mic_muted {
-            self.inner.send_track.set_enabled(!muted);
+            self.inner.capture.send_track.set_enabled(!muted);
         }
 
         if let Some(muted) = update.sound_muted {
@@ -795,12 +801,7 @@ impl Voice {
 
         let _ = self.inner.mic_source.disconnect();
 
-        if let Some(tone) = &self.inner.tone {
-            let _ = tone.stop();
-        }
-
-        // stopping the track releases the microphone (the browser's recording indicator)
-        self.inner.send_track.stop();
+        self.inner.capture.stop();
         self.inner.send_pc.close();
 
         let _ = self.inner.context.close();
@@ -813,57 +814,122 @@ impl Drop for Voice {
     }
 }
 
-/// lets go of the microphone and the audio context of a join that failed
-fn release(context: &AudioContext, track: &MediaStreamTrack, tone: Option<&OscillatorNode>) {
-    if let Some(tone) = tone {
-        let _ = tone.stop();
-    }
+struct AudioCapture {
+    send_track: MediaStreamTrack,
+    /// The original microphone track when the noise gate supplies the send track.
+    microphone: Option<MediaStreamTrack>,
+    tone: Option<OscillatorNode>,
+}
 
-    track.stop();
-
-    // a dropped `Voice` closes it already
-    if context.state() != web_sys::AudioContextState::Closed {
-        let _ = context.close();
+impl AudioCapture {
+    fn stop(&self) {
+        if let Some(tone) = &self.tone {
+            let _ = tone.stop();
+        }
+        if let Some(microphone) = &self.microphone {
+            microphone.stop();
+        }
+        self.send_track.stop();
     }
 }
 
-/// the track to send: the microphone through `getUserMedia`, or a Web Audio oscillator
-async fn input_track(
-    context: &AudioContext,
-    input: AudioInput,
-    device: Option<&str>,
-) -> Result<(MediaStreamTrack, Option<OscillatorNode>)> {
-    let stream: MediaStream = match input {
+impl Drop for AudioCapture {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+#[wasm_bindgen(module = "/src/noise_gate.js")]
+extern "C" {
+    #[wasm_bindgen(js_name = supportsNoiseGate)]
+    fn supports_noise_gate() -> bool;
+
+    #[wasm_bindgen(js_name = gateMicrophone, catch)]
+    async fn gate_microphone(
+        context: &AudioContext,
+        stream: &MediaStream,
+    ) -> std::result::Result<MediaStreamTrack, JsValue>;
+}
+
+fn media_devices() -> Result<web_sys::MediaDevices> {
+    web_sys::window()
+        .ok_or_else(|| Error::WebRtc("no window".into()))?
+        .navigator()
+        .media_devices()
+        .map_err(webrtc)
+}
+
+fn supports_constraint(devices: &web_sys::MediaDevices, name: &str) -> bool {
+    Reflect::get(devices.get_supported_constraints().as_ref(), &name.into())
+        .ok()
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false)
+}
+
+pub fn microphone_controls() -> MicrophoneSettings {
+    let devices = media_devices().ok();
+    let supports = |name| {
+        devices
+            .as_ref()
+            .is_some_and(|d| supports_constraint(d, name))
+    };
+    MicrophoneSettings {
+        noise_gate: devices.is_some() && supports_noise_gate(),
+        echo_cancellation: supports("echoCancellation"),
+        voice_isolation: supports("voiceIsolation") || supports("noiseSuppression"),
+    }
+}
+
+/// Capture and process the microphone, or generate a tone for checks without a microphone.
+async fn input_track(context: &AudioContext, options: &VoiceOptions) -> Result<AudioCapture> {
+    match options.input {
         AudioInput::Microphone => {
+            let settings = options.microphone;
+            let devices = media_devices()?;
             let audio = js_sys::Object::new();
 
-            for key in ["echoCancellation", "noiseSuppression", "autoGainControl"] {
-                Reflect::set(&audio, &key.into(), &JsValue::TRUE).map_err(webrtc)?;
+            for (key, value) in [
+                ("echoCancellation", settings.echo_cancellation),
+                ("noiseSuppression", settings.voice_isolation),
+                ("autoGainControl", true),
+            ] {
+                Reflect::set(&audio, &key.into(), &value.into()).map_err(webrtc)?;
             }
-
+            if supports_constraint(&devices, "voiceIsolation") {
+                Reflect::set(
+                    &audio,
+                    &"voiceIsolation".into(),
+                    &settings.voice_isolation.into(),
+                )
+                .map_err(webrtc)?;
+            }
             Reflect::set(&audio, &"channelCount".into(), &1.into()).map_err(webrtc)?;
 
-            // a plain deviceId is a preference, so a missing device falls back to the default
-            if let Some(device) = device {
-                Reflect::set(&audio, &"deviceId".into(), &device.into()).map_err(webrtc)?;
+            // A plain deviceId allows the browser to fall back to the default.
+            if let Some(device) = &options.input_device {
+                Reflect::set(&audio, &"deviceId".into(), &device.as_str().into())
+                    .map_err(webrtc)?;
             }
 
             let constraints = MediaStreamConstraints::new();
-
             constraints.set_audio(&audio);
-
-            let devices = web_sys::window()
-                .ok_or_else(|| Error::WebRtc("no window".into()))?
-                .navigator()
-                .media_devices()
-                .map_err(webrtc)?;
-
-            wait(
+            let stream: MediaStream = wait(
                 devices
                     .get_user_media_with_constraints(&constraints)
                     .map_err(webrtc)?,
             )
-            .await?
+            .await?;
+            let mut capture = AudioCapture {
+                send_track: first_audio_track(&stream)?,
+                microphone: None,
+                tone: None,
+            };
+            if settings.noise_gate && supports_noise_gate() {
+                // The capture owns the raw track even if worklet setup fails or is cancelled.
+                let gated = gate_microphone(context, &stream).await.map_err(webrtc)?;
+                capture.microphone = Some(std::mem::replace(&mut capture.send_track, gated));
+            }
+            Ok(capture)
         }
         AudioInput::Tone { frequency_hz } => {
             let oscillator = context.create_oscillator().map_err(webrtc)?;
@@ -877,13 +943,13 @@ async fn input_track(
             gain.connect_with_audio_node(&destination).map_err(webrtc)?;
             oscillator.start().map_err(webrtc)?;
 
-            let track = first_audio_track(&destination.stream())?;
-
-            return Ok((track, Some(oscillator)));
+            Ok(AudioCapture {
+                send_track: first_audio_track(&destination.stream())?,
+                microphone: None,
+                tone: Some(oscillator),
+            })
         }
-    };
-
-    Ok((first_audio_track(&stream)?, None))
+    }
 }
 
 fn first_audio_track(stream: &MediaStream) -> Result<MediaStreamTrack> {
@@ -892,6 +958,28 @@ fn first_audio_track(stream: &MediaStream) -> Result<MediaStreamTrack> {
         .get(0)
         .dyn_into()
         .map_err(|_| Error::WebRtc("the stream has no audio track".into()))
+}
+
+/// waits until media can flow: a join is not done just because signaling worked
+async fn connected(pc: &RtcPeerConnection) -> Result<()> {
+    const POLL: Duration = Duration::from_millis(50);
+    let mut left = crate::CONNECT_WAIT;
+
+    loop {
+        match pc.connection_state() {
+            web_sys::RtcPeerConnectionState::Connected => return Ok(()),
+            web_sys::RtcPeerConnectionState::Failed | web_sys::RtcPeerConnectionState::Closed => {
+                break;
+            }
+            _ if left.is_zero() => break,
+            _ => {
+                gloo_timers::future::sleep(POLL).await;
+                left = left.saturating_sub(POLL);
+            }
+        }
+    }
+
+    Err(Error::Unreachable)
 }
 
 /// the send side of `Chrome111.send()` for one audio track, then `produce`

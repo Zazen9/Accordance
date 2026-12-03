@@ -292,7 +292,10 @@ async fn a_screen_share_starts_stops_and_starts_again() {
 
 /// a WebSocket relay to the dev server that renames the procedure in `broken`, so the
 /// server refuses it
-async fn relay(broken: Arc<Mutex<Option<&'static str>>>) -> ServerUrl {
+async fn relay(
+    broken: Arc<Mutex<Option<&'static str>>>,
+    unreachable: Arc<Mutex<bool>>,
+) -> ServerUrl {
     let env = dev_env();
     let target = env["ACCORDANCE_TEST_URL"].replace("http://", "ws://");
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -308,12 +311,33 @@ async fn relay(broken: Arc<Mutex<Option<&'static str>>>) -> ServerUrl {
             let (to_client, from_client) = client.split();
             let (to_server, from_server) = server.split();
             let broken = Arc::clone(&broken);
+            let unreachable = Arc::clone(&unreachable);
 
-            tokio::spawn(from_server.forward(to_client));
+            tokio::spawn(
+                from_server
+                    .map(move |message| {
+                        message.map(|message| match &message {
+                            // an address reserved for documentation, where nothing answers
+                            Message::Text(text) if *unreachable.lock().unwrap() => {
+                                Message::text(text.replace("127.0.0.1", "192.0.2.1"))
+                            }
+                            _ => message,
+                        })
+                    })
+                    .forward(to_client),
+            );
             tokio::spawn(
                 from_client
                     .map(move |message| {
                         message.map(|message| match (&message, *broken.lock().unwrap()) {
+                            // a request the server never sees, so never answers
+                            (Message::Text(text), Some(path))
+                                if path
+                                    .strip_prefix('!')
+                                    .is_some_and(|path| text.contains(path)) =>
+                            {
+                                Message::text("PONG")
+                            }
                             (Message::Text(text), Some(path)) => {
                                 Message::text(text.replace(path, "voice.broken"))
                             }
@@ -333,7 +357,9 @@ async fn relay(broken: Arc<Mutex<Option<&'static str>>>) -> ServerUrl {
 async fn a_failed_join_leaves_the_channel_and_can_be_retried() {
     let broken = Arc::new(Mutex::new(None));
     let (direct, server) = signed_in(1).await;
-    let session = Session::connect(&relay(Arc::clone(&broken)).await, &direct.token())
+    let unreachable = Arc::new(Mutex::new(false));
+    let url = relay(Arc::clone(&broken), Arc::clone(&unreachable)).await;
+    let session = Session::connect(&url, &direct.token())
         .await
         .expect("connect through the relay");
     let handshake = session.handshake().await.expect("handshake");
@@ -391,4 +417,43 @@ async fn a_failed_join_leaves_the_channel_and_can_be_retried() {
             .unwrap()
             .unwrap();
     }
+
+    // signaling works but the voice port does not answer (the test server has to announce
+    // 127.0.0.1, which the relay swaps)
+    *unreachable.lock().unwrap() = true;
+    assert!(matches!(
+        Voice::join(&session, channel, options.clone()).await,
+        Err(voice_engine::Error::Unreachable)
+    ));
+    *unreachable.lock().unwrap() = false;
+
+    let left = tokio::time::timeout(
+        Duration::from_secs(5),
+        leaves.next_as::<accordance_api::types::UserLeftVoice>(),
+    )
+    .await
+    .expect("no leave after an unreachable voice port")
+    .unwrap()
+    .unwrap();
+    assert_eq!(left.user_id, server.own_user_id);
+
+    *broken.lock().unwrap() = Some("!voice.createConsumerTransport");
+    assert!(matches!(
+        Voice::join(&session, channel, options.clone()).await,
+        Err(voice_engine::Error::TimedOut)
+    ));
+    *broken.lock().unwrap() = None;
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        leaves.next_as::<accordance_api::types::UserLeftVoice>(),
+    )
+    .await
+    .expect("no leave after a request without an answer");
+
+    Voice::join(&session, channel, options)
+        .await
+        .expect("a retry once reachable")
+        .leave()
+        .await
+        .expect("leave");
 }

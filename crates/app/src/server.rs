@@ -563,6 +563,8 @@ pub fn ServerView(
 
             busy.set(true);
             error.set(None);
+            // show the join at once, not only once it worked
+            view.set(View::Voice);
             leave().await;
 
             let input = if test_tone() {
@@ -574,6 +576,7 @@ pub fn ServerView(
             };
             let options = VoiceOptions {
                 input,
+                microphone: preferences.peek().microphone,
                 output: AudioOutput::Speakers,
                 mic_muted: state.mic_muted,
                 sound_muted: state.sound_muted,
@@ -603,7 +606,6 @@ pub fn ServerView(
                     error.set(None);
                     voice.set(Some(Rc::new(joined)));
                     current_channel.set(Some(channel_id));
-                    view.set(View::Voice);
                 }
                 // the browser (or its embedding) refused the microphone
                 Err(failure) if failure.to_string().contains("Permission denied") => {

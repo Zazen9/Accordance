@@ -27,12 +27,27 @@ mod camera;
 mod web;
 
 #[cfg(target_arch = "wasm32")]
-pub use web::{Voice, audio_devices};
+pub use web::{Voice, audio_devices, microphone_controls};
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn microphone_controls() -> MicrophoneSettings {
+    MicrophoneSettings {
+        noise_gate: true,
+        echo_cancellation: true,
+        voice_isolation: true,
+    }
+}
 
 use mediasoup_signaling::CodecOptions;
 
 /// how long a failed join waits for the server to take it out of the channel again
 const ROLLBACK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// how long a join's setup may take in all, so a request without a reply cannot hold it
+const SETUP_WAIT: std::time::Duration = std::time::Duration::from_secs(25);
+
+/// how long a join waits for the voice connection, which is usually up within a second
+const CONNECT_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// whether this build can send a screen share: the browser's `getDisplayMedia` on the
 /// web, and on Linux desktop the portal capture with the `vaapi` feature's H264 encoder
@@ -78,9 +93,29 @@ pub enum AudioOutput {
     Silent,
 }
 
+/// Local microphone processing requested when a voice session starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct MicrophoneSettings {
+    pub noise_gate: bool,
+    pub echo_cancellation: bool,
+    pub voice_isolation: bool,
+}
+
+impl Default for MicrophoneSettings {
+    fn default() -> Self {
+        Self {
+            noise_gate: false,
+            echo_cancellation: true,
+            voice_isolation: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct VoiceOptions {
     pub input: AudioInput,
+    pub microphone: MicrophoneSettings,
     pub output: AudioOutput,
     pub mic_muted: bool,
     /// join deafened: received audio is not played, as after [`Voice::set_state`]
@@ -102,6 +137,7 @@ impl Default for VoiceOptions {
     fn default() -> Self {
         Self {
             input: AudioInput::Microphone,
+            microphone: MicrophoneSettings::default(),
             output: AudioOutput::Speakers,
             mic_muted: false,
             sound_muted: false,
@@ -232,6 +268,14 @@ pub enum Error {
     Signaling(#[from] mediasoup_signaling::Error),
     #[error("webrtc: {0}")]
     WebRtc(String),
+    /// signaling worked, but no voice connection came up
+    #[error(
+        "could not connect to the server's voice port. A firewall, or the server's \
+         announced address or port, may be blocking it"
+    )]
+    Unreachable,
+    #[error("the server did not answer in time")]
+    TimedOut,
 }
 
 impl Error {
@@ -242,7 +286,8 @@ impl Error {
             Error::Server(
                 accordance_api::Error::Connect(_) | accordance_api::Error::Closed { .. },
             ) => true,
-            Error::Server(_) | Error::Signaling(_) => false,
+            // the wait was already long
+            Error::Server(_) | Error::Signaling(_) | Error::Unreachable | Error::TimedOut => false,
             Error::WebRtc(message) => {
                 let message = message.to_lowercase();
 

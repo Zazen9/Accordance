@@ -26,7 +26,9 @@ use libwebrtc::{
     audio_track::RtcAudioTrack,
     media_stream_track::MediaStreamTrack,
     native::yuv_helper,
-    peer_connection::{AnswerOptions, BitrateSettings, OfferOptions, PeerConnection},
+    peer_connection::{
+        AnswerOptions, BitrateSettings, OfferOptions, PeerConnection, PeerConnectionState,
+    },
     peer_connection_factory::{
         PeerConnectionFactory, RtcConfiguration, native::PeerConnectionFactoryExt,
     },
@@ -113,10 +115,6 @@ pub async fn audio_devices() -> Result<AudioDevices> {
     })
     .await
     .map_err(webrtc)?
-}
-
-fn new_factory() -> Arc<PeerConnectionFactory> {
-    Arc::new(PeerConnectionFactory::default())
 }
 
 fn webrtc(error: impl std::fmt::Display) -> Error {
@@ -417,12 +415,25 @@ pub struct Voice {
 impl Voice {
     /// joins `channel_id`, starts sending and starts receiving everyone already there
     pub async fn join(session: &Session, channel_id: i64, options: VoiceOptions) -> Result<Self> {
-        let factory = new_factory();
+        let microphone = options.microphone;
+        let factory = Arc::new(match options.input {
+            AudioInput::Microphone => PeerConnectionFactory::with_microphone(
+                microphone.echo_cancellation,
+                microphone.voice_isolation,
+                microphone.noise_gate,
+            ),
+            AudioInput::Tone { .. } => PeerConnectionFactory::default(),
+        });
 
         // the platform audio device module gives the microphone and speakers; with playout
         // off it falls back to a synthetic device that still decodes for the sinks, which
         // is what Silent relies on. the factory is dropped with the session, which ends it
         let uses_device_module = factory.acquire_platform_adm();
+        if options.input == AudioInput::Microphone && !uses_device_module {
+            return Err(Error::WebRtc(
+                "Could not open the system audio backend for microphone capture".into(),
+            ));
+        }
 
         factory.set_adm_recording_enabled(options.input == AudioInput::Microphone);
         factory.set_adm_playout_enabled(options.output == AudioOutput::Speakers);
@@ -452,15 +463,17 @@ impl Voice {
             )
             .await?;
 
-        let result = Self::set_up(
+        let set_up = Self::set_up(
             session,
             channel_id,
             &options,
             &joined,
             &factory,
             uses_device_module,
-        )
-        .await;
+        );
+        let result = tokio::time::timeout(crate::SETUP_WAIT, set_up)
+            .await
+            .unwrap_or(Err(Error::TimedOut));
 
         // the server already counts us in, so a failed setup has to leave again. The
         // media is stopped by then: `set_up` drops what it made
@@ -596,6 +609,8 @@ impl Voice {
                 }
             }
         }));
+
+        connected(&inner.send_pc).await?;
 
         Ok(voice)
     }
@@ -945,6 +960,22 @@ impl Drop for Voice {
     fn drop(&mut self) {
         self.stop();
     }
+}
+
+/// waits until media can flow: a join is not done just because signaling worked
+async fn connected(pc: &PeerConnection) -> Result<()> {
+    let deadline = Instant::now() + crate::CONNECT_WAIT;
+
+    loop {
+        match pc.connection_state() {
+            PeerConnectionState::Connected => return Ok(()),
+            PeerConnectionState::Failed | PeerConnectionState::Closed => break,
+            _ if Instant::now() >= deadline => break,
+            _ => tokio::time::sleep(Duration::from_millis(50)).await,
+        }
+    }
+
+    Err(Error::Unreachable)
 }
 
 /// the send side of `Chrome111.send()` for one audio track, then `produce`

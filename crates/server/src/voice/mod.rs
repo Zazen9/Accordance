@@ -88,8 +88,9 @@ impl Voice {
         worker
             .on_dead(|reason| {
                 tracing::error!("mediasoup worker died: {reason:?}");
-                // Routers belong to this worker. Exit and let Docker or another
-                // supervisor start the process again (docs/PLAN.md, server deployment).
+                // The process exits today, which restarts the container. The intended
+                // recovery is a new worker in this process and clients rejoining the
+                // call (docs/PLAN.md, server deployment).
                 std::process::exit(1);
             })
             .detach();

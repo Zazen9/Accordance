@@ -58,6 +58,13 @@ Always current: updated after every completed step, so work can resume from here
 session ends without warning (usage limits, crashes). Each step names what "done" means.
 Mark the step being worked on with **(in progress)**.
 
+- **Personal audio settings (in progress).** Settings → Audio saves microphone
+  processing choices locally and applies them on the next voice join. Desktop
+  uses a patched LiveKit binding to configure WebRTC's device audio track and
+  run the noise gate after microphone processing. Verify a two-client call
+  with speakers on Linux, including echo cancellation, noise suppression, mute,
+  and leaving and rejoining. Repeat on web, Windows, and macOS.
+
 - **Narrow chat text fix (2026-12-02): done in `main.css`, not yet seen in an AppImage.**
   Rebuild the AppImage and check that a message of several lines ending in a short line
   fills the chat's width.
@@ -200,6 +207,40 @@ Mark the step being worked on with **(in progress)**.
   taskbar and title-bar icon display on Wayland after registering the launcher
   and icon using the README's Linux AppImage instructions. Install and test the
   ARM64 artifact on an ARM64 desktop, including voice and screen sharing.
+  Verify the separate Linux system tray icon in a desktop session with a
+  StatusNotifierWatcher, including registration after the panel restarts.
+- **AppImage microphone (in progress).** The downloaded x64 artifact can load
+  both PulseAudio and ALSA on CachyOS. Intermittent capture is still unverified.
+  The next build reports a failed audio backend as a join error and logs
+  device recording startup failures. Compare a silent join's recording state
+  and selected input with a successful join using the same AppImage.
+- **Voice join reports success only once connected (2026-12-03): built, committed on `voice-fixes`.**
+  Join used to succeed when the voice port was unreachable, so the user appeared in the
+  channel with no sound. Desktop and web now wait up to 10 seconds, then leave and show
+  `Error::Unreachable`. The live test covers it on desktop; web is only compiled.
+  The reported AppImage problem is still not reproduced. A local CachyOS build is in
+  `target/accordance-voice-fix-x64.AppImage` (2026-12-03; for this computer only, see
+  the workflow for release builds). Next: run it here, join a call on the Unraid server, and note whether this error appears. If it does, check
+  the announced address and the voice port (UDP and TCP) at the server and router.
+  Not built: noticing a voice connection that fails during a call.
+  First run (2026-12-03): the voice page did not open on join and channels could not be
+  switched. No `voice:` status line was printed, so the join never finished; cause not
+  confirmed. Changed since: the page opens on click with “Joining voice…”, and setup
+  after `voice.join` fails after 25 seconds (`Error::TimedOut`). Port 40000/TCP on the
+  Unraid server answers from this computer; UDP is unknown. Next: rerun the rebuilt
+  AppImage and read the error shown.
+- **Server voice deadlock (found and fixed 2026-12-03, committed on `voice-fixes`, not deployed).** A
+  client whose media closed before it left voice (DTLS close notify) deadlocked the
+  mediasoup worker: the state callback dropped the transport on the worker thread. Every
+  later join then hung until a server restart, while chat and `/healthz` kept working.
+  `create_user_transport` now hands the cleanup to tokio. The live test reproduces it on
+  the old code and passed 3 of 3 runs on the new. This fits the user's report, but is not
+  confirmed on Unraid. Next: restart the container to clear it, retry the AppImage, then
+  publish and deploy a new server image.
+- **Crash on close under Wayland (found 2026-12-03, not fixed).** SIGSEGV when
+  `dioxus_native::launch_cfg` returns and drops wgpu's EGL instance: Mesa calls
+  libwayland (`wl_proxy_marshal`), probably after winit closed its connection. The
+  2026-12-02 AppImage has the same top frames, so it predates the voice fix.
 - New servers are seeded with the name “Accordance” (“Accordance Server” in
   the reference). Use disposable Rust data and Rust client tests for new checks.
 
@@ -1938,7 +1979,7 @@ is the latest stable; 0.8 is still alpha), Cargo workspace with the five crates.
 | Desktop audio through WebRTC's own platform audio device module, not `cpal` | libwebrtc 0.4.2 includes it (`acquire_platform_adm`, `create_device_audio_track`, ADM playout), so microphone, speakers, echo cancellation and noise suppression work as in Chrome. `cpal` was dropped. Tests use a pushed tone source and the synthetic device (playout off), which still decodes for measuring. |
 | Probe engine capabilities in a separate, short-lived PeerConnectionFactory | libwebrtc 0.4.2 bug: closing a PeerConnection whose audio transceiver was never negotiated stops every later receiver in that factory from decoding. Reproduced without mediasoup in `voice-engine/examples/loopback.rs`; negotiated PeerConnections are fine to close, so leave and rejoin work. |
 | Prove the risky parts first with prototypes | The mediasoup client port and desktop video display are the two things most likely to fail. |
-| A dead mediasoup worker ends the server process (2026-12-02) | Docker (`restart: unless-stopped`) or another supervisor starts the process again, which starts a new worker. Routers and transports belong to the worker, so the server does not respawn it in-process. Clients reconnect once the process is back. |
+| A dead mediasoup worker stays inside the server process (revised 2026-12-02) | The container stays up. The server starts a new worker and drops the broken calls. Each client rejoins voice on its own, and chat stays connected. The process still exits today; that container restart is only the fallback until this is built. |
 
 ## Roadmap
 
@@ -2464,13 +2505,12 @@ server. Standalone server binaries are also published for people who don't use D
   - a `/healthz` endpoint for the container health check.
 - **Unraid:** keep a Community Applications template, as `templates/accordance.xml` does
   in the current repository.
-- **Media worker recovery (decided 2026-12-02):** when the mediasoup worker dies, the
-  server process exits. Docker Compose uses `restart: unless-stopped`, so the container
-  starts again and brings up a new worker. A standalone binary needs the same kind of
-  supervisor outside the process. The server does not restart the worker itself.
-  Clients reconnect on their own after the process is back. Stopping the server on
-  purpose still needs the `SIGTERM` handling in `CLEANUP.md`, so a supervisor can shut
-  it down without waiting out the stop timeout.
+- **Media worker recovery (revised 2026-12-02):** a dead mediasoup worker should not
+  restart the container. The server replaces the worker in this process, tells everyone
+  the call dropped, and each client rejoins voice on its own. Chat and the websocket
+  stay up. The code still exits the process today, so Docker will restart the container
+  until that replacement exists. `restart: unless-stopped` remains the fallback for the
+  process itself dying.
 - **Data compatibility:** the server rewrite reuses the existing SQLite schema and
   migrations, so a current Accordance data volume should start under the Rust server
   unchanged. This gets a migration test before the first release.
@@ -2567,6 +2607,18 @@ quality if the stream falls back to 1080p30.
 
 ## Status log
 
+- 2026-12-03: Voice join waits for a media connection. `mic_stress` (new example) passed
+  16 of 16 joins in one process over every processing choice, muted and unmuted, with a
+  virtual microphone on PipeWire; 12 separate processes also all captured. Real
+  microphones, echo with speakers, the AppImage and the Unraid server were not tested.
+- Added Linux system tray registration to the Blitz client with the bundled
+  Accordance icon and re-registration when the tray watcher restarts.
+- Checked the downloaded x64 AppImage's host audio libraries and added
+  native microphone backend and recording-start diagnostics.
+- Added local microphone processing controls for web and desktop. Desktop
+  uses WebRTC echo cancellation and noise suppression and a capture-stage
+  noise gate. The web client uses browser processing and a Web Audio gate.
+
 - 2026-12-02: Fixed chat messages squeezed into a narrow column in the Blitz client.
   Parley 0.6.0 measures shrink-to-fit text by its last line; message text now stretches.
   A headless Blitz layout of the real stylesheet went from 27 px to 1564 px wide.
@@ -2580,6 +2632,9 @@ quality if the stream falls back to 1080p30.
 - 2026-12-02: Consolidated release handoffs and client feature checkpoints, and
   retired superseded resume labels and disposable setup notes.
 
+- 2026-12-02: Revised the same day's worker decision. A dead mediasoup worker should
+  be replaced in the server process, and each client rejoins the call. The container
+  stays up. The process still exits until that is built.
 - 2026-12-02: A dead mediasoup worker keeps ending the server process. Docker or another
   supervisor starts it again. No in-process worker restart.
 - 2026-12-02: Step 1 (retire the TypeScript path) is mostly done; paused before the

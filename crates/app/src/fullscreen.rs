@@ -45,6 +45,14 @@ pub fn escape_pressed() {
     ESCAPE.store(true, Ordering::Relaxed);
 }
 
+#[cfg(target_os = "linux")]
+pub fn activate_window() {
+    if let Some(window) = window() {
+        window.set_minimized(false);
+        window.focus_window();
+    }
+}
+
 /// whether Escape was pressed since `enter` or the last call
 pub fn take_escape() -> bool {
     ESCAPE.swap(false, Ordering::Relaxed)

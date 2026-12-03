@@ -358,12 +358,20 @@ impl VoiceRuntime {
         let weak: Weak<Self> = Arc::downgrade(self);
         let transport_id = transport.id();
 
+        // mediasoup calls this on its worker thread while it holds the transport's handlers,
+        // so dropping the transport here would deadlock the worker and every call with it
+        let tasks = tokio::runtime::Handle::current();
+
         transport
             .on_dtls_state_change(move |state| {
-                if matches!(state, DtlsState::Failed | DtlsState::Closed)
-                    && let Some(runtime) = weak.upgrade()
-                {
-                    runtime.remove_transport(user_id, producing, transport_id);
+                if matches!(state, DtlsState::Failed | DtlsState::Closed) {
+                    let weak = weak.clone();
+
+                    tasks.spawn(async move {
+                        if let Some(runtime) = weak.upgrade() {
+                            runtime.remove_transport(user_id, producing, transport_id);
+                        }
+                    });
                 }
             })
             .detach();
