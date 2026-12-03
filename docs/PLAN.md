@@ -72,6 +72,14 @@ Mark the step being worked on with **(in progress)**.
   and uninstall on the development PC. The jobs have not run. Next: run the jobs, test a share, then sign-in,
   chat and two-way sound, step 3 onward in
   [WINDOWS.md](WINDOWS.md). See also
+- **Windows x64 release checkpoint (2026-12-03).** The Windows capture scaffold
+  is present, but the client capability flag and native send path currently
+  enable screen capture only on Linux with VA-API. The Windows callback reads
+  frame dimensions without submitting pixels to libwebrtc. Next: run
+  `cargo build --locked --target x86_64-pc-windows-msvc -p app` on a native
+  Windows x64 runner from the shared `main` and `dev` baseline at `7c2805c`.
+  Record the first build or link failure, or launch the resulting client and
+  connect to the Rust Docker server. See
   [Windows x64 release checks](#windows-x64-release-checks).
 
 - **Linux close to tray (2026-12-03).** With a registered tray host, the window
