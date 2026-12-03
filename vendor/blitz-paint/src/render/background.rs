@@ -726,11 +726,8 @@ fn compute_background_size(
                 let x_ratio = container_w / bg_w;
                 let y_ratio = container_h / bg_h;
 
-                let ratio = if x_ratio < 1.0 || y_ratio < 1.0 {
-                    x_ratio.min(y_ratio)
-                } else {
-                    x_ratio.max(y_ratio)
-                };
+                // accordance-rs patch: upstream left bars when the image was the larger one
+                let ratio = x_ratio.max(y_ratio);
 
                 (bg_w * ratio, bg_h * ratio)
             }
@@ -741,11 +738,8 @@ fn compute_background_size(
                 let x_ratio = container_w / bg_w;
                 let y_ratio = container_h / bg_h;
 
-                let ratio = if x_ratio < 1.0 || y_ratio < 1.0 {
-                    x_ratio.max(y_ratio)
-                } else {
-                    x_ratio.min(y_ratio)
-                };
+                // accordance-rs patch: upstream cropped the image when it was the larger one
+                let ratio = x_ratio.min(y_ratio);
 
                 (bg_w * ratio, bg_h * ratio)
             }

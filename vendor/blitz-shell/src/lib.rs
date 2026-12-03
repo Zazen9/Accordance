@@ -65,8 +65,19 @@ pub(crate) fn call_window_event_hook(window: &Arc<Window>, event: &WindowEvent) 
     WINDOW_EVENT_HOOK.get().is_some_and(|hook| hook(window, event))
 }
 
+// accordance-rs patch: times a change until the next redraw is submitted (`ACCORDANCE_DEBUG_LIGHT`).
+static CHANGE_MARK: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+pub fn mark_change() {
+    *CHANGE_MARK.lock().unwrap() = Some(std::time::Instant::now());
+}
+
+pub(crate) fn take_change_mark() -> Option<std::time::Instant> {
+    CHANGE_MARK.lock().unwrap().take()
+}
+
 // accordance-rs patch: send tray commands to the UI event loop.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 #[derive(Clone, Copy, Debug)]
 pub enum TrayCommand {
     Show,
@@ -74,11 +85,11 @@ pub enum TrayCommand {
     Quit,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 static TRAY_PROXY: std::sync::OnceLock<EventLoopProxy<BlitzShellEvent>> =
     std::sync::OnceLock::new();
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub fn send_tray_command(command: TrayCommand) {
     if let Some(proxy) = TRAY_PROXY.get() {
         let _ = proxy.send_event(BlitzShellEvent::Tray(command));

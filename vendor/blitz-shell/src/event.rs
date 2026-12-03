@@ -10,7 +10,7 @@ use blitz_dom::net::Resource;
 #[derive(Debug, Clone)]
 pub enum BlitzShellEvent {
     // accordance-rs patch: tray actions are dispatched on the UI thread.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     Tray(crate::TrayCommand),
 
     Poll {

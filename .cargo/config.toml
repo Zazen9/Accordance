@@ -1,0 +1,4 @@
+# The prebuilt Windows libwebrtc uses Microsoft's static C++ runtime (/MT), so the rest of
+# the app must too. A RUSTFLAGS environment variable replaces this setting.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

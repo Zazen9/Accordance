@@ -17,8 +17,8 @@ pub struct BlitzApplication<Rend: WindowRenderer> {
 
 impl<Rend: WindowRenderer> BlitzApplication<Rend> {
     pub fn new(proxy: EventLoopProxy<BlitzShellEvent>) -> Self {
-        // accordance-rs patch: the tray is hosted on a separate D-Bus thread.
-        #[cfg(target_os = "linux")]
+        // accordance-rs patch: the tray is hosted on a separate thread.
+        #[cfg(any(target_os = "linux", windows))]
         let _ = crate::TRAY_PROXY.set(proxy.clone());
         BlitzApplication {
             windows: HashMap::new(),
@@ -97,7 +97,7 @@ impl<Rend: WindowRenderer> ApplicationHandler<BlitzShellEvent> for BlitzApplicat
         match event {
             // accordance-rs patch: keep the document alive while hidden; quit
             // through the same graceful window drop as a normal close.
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             BlitzShellEvent::Tray(command @ (crate::TrayCommand::Show | crate::TrayCommand::ShowIfHidden)) => {
                 for view in self.windows.values_mut() {
                     let visible = view.window.is_visible();
@@ -115,7 +115,7 @@ impl<Rend: WindowRenderer> ApplicationHandler<BlitzShellEvent> for BlitzApplicat
                     }
                 }
             }
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             BlitzShellEvent::Tray(crate::TrayCommand::Quit) => {
                 self.windows.clear();
                 _event_loop.exit();

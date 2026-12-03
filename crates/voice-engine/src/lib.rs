@@ -10,14 +10,14 @@
 mod native;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use native::{Voice, audio_devices, video_devices};
+pub use native::{Voice, audio_devices, screen_sources, video_devices};
 
 #[cfg(target_os = "linux")]
 mod share_audio;
 #[cfg(all(target_os = "linux", feature = "vaapi"))]
 mod vaapi;
 
-#[cfg(all(target_os = "linux", feature = "vaapi"))]
+#[cfg(any(target_os = "windows", all(target_os = "linux", feature = "vaapi")))]
 mod screen;
 
 #[cfg(all(target_os = "linux", feature = "camera"))]
@@ -51,9 +51,11 @@ const SETUP_WAIT: std::time::Duration = std::time::Duration::from_secs(25);
 const CONNECT_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// whether this build can send a screen share: the browser's `getDisplayMedia` on the
-/// web, and on Linux desktop the portal capture with the `vaapi` feature's H264 encoder
+/// web, on Linux desktop the portal capture with the `vaapi` feature's H264 encoder, and
+/// on Windows libwebrtc's capture and encoder
 pub const SCREEN_SHARE_SUPPORTED: bool = cfg!(any(
     target_arch = "wasm32",
+    target_os = "windows",
     all(target_os = "linux", feature = "vaapi")
 ));
 
@@ -63,6 +65,24 @@ pub const CAMERA_SUPPORTED: bool = cfg!(any(
     target_arch = "wasm32",
     all(target_os = "linux", feature = "camera")
 ));
+
+/// the app asks which screen or window to share, because the system does not
+pub const SCREEN_PICKER_IN_APP: bool = cfg!(target_os = "windows");
+
+/// a screen or window the user can share, where [`SCREEN_PICKER_IN_APP`]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScreenSource {
+    /// what to pass as [`VideoSendOptions::device`]
+    pub id: String,
+    pub name: String,
+    pub window: bool,
+}
+
+/// the web's and Linux's own pickers list the sources
+#[cfg(target_arch = "wasm32")]
+pub async fn screen_sources() -> Vec<ScreenSource> {
+    Vec::new()
+}
 
 /// a camera the user can pick
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -189,7 +209,8 @@ pub enum VideoInput {
     TestPattern,
     /// the desktop or a window, chosen in the system's share picker (on Linux the
     /// xdg-desktop-portal dialog, which opens when sending starts), scaled to fit inside
-    /// the requested size; needs H264 and the `vaapi` feature on Linux for now
+    /// the requested size; needs H264 and the `vaapi` feature on Linux. On Windows
+    /// [`VideoSendOptions::device`] names the source
     Screen,
     /// a webcam, [`VideoSendOptions::device`] or the first one; the camera picks its
     /// nearest size to the one asked for. Needs the `camera` feature on Linux desktop
@@ -221,7 +242,7 @@ pub struct VideoSendOptions {
     /// the encoder's bitrate ceiling
     pub max_bitrate_bps: Option<u64>,
     /// the camera for [`VideoInput::Camera`], a [`VideoDevice::id`]; `None` for the
-    /// default
+    /// default. On Windows, the [`ScreenSource::id`] for [`VideoInput::Screen`]
     pub device: Option<String>,
     /// libwebrtc falls back to another encoder when the requested one is unavailable;
     /// [`SentVideo::encoder`] says which one runs. With the `vaapi` feature on Linux,
@@ -355,6 +376,7 @@ pub(crate) fn mic_codec_options() -> CodecOptions {
 }
 
 /// music and game sound: stereo, as the server's Opus codec offers
+#[cfg(any(target_arch = "wasm32", target_os = "linux"))]
 pub(crate) fn screen_audio_codec_options() -> CodecOptions {
     CodecOptions {
         opus_stereo: Some(true),
