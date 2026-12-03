@@ -16,6 +16,8 @@
 
 #pragma once
 
+#include <atomic>
+
 #include "api/environment/environment_factory.h"
 #include "api/peer_connection_interface.h"
 #include "api/scoped_refptr.h"
@@ -35,7 +37,7 @@ class VideoEncoderFactory;
 std::shared_ptr<PeerConnectionFactory>
 create_peer_connection_factory_with_microphone(bool echo_cancellation,
                                                bool noise_suppression,
-                                               bool noise_gate);
+                                               float gate_power);
 }  // namespace livekit_ffi
 #include "webrtc-sys/src/peer_connection_factory.rs.h"
 
@@ -50,7 +52,12 @@ webrtc::PeerConnectionInterface::RTCConfiguration to_native_rtc_configuration(
 struct MicrophoneProcessing {
   bool echo_cancellation = true;
   bool noise_suppression = true;
-  bool noise_gate = false;
+  bool meter = false;
+};
+
+struct MicrophoneGateState {
+  std::atomic<float> input_power{0.0f};
+  std::atomic<float> threshold_power{0.0f};
 };
 
 class PeerConnectionFactory {
@@ -93,6 +100,8 @@ class PeerConnectionFactory {
   std::shared_ptr<RtcRuntime> rtc_runtime() const { return rtc_runtime_; }
   std::shared_ptr<AudioDeviceController> audio_device() const;
   bool zero_playout_delay_enabled() const;
+  void set_microphone_gate(float power) const;
+  float microphone_input_power() const;
 
  private:
   // Declaration order matters: rtc_runtime_ must be declared before
@@ -108,6 +117,7 @@ class PeerConnectionFactory {
   const VideoEncoderFactory* video_encoder_factory_ = nullptr;
   webrtc::Environment env_;
   const MicrophoneProcessing microphone_;
+  std::shared_ptr<MicrophoneGateState> microphone_gate_;
 };
 
 std::shared_ptr<PeerConnectionFactory> create_peer_connection_factory();

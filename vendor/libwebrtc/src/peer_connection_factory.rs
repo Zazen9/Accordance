@@ -103,14 +103,24 @@ impl PeerConnectionFactory {
 
     /// Creates a native factory with processing options for device microphone tracks.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn with_microphone(echo_cancellation: bool, noise_suppression: bool, noise_gate: bool) -> Self {
+    pub fn with_microphone(echo_cancellation: bool, noise_suppression: bool, gate_power: f32) -> Self {
         Self {
             handle: imp_pcf::PeerConnectionFactory::with_microphone(
                 echo_cancellation,
                 noise_suppression,
-                noise_gate,
+                gate_power,
             ),
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn set_microphone_gate(&self, power: f32) {
+        self.handle.set_microphone_gate(power);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn microphone_input_power(&self) -> f32 {
+        self.handle.microphone_input_power()
     }
 
     pub fn create_peer_connection(

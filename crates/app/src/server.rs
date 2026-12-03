@@ -308,6 +308,10 @@ pub fn ServerView(
                             .peek()
                             .get(&message.channel_id)
                             .is_some_and(|dm| message.created_at > dm.last_message_at);
+                        #[cfg(all(feature = "native", target_os = "linux"))]
+                        if advances && message.user_id != own_id {
+                            crate::tray::notify_direct_message();
+                        }
                         if advances
                             && let Some(conversation) =
                                 conversations.write().get_mut(&message.channel_id)
@@ -603,6 +607,7 @@ pub fn ServerView(
 
             match joined {
                 Ok(joined) => {
+                    joined.set_microphone_gate(preferences.peek().microphone);
                     error.set(None);
                     voice.set(Some(Rc::new(joined)));
                     current_channel.set(Some(channel_id));
@@ -910,179 +915,181 @@ pub fn ServerView(
     rsx! {
         div { class: "workspace",
             aside { class: "sidebar", aria_label: "Server navigation",
-                div { class: "server-name",
-                    crate::brand::ServerEmblem { logo_url: branding.read().logo_url.clone(), size: 40 }
-                    div { class: "server-name-text",
-                        if crate::server_picker::SUPPORTED {
-                            button {
-                                class: "server-switch",
-                                title: "Switch server",
-                                aria_expanded: server_menu(),
-                                onclick: move |_| server_menu.toggle(),
-                                h2 { "{branding.read().name}" }
-                                Svg {
-                                    icon: if server_menu() { Icon::ChevronUp } else { Icon::ChevronDown },
-                                    size: 16,
-                                }
-                            }
-                        } else {
-                            h2 { "{branding.read().name}" }
-                        }
-                        button {
-                            class: "profile-name",
-                            title: "Edit display name",
-                            aria_label: "Edit display name",
-                            onclick: move |_| dialog.set(Some(Dialog::Profile)),
-                            "Signed in as {name_of(own_id)}"
-                        }
-                    }
-                    button {
-                        class: if matches!(view(), View::Settings(_)) { "icon-button selected" } else { "icon-button" },
-                        aria_label: "Settings",
-                        title: "Settings",
-                        aria_pressed: matches!(view(), View::Settings(_)),
-                        onclick: move |_| view.set(View::Settings(crate::settings::SettingsPage::Appearance)),
-                        Svg { icon: Icon::Gear }
-                    }
-                    button {
-                        class: "icon-button",
-                        aria_label: "Sign out",
-                        title: "Sign out",
-                        onclick: move |_| on_sign_out.call(()),
-                        Svg { icon: Icon::SignOut }
-                    }
-                }
-                if server_menu() {
-                    crate::server_picker::ServerMenu {
-                        current: connection.session.server().as_str().to_owned(),
-                        in_call: current_channel().is_some(),
-                        on_action: on_server,
-                        on_close: move |_| server_menu.set(false),
-                    }
-                }
-                if can_claim || claim_pending() {
-                    ClaimServer {
-                        pending: claim_pending,
-                        connection: connection.clone(),
-                        on_claim: {
-                            let updated = connection.clone();
-                            move |_| {
-                                let original = updated.clone();
-                                let mut updated = original.clone();
-                                let server = Rc::make_mut(&mut updated.server);
-                                server.can_claim_ownership = false;
-                                if let Some(member) = server.users.iter_mut().find(|member| member.id == own_id) {
-                                    member.role_ids.push(OWNER_ROLE_ID);
-                                }
-                                claimed.set(Some((original, updated)));
-                                view.set(View::Settings(crate::settings::SettingsPage::Overview));
-                            }
-                        },
-                    }
-                }
-                if !text_channels.is_empty() {
-                    section {
-                        h3 { "Text channels" }
-                        for channel in text_channels {
-                            button {
-                                key: "{channel.id}",
-                                class: if view() == View::Text(channel.id) { "row selected" } else { "row" },
-                                aria_current: if view() == View::Text(channel.id) { "page" } else { "false" },
-                                onclick: move |_| view.set(View::Text(channel.id)),
-                                Svg { icon: Icon::Hash }
-                                span { "{channel.name}" }
-                            }
-                        }
-                    }
-                }
-                if dms_enabled && !dm_list.is_empty() {
-                    section {
-                        h3 { "Direct messages" }
-                        for dm in dm_list {
-                            button {
-                                key: "{dm.channel_id}",
-                                class: if view() == View::DirectMessage(dm.channel_id, dm.user_id) { "row selected" } else { "row" },
-                                onclick: move |_| view.set(View::DirectMessage(dm.channel_id, dm.user_id)),
-                                {member_name(dm.user_id)}
-                            }
-                        }
-                    }
-                }
-                section {
-                    button {
-                        class: "row",
-                        aria_expanded: show_members(),
-                        onclick: move |_| show_members.toggle(),
-                        "Server members"
-                    }
-                    if show_members() {
-                        for member in member_list {
-                            if dms_enabled && member.id != own_id {
+                div { class: "sidebar-navigation",
+                    div { class: "server-name",
+                        crate::brand::ServerEmblem { logo_url: branding.read().logo_url.clone(), size: 40 }
+                        div { class: "server-name-text",
+                            if crate::server_picker::SUPPORTED {
                                 button {
-                                    key: "{member.id}",
-                                    class: "row",
-                                    disabled: opening_dm(),
-                                    title: "Open direct message",
-                                    onclick: {
-                                        let mut open_dm = open_dm.clone();
-                                        move |_| open_dm(member.id)
-                                    },
-                                    "{member.name}"
+                                    class: "server-switch",
+                                    title: "Switch server",
+                                    aria_expanded: server_menu(),
+                                    onclick: move |_| server_menu.toggle(),
+                                    h2 { "{branding.read().name}" }
+                                    Svg {
+                                        icon: if server_menu() { Icon::ChevronUp } else { Icon::ChevronDown },
+                                        size: 16,
+                                    }
                                 }
                             } else {
-                                div { key: "{member.id}", class: "row", "{member.name}" }
+                                h2 { "{branding.read().name}" }
+                            }
+                            button {
+                                class: "profile-name",
+                                title: "Edit display name",
+                                aria_label: "Edit display name",
+                                onclick: move |_| dialog.set(Some(Dialog::Profile)),
+                                "Signed in as {name_of(own_id)}"
+                            }
+                        }
+                        button {
+                            class: if matches!(view(), View::Settings(_)) { "icon-button selected" } else { "icon-button" },
+                            aria_label: "Settings",
+                            title: "Settings",
+                            aria_pressed: matches!(view(), View::Settings(_)),
+                            onclick: move |_| view.set(View::Settings(crate::settings::SettingsPage::Appearance)),
+                            Svg { icon: Icon::Gear }
+                        }
+                        button {
+                            class: "icon-button",
+                            aria_label: "Sign out",
+                            title: "Sign out",
+                            onclick: move |_| on_sign_out.call(()),
+                            Svg { icon: Icon::SignOut }
+                        }
+                    }
+                    if server_menu() {
+                        crate::server_picker::ServerMenu {
+                            current: connection.session.server().as_str().to_owned(),
+                            in_call: current_channel().is_some(),
+                            on_action: on_server,
+                            on_close: move |_| server_menu.set(false),
+                        }
+                    }
+                    if can_claim || claim_pending() {
+                        ClaimServer {
+                            pending: claim_pending,
+                            connection: connection.clone(),
+                            on_claim: {
+                                let updated = connection.clone();
+                                move |_| {
+                                    let original = updated.clone();
+                                    let mut updated = original.clone();
+                                    let server = Rc::make_mut(&mut updated.server);
+                                    server.can_claim_ownership = false;
+                                    if let Some(member) = server.users.iter_mut().find(|member| member.id == own_id) {
+                                        member.role_ids.push(OWNER_ROLE_ID);
+                                    }
+                                    claimed.set(Some((original, updated)));
+                                    view.set(View::Settings(crate::settings::SettingsPage::Overview));
+                                }
+                            },
+                        }
+                    }
+                    if !text_channels.is_empty() {
+                        section {
+                            h3 { "Text channels" }
+                            for channel in text_channels {
+                                button {
+                                    key: "{channel.id}",
+                                    class: if view() == View::Text(channel.id) { "row selected" } else { "row" },
+                                    aria_current: if view() == View::Text(channel.id) { "page" } else { "false" },
+                                    onclick: move |_| view.set(View::Text(channel.id)),
+                                    Svg { icon: Icon::Hash }
+                                    span { "{channel.name}" }
+                                }
                             }
                         }
                     }
-                }
-                section {
-                    h3 { "Voice channels" }
-                    if voice_channels.is_empty() {
-                        p { class: "secondary row", "No voice channels." }
-                    }
-                    for channel in voice_channels {
-                        div { key: "{channel.id}",
-                            button {
-                                class: if current_channel() == Some(channel.id) && view() == View::Voice { "row selected" } else { "row" },
-                                disabled: busy(),
-                                onclick: {
-                                    let join = join.clone();
-                                    move |_| {
-                                        if current_channel() == Some(channel.id) {
-                                            view.set(View::Voice);
-                                        } else {
-                                            restore_mic.set(None);
-                                            spawn(join(channel.id, JoinState::default()));
-                                        }
-                                    }
-                                },
-                                Svg { icon: Icon::Speaker }
-                                span { "{channel.name}" }
+                    if dms_enabled && !dm_list.is_empty() {
+                        section {
+                            h3 { "Direct messages" }
+                            for dm in dm_list {
+                                button {
+                                    key: "{dm.channel_id}",
+                                    class: if view() == View::DirectMessage(dm.channel_id, dm.user_id) { "row selected" } else { "row" },
+                                    onclick: move |_| view.set(View::DirectMessage(dm.channel_id, dm.user_id)),
+                                    {member_name(dm.user_id)}
+                                }
                             }
-                            ul { class: "voice-members",
-                                for (user_id, state) in presence.read().get(&channel.id).cloned().unwrap_or_default() {
-                                    li {
-                                        key: "{user_id}",
-                                        class: if speaking.read().contains(&user_id) && !state.mic_muted { "member speaking" } else { "member" },
-                                        crate::voice::Avatar {
-                                            user_id,
-                                            name: name_of(user_id),
-                                            url: members
-                                                .read()
-                                                .get(&user_id)
-                                                .and_then(|member| member.avatar.as_ref())
-                                                .map(|file| connection.session.message_file_url(file)),
-                                            size: "tiny",
+                        }
+                    }
+                    section {
+                        button {
+                            class: "row",
+                            aria_expanded: show_members(),
+                            onclick: move |_| show_members.toggle(),
+                            "Server members"
+                        }
+                        if show_members() {
+                            for member in member_list {
+                                if dms_enabled && member.id != own_id {
+                                    button {
+                                        key: "{member.id}",
+                                        class: "row",
+                                        disabled: opening_dm(),
+                                        title: "Open direct message",
+                                        onclick: {
+                                            let mut open_dm = open_dm.clone();
+                                            move |_| open_dm(member.id)
+                                        },
+                                        "{member.name}"
+                                    }
+                                } else {
+                                    div { key: "{member.id}", class: "row", "{member.name}" }
+                                }
+                            }
+                        }
+                    }
+                    section {
+                        h3 { "Voice channels" }
+                        if voice_channels.is_empty() {
+                            p { class: "secondary row", "No voice channels." }
+                        }
+                        for channel in voice_channels {
+                            div { key: "{channel.id}",
+                                button {
+                                    class: if current_channel() == Some(channel.id) && view() == View::Voice { "row selected" } else { "row" },
+                                    disabled: busy(),
+                                    onclick: {
+                                        let join = join.clone();
+                                        move |_| {
+                                            if current_channel() == Some(channel.id) {
+                                                view.set(View::Voice);
+                                            } else {
+                                                restore_mic.set(None);
+                                                spawn(join(channel.id, JoinState::default()));
+                                            }
                                         }
-                                        span { class: "member-name", "{name_of(user_id)}" }
-                                        if state.sharing_screen {
-                                            span { title: "Sharing screen", Svg { icon: Icon::Monitor, size: 14 } }
-                                        }
-                                        if state.mic_muted {
-                                            span { title: "Muted", Svg { icon: Icon::MicOff, size: 14 } }
-                                        }
-                                        if state.sound_muted {
-                                            span { title: "Deafened", Svg { icon: Icon::HeadphonesOff, size: 14 } }
+                                    },
+                                    Svg { icon: Icon::Speaker }
+                                    span { "{channel.name}" }
+                                }
+                                ul { class: "voice-members",
+                                    for (user_id, state) in presence.read().get(&channel.id).cloned().unwrap_or_default() {
+                                        li {
+                                            key: "{user_id}",
+                                            class: if speaking.read().contains(&user_id) && !state.mic_muted { "member speaking" } else { "member" },
+                                            crate::voice::Avatar {
+                                                user_id,
+                                                name: name_of(user_id),
+                                                url: members
+                                                    .read()
+                                                    .get(&user_id)
+                                                    .and_then(|member| member.avatar.as_ref())
+                                                    .map(|file| connection.session.message_file_url(file)),
+                                                size: "tiny",
+                                            }
+                                            span { class: "member-name", "{name_of(user_id)}" }
+                                            if state.sharing_screen {
+                                                span { title: "Sharing screen", Svg { icon: Icon::Monitor, size: 14 } }
+                                            }
+                                            if state.mic_muted {
+                                                span { title: "Muted", Svg { icon: Icon::MicOff, size: 14 } }
+                                            }
+                                            if state.sound_muted {
+                                                span { title: "Deafened", Svg { icon: Icon::HeadphonesOff, size: 14 } }
+                                            }
                                         }
                                     }
                                 }
@@ -1159,6 +1166,7 @@ pub fn ServerView(
                             channels,
                             categories,
                             page,
+                            voice,
                             on_page: move |page| view.set(View::Settings(page)),
                             branding: branding.read().clone(),
                             on_edit_branding: move |_| branding_open.set(true),

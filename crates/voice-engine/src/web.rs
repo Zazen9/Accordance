@@ -297,6 +297,7 @@ struct Inner {
     mic_source: MediaStreamAudioSourceNode,
     /// the latest level of what is sent; a muted (disabled) track measures silence
     mic_level: Rc<Cell<f32>>,
+    mic_input_level: Rc<Cell<f32>>,
     receiving: AsyncMutex<Receiving>,
     /// the latest audio level (RMS, 0 to 1) heard from each remote user
     levels: Rc<RefCell<HashMap<i64, f32>>>,
@@ -433,6 +434,17 @@ impl Voice {
         let (mic_source, mic_analyser) = analyse(&context, &capture.send_track)?;
         let mic_level = Rc::new(Cell::new(0.0));
 
+        let raw_meter = capture
+            .microphone
+            .as_ref()
+            .map(|track| analyse(&context, track))
+            .transpose()?;
+        let mic_input_level = if raw_meter.is_some() {
+            Rc::new(Cell::new(0.0))
+        } else {
+            Rc::clone(&mic_level)
+        };
+
         let consumer_transport = session.create_consumer_transport().await?;
         let receiving = Receiving {
             pc: new_peer_connection()?,
@@ -450,6 +462,7 @@ impl Voice {
             capture,
             mic_source,
             mic_level: Rc::clone(&mic_level),
+            mic_input_level: Rc::clone(&mic_input_level),
             receiving: AsyncMutex::new(receiving),
             levels: Rc::new(RefCell::new(HashMap::new())),
             sound_muted: Cell::new(options.sound_muted),
@@ -464,6 +477,13 @@ impl Voice {
             inner: Rc::clone(&inner),
             tasks: vec![mic_meter],
         };
+
+        if let Some((source, analyser)) = raw_meter {
+            voice.tasks.push(spawn(async move {
+                let _source = source;
+                measure(analyser, move |value| mic_input_level.set(value)).await;
+            }));
+        }
 
         // channel scoped, so opened after voice.join, and before reading who already
         // produces so nothing slips between the two
@@ -587,6 +607,20 @@ impl Voice {
     }
 
     /// the latest level (RMS, 0 to 1) of what this client sends; 0 while muted
+    pub fn microphone_input_level(&self) -> f32 {
+        if self.inner.capture.send_track.enabled() {
+            self.inner.mic_input_level.get()
+        } else {
+            0.0
+        }
+    }
+
+    pub fn set_microphone_gate(&self, settings: MicrophoneSettings) {
+        if let Some(threshold) = &self.inner.capture.gate_threshold {
+            threshold.set_value(settings.gate_power());
+        }
+    }
+
     pub fn mic_level(&self) -> f32 {
         self.inner.mic_level.get()
     }
@@ -818,6 +852,7 @@ struct AudioCapture {
     send_track: MediaStreamTrack,
     /// The original microphone track when the noise gate supplies the send track.
     microphone: Option<MediaStreamTrack>,
+    gate_threshold: Option<web_sys::AudioParam>,
     tone: Option<OscillatorNode>,
 }
 
@@ -848,7 +883,8 @@ extern "C" {
     async fn gate_microphone(
         context: &AudioContext,
         stream: &MediaStream,
-    ) -> std::result::Result<MediaStreamTrack, JsValue>;
+        threshold: f32,
+    ) -> std::result::Result<Array, JsValue>;
 }
 
 fn media_devices() -> Result<web_sys::MediaDevices> {
@@ -877,6 +913,7 @@ pub fn microphone_controls() -> MicrophoneSettings {
         noise_gate: devices.is_some() && supports_noise_gate(),
         echo_cancellation: supports("echoCancellation"),
         voice_isolation: supports("voiceIsolation") || supports("noiseSuppression"),
+        ..MicrophoneSettings::default()
     }
 }
 
@@ -922,12 +959,21 @@ async fn input_track(context: &AudioContext, options: &VoiceOptions) -> Result<A
             let mut capture = AudioCapture {
                 send_track: first_audio_track(&stream)?,
                 microphone: None,
+                gate_threshold: None,
                 tone: None,
             };
-            if settings.noise_gate && supports_noise_gate() {
+            if supports_noise_gate() {
                 // The capture owns the raw track even if worklet setup fails or is cancelled.
-                let gated = gate_microphone(context, &stream).await.map_err(webrtc)?;
-                capture.microphone = Some(std::mem::replace(&mut capture.send_track, gated));
+                match gate_microphone(context, &stream, settings.gate_power()).await {
+                    Ok(gate) => {
+                        let track = gate.get(0).dyn_into::<MediaStreamTrack>().map_err(webrtc)?;
+                        capture.gate_threshold = Some(gate.get(1).dyn_into().map_err(webrtc)?);
+                        capture.microphone =
+                            Some(std::mem::replace(&mut capture.send_track, track));
+                    }
+                    Err(error) if settings.noise_gate => return Err(webrtc(error)),
+                    Err(_) => {}
+                }
             }
             Ok(capture)
         }
@@ -946,6 +992,7 @@ async fn input_track(context: &AudioContext, options: &VoiceOptions) -> Result<A
             Ok(AudioCapture {
                 send_track: first_audio_track(&destination.stream())?,
                 microphone: None,
+                gate_threshold: None,
                 tone: Some(oscillator),
             })
         }

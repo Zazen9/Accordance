@@ -46,6 +46,7 @@ use mediasoup_signaling::{Device, RecvHandler, SendHandler, TransportParameters}
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     f32::consts::TAU,
+    net::IpAddr,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -127,10 +128,54 @@ fn new_peer_connection(factory: &PeerConnectionFactory) -> Result<PeerConnection
         .map_err(webrtc)
 }
 
-fn transport_parameters(options: &TransportOptions) -> Result<TransportParameters> {
-    let value = serde_json::to_value(options).map_err(webrtc)?;
+async fn transport_parameters(options: &TransportOptions) -> TransportParameters {
+    let mut candidates = Vec::new();
+    let mut resolved = HashMap::new();
+    for candidate in options.ice_candidates.as_array().into_iter().flatten() {
+        let address = candidate["address"]
+            .as_str()
+            .or_else(|| candidate["ip"].as_str());
+        let Some(host) = address.filter(|address| address.parse::<IpAddr>().is_err()) else {
+            candidates.push(candidate.clone());
+            continue;
+        };
 
-    Ok(TransportParameters::from_json(&value))
+        // libwebrtc can fail ICE with a hostname embedded in the SDP. Resolve it
+        // on the client so split DNS and changes to the public address still work.
+        if !resolved.contains_key(host) {
+            let addresses =
+                tokio::time::timeout(Duration::from_secs(2), tokio::net::lookup_host((host, 0)))
+                    .await;
+            let mut ips = Vec::new();
+            if let Ok(Ok(addresses)) = addresses {
+                for address in addresses {
+                    if !ips.contains(&address.ip()) {
+                        ips.push(address.ip());
+                    }
+                }
+            }
+            resolved.insert(host, ips);
+        }
+
+        let ips = &resolved[host];
+        if ips.is_empty() {
+            // Allow libwebrtc to try names the OS resolver does not support.
+            candidates.push(candidate.clone());
+        }
+        for ip in ips {
+            let mut candidate = candidate.clone();
+            let ip = serde_json::Value::String(ip.to_string());
+            candidate["ip"] = ip.clone();
+            candidate["address"] = ip;
+            candidates.push(candidate);
+        }
+    }
+
+    TransportParameters {
+        ice_parameters: options.ice_parameters.clone(),
+        ice_candidates: serde_json::Value::Array(candidates),
+        dtls_parameters: options.dtls_parameters.clone(),
+    }
 }
 
 /// an offer from a throwaway PeerConnection with an audio and a video transceiver, which is
@@ -420,7 +465,7 @@ impl Voice {
             AudioInput::Microphone => PeerConnectionFactory::with_microphone(
                 microphone.echo_cancellation,
                 microphone.voice_isolation,
-                microphone.noise_gate,
+                microphone.gate_power(),
             ),
             AudioInput::Tone { .. } => PeerConnectionFactory::default(),
         });
@@ -507,7 +552,7 @@ impl Voice {
         let consumer_transport = session.create_consumer_transport().await?;
         let receiving = Receiving {
             pc: new_peer_connection(factory)?,
-            handler: RecvHandler::new(transport_parameters(&consumer_transport)?),
+            handler: RecvHandler::new(transport_parameters(&consumer_transport).await),
             consumers: HashMap::new(),
         };
 
@@ -791,6 +836,21 @@ impl Voice {
             .and_then(|meter| meter.latest.clone())
     }
 
+    /// RMS after microphone processing and before the noise gate.
+    pub fn microphone_input_level(&self) -> f32 {
+        if self.inner.send_track.enabled() {
+            self.inner.factory.microphone_input_power().sqrt()
+        } else {
+            0.0
+        }
+    }
+
+    pub fn set_microphone_gate(&self, settings: crate::MicrophoneSettings) {
+        self.inner
+            .factory
+            .set_microphone_gate(settings.gate_power());
+    }
+
     /// the latest level (0 to 1) of what this client sends; 0 while muted. This is
     /// WebRTC's own audio level, which follows the peaks, so it reads a little above the
     /// RMS of [`Voice::levels`] (0.30 against 0.21 for a 0.3 sine)
@@ -987,7 +1047,7 @@ async fn start_sending(
     tone: &mut AbortOnDrop,
 ) -> Result<(PeerConnection, RtcAudioTrack, Sending)> {
     let transport = session.create_producer_transport().await?;
-    let mut handler = SendHandler::new(transport_parameters(&transport)?);
+    let mut handler = SendHandler::new(transport_parameters(&transport).await);
     let pc = new_peer_connection(factory)?;
 
     let track = match options.input {

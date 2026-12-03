@@ -16,7 +16,7 @@ use accordance_api::{
 };
 use dioxus::prelude::*;
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, rc::Rc, time::Duration};
 
 /// every member by id, kept live by the workspace (role changes arrive as user updates)
 pub type Members = Signal<BTreeMap<i64, PublicUser>>;
@@ -116,6 +116,7 @@ pub fn SettingsView(
     channels: Channels,
     categories: Categories,
     page: SettingsPage,
+    voice: Signal<Option<Rc<voice_engine::Voice>>>,
     on_page: EventHandler<SettingsPage>,
     branding: Branding,
     on_edit_branding: EventHandler<()>,
@@ -185,7 +186,7 @@ pub fn SettingsView(
                         ProfilePage { connection: connection.clone(), members, on_edit_profile }
                     },
                     SettingsPage::Appearance => rsx! { crate::appearance::AppearancePage {} },
-                    SettingsPage::Audio => rsx! { AudioPage {} },
+                    SettingsPage::Audio => rsx! { AudioPage { voice } },
                     SettingsPage::Overview => rsx! {
                         OverviewPage { connection: connection.clone(), branding, on_edit_branding }
                     },
@@ -218,7 +219,7 @@ pub fn SettingsView(
 }
 
 #[component]
-fn AudioPage() -> Element {
+fn AudioPage(voice: Signal<Option<Rc<voice_engine::Voice>>>) -> Element {
     let mut preferences = use_context::<Signal<crate::prefs::Preferences>>();
     let microphone = preferences.read().microphone;
     let supported = voice_engine::microphone_controls();
@@ -232,21 +233,29 @@ fn AudioPage() -> Element {
         section { class: "appearance-settings", aria_label: "Audio",
             h2 { "Audio" }
             if cfg!(target_arch = "wasm32") {
-                p { class: "secondary", "Saved in this browser. Changes apply the next time you join a voice channel." }
+                p { class: "secondary", "Saved in this browser. Echo cancellation and voice isolation apply the next time you join voice." }
             } else {
-                p { class: "secondary", "Saved on this device. Changes apply the next time you join a voice channel." }
+                p { class: "secondary", "Saved on this device. Echo cancellation and voice isolation apply the next time you join voice." }
             }
             div { class: "settings-card switch-list",
                 AudioSwitch {
                     label: "Noise gate",
-                    help: "Silences the microphone when input drops below −48 dBFS.",
+                    help: "Silences the microphone when input drops below the threshold.",
                     checked: microphone.noise_gate,
                     supported: supported.noise_gate,
                     on_change: move |checked| {
                         let mut current = preferences.write();
                         current.microphone.noise_gate = checked;
                         current.save();
+                        let settings = current.microphone;
+                        drop(current);
+                        if let Some(voice) = voice.peek().as_ref() {
+                            voice.set_microphone_gate(settings);
+                        }
                     },
+                }
+                if supported.noise_gate {
+                    NoiseGateThreshold { voice }
                 }
                 AudioSwitch {
                     label: "Acoustic echo cancellation",
@@ -276,6 +285,106 @@ fn AudioPage() -> Element {
 }
 
 #[component]
+fn NoiseGateThreshold(voice: Signal<Option<Rc<voice_engine::Voice>>>) -> Element {
+    use dioxus::html::input_data::MouseButton;
+    use voice_engine::{MAX_GATE_DBFS, MIN_GATE_DBFS};
+
+    const STEP: i32 = 3;
+    let mut preferences = use_context::<Signal<crate::prefs::Preferences>>();
+    let threshold = preferences
+        .read()
+        .microphone
+        .gate_threshold_dbfs
+        .clamp(MIN_GATE_DBFS, MAX_GATE_DBFS);
+    let joined = voice.read().is_some();
+    let mut input = use_signal(|| MIN_GATE_DBFS);
+    use_future(move || async move {
+        loop {
+            let level = voice
+                .peek()
+                .as_ref()
+                .map_or(0.0, |voice| voice.microphone_input_level());
+            let dbfs = (20.0 * level.log10()).round() as i32;
+            let dbfs = dbfs.clamp(MIN_GATE_DBFS, MAX_GATE_DBFS);
+            if dbfs != *input.peek() {
+                input.set(dbfs);
+            }
+            crate::sleep(Duration::from_millis(100)).await;
+        }
+    });
+
+    let mut set_threshold = move |dbfs: i32| {
+        let dbfs = dbfs.clamp(MIN_GATE_DBFS, MAX_GATE_DBFS);
+        if preferences.peek().microphone.gate_threshold_dbfs == dbfs {
+            return;
+        }
+        let mut current = preferences.write();
+        current.microphone.gate_threshold_dbfs = dbfs;
+        current.save();
+        let settings = current.microphone;
+        drop(current);
+        if let Some(voice) = voice.peek().as_ref() {
+            voice.set_microphone_gate(settings);
+        }
+    };
+    let selected = ((threshold - MIN_GATE_DBFS + STEP / 2) / STEP) * STEP + MIN_GATE_DBFS;
+    let input = input();
+    rsx! {
+        div { class: "gate-threshold",
+            div { class: "gate-labels",
+                strong { "Gate threshold" }
+                span { "{threshold} dBFS" }
+            }
+            div {
+                class: "gate-slider",
+                role: "slider",
+                tabindex: "0",
+                aria_label: "Noise gate threshold",
+                aria_valuemin: "{MIN_GATE_DBFS}",
+                aria_valuemax: "{MAX_GATE_DBFS}",
+                aria_valuenow: "{threshold}",
+                aria_valuetext: "{threshold} dBFS",
+                onkeydown: move |event| {
+                    let value = match event.key() {
+                        Key::ArrowLeft | Key::ArrowDown => threshold - STEP,
+                        Key::ArrowRight | Key::ArrowUp => threshold + STEP,
+                        Key::Home => MIN_GATE_DBFS,
+                        Key::End => MAX_GATE_DBFS,
+                        _ => return,
+                    };
+                    event.prevent_default();
+                    set_threshold(value);
+                },
+                for dbfs in (MIN_GATE_DBFS..=MAX_GATE_DBFS).step_by(STEP as usize) {
+                    span {
+                        key: "{dbfs}",
+                        class: if dbfs == selected { "gate-step selected" } else { "gate-step" },
+                        "data-level": joined && input > MIN_GATE_DBFS && dbfs <= input,
+                        onclick: move |_| set_threshold(dbfs),
+                        onmousemove: move |event| {
+                            if event.held_buttons().contains(MouseButton::Primary) {
+                                set_threshold(dbfs);
+                            }
+                        },
+                    }
+                }
+            }
+            div { class: "gate-labels secondary",
+                span { "{MIN_GATE_DBFS}" }
+                if joined && input > MIN_GATE_DBFS {
+                    span { "Input {input} dBFS" }
+                } else if joined {
+                    span { "Input ≤ {MIN_GATE_DBFS} dBFS" }
+                } else {
+                    span { "Join voice to see input" }
+                }
+                span { "{MAX_GATE_DBFS}" }
+            }
+        }
+    }
+}
+
+#[component]
 fn AudioSwitch(
     label: &'static str,
     help: &'static str,
@@ -289,7 +398,7 @@ fn AudioSwitch(
                 r#type: "checkbox",
                 checked,
                 disabled: !supported,
-                onchange: move |event| on_change.call(event.checked()),
+                oninput: move |event| on_change.call(event.checked()),
             }
             span { class: "switch-text",
                 strong { "{label}" }

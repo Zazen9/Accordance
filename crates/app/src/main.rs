@@ -204,48 +204,56 @@ fn main() {
             window.with_name(env!("CARGO_BIN_NAME"), env!("CARGO_BIN_NAME"))
         };
 
-        blitz_shell::set_window_event_hook(Box::new(move |window, event| match event {
-            WindowEvent::KeyboardInput { event, .. }
-                if event.state == ElementState::Pressed
-                    && event.logical_key == Key::Named(NamedKey::Escape) =>
-            {
-                fullscreen::escape_pressed();
-            }
-            WindowEvent::Resized(size) => {
-                fullscreen::remember(window);
-                // a full-screen share is not the size to reopen at
-                if window.fullscreen().is_some() {
-                    return;
+        blitz_shell::set_window_event_hook(Box::new(move |window, event| {
+            match event {
+                WindowEvent::KeyboardInput { event, .. }
+                    if event.state == ElementState::Pressed
+                        && event.logical_key == Key::Named(NamedKey::Escape) =>
+                {
+                    fullscreen::escape_pressed();
                 }
-                let logical = size.to_logical::<f64>(window.scale_factor());
-                let monitor = window.current_monitor();
-                let screen = monitor.as_ref().map(|monitor| {
-                    let size = monitor.size().to_logical::<f64>(monitor.scale_factor());
-                    (size.width, size.height)
-                });
+                WindowEvent::Resized(size) => {
+                    fullscreen::remember(window);
+                    // a full-screen share is not the size to reopen at
+                    if window.fullscreen().is_some() {
+                        return false;
+                    }
+                    let logical = size.to_logical::<f64>(window.scale_factor());
+                    let monitor = window.current_monitor();
+                    let screen = monitor.as_ref().map(|monitor| {
+                        let size = monitor.size().to_logical::<f64>(monitor.scale_factor());
+                        (size.width, size.height)
+                    });
 
-                if let Some(first) = window_state::on_resized(
-                    (logical.width, logical.height),
-                    window.is_maximized(),
-                    screen,
-                    saved,
-                ) {
-                    let _ = window.request_inner_size(LogicalSize::new(first.0, first.1));
+                    if let Some(first) = window_state::on_resized(
+                        (logical.width, logical.height),
+                        window.is_maximized(),
+                        screen,
+                        saved,
+                    ) {
+                        let _ = window.request_inner_size(LogicalSize::new(first.0, first.1));
 
-                    if let (Some(monitor), Some(screen)) = (monitor, screen) {
-                        let origin = monitor.position().to_logical::<f64>(monitor.scale_factor());
-                        let (x, y) = window_state::centred((origin.x, origin.y), screen, first);
+                        if let (Some(monitor), Some(screen)) = (monitor, screen) {
+                            let origin =
+                                monitor.position().to_logical::<f64>(monitor.scale_factor());
+                            let (x, y) = window_state::centred((origin.x, origin.y), screen, first);
 
-                        window.set_outer_position(LogicalPosition::new(x, y));
+                            window.set_outer_position(LogicalPosition::new(x, y));
+                        }
                     }
                 }
-            }
-            WindowEvent::CloseRequested => {
-                let logical = window.inner_size().to_logical::<f64>(window.scale_factor());
+                WindowEvent::CloseRequested => {
+                    let logical = window.inner_size().to_logical::<f64>(window.scale_factor());
 
-                window_state::on_close((logical.width, logical.height), window.is_maximized());
+                    window_state::on_close((logical.width, logical.height), window.is_maximized());
+                    #[cfg(target_os = "linux")]
+                    return tray::minimize_on_close(window);
+                }
+                #[cfg(target_os = "linux")]
+                WindowEvent::Focused(focused) => tray::set_focused(*focused),
+                _ => {}
             }
-            _ => {}
+            false
         }));
 
         #[cfg(target_os = "linux")]

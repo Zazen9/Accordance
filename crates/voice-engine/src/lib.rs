@@ -35,6 +35,7 @@ pub fn microphone_controls() -> MicrophoneSettings {
         noise_gate: true,
         echo_cancellation: true,
         voice_isolation: true,
+        ..MicrophoneSettings::default()
     }
 }
 
@@ -93,11 +94,15 @@ pub enum AudioOutput {
     Silent,
 }
 
-/// Local microphone processing requested when a voice session starts.
+pub const MIN_GATE_DBFS: i32 = -72;
+pub const MAX_GATE_DBFS: i32 = 0;
+
+/// Locally saved microphone processing settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct MicrophoneSettings {
     pub noise_gate: bool,
+    pub gate_threshold_dbfs: i32,
     pub echo_cancellation: bool,
     pub voice_isolation: bool,
 }
@@ -106,8 +111,20 @@ impl Default for MicrophoneSettings {
     fn default() -> Self {
         Self {
             noise_gate: false,
+            gate_threshold_dbfs: -48,
             echo_cancellation: true,
             voice_isolation: true,
+        }
+    }
+}
+
+impl MicrophoneSettings {
+    fn gate_power(self) -> f32 {
+        if self.noise_gate {
+            10.0_f32
+                .powf(self.gate_threshold_dbfs.clamp(MIN_GATE_DBFS, MAX_GATE_DBFS) as f32 / 10.0)
+        } else {
+            0.0
         }
     }
 }

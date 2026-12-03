@@ -86,6 +86,7 @@ async fn main() -> Result<()> {
                     noise_gate: bits & 1 != 0,
                     echo_cancellation: bits & 2 == 0,
                     voice_isolation: bits & 4 == 0,
+                    ..MicrophoneSettings::default()
                 };
                 let options = VoiceOptions {
                     microphone,
@@ -121,6 +122,33 @@ async fn main() -> Result<()> {
 
                 if failed {
                     println!("  {}", voice.diagnostics().await);
+                }
+
+                if round == 1 && bits == 0 && !join_muted {
+                    // With a steady test input, moving the threshold during a call
+                    // must suppress outgoing audio while the pre-gate meter still reads it.
+                    voice.set_microphone_gate(MicrophoneSettings {
+                        noise_gate: true,
+                        gate_threshold_dbfs: 0,
+                        ..microphone
+                    });
+                    tokio::time::sleep(Duration::from_millis(700)).await;
+                    let gated = heard(&listening).await;
+                    let input = voice.microphone_input_level();
+
+                    voice.set_microphone_gate(MicrophoneSettings {
+                        noise_gate: true,
+                        gate_threshold_dbfs: -72,
+                        ..microphone
+                    });
+                    tokio::time::sleep(Duration::from_millis(700)).await;
+                    let reopened = heard(&listening).await;
+                    let failed = gated > 0.005 || input < 0.005 || reopened < 0.005;
+                    failures += u32::from(failed);
+                    println!(
+                        "{} live gate: input {input:.4}, gated {gated:.4}, reopened {reopened:.4}",
+                        if failed { "FAIL" } else { "ok" },
+                    );
                 }
 
                 voice.leave().await?;

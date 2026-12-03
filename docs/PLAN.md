@@ -3,7 +3,7 @@
 Living document. Update it whenever a decision, scope item, status or risk changes
 (see "Keeping this plan current" at the end).
 
-Last updated: 2026-12-02
+Last updated: 2026-12-03
 
 ## Platforms
 
@@ -58,12 +58,29 @@ Always current: updated after every completed step, so work can resume from here
 session ends without warning (usage limits, crashes). Each step names what "done" means.
 Mark the step being worked on with **(in progress)**.
 
-- **Personal audio settings (in progress).** Settings → Audio saves microphone
-  processing choices locally and applies them on the next voice join. Desktop
-  uses a patched LiveKit binding to configure WebRTC's device audio track and
-  run the noise gate after microphone processing. Verify a two-client call
-  with speakers on Linux, including echo cancellation, noise suppression, mute,
-  and leaving and rejoining. Repeat on web, Windows, and macOS.
+- **Linux close to tray (2026-12-03).** With a registered tray host, the window
+  close button keeps the app and live subscriptions running. The tray exposes
+  Show and Quit. X11 hides the window and Wayland requests minimization, with
+  the taskbar available on Wayland if the compositor declines tray activation.
+  Incoming direct messages from other users can display a generic notification
+  while unfocused. The Plasma XWayland test hid and restored the same window
+  twice and exited successfully via the tray's D-Bus menu using the extracted
+  AppImage. The close button also exited cleanly in a session with no tray host.
+  Next: run
+  `target/accordance-tray-x64.AppImage` under native Wayland and verify a test
+  direct message while minimized and restoration from the panel.
+
+- **Personal audio settings (in progress).** Settings → Audio listens for the
+  desktop renderer's checkbox input events and saves choices locally. The gate
+  threshold and toggle apply during a call. Its −72 to 0 dBFS scale shows input
+  after microphone processing and before gating, and uses the active call's
+  microphone. Echo cancellation and voice isolation still apply on the next join.
+  In the Linux virtual-mic check, the meter read 0.0437 RMS while the listener
+  heard 0.0000 with the gate closed and 0.0575 after lowering the threshold.
+  All 16 virtual-mic join and mute cases passed. Next: verify the slider and
+  settings persistence with a real microphone in the signed-in
+  `target/accordance-audio-settings-x64.AppImage`, then check a web call and
+  Windows/macOS.
 
 - **Narrow chat text fix (2026-12-02): done in `main.css`, not yet seen in an AppImage.**
   Rebuild the AppImage and check that a message of several lines ending in a short line
@@ -214,21 +231,28 @@ Mark the step being worked on with **(in progress)**.
   The next build reports a failed audio backend as a join error and logs
   device recording startup failures. Compare a silent join's recording state
   and selected input with a successful join using the same AppImage.
-- **Voice join reports success only once connected (2026-12-03): built, committed on `dev`.**
-  Join used to succeed when the voice port was unreachable, so the user appeared in the
-  channel with no sound. Desktop and web now wait up to 10 seconds, then leave and show
-  `Error::Unreachable`. The live test covers it on desktop; web is only compiled.
-  The reported AppImage problem is still not reproduced. A local CachyOS build is in
-  `target/accordance-voice-fix-x64.AppImage` (2026-12-03; for this computer only, see
-  the workflow for release builds). Next: run it here, join a call on the Unraid server, and note whether this error appears. If it does, check
-  the announced address and the voice port (UDP and TCP) at the server and router.
-  Not built: noticing a voice connection that fails during a call.
-  First run (2026-12-03): the voice page did not open on join and channels could not be
-  switched. No `voice:` status line was printed, so the join never finished; cause not
-  confirmed. Changed since: the page opens on click with “Joining voice…”, and setup
-  after `voice.join` fails after 25 seconds (`Error::TimedOut`). Port 40000/TCP on the
-  Unraid server answers from this computer; UDP is unknown. Next: rerun the rebuilt
-  AppImage and read the error shown.
+- **Desktop voice join and sidebar dock (2026-12-03).** The updated AppImage exposed
+  `Error::Unreachable` on Unraid. On a disposable Rust server, the native two-client
+  tone test reproduced that error with `localhost` announced and passed with
+  `127.0.0.1`. Desktop now resolves named ICE candidates before handing the SDP to
+  libwebrtc. Repeating the hostname test passed, and the IPv4 test for failed-join
+  cleanup and retry passed on the baseline. The dock now has its own bottom row
+  below the scrolling channel list. Native and wasm client checks passed. The
+  repackaged AppImage opened on XWayland with a temporary profile.
+  Joins initially failed on Unraid in both the updated AppImage and the web client.
+  A later desktop screenshot shows a connected call and the dock at the bottom.
+  The dock now centers its buttons and uses 44px targets with 24px icons.
+  Next for the layout: check the rebuilt AppImage in and out of voice.
+  The Rust server builds ICE candidates from its configured media hostname,
+  independent of the HTTPS hostname. A nonempty environment override
+  takes precedence over config.ini, and an empty effective address binds media to
+  loopback inside the container.
+  From the same computer, `accordance.zdcc.io` resolves to `10.10.10.49`,
+  HTTPS health succeeds, and TCP 40000 accepts connections. An unauthenticated
+  UDP STUN request got no reply, which leaves UDP reachability unverified.
+  If joins fail again, check the container's `voice: WebRTC on … announcing …`
+  startup line and test a signed-in join with a disposable account. Detecting a connection
+  failure during an active call remains open.
 - **Server voice deadlock (found and fixed 2026-12-03, committed on `dev`, not deployed).** A
   client whose media closed before it left voice (DTLS close notify) deadlocked the
   mediasoup worker: the state callback dropped the transport on the worker thread. Every
@@ -2607,6 +2631,25 @@ quality if the stream falls back to 1080p30.
 
 ## Status log
 
+- 2026-12-03: Added Linux close-to-tray, Show and Quit menu entries, and generic
+  desktop notifications for incoming direct messages while unfocused. Native and
+  wasm checks passed. Plasma XWayland close, restore and quit passed with a
+  temporary profile.
+- 2026-12-03: Fixed desktop Audio checkbox events and added the live pre-gate
+  meter and threshold control. The Linux `mic_stress` example verified closing
+  and reopening the gate during a call while a virtual microphone fed a tone.
+  The wasm client check and a Node check of the worklet's bypass, threshold,
+  attack, and release passed.
+- 2026-12-03: Enlarged and centered the bottom-left voice controls after the
+  desktop screenshot confirmed the dock position and a successful voice join.
+- 2026-12-03: Checked the Unraid hostname from the affected computer after the
+  updated AppImage still failed to join. HTTPS and TCP 40000 answered. An
+  unauthenticated STUN probe gave no UDP verdict.
+- 2026-12-03: Reproduced the desktop voice join error with a hostname candidate
+  and verified that local DNS resolution restores audio in
+  `cargo test --locked -p voice-engine --test live a_listener_hears_a_speaker_through_mediasoup -- --ignored`
+  against a disposable server announcing `localhost`. Moved the voice controls into
+  the sidebar's bottom grid row.
 - 2026-12-03: Voice join waits for a media connection. `mic_stress` (new example) passed
   16 of 16 joins in one process over every processing choice, muted and unmuted, with a
   virtual microphone on PipeWire; 12 separate processes also all captured. Real

@@ -17,6 +17,9 @@ pub struct BlitzApplication<Rend: WindowRenderer> {
 
 impl<Rend: WindowRenderer> BlitzApplication<Rend> {
     pub fn new(proxy: EventLoopProxy<BlitzShellEvent>) -> Self {
+        // accordance-rs patch: the tray is hosted on a separate D-Bus thread.
+        #[cfg(target_os = "linux")]
+        let _ = crate::TRAY_PROXY.set(proxy.clone());
         BlitzApplication {
             windows: HashMap::new(),
             pending_windows: Vec::new(),
@@ -66,7 +69,9 @@ impl<Rend: WindowRenderer> ApplicationHandler<BlitzShellEvent> for BlitzApplicat
         // accordance-rs patch: the app's window event hook, before the close below drops
         // the window
         if let Some(view) = self.windows.get(&window_id) {
-            crate::call_window_event_hook(&view.window, &event);
+            if crate::call_window_event_hook(&view.window, &event) {
+                return;
+            }
         }
 
         // Exit the app when window close is requested.
@@ -90,6 +95,31 @@ impl<Rend: WindowRenderer> ApplicationHandler<BlitzShellEvent> for BlitzApplicat
 
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: BlitzShellEvent) {
         match event {
+            // accordance-rs patch: keep the document alive while hidden; quit
+            // through the same graceful window drop as a normal close.
+            #[cfg(target_os = "linux")]
+            BlitzShellEvent::Tray(command @ (crate::TrayCommand::Show | crate::TrayCommand::ShowIfHidden)) => {
+                for view in self.windows.values_mut() {
+                    let visible = view.window.is_visible();
+                    if matches!(command, crate::TrayCommand::ShowIfHidden) && visible != Some(false) {
+                        continue;
+                    }
+                    if visible.is_some() {
+                        view.window.set_visible(true);
+                        view.window.set_minimized(false);
+                        view.window.focus_window();
+                        view.is_visible = true;
+                        view.request_redraw();
+                    } else {
+                        view.window.request_user_attention(Some(winit::window::UserAttentionType::Informational));
+                    }
+                }
+            }
+            #[cfg(target_os = "linux")]
+            BlitzShellEvent::Tray(crate::TrayCommand::Quit) => {
+                self.windows.clear();
+                _event_loop.exit();
+            }
             BlitzShellEvent::Poll { window_id } => {
                 if let Some(window) = self.windows.get_mut(&window_id) {
                     window.poll();

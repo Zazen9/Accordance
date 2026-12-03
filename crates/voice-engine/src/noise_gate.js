@@ -1,14 +1,26 @@
 // Runs on the Web Audio render thread, independently of the UI and its timers.
 const processor = `
 class AccordanceNoiseGate extends AudioWorkletProcessor {
+    static get parameterDescriptors() {
+        return [{ name: "threshold", defaultValue: 0, minValue: 0, maxValue: 1, automationRate: "k-rate" }];
+    }
+
     gain = 0;
     hold = 0;
 
-    process(inputs, outputs) {
+    process(inputs, outputs, parameters) {
         const input = inputs[0][0];
         const output = outputs[0][0];
         if (!input) {
             output.fill(0);
+            return true;
+        }
+
+        const threshold = parameters.threshold[0];
+        if (threshold === 0) {
+            this.gain = 0;
+            this.hold = 0;
+            output.set(input);
             return true;
         }
 
@@ -17,8 +29,8 @@ class AccordanceNoiseGate extends AudioWorkletProcessor {
             energy += sample * sample;
         }
 
-        // Open at -48 dBFS and hold for 150 ms through brief pauses in speech.
-        if (energy / input.length >= Math.pow(10, -48 / 10)) {
+        // Hold for 150 ms through brief pauses in speech.
+        if (energy / input.length >= threshold) {
             this.hold = Math.ceil(sampleRate * 0.15);
         }
 
@@ -43,7 +55,7 @@ export function supportsNoiseGate() {
     return typeof AudioWorkletNode === "function";
 }
 
-export async function gateMicrophone(context, stream) {
+export async function gateMicrophone(context, stream, threshold) {
     const url = URL.createObjectURL(new Blob([processor], { type: "text/javascript" }));
     try {
         await context.audioWorklet.addModule(url);
@@ -53,6 +65,7 @@ export async function gateMicrophone(context, stream) {
 
     const source = context.createMediaStreamSource(stream);
     const gate = new AudioWorkletNode(context, "accordance-noise-gate", {
+        parameterData: { threshold },
         channelCount: 1,
         channelCountMode: "explicit",
         outputChannelCount: [1],
@@ -60,5 +73,5 @@ export async function gateMicrophone(context, stream) {
     const destination = context.createMediaStreamDestination();
     destination.channelCount = 1;
     source.connect(gate).connect(destination);
-    return destination.stream.getAudioTracks()[0];
+    return [destination.stream.getAudioTracks()[0], gate.parameters.get("threshold")];
 }

@@ -51,8 +51,8 @@ pub use winit::platform::wayland::WindowAttributesExtWayland;
 
 /// accordance-rs patch: a function the app registers to see each window event with its
 /// window, before Blitz handles it (the app saves and restores the window's size and
-/// maximized state with it; Blitz keeps its windows private otherwise)
-pub type WindowEventHook = Box<dyn Fn(&std::sync::Arc<Window>, &WindowEvent) + Send + Sync>;
+/// maximized state with it). Returns true when the app handled the event.
+pub type WindowEventHook = Box<dyn Fn(&std::sync::Arc<Window>, &WindowEvent) -> bool + Send + Sync>;
 
 static WINDOW_EVENT_HOOK: std::sync::OnceLock<WindowEventHook> = std::sync::OnceLock::new();
 
@@ -61,9 +61,27 @@ pub fn set_window_event_hook(hook: WindowEventHook) {
     let _ = WINDOW_EVENT_HOOK.set(hook);
 }
 
-pub(crate) fn call_window_event_hook(window: &std::sync::Arc<Window>, event: &WindowEvent) {
-    if let Some(hook) = WINDOW_EVENT_HOOK.get() {
-        hook(window, event);
+pub(crate) fn call_window_event_hook(window: &Arc<Window>, event: &WindowEvent) -> bool {
+    WINDOW_EVENT_HOOK.get().is_some_and(|hook| hook(window, event))
+}
+
+// accordance-rs patch: send tray commands to the UI event loop.
+#[cfg(target_os = "linux")]
+#[derive(Clone, Copy, Debug)]
+pub enum TrayCommand {
+    Show,
+    ShowIfHidden,
+    Quit,
+}
+
+#[cfg(target_os = "linux")]
+static TRAY_PROXY: std::sync::OnceLock<EventLoopProxy<BlitzShellEvent>> =
+    std::sync::OnceLock::new();
+
+#[cfg(target_os = "linux")]
+pub fn send_tray_command(command: TrayCommand) {
+    if let Some(proxy) = TRAY_PROXY.get() {
+        let _ = proxy.send_event(BlitzShellEvent::Tray(command));
     }
 }
 

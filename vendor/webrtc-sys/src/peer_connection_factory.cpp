@@ -55,6 +55,9 @@ namespace {
 // WebRTC runs this on its capture thread after echo and noise processing.
 class MicrophoneNoiseGate final : public webrtc::CustomProcessing {
  public:
+  explicit MicrophoneNoiseGate(std::shared_ptr<MicrophoneGateState> state)
+      : state_(std::move(state)) {}
+
   void Initialize(int sample_rate_hz, int /* num_channels */) override {
     hold_frames_ = sample_rate_hz * 150 / 1000;
     attack_step_ = 1000.0f / (sample_rate_hz * 5);
@@ -75,9 +78,18 @@ class MicrophoneNoiseGate final : public webrtc::CustomProcessing {
       }
     }
 
-    // -48 dBFS, in WebRTC's signed 16-bit amplitude scale.
-    constexpr float threshold = 32768.0f * 0.003981072f;
-    if (energy >= threshold * threshold * frames * channels) {
+    if (frames == 0 || channels == 0) {
+      return;
+    }
+    const float power = energy / (32768.0f * 32768.0f * frames * channels);
+    state_->input_power.store(power, std::memory_order_relaxed);
+    const float threshold = state_->threshold_power.load(std::memory_order_relaxed);
+    if (threshold == 0.0f) {
+      remaining_hold_ = 0;
+      gain_ = 0.0f;
+      return;
+    }
+    if (power >= threshold) {
       remaining_hold_ = hold_frames_;
     }
 
@@ -97,6 +109,7 @@ class MicrophoneNoiseGate final : public webrtc::CustomProcessing {
   std::string ToString() const override { return "MicrophoneNoiseGate"; }
 
  private:
+  std::shared_ptr<MicrophoneGateState> state_;
   int hold_frames_ = 0;
   int remaining_hold_ = 0;
   float attack_step_ = 0.0f;
@@ -251,9 +264,10 @@ PeerConnectionFactory::PeerConnectionFactory(
   dependencies.audio_encoder_factory = webrtc::CreateBuiltinAudioEncoderFactory();
   dependencies.audio_decoder_factory = webrtc::CreateBuiltinAudioDecoderFactory();
   auto audio_processing = std::make_unique<webrtc::BuiltinAudioProcessingBuilder>();
-  if (microphone_.noise_gate) {
+  if (microphone_.meter) {
+    microphone_gate_ = std::make_shared<MicrophoneGateState>();
     audio_processing->SetCapturePostProcessing(
-        std::make_unique<MicrophoneNoiseGate>());
+        std::make_unique<MicrophoneNoiseGate>(microphone_gate_));
   }
   dependencies.audio_processing_builder = std::move(audio_processing);
 
@@ -377,13 +391,26 @@ create_peer_connection_factory_with_options(bool zero_playout_delay,
                                                  enable_warp);
 }
 
+void PeerConnectionFactory::set_microphone_gate(float power) const {
+  if (microphone_gate_) {
+    microphone_gate_->threshold_power.store(power, std::memory_order_relaxed);
+  }
+}
+
+float PeerConnectionFactory::microphone_input_power() const {
+  return microphone_gate_ ? microphone_gate_->input_power.load(std::memory_order_relaxed)
+                          : 0.0f;
+}
+
 std::shared_ptr<PeerConnectionFactory>
 create_peer_connection_factory_with_microphone(bool echo_cancellation,
                                                bool noise_suppression,
-                                               bool noise_gate) {
-  return std::make_shared<PeerConnectionFactory>(
+                                               float gate_power) {
+  auto factory = std::make_shared<PeerConnectionFactory>(
       RtcRuntime::create(), false, false,
-      MicrophoneProcessing{echo_cancellation, noise_suppression, noise_gate});
+      MicrophoneProcessing{echo_cancellation, noise_suppression, true});
+  factory->set_microphone_gate(gate_power);
+  return factory;
 }
 
 }  // namespace livekit_ffi

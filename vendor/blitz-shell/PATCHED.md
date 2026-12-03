@@ -8,6 +8,10 @@ Unmodified copy of `blitz-shell` 0.2.3 from crates.io (MIT OR Apache-2.0,
   with its `winit` window before Blitz handles it (`lib.rs`, called from
   `application.rs` `window_event`). Blitz keeps its windows private, so without this
   the app cannot remember whether the window was maximized or how large it was.
+  Returning true consumes the event so the app can minimize without dropping
+  the view.
+- Linux tray events wake the UI event loop to show a window or quit by dropping
+  the views and exiting the event loop.
 - Re-export the Linux window naming extension from the same winit version Blitz
   uses so the app can match its Wayland ID and X11 class to the desktop entry.
 
