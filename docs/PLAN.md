@@ -13,7 +13,7 @@ Accordance targets:
 |----------|--------|-------|
 | Web (browser) | ✅ Done | Dioxus web target, works in any modern browser |
 | Linux desktop | ✅ Done | AppImage package available |
-| Windows desktop | ⏳ In progress | Graphics Capture API framework in place |
+| Windows desktop | ⏳ In progress | Capture scaffold exists. First x64 build and 1080p30 send check pending. |
 | macOS desktop | ✅ Target | Same architecture as Linux, not yet built |
 | Docker server | ✅ Done | Rust server ready for deployment |
 | iOS/iPad | ❌ Deferred | Requires native iOS development |
@@ -57,6 +57,15 @@ deployment or cross-stack migration requirement:
 Always current: updated after every completed step, so work can resume from here if a
 session ends without warning (usage limits, crashes). Each step names what "done" means.
 Mark the step being worked on with **(in progress)**.
+
+- **Windows x64 release checkpoint (2026-12-03).** The Windows capture scaffold
+  is present, but the client capability flag and native send path currently
+  enable screen capture only on Linux with VA-API. The Windows callback reads
+  frame dimensions without submitting pixels to libwebrtc. Next: run
+  `cargo build --locked --target x86_64-pc-windows-msvc -p app` on a native
+  Windows x64 runner and record the first build or link failure, or launch the
+  resulting client and connect to the Rust Docker server. See
+  [Windows x64 release checks](#windows-x64-release-checks).
 
 - **Linux close to tray (2026-12-03).** With a registered tray host, the window
   close button keeps the app and live subscriptions running. The tray exposes
@@ -2492,6 +2501,37 @@ Rules:
 - Linux is the first platform for every prototype; Windows and macOS must not be ruled out
   by any design choice.
 
+### Windows x64 release checks
+
+1. **Build and launch the desktop client.** Start with the default `desktop`
+   feature and the MSVC x64 target on a Windows runner. This is the Dioxus
+   WebView2 UI with native libwebrtc media. The Linux AppImage's
+   `native,vaapi` features are specific to that build. Once the Windows build
+   works, add the Windows job for the confirmed entry point and keep the Linux
+   and wasm jobs. Record the runner, Windows version and toolchain.
+2. **Test accounts and two-way voice on Windows.** Connect to the HTTPS Rust
+   server and verify sign-in, saved-server credentials through Windows
+   Credential Manager, file picking, and chat. Test microphone permission
+   denied and granted, default and selected devices, mute/deafen, and repeat
+   join/leave with a second client. Test watching a remote 1080p30 share in
+   the WebView2 client.
+3. **Complete outgoing screen share before enabling the Windows control.**
+   `crates/voice-engine/src/screen/windows.rs` opens the generic desktop
+   capturer and counts frames. Verify source selection, cancellation and the
+   actual capture backend on Windows. The callback must feed pixels into
+   the native video source, respecting stride and the target size, with
+   bounded buffering. Integrate it with the screen-send branch in
+   `native.rs` and platform capability flags in `lib.rs`. Validate 1080p30
+   with a real desktop source and browser receiver, including start/stop,
+   permission refusal and source closure. Record codec, capture/display
+   frame rates, dropped frames, added latency, CPU and memory. Keep share
+   audio availability tied to a working platform implementation.
+4. **Package and validate.** Produce an unsigned installer on GitHub Actions
+   for local validation. Check the WebView2 runtime on a clean Windows
+   install, launch from the Start menu, and verify upgrade and uninstall.
+   Add release signing via Actions secrets when available and exercise the
+   signed installer on a clean machine before publishing.
+
 ## Builds and releases
 
 All release builds are produced by **GitHub Actions** from this one repository. Nobody
@@ -2646,6 +2686,10 @@ let users select supported resolution and frame rate combinations, and show the 
 quality if the stream falls back to 1080p30.
 
 ## Status log
+
+- 2026-12-03: Documented Windows x64 release checks after tracing the current
+  build features and screen capture path. Windows build and runtime validation
+  remain open.
 
 - 2026-12-03: Replaced the Audio checkboxes with full-row switches and smoke-tested
   the rebuilt x64 AppImage on XWayland. Reproduced the Firefox media timeout
