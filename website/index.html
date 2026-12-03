@@ -9,6 +9,7 @@
     <link rel="icon" href="assets/accordance.png" type="image/png">
     <link rel="stylesheet" href="styles.css">
     <link rel="stylesheet" href="landing.css">
+    <link rel="stylesheet" href="themes.css">
 </head>
 <body class="landing">
     <a class="skip-link" href="#main">Skip to content</a>
@@ -38,12 +39,98 @@
                         <a class="action action-secondary" href="#download">Get the client</a>
                     </div>
                 </div>
-                <figure class="hero-figure">
-                    <a class="product-frame" href="assets/client-chat.webp" aria-label="Open the full-size Accordance chat screenshot">
-                        <img src="assets/client-chat.webp" width="1440" height="900" fetchpriority="high" alt="Accordance with text and voice channels in the sidebar and a conversation open in the General channel.">
-                    </a>
-                    <figcaption><span>Accordance web client · General chat</span><a href="assets/client-chat.webp">View full size <span aria-hidden="true">↗</span></a></figcaption>
-                </figure>
+                <section class="theme-preview" id="themes" aria-labelledby="theme-title">
+                    <div class="theme-preview-heading">
+                        <h2 id="theme-title">Preview an Accordance theme</h2>
+                        <p>System follows your device’s light or dark setting.</p>
+                    </div>
+                    <fieldset class="theme-options">
+                        <legend>Choose a theme</legend>
+                        <div class="theme-option-list">
+                            <label class="theme-option" data-theme="sapphire">
+                                <input type="radio" name="preview-theme" value="sapphire" checked>
+                                <span class="theme-swatch" aria-hidden="true"></span>
+                                <span>Archsage Sapphire</span>
+                            </label>
+                            <label class="theme-option" data-theme="ink">
+                                <input type="radio" name="preview-theme" value="ink">
+                                <span class="theme-swatch" aria-hidden="true"></span>
+                                <span>Ink</span>
+                            </label>
+                            <label class="theme-option" data-theme="parchment">
+                                <input type="radio" name="preview-theme" value="parchment">
+                                <span class="theme-swatch" aria-hidden="true"></span>
+                                <span>Parchment</span>
+                            </label>
+                            <label class="theme-option" data-theme="pearl">
+                                <input type="radio" name="preview-theme" value="pearl">
+                                <span class="theme-swatch" aria-hidden="true"></span>
+                                <span>Pearl</span>
+                            </label>
+                            <label class="theme-option" data-theme="opal">
+                                <input type="radio" name="preview-theme" value="opal">
+                                <span class="theme-swatch" aria-hidden="true"></span>
+                                <span>Rose Opal</span>
+                            </label>
+                            <label class="theme-option" data-theme="abalone">
+                                <input type="radio" name="preview-theme" value="abalone">
+                                <span class="theme-swatch" aria-hidden="true"></span>
+                                <span>Abalone</span>
+                            </label>
+                            <label class="theme-option" data-theme="blackpearl">
+                                <input type="radio" name="preview-theme" value="blackpearl">
+                                <span class="theme-swatch" aria-hidden="true"></span>
+                                <span>Black Pearl</span>
+                            </label>
+                            <label class="theme-option" data-theme="dusk">
+                                <input type="radio" name="preview-theme" value="dusk">
+                                <span class="theme-swatch" aria-hidden="true"></span>
+                                <span>Dusk</span>
+                            </label>
+                            <label class="theme-option" data-theme="system">
+                                <input type="radio" name="preview-theme" value="system">
+                                <span class="theme-swatch" aria-hidden="true"></span>
+                                <span>System</span>
+                            </label>
+                        </div>
+                    </fieldset>
+                    <div class="theme-workspace" role="group" aria-label="Sample chat using the selected theme">
+                        <div class="theme-sidebar">
+                            <div class="theme-server">
+                                <img src="assets/accordance.png" width="30" height="30" alt="">
+                                <strong>Accordance</strong>
+                            </div>
+                            <span class="theme-channel-heading">Text channels</span>
+                            <div class="theme-channel theme-channel-current"># general</div>
+                            <div class="theme-channel"># projects</div>
+                            <span class="theme-channel-heading">Voice channels</span>
+                            <div class="theme-channel">Lounge</div>
+                        </div>
+                        <div class="theme-chat">
+                            <div class="theme-chat-heading"><strong># general</strong></div>
+                            <div class="theme-messages">
+                                <div class="theme-message">
+                                    <span class="theme-avatar" aria-hidden="true">M</span>
+                                    <div>
+                                        <p><strong>Mira</strong> <time datetime="19:42">7:42 PM</time></p>
+                                        <p>I dropped the new cover sketches in #projects.</p>
+                                    </div>
+                                </div>
+                                <div class="theme-message">
+                                    <span class="theme-avatar theme-avatar-alt" aria-hidden="true">J</span>
+                                    <div>
+                                        <p><strong>Jules</strong> <time datetime="19:44">7:44 PM</time></p>
+                                        <p>The second one’s my favorite. Want to look at it together in Lounge?</p>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="theme-composer">
+                                <span>Message #general</span>
+                                <span class="theme-send" aria-hidden="true">Send</span>
+                            </div>
+                        </div>
+                    </div>
+                </section>
             </div>
         </section>
 
@@ -53,6 +140,15 @@
                 <p>Keep conversations in one place and give members access to the channels they need.</p>
             </div>
             <div class="showcase-grid">
+                <article class="showcase-card">
+                    <a class="showcase-image" href="assets/client-chat.webp" aria-label="Open the full-size chat screenshot">
+                        <img src="assets/client-chat.webp" width="1440" height="900" loading="lazy" decoding="async" alt="Accordance with text and voice channels in the sidebar and a conversation open in the General channel.">
+                    </a>
+                    <div class="showcase-copy">
+                        <h3>Text channels</h3>
+                        <p>Chat in channels organized around your group’s projects and interests.</p>
+                    </div>
+                </article>
                 <article class="showcase-card">
                     <a class="showcase-image" href="assets/client-voice.webp" aria-label="Open the full-size voice channel screenshot">
                         <img src="assets/client-voice.webp" width="1440" height="900" loading="lazy" decoding="async" alt="The Accordance voice view with a participant tile and controls for the microphone, audio, screen sharing, and leaving the call.">
@@ -116,5 +212,34 @@
             </nav>
         </div>
     </footer>
+
+    <dialog class="image-popup" aria-label="Screenshot">
+        <form method="dialog"><button class="image-popup-close" aria-label="Close" autofocus>&times;</button></form>
+        <img alt="">
+    </dialog>
+    <script>
+        // Without JavaScript the screenshots stay ordinary links.
+        (() => {
+            const popup = document.querySelector(".image-popup");
+            const image = popup.querySelector("img");
+            if (!popup.showModal) return;
+
+            for (const link of document.querySelectorAll("a.showcase-image")) {
+                link.addEventListener("click", (event) => {
+                    // leave "open in a new tab" clicks alone
+                    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+                    event.preventDefault();
+                    image.src = link.href;
+                    image.alt = link.querySelector("img").alt;
+                    popup.showModal();
+                });
+            }
+
+            // a click on the dark area around the picture also closes it
+            popup.addEventListener("click", (event) => {
+                if (event.target === popup) popup.close();
+            });
+        })();
+    </script>
 </body>
 </html>

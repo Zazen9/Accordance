@@ -36,16 +36,12 @@
 .action-primary:hover { color: #111624; background: #c8d3ff; }
 .action-secondary { background: #181e2a; color: #f2f5fd; border-color: #3a455b; }
 .action-secondary:hover { color: #fff; border-color: #788ab4; background: #242e41; }
-.hero-figure { max-width: 1056px; margin: clamp(28px, 6vw, 56px) auto 0; }
-.product-frame { display: block; padding: clamp(4px, 1vw, 9px); background: #19202c; border: 1px solid #525f79; border-radius: 15px; box-shadow: 0 28px 74px #05070d91; }
-.product-frame img, .showcase-image img { display: block; width: 100%; height: auto; }
-.product-frame img { border-radius: 8px; }
-.hero-figure figcaption { display: flex; justify-content: space-between; gap: 8px 20px; flex-wrap: wrap; color: var(--muted); margin-top: 13px; font-size: .83rem; }
+.showcase-image img { display: block; width: 100%; height: auto; }
 .features-section { padding-block: 66px 80px; }
 .section-intro { margin-bottom: 25px; max-width: 670px; }
 .section-intro h2 { font-size: clamp(1.9rem, 4vw, 3rem); line-height: 1.12; letter-spacing: -.055em; text-wrap: balance; }
 .section-intro p { color: var(--muted); margin-top: 10px; }
-.showcase-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+.showcase-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
 .showcase-card, .get-card { background: var(--surface); border: 1px solid var(--stroke); border-radius: 12px; }
 .showcase-image { display: block; margin: 10px 10px 0; border: 1px solid #3d475b; border-radius: 7px; }
 .showcase-image img { border-radius: 6px; }
@@ -81,3 +77,12 @@
 @media (prefers-reduced-motion: reduce) {
     html { scroll-behavior: auto; }
 }
+
+/* Screenshot popup. */
+.image-popup { position: fixed; inset: 0; width: fit-content; height: fit-content; max-width: none; max-height: none; margin: auto; padding: 0; overflow: visible; border: 0; background: none; }
+.image-popup::backdrop { background: rgb(5 7 11 / 88%); }
+.image-popup img { display: block; width: auto; height: auto; max-width: calc(100vw - 32px); max-height: calc(100dvh - 128px); border-radius: 8px; }
+.image-popup-close { position: fixed; top: 12px; right: 16px; width: 44px; height: 44px; padding: 0; border: 1px solid #66738c; border-radius: 50%; background: #20252e; color: #fff; font: 28px/1 sans-serif; cursor: pointer; }
+.image-popup-close:hover { background: #364254; }
+.image-popup-close:focus-visible { outline: 3px solid #a5bbff; outline-offset: 2px; }
+body:has(.image-popup[open]) { overflow: hidden; }

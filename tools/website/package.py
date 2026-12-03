@@ -30,7 +30,7 @@ class HtmlLinks(HTMLParser):
 
 
 def site_files():
-    paths = [SITE / name for name in ("index.html", "styles.css", "landing.css")]
+    paths = [SITE / name for name in ("index.html", "styles.css", "landing.css", "themes.css")]
     for directory in ("assets", "docs"):
         paths.extend(
             path

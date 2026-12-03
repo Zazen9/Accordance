@@ -17,6 +17,7 @@ Updated documentation:
 - [x] Hero section highlighting key features
 - [x] Get Accordance section for web, Linux release assets, and Docker setup
 - [x] Actual web-client screenshots for chat, voice, and administration
+- [x] Interactive workspace preview for every theme, using the client palettes
 - [x] Features list (private, self-hosted, Rust codebase, quick, open source, good vibes)
 - [x] Ko-fi support link in the footer
 - [x] Responsive design for all screen sizes
@@ -65,7 +66,9 @@ Website sources live in `website/` in the main Accordance repository.
 
 ### Main Site Files
 - `index.html` - Landing page with hero, features, download sections
-- `styles.css` - Theme-based CSS with Archsage Sapphire colors
+- `styles.css` - Shared site and documentation styles
+- `landing.css` - Landing page layout and screenshot gallery
+- `themes.css` - Interactive preview with palettes copied from the client stylesheet
 - `PLAN.md` - This document
 
 ### Documentation Files
