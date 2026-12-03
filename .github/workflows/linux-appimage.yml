@@ -41,7 +41,8 @@ jobs:
       - name: Install Linux dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang pkg-config libasound2-dev libfuse2t64 \
+          sudo apt-get install -y clang libclang-dev pkg-config libglib2.0-dev \
+            libasound2-dev libfuse2t64 \
             libavcodec-dev libavfilter-dev libavutil-dev libswscale-dev \
             libxkbcommon-x11-0 libegl-mesa0 libgl1-mesa-dri libvulkan1 mesa-vulkan-drivers \
             x11-utils xauth xdotool xvfb
@@ -87,10 +88,21 @@ jobs:
             --output "$runtime"
           printf '%s  %s\n' "$RUNTIME_SHA256" "$runtime" | sha256sum --check
 
-          LDAI_RUNTIME_FILE="$runtime" \
-          dx bundle --locked --release --platform desktop --renderer native \
-            --no-default-features --features "native vaapi" --package-types appimage \
-            --out-dir "${RUNNER_TEMP}/accordance-appimage"
+          build_args=(--locked --release --no-default-features --features "native vaapi")
+          if LDAI_RUNTIME_FILE="$runtime" dx bundle "${build_args[@]}" \
+              --platform desktop --renderer native --package-types appimage \
+              --out-dir "${RUNNER_TEMP}/accordance-appimage"; then
+            exit 0
+          else
+            bundle_status=$?
+          fi
+
+          # dx can omit Cargo's build-script errors from the job log.
+          echo "::group::Direct Cargo build diagnostics"
+          cargo build "${build_args[@]}" --bin accordance \
+            --target "${TARGET_ARCH}-unknown-linux-gnu" || true
+          echo "::endgroup::"
+          exit "$bundle_status"
 
       - name: Verify AppImage and generate checksum
         working-directory: ${{ runner.temp }}/accordance-appimage
