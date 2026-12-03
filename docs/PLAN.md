@@ -63,8 +63,9 @@ Mark the step being worked on with **(in progress)**.
   enable screen capture only on Linux with VA-API. The Windows callback reads
   frame dimensions without submitting pixels to libwebrtc. Next: run
   `cargo build --locked --target x86_64-pc-windows-msvc -p app` on a native
-  Windows x64 runner and record the first build or link failure, or launch the
-  resulting client and connect to the Rust Docker server. See
+  Windows x64 runner from the shared `main` and `dev` baseline at `7c2805c`.
+  Record the first build or link failure, or launch the resulting client and
+  connect to the Rust Docker server. See
   [Windows x64 release checks](#windows-x64-release-checks).
 
 - **Linux close to tray (2026-12-03).** With a registered tray host, the window
@@ -2504,8 +2505,10 @@ Rules:
 ### Windows x64 release checks
 
 1. **Build and launch the desktop client.** Start with the default `desktop`
-   feature and the MSVC x64 target on a Windows runner. This is the Dioxus
-   WebView2 UI with native libwebrtc media. The Linux AppImage's
+   feature and the MSVC x64 target on a Windows runner. Install the MSVC
+   C++ toolchain with C++20 support and the Windows SDK. A cold build needs
+   network access to download the prebuilt libwebrtc library. The launch
+   machine needs WebView2 Runtime for the Dioxus UI. The Linux AppImage's
    `native,vaapi` features are specific to that build. Once the Windows build
    works, add the Windows job for the confirmed entry point and keep the Linux
    and wasm jobs. Record the runner, Windows version and toolchain.
@@ -2686,6 +2689,10 @@ let users select supported resolution and frame rate combinations, and show the 
 quality if the stream falls back to 1080p30.
 
 ## Status log
+
+- 2026-12-03: Fast-forwarded `main` to `dev` at `7c2805c`. Both branches and
+  their remote-tracking refs matched when checked. Recorded Windows build
+  prerequisites. The first MSVC build and runtime check are pending.
 
 - 2026-12-03: Documented Windows x64 release checks after tracing the current
   build features and screen capture path. Windows build and runtime validation
