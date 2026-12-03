@@ -393,12 +393,20 @@ fn AudioSwitch(
     on_change: EventHandler<bool>,
 ) -> Element {
     rsx! {
-        label { class: "switch-row",
-            input {
-                r#type: "checkbox",
-                checked,
-                disabled: !supported,
-                oninput: move |event| on_change.call(event.checked()),
+        button {
+            class: "switch-row audio-switch",
+            r#type: "button",
+            role: "switch",
+            aria_label: label,
+            aria_checked: checked,
+            disabled: !supported,
+            onclick: move |_| {
+                if supported {
+                    on_change.call(!checked);
+                }
+            },
+            span { class: "audio-switch-state", aria_hidden: "true",
+                if checked { "On" } else { "Off" }
             }
             span { class: "switch-text",
                 strong { "{label}" }

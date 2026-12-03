@@ -341,7 +341,7 @@ impl Voice {
         let capture = match input_track(&context, &options).await {
             Ok(capture) => Rc::new(capture),
             Err(error) => {
-                let _ = context.close();
+                close_audio_context(&context);
                 return Err(error);
             }
         };
@@ -362,7 +362,7 @@ impl Voice {
             Ok(joined) => joined,
             Err(error) => {
                 capture.stop();
-                let _ = context.close();
+                close_audio_context(&context);
                 return Err(error.into());
             }
         };
@@ -396,9 +396,7 @@ impl Voice {
         // the server already counts us in, so a failed setup has to leave again
         if result.is_err() {
             capture.stop();
-            if context.state() != web_sys::AudioContextState::Closed {
-                let _ = context.close();
-            }
+            close_audio_context(&context);
 
             let leave = std::pin::pin!(session.leave_voice());
             let wait = std::pin::pin!(gloo_timers::future::sleep(crate::ROLLBACK_WAIT));
@@ -838,13 +836,23 @@ impl Voice {
         self.inner.capture.stop();
         self.inner.send_pc.close();
 
-        let _ = self.inner.context.close();
+        close_audio_context(&self.inner.context);
     }
 }
 
 impl Drop for Voice {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+fn close_audio_context(context: &AudioContext) {
+    if context.state() != web_sys::AudioContextState::Closed
+        && let Ok(closing) = context.close()
+    {
+        spawn_local(async move {
+            let _ = JsFuture::from(closing).await;
+        });
     }
 }
 

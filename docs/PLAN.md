@@ -70,17 +70,33 @@ Mark the step being worked on with **(in progress)**.
   `target/accordance-tray-x64.AppImage` under native Wayland and verify a test
   direct message while minimized and restoration from the panel.
 
-- **Personal audio settings (in progress).** Settings → Audio listens for the
-  desktop renderer's checkbox input events and saves choices locally. The gate
+- **Personal audio settings (in progress).** Settings → Audio uses full-row
+  buttons with switch semantics and saves choices locally. This replaces the
+  renderer-dependent checkbox interaction after the AppImage user reported
+  unresponsive toggles. The gate
   threshold and toggle apply during a call. Its −72 to 0 dBFS scale shows input
   after microphone processing and before gating, and uses the active call's
   microphone. Echo cancellation and voice isolation still apply on the next join.
   In the Linux virtual-mic check, the meter read 0.0437 RMS while the listener
   heard 0.0000 with the gate closed and 0.0575 after lowering the threshold.
-  All 16 virtual-mic join and mute cases passed. Next: verify the slider and
-  settings persistence with a real microphone in the signed-in
-  `target/accordance-audio-settings-x64.AppImage`, then check a web call and
-  Windows/macOS.
+  All 16 virtual-mic join and mute cases passed in the earlier engine check.
+  The rebuilt `target/accordance-audio-controls-x64.AppImage` opened on Plasma
+  XWayland with a temporary profile. Next: verify all three switches and the
+  threshold with a real microphone in the signed-in AppImage, including
+  persistence across relaunch. Windows/macOS checks remain open.
+
+- **Firefox voice on Unraid (in progress).** The user reported that the
+  HTTPS web client joins voice in Chromium-based browsers and fails in
+  Firefox-based browsers. On the local Rust server with `localhost` as
+  the sole announced address, Chromium passed the two-client audio check and
+  Firefox 161 timed out connecting to media. Firefox also failed when
+  `127.0.0.1` was added, then passed join, tone playback, mute, unmute and
+  leave using an additional numeric LAN address. Web audio cleanup now guards
+  against repeated AudioContext close calls and handles the close promise.
+  Next: set Unraid's **WebRTC Internal Announced Address** to its LAN IPv4
+  address, keep the public hostname, restart the container and retry Firefox
+  from the LAN. Firefox from outside the LAN still needs verification with a
+  reachable public media candidate.
 
 - **Narrow chat text fix (2026-12-02): done in `main.css`, not yet seen in an AppImage.**
   Rebuild the AppImage and check that a message of several lines ending in a short line
@@ -2631,6 +2647,10 @@ quality if the stream falls back to 1080p30.
 
 ## Status log
 
+- 2026-12-03: Replaced the Audio checkboxes with full-row switches and smoke-tested
+  the rebuilt x64 AppImage on XWayland. Reproduced the Firefox media timeout
+  with a hostname-only candidate and passed the Firefox two-client audio check
+  with an additional LAN IP. Fixed repeated browser AudioContext closes.
 - 2026-12-03: Added Linux close-to-tray, Show and Quit menu entries, and generic
   desktop notifications for incoming direct messages while unfocused. Native and
   wasm checks passed. Plasma XWayland close, restore and quit passed with a
