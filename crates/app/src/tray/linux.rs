@@ -1,13 +1,11 @@
 //! Linux StatusNotifierItem for the Blitz window, including when run from an AppImage.
 
+use super::{is_focused, is_registered, set_focused, set_registered};
 use blitz_shell::{TrayCommand, Window, send_tray_command};
 use futures::{StreamExt, channel::mpsc};
 use std::{
     collections::HashMap,
-    sync::{
-        Mutex, OnceLock,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Mutex, OnceLock},
 };
 use zbus::zvariant::{OwnedObjectPath, Value};
 use zbus::{Connection, Proxy, fdo::DBusProxy, names::BusName};
@@ -17,17 +15,10 @@ const MENU_PATH: &str = "/TrayMenu";
 const WATCHER: &str = "org.kde.StatusNotifierWatcher";
 const WATCHER_PATH: &str = "/StatusNotifierWatcher";
 
-static REGISTERED: AtomicBool = AtomicBool::new(false);
-static FOCUSED: AtomicBool = AtomicBool::new(true);
 static NOTIFICATIONS: OnceLock<Mutex<mpsc::Sender<()>>> = OnceLock::new();
 
-pub fn set_focused(focused: bool) {
-    FOCUSED.store(focused, Ordering::Relaxed);
-}
-
-pub fn notify_direct_message() {
-    if !FOCUSED.load(Ordering::Relaxed)
-        && let Some(sender) = NOTIFICATIONS.get()
+pub(super) fn notify() {
+    if let Some(sender) = NOTIFICATIONS.get()
         && let Ok(mut sender) = sender.lock()
     {
         let _ = sender.try_send(());
@@ -35,7 +26,7 @@ pub fn notify_direct_message() {
 }
 
 pub fn minimize_on_close(window: &Window) -> bool {
-    if !REGISTERED.load(Ordering::Acquire) {
+    if !is_registered() {
         return false;
     }
     set_focused(false);
@@ -272,13 +263,6 @@ async fn watch_tray(connection: &Connection) -> Result<(), zbus::Error> {
     Ok(())
 }
 
-fn set_registered(registered: bool) {
-    if REGISTERED.swap(registered, Ordering::AcqRel) && !registered {
-        // Restore a hidden X11 window if the tray disappears.
-        send_tray_command(TrayCommand::ShowIfHidden);
-    }
-}
-
 async fn register(watcher: &Proxy<'_>) {
     let registered = match watcher
         .call::<_, _, ()>("RegisterStatusNotifierItem", &(ITEM_PATH,))
@@ -309,7 +293,7 @@ async fn notifications(connection: &Connection, mut messages: mpsc::Receiver<()>
     };
     let mut id = 0u32;
     while messages.next().await.is_some() {
-        if FOCUSED.load(Ordering::Relaxed) {
+        if is_focused() {
             continue;
         }
         let hints: HashMap<&str, Value<'_>> = [("desktop-entry", Value::from("accordance"))].into();

@@ -308,7 +308,7 @@ pub fn ServerView(
                             .peek()
                             .get(&message.channel_id)
                             .is_some_and(|dm| message.created_at > dm.last_message_at);
-                        #[cfg(all(feature = "native", target_os = "linux"))]
+                        #[cfg(all(feature = "native", any(target_os = "linux", windows)))]
                         if advances && message.user_id != own_id {
                             crate::tray::notify_direct_message();
                         }

@@ -1,0 +1,84 @@
+name: Windows installer
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    name: Installer (x64, unsigned)
+    runs-on: windows-2022
+    timeout-minutes: 60
+    env:
+      TARGET: x86_64-pc-windows-msvc
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      # Blitz's styling library, stylo, runs Python while building
+      - name: Install Python
+        id: python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-x64-installer
+
+      # no RUSTFLAGS here: it would replace crt-static in .cargo/config.toml
+      - name: Build
+        env:
+          PYTHON3: ${{ steps.python.outputs.python-path }}
+        run: cargo build --locked --release --target $env:TARGET -p app --no-default-features --features native
+
+      - name: Build installer
+        run: |
+          $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (-not (Test-Path $nsis)) { choco install nsis --yes --no-progress }
+          $metadata = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+          $version = ($metadata.packages | Where-Object name -eq 'app').version
+          $out = "$env:RUNNER_TEMP\installer"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          & $nsis /WX "/DVERSION=$version" "/DEXE=$PWD\target\$env:TARGET\release\accordance.exe" "/DOUT=$out\accordance-windows-x64-setup.exe" packaging\windows\accordance.nsi
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Test install and uninstall
+        run: |
+          $setup = "$env:RUNNER_TEMP\installer\accordance-windows-x64-setup.exe"
+          $folder = "$env:LOCALAPPDATA\Programs\Accordance"
+          # twice, since the second is an upgrade
+          foreach ($run in 1..2) {
+            $process = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
+            if ($process.ExitCode) { throw "Install failed: $($process.ExitCode)" }
+          }
+          if (-not (Test-Path "$folder\accordance.exe")) { throw 'The program was not installed' }
+          if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Accordance.lnk")) { throw 'No Start menu entry' }
+          # _? keeps the uninstaller in place so that -Wait sees it finish
+          Start-Process "$folder\uninstall.exe" -ArgumentList '/S', "_?=$folder" -Wait
+          if (Test-Path "$folder\accordance.exe") { throw 'The program was not removed' }
+
+      - name: Generate checksum
+        working-directory: ${{ runner.temp }}/installer
+        run: |
+          $file = 'accordance-windows-x64-setup.exe'
+          "$((Get-FileHash $file).Hash.ToLower())  $file" | Out-File SHA256SUMS -Encoding ascii
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: accordance-windows-x64-installer
+          path: ${{ runner.temp }}/installer/
+          if-no-files-found: error
+          compression-level: 0

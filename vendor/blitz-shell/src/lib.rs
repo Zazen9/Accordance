@@ -77,7 +77,7 @@ pub(crate) fn take_change_mark() -> Option<std::time::Instant> {
 }
 
 // accordance-rs patch: send tray commands to the UI event loop.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 #[derive(Clone, Copy, Debug)]
 pub enum TrayCommand {
     Show,
@@ -85,11 +85,11 @@ pub enum TrayCommand {
     Quit,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 static TRAY_PROXY: std::sync::OnceLock<EventLoopProxy<BlitzShellEvent>> =
     std::sync::OnceLock::new();
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub fn send_tray_command(command: TrayCommand) {
     if let Some(proxy) = TRAY_PROXY.get() {
         let _ = proxy.send_event(BlitzShellEvent::Tray(command));

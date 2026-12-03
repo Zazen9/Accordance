@@ -42,6 +42,8 @@ zbus = { version = "4.4", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "=3.6.3", default-features = false, features = ["windows-native"] }
+# the tray icon (`tray/windows.rs`); a version other dependencies already use
+windows-sys = { version = "0.61.2", optional = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "=3.6.3", default-features = false, features = ["apple-native"] }
@@ -59,7 +61,7 @@ web = ["dioxus/web"]
 desktop = ["dioxus/desktop"]
 # spike (2026-11-30): the desktop app on Dioxus's native renderer (Blitz) instead of the
 # webview; `cargo run -p app --no-default-features --features native`
-native = ["dioxus/native", "dep:blitz-screen", "dep:dioxus-native", "dep:rfd", "dep:blitz-shell", "dep:image", "dep:zbus"]
+native = ["dioxus/native", "dep:blitz-screen", "dep:dioxus-native", "dep:rfd", "dep:blitz-shell", "dep:image", "dep:zbus", "dep:windows-sys"]
 # screen sharing from the Linux desktop: portal capture and FFmpeg's VA-API H264 encoder
 # (needs FFmpeg's development files to build); the web build shares without it
 vaapi = ["voice-engine/vaapi"]

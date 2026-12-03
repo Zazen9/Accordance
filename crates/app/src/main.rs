@@ -4,6 +4,9 @@
 //!
 //! `dx serve --platform web` or `dx serve --platform desktop` from `crates/app`.
 
+// a release build on Windows opens no console window
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod appearance;
 #[cfg(all(
     feature = "native",
@@ -24,7 +27,7 @@ mod saved_sign_in;
 mod server;
 mod server_picker;
 mod settings;
-#[cfg(all(feature = "native", target_os = "linux"))]
+#[cfg(all(feature = "native", any(target_os = "linux", windows)))]
 mod tray;
 mod voice;
 #[cfg(not(target_arch = "wasm32"))]
@@ -246,17 +249,17 @@ fn main() {
                     let logical = window.inner_size().to_logical::<f64>(window.scale_factor());
 
                     window_state::on_close((logical.width, logical.height), window.is_maximized());
-                    #[cfg(target_os = "linux")]
+                    #[cfg(any(target_os = "linux", windows))]
                     return tray::minimize_on_close(window);
                 }
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", windows))]
                 WindowEvent::Focused(focused) => tray::set_focused(*focused),
                 _ => {}
             }
             false
         }));
 
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         tray::start();
 
         dioxus_native::launch_cfg(

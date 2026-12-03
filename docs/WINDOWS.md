@@ -40,7 +40,7 @@ Current step: **3, basics**.
 | Screen or window choice | Built (`SharePicker` in `server.rs`). Being tested. |
 | Capture type | Uses `Screen` and `Window`. Screen capture works in a probe. Window capture is unproven. |
 | Video compression | `webrtc-sys/build.rs` adds no hardware encoder on Windows. Its code has an OpenH264 software option, enabled by `WEBRTC_USE_H264`. The Windows library lists H.264 for sending. Encoding a real frame is unverified. |
-| Tray icon | Not built. `tray.rs` uses Linux D-Bus. The Blitz event loop already has commands to show and quit. |
+| Tray icon | Built (`tray/windows.rs`). Close, Show and Quit passed a scripted test. A call and the alert are untested. |
 | Saved sign-in | Windows Credential Manager support is set up. Untested. |
 | Share sound and webcam | Linux and web only. Not in the first Windows version. |
 
@@ -51,7 +51,7 @@ Current step: **3, basics**.
 - [x] Rust 1.100.1 (stable, MSVC)
 - [x] Visual Studio Build Tools 2022 17.14.45, MSVC 14.44.35207, Windows SDK 10.0.26100
 - [x] Python 3.12.10 (Blitz's styling library, `stylo`, needs it while building)
-- [ ] Dioxus CLI 0.7.10, needed at step 8
+- [x] NSIS 3.13, for the installer (replaces the Dioxus CLI in this plan)
 
 **Done when** `rustc --version` works and the C++ compiler is installed.
 
@@ -106,22 +106,24 @@ Deploy the server fix from `dc9a26a` first. Without it, joins can hang.
 
 ### 7. Tray icon
 
-- [ ] Split `tray.rs` into shared, Linux and Windows parts
-- [ ] Add the icon, Show and Quit, and closing to the tray
-- [ ] Put the icon back if Explorer restarts
-- [ ] Show a generic alert for a direct message while the window is unfocused
+- [x] Split `tray.rs` into shared, Linux and Windows parts
+- [x] Add the icon, Show and Quit, and closing to the tray
+- [x] Put the icon back if Explorer restarts (tested with the restart message only)
+- [ ] Show a generic alert for a direct message while the window is unfocused (built, not seen)
+- [ ] See the icon and menu, and keep a call through closing the window
 
 **Done when** a call stays connected after closing the window, and Quit ends the app.
 
 ### 8. Installer
 
-- [ ] Add an `.ico` icon, and hide the console window if one appears
-- [ ] Build an unsigned installer
+- [x] Add an `.ico` icon, and hide the console window if one appears
+- [x] Build an unsigned installer (NSIS 3.13)
+- [x] Test install, Start menu, reinstall and uninstall on the development PC (silent mode)
 - [ ] Test install, Start menu, upgrade and uninstall on a clean Windows 11 PC
 
 ### 9. Automatic builds and release
 
-- [ ] Add Windows to GitHub Actions, for checks and the installer
+- [ ] Add Windows to GitHub Actions, for checks and the installer (written, not yet run)
 - [ ] Set up signing
 - [ ] Update the website and README
 
@@ -133,6 +135,16 @@ Deploy the server fix from `dc9a26a` first. Without it, joins can hang.
 
 ## Log
 
+- 2026-12-03: Installed NSIS 3.13 and built the unsigned installer (15.8 MB). On the development
+  PC, silent install, reinstall, starting from the Start menu and uninstall passed. Install and
+  uninstall stop with code 2 while the app runs. Not tested: the visible installer pages, a
+  newer version over an older one, and a clean PC.
+- 2026-12-03: Built the Windows tray icon. A scripted test of the release app passed: close
+  hides the window, Show brings it back, Quit ends the app, and the icon survives a taskbar
+  restart message. Added the app icon (`build.rs`, `rc.exe`) and turned off the console window.
+  Wrote the installer script (`packaging/windows/accordance.nsi`), the Windows installer
+  workflow and a Windows CI job; none of these three has run. Linux tray code was split and
+  not rebuilt.
 - 2026-12-03: Share did nothing because no specific screen was picked, though "Screen" looked
   chosen (found by reading the code). The first screen is now picked for you. A window must
   still be picked, and Share says so. Fixed the bars on voice backgrounds: Blitz mixed up

@@ -67,7 +67,9 @@ Mark the step being worked on with **(in progress)**.
   Windows sharing and its picker are written and build; no real share is tested. The user
   traced the reported audio delay to the speaking light, now fixed. The Share
   button and the bars on voice backgrounds (Windows and Linux) are fixed in code, untested
-  in the app; rebuild Linux. Next: test a share, then sign-in,
+  in the app; rebuild Linux. The tray icon, app icon, installer script and Windows GitHub jobs are
+  written. The tray passed a scripted test, and the installer passed silent install, reinstall
+  and uninstall on the development PC. The jobs have not run. Next: run the jobs, test a share, then sign-in,
   chat and two-way sound, step 3 onward in
   [WINDOWS.md](WINDOWS.md). See also
   [Windows x64 release checks](#windows-x64-release-checks).
@@ -2701,6 +2703,9 @@ quality if the stream falls back to 1080p30.
 
 - 2026-12-03: First Windows x64 build passed and the Blitz client opened. The prebuilt
   libwebrtc needs the static C++ runtime, set in `.cargo/config.toml`.
+- 2026-12-03: Built the unsigned Windows installer with NSIS 3.13; silent tests passed.
+- 2026-12-03: Added the Windows tray icon, app icon, NSIS installer script and GitHub jobs.
+  The shared tray code moved to `crates/app/src/tray/`; Linux is not rebuilt.
 - 2026-12-03: Fixed `background-size` cover and contain in the vendored `blitz-paint` (bars on
   voice backgrounds), and the Windows Share button ignoring clicks. Builds; untested in the app.
 - 2026-12-03: Chose Blitz for Windows and added `docs/WINDOWS.md`. Windows requirements
