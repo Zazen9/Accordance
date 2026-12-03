@@ -116,15 +116,19 @@ verification remain open.
 
 **Status:** The Windows capture scaffold counts frames. Submitting pixels to
 libwebrtc and enabling Windows screen send remain open. The first native build
-and launch are unverified. See the [Windows release checks](docs/PLAN.md#windows-x64-release-checks)
+and launch are unverified. Windows uses Blitz. Work through the
+[Windows steps](docs/WINDOWS.md). See the [Windows release checks](docs/PLAN.md#windows-x64-release-checks)
 for toolchain prerequisites and validation details.
 
-- [ ] Build with `cargo build --locked --target x86_64-pc-windows-msvc -p app`
+- [ ] Build with `cargo build --locked --target x86_64-pc-windows-msvc -p app --no-default-features --features native`
   on Windows x64, launch the client, and add native CI once the build works.
 - [ ] Verify sign-in, chat, two-way voice, repeated join/leave, and viewing a
-  remote 1080p30 share against the Rust Docker server.
-- [ ] Complete screen/window capture and native frame delivery. Validate readable
+  remote 1080p30 share against the Rust Docker server. With two people sharing,
+  choose which share to watch.
+- [ ] Let the user choose Screen or Window, then complete capture and native frame
+  delivery. Validate readable
   1080p30 sending, source selection, cancellation, and stop/restart.
+- [ ] Add the Windows tray icon: close to tray, Show and Quit.
 - [ ] Validate the installer on a clean Windows machine and configure release signing.
 
 ## After the MVP

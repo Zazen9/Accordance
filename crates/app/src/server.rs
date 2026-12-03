@@ -33,12 +33,12 @@ use voice_engine::{
 const SPEAKING_LEVEL: f32 = 0.003;
 /// readings a user stays lit after dropping below the level, so the dot does not flicker
 /// between syllables
-const SPEAKING_HOLD: u8 = 3;
+const SPEAKING_HOLD: u8 = 8;
 /// level readings between diagnostics lines on the console (5 s)
-const DIAGNOSTICS_EVERY: u32 = 50;
-const LEVEL_POLL: Duration = Duration::from_millis(100);
+const DIAGNOSTICS_EVERY: u32 = 167;
+const LEVEL_POLL: Duration = Duration::from_millis(30);
 /// level readings between checks that a screen share's capture still runs (500 ms)
-const SHARE_CHECK_EVERY: u32 = 5;
+const SHARE_CHECK_EVERY: u32 = 17;
 
 /// what the main pane shows
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -455,9 +455,25 @@ pub fn ServerView(
         // readings left before each user's dot goes out
         let mut hold: HashMap<i64, u8> = HashMap::new();
         let mut ticks: u32 = 0;
+        #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+        let timing = std::env::var_os("ACCORDANCE_DEBUG_LIGHT").is_some();
+        #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+        let mut last = std::time::Instant::now();
 
         loop {
             sleep(LEVEL_POLL).await;
+
+            #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+            if timing {
+                let gap = std::mem::replace(&mut last, std::time::Instant::now()).elapsed();
+                if gap > LEVEL_POLL * 2 {
+                    eprintln!(
+                        "light: the check ran {} ms after the last one",
+                        gap.as_millis()
+                    );
+                }
+            }
+
             ticks = ticks.wrapping_add(1);
 
             // the engine's state on the console every 5 s while in voice, for debugging
@@ -523,6 +539,10 @@ pub fn ServerView(
             let current: HashSet<i64> = hold.keys().copied().collect();
 
             if *speaking.peek() != current {
+                #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+                if timing {
+                    blitz_shell::mark_change();
+                }
                 speaking.set(current);
             }
         }
@@ -721,7 +741,7 @@ pub fn ServerView(
         spawn(async move { joined.set_screen_audio_muted(!muted).await });
     };
 
-    let mut start_share = move |settings: ScreenShareSettings| {
+    let mut start_share = move |settings: ScreenShareSettings, source: Option<String>| {
         let Some(joined) = voice() else {
             return;
         };
@@ -742,7 +762,7 @@ pub fn ServerView(
                 codec: Some(SCREEN_SHARE_CODEC.into()),
                 max_bitrate_bps: Some(u64::from(settings.bitrate_kbps) * 1000),
                 encoder: VideoEncoder::Auto,
-                device: None,
+                device: source,
             };
 
             match joined.send_video(options).await {
@@ -1354,7 +1374,7 @@ pub fn ServerView(
                     ShareDialog {
                         settings: preferences.read().screen,
                         on_cancel: move |_| dialog.set(None),
-                        on_start: move |settings: ScreenShareSettings| {
+                        on_start: move |(settings, source): (ScreenShareSettings, Option<String>)| {
                             if share_busy() || sharing() || !SCREEN_SHARE_SUPPORTED || voice().is_none() {
                                 return;
                             }
@@ -1364,7 +1384,7 @@ pub fn ServerView(
                                 current.screen = settings;
                                 current.save();
                             }
-                            start_share(settings);
+                            start_share(settings, source);
                         },
                     }
                 },
@@ -1530,9 +1550,11 @@ fn Modal(title: &'static str, on_close: EventHandler<()>, children: Element) -> 
 fn ShareDialog(
     settings: ScreenShareSettings,
     on_cancel: EventHandler<()>,
-    on_start: EventHandler<ScreenShareSettings>,
+    on_start: EventHandler<(ScreenShareSettings, Option<String>)>,
 ) -> Element {
     let mut chosen = use_signal(|| settings);
+    let source = use_signal(|| None::<String>);
+    let mut choose_first = use_signal(|| false);
     let picker_note = if cfg!(target_arch = "wasm32") {
         "Your browser asks which screen, window or tab to share next."
     } else {
@@ -1541,6 +1563,9 @@ fn ShareDialog(
 
     rsx! {
         Modal { title: "Share your screen", on_close: on_cancel,
+            if voice_engine::SCREEN_PICKER_IN_APP {
+                SharePicker { source }
+            }
             SettingPicker {
                 label: "Resolution",
                 current: chosen().height.to_string(),
@@ -1590,14 +1615,105 @@ fn ShareDialog(
                     }
                 }
             }
-            p { class: "secondary", "{picker_note}" }
+            if !voice_engine::SCREEN_PICKER_IN_APP {
+                p { class: "secondary", "{picker_note}" }
+            }
+            if choose_first() && source.read().is_none() {
+                p { class: "error", role: "alert", "Choose a screen or window from the list first." }
+            }
             div { class: "dialog-actions",
                 button { class: "quiet", onclick: move |_| on_cancel.call(()), "Cancel" }
-                button { class: "primary", onclick: move |_| on_start.call(chosen()),
+                button {
+                    class: "primary",
+                    onclick: move |_| {
+                        if voice_engine::SCREEN_PICKER_IN_APP && source.read().is_none() {
+                            choose_first.set(true);
+                        } else {
+                            on_start.call((chosen(), source()));
+                        }
+                    },
                     Svg { icon: Icon::Monitor }
-                    "Share screen"
+                    "Share"
                 }
             }
+        }
+    }
+}
+
+/// Screen or Window, then which one, where the system has no picker of its own
+#[component]
+fn SharePicker(mut source: Signal<Option<String>>) -> Element {
+    let mut window = use_signal(|| false);
+    let mut sources = use_resource(voice_engine::screen_sources);
+    // the first screen starts chosen, so Share works straight away. A window never does:
+    // sharing the wrong one could show something private
+    use_effect(move || {
+        let unchosen = source.read().is_none();
+        if !window()
+            && unchosen
+            && let Some(found) = sources.read().as_ref()
+            && let Some(screen) = found.iter().find(|found| !found.window)
+        {
+            source.set(Some(screen.id.clone()));
+        }
+    });
+
+    let choices = sources.read().as_ref().map(|found| {
+        found
+            .iter()
+            .filter(|found| found.window == window())
+            .map(|found| (found.id.clone(), found.name.clone()))
+            .collect::<Vec<_>>()
+    });
+
+    rsx! {
+        SettingPicker {
+            label: "Share",
+            current: window().to_string(),
+            choices: vec![
+                ("false".to_owned(), "Screen".to_owned()),
+                ("true".to_owned(), "Window".to_owned()),
+            ],
+            on_change: move |value: String| {
+                let chosen = value == "true";
+                if chosen != window() {
+                    source.set(None);
+                    window.set(chosen);
+                }
+            },
+        }
+        match choices {
+            None => rsx! { p { class: "secondary", "Looking for screens and windows…" } },
+            Some(choices) if choices.is_empty() => rsx! {
+                p { class: "secondary",
+                    if window() { "No open windows found." } else { "No screens found." }
+                }
+            },
+            Some(choices) => rsx! {
+                div { class: "field", role: "group",
+                    aria_label: if window() { "Window to share" } else { "Screen to share" },
+                    div { class: "setting-options",
+                        for (id, name) in choices {
+                            button {
+                                key: "{id}",
+                                r#type: "button",
+                                aria_pressed: source.read().as_ref() == Some(&id),
+                                onclick: move |_| source.set(Some(id.clone())),
+                                "{name}"
+                            }
+                        }
+                    }
+                }
+            },
+        }
+        button {
+            class: "quiet",
+            r#type: "button",
+            onclick: move |_| {
+                source.set(None);
+                sources.restart();
+            },
+            "Refresh list"
         }
     }
 }

@@ -1102,7 +1102,6 @@ input[type="checkbox"] {
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 12px;
-  transition: border-color 120ms ease-out, box-shadow 120ms ease-out;
 }
 
 .tile.speaking {

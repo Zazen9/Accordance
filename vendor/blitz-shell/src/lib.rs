@@ -65,6 +65,17 @@ pub(crate) fn call_window_event_hook(window: &Arc<Window>, event: &WindowEvent) 
     WINDOW_EVENT_HOOK.get().is_some_and(|hook| hook(window, event))
 }
 
+// accordance-rs patch: times a change until the next redraw is submitted (`ACCORDANCE_DEBUG_LIGHT`).
+static CHANGE_MARK: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+pub fn mark_change() {
+    *CHANGE_MARK.lock().unwrap() = Some(std::time::Instant::now());
+}
+
+pub(crate) fn take_change_mark() -> Option<std::time::Instant> {
+    CHANGE_MARK.lock().unwrap().take()
+}
+
 // accordance-rs patch: send tray commands to the UI event loop.
 #[cfg(target_os = "linux")]
 #[derive(Clone, Copy, Debug)]

@@ -17,3 +17,4 @@ Unmodified copy of `blitz-shell` 0.2.3 from crates.io (MIT OR Apache-2.0,
 
 Every edit is marked `accordance-rs patch`. Drop this copy when Blitz offers window
 access to apps, or re-apply when updating Blitz.
+- `mark_change` prints how long the next redraw takes, for `ACCORDANCE_DEBUG_LIGHT`.

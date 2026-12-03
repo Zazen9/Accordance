@@ -384,6 +384,7 @@ struct SentTrack {
     /// tells a source thread (the hardware encoder's) to finish
     stop: Arc<AtomicBool>,
     /// frames are flowing: a screen was picked and its share has not ended
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     live: Arc<AtomicBool>,
 }
 
@@ -411,6 +412,8 @@ struct Inner {
     video_errors: Arc<Mutex<Vec<String>>>,
     /// the latest level of what is sent, before muting
     mic_level: Mutex<f32>,
+    /// the noise gate's threshold power; 0 when it is off
+    gate_power: Mutex<f32>,
     /// deafened: received audio is not played
     sound_muted: AtomicBool,
     /// whose screen share audio is not played
@@ -569,6 +572,7 @@ impl Voice {
             receive_screens: options.receive_screens,
             video_errors: Arc::new(Mutex::new(Vec::new())),
             mic_level: Mutex::new(0.0),
+            gate_power: Mutex::new(options.microphone.gate_power()),
             sound_muted: AtomicBool::new(options.sound_muted),
             muted_shares: Mutex::new(HashSet::new()),
             watched_share: Mutex::new(None),
@@ -846,17 +850,23 @@ impl Voice {
     }
 
     pub fn set_microphone_gate(&self, settings: crate::MicrophoneSettings) {
+        *self.inner.gate_power.lock().unwrap() = settings.gate_power();
         self.inner
             .factory
             .set_microphone_gate(settings.gate_power());
     }
 
-    /// the latest level (0 to 1) of what this client sends; 0 while muted. This is
-    /// WebRTC's own audio level, which follows the peaks, so it reads a little above the
-    /// RMS of [`Voice::levels`] (0.30 against 0.21 for a 0.3 sine)
+    /// the latest level (0 to 1) of what this client sends; 0 while muted. The microphone
+    /// is read directly every 10 ms. Other inputs use WebRTC's slower audio level, which
+    /// follows the peaks, so it reads a little above the RMS of [`Voice::levels`] (0.30
+    /// against 0.21 for a 0.3 sine)
     pub fn mic_level(&self) -> f32 {
         if self.inner.send_track.enabled() {
-            *self.inner.mic_level.lock().unwrap()
+            direct_level(
+                self.inner.factory.microphone_input_power(),
+                *self.inner.gate_power.lock().unwrap(),
+            )
+            .unwrap_or_else(|| *self.inner.mic_level.lock().unwrap())
         } else {
             0.0
         }
@@ -894,15 +904,37 @@ impl Voice {
         }
 
         for stats in receiving.pc.get_stats().await.unwrap_or_default() {
-            if let RtcStats::InboundRtp(inbound) = stats {
-                rtp.push(format!(
-                    "received {} packets, {} samples decoded, audio level {:.3}, energy {:.3}, concealed {}",
-                    inbound.received.packets_received,
-                    inbound.inbound.total_samples_received,
-                    inbound.inbound.audio_level,
-                    inbound.inbound.total_audio_energy,
-                    inbound.inbound.concealed_samples
-                ));
+            match stats {
+                RtcStats::InboundRtp(inbound) => {
+                    rtp.push(format!(
+                        "received {} packets, {} samples decoded, audio level {:.3}, energy {:.3}, concealed {}",
+                        inbound.received.packets_received,
+                        inbound.inbound.total_samples_received,
+                        inbound.inbound.audio_level,
+                        inbound.inbound.total_audio_energy,
+                        inbound.inbound.concealed_samples
+                    ));
+                    // averages since the stream started
+                    rtp.push(format!(
+                        "{} {} waited {:.0} ms on average before playing",
+                        inbound.stream.kind,
+                        inbound.stream.ssrc,
+                        inbound.inbound.jitter_buffer_delay * 1000.0
+                            / inbound.inbound.jitter_buffer_emitted_count.max(1) as f64
+                    ));
+                }
+                RtcStats::MediaPlayout(playout) => rtp.push(format!(
+                    "speaker delay {:.0} ms on average",
+                    playout.audio_playout.total_playout_delay * 1000.0
+                        / playout.audio_playout.total_samples_count.max(1) as f64
+                )),
+                RtcStats::CandidatePair(pair) if pair.candidate_pair.nominated => {
+                    rtp.push(format!(
+                        "network round trip {:.0} ms",
+                        pair.candidate_pair.current_round_trip_time * 1000.0
+                    ))
+                }
+                _ => {}
             }
         }
 
@@ -1197,8 +1229,10 @@ async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
         ));
     }
 
-    // The Linux capture path encodes H264 before handing packets to libwebrtc.
+    // The Linux capture path encodes H264 before handing packets to libwebrtc. On Windows
+    // libwebrtc encodes.
     if options.input == VideoInput::Screen
+        && !cfg!(target_os = "windows")
         && !(cfg!(all(target_os = "linux", feature = "vaapi")) && h264)
     {
         return Err(Error::WebRtc(
@@ -1370,6 +1404,34 @@ async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
             options.height,
             options.fps,
         )),
+        #[cfg(target_os = "windows")]
+        VideoInput::Screen => {
+            let stop = Arc::clone(&stop);
+            let fps = options.fps;
+            let chosen = options.device.clone();
+            let errors = Arc::clone(&inner.video_errors);
+            let live = Arc::clone(&live);
+
+            tokio::task::spawn_blocking(move || {
+                let result = crate::screen::capture(
+                    chosen.as_deref(),
+                    source,
+                    resolution,
+                    fps,
+                    &stop,
+                    &live,
+                );
+                live.store(false, Ordering::Relaxed);
+                if let Err(error) = result {
+                    tracing::error!(%error, "screen sharing stopped");
+                    errors
+                        .lock()
+                        .unwrap()
+                        .push(format!("screen sharing stopped: {error}"));
+                }
+            })
+        }
+        #[cfg(not(target_os = "windows"))]
         VideoInput::Screen => unreachable!("refused above without the vaapi feature"),
         VideoInput::Camera => camera_task(options, source, &stop, &inner.video_errors),
     };
@@ -1549,6 +1611,19 @@ fn camera_task(
 
     #[cfg(not(all(target_os = "linux", feature = "camera")))]
     unreachable!("refused in send_video without the camera feature")
+}
+
+/// the screens and windows to offer where the app has the picker, else empty
+pub async fn screen_sources() -> Vec<crate::ScreenSource> {
+    #[cfg(target_os = "windows")]
+    {
+        tokio::task::spawn_blocking(crate::screen::sources)
+            .await
+            .unwrap_or_default()
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    Vec::new()
 }
 
 /// the cameras this build can send from; empty without the `camera` feature
@@ -1980,6 +2055,18 @@ async fn measure(track: RtcAudioTrack, remote_id: i64, levels: Arc<Mutex<HashMap
     }
 }
 
+/// the microphone's level from its power, 0 where the noise gate stops it; `None` without
+/// a reading
+fn direct_level(power: f32, gate_power: f32) -> Option<f32> {
+    if power <= 0.0 {
+        None
+    } else if power < gate_power {
+        Some(0.0)
+    } else {
+        Some(power.sqrt())
+    }
+}
+
 /// keeps the level of the send track: WebRTC's own `media-source` audio level, which it
 /// measures on what the microphone (or tone) captures, so it works for the device module
 /// track as well, which has no sink of its own
@@ -1998,5 +2085,18 @@ async fn measure_mic(inner: Arc<Inner>) {
                 *inner.mic_level.lock().unwrap() = source.audio.audio_level as f32;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::direct_level;
+
+    #[test]
+    fn the_direct_level_follows_the_noise_gate() {
+        assert_eq!(direct_level(0.0, 0.0), None);
+        assert_eq!(direct_level(0.25, 0.0), Some(0.5));
+        assert_eq!(direct_level(0.25, 0.5), Some(0.0));
+        assert_eq!(direct_level(0.25, 0.1), Some(0.5));
     }
 }

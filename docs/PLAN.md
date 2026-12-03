@@ -13,7 +13,7 @@ Accordance targets:
 |----------|--------|-------|
 | Web (browser) | ✅ Done | Dioxus web target, works in any modern browser |
 | Linux desktop | ✅ Done | AppImage package available |
-| Windows desktop | ⏳ In progress | Capture scaffold exists. First x64 build and 1080p30 send check pending. |
+| Windows desktop | ⏳ In progress | Uses Blitz. Builds and opens on x64. Steps in `docs/WINDOWS.md`. |
 | macOS desktop | ✅ Target | Same architecture as Linux, not yet built |
 | Docker server | ✅ Done | Rust server ready for deployment |
 | iOS/iPad | ❌ Deferred | Requires native iOS development |
@@ -58,13 +58,18 @@ Always current: updated after every completed step, so work can resume from here
 session ends without warning (usage limits, crashes). Each step names what "done" means.
 Mark the step being worked on with **(in progress)**.
 
-- **Windows x64 release checkpoint (2026-12-03).** The Windows capture scaffold
-  is present, but the client capability flag and native send path currently
-  enable screen capture only on Linux with VA-API. The Windows callback reads
-  frame dimensions without submitting pixels to libwebrtc. Next: run
-  `cargo build --locked --target x86_64-pc-windows-msvc -p app` on a native
-  Windows x64 runner and record the first build or link failure, or launch the
-  resulting client and connect to the Rust Docker server. See
+- **Windows x64 release checkpoint (2026-12-03).** Windows uses Blitz
+  (the `native` feature) so users can watch shares and choose which one.
+  Rust and the MSVC C++ tools are installed on the Windows 11 PC. The first build
+  passed with Python 3.12 and `crt-static` (`.cargo/config.toml`), using
+  `cargo build --locked --target x86_64-pc-windows-msvc -p app --no-default-features --features native`
+  The app opened, the user confirmed the window, and its log shows a connected voice call.
+  Windows sharing and its picker are written and build; no real share is tested. The user
+  traced the reported audio delay to the speaking light, now fixed. The Share
+  button and the bars on voice backgrounds (Windows and Linux) are fixed in code, untested
+  in the app; rebuild Linux. Next: test a share, then sign-in,
+  chat and two-way sound, step 3 onward in
+  [WINDOWS.md](WINDOWS.md). See also
   [Windows x64 release checks](#windows-x64-release-checks).
 
 - **Linux close to tray (2026-12-03).** With a registered tray host, the window
@@ -2021,6 +2026,7 @@ is the latest stable; 0.8 is still alpha), Cargo workspace with the five crates.
 | Camera and screen share quality targets | Target 1920×1080 at 30 fps for cameras. Let users select screen share resolution and frame rate, with 1920×1080 at 30 fps as the default and fallback. Target selectable 1920×1080 at 60 fps and 3840×2160 at 30 fps on supported systems. |
 | Outgoing video has a hardware-encoding preference setting | Default to automatic hardware preference when a compatible encoder is available; the setting can force software encoding. Surface the selected backend accurately, because hardware support varies by device, OS, build and codec. |
 | Releases are built only by GitHub Actions, from this one repository | One shared codebase packaged per platform on each platform's runner; reproducible, with signing secrets kept out of the repository. |
+| Windows client uses Blitz (2026-12-03) | Users must be able to watch shares and choose which one. Blitz does this; the WebView2 build does not show shares. Video compression does not depend on this choice. |
 | Windows and macOS are supported targets | Platform code stays in small modules behind shared interfaces; see "Platforms". |
 | Audio-only probing in the mediasoup port for Prototype A | The native capability probe adds only an audio transceiver, so H264 profile matching (`h264-profile-level-id`) is not needed yet. It is ported with video in Prototype B. |
 | Port sdp-transform onto `serde_json::Value` (key order preserved) | Same object model as mediasoup-client, so its logic ports line for line and results can be compared with JavaScript fixtures directly. |
@@ -2040,7 +2046,8 @@ is the latest stable; 0.8 is still alpha), Cargo workspace with the five crates.
 | Server rewrite | axum server reusing the existing SQLite schema and the 45 migrations, route by route | S1–S4 done with metrics and update checks deferred. S5 plugins deferred. S6 deployed on Unraid, live validation in progress |
 | Client rewrite | Chat UI, settings, etc. in Dioxus | In progress: workspace to the design, text and voice channels |
 | Video and screen share | Webcam sending, simulcast, quality switching, hardware-encoding preference, screen capture on Windows and macOS | Not started |
-| Windows and macOS | Desktop builds, screen capture, permissions, signing and notarisation | Not started |
+| Windows | Blitz desktop build, share viewing and choice, screen or window sharing, tray icon, installer | In progress: see `docs/WINDOWS.md` |
+| macOS | Desktop build, screen capture, permissions, signing and notarisation | Not started |
 | Saved servers | Sign in to multiple Accordance servers and switch between them in the web and desktop clients | First desktop version built. See Built client features and web follow-up. |
 | Member profiles | Editable display name, avatar, banner and bio on web and desktop. Add a Steam Community profile link, then an opt-in most-played games card if the Valve API checks pass. | Planned after the first Rust release |
 | Spotify server music | Evaluate supported Spotify playback options for music in servers after the first client MVP | Deferred |
@@ -2479,9 +2486,9 @@ build in any modern browser. The server builds for Linux (x64, arm64), Windows a
 
 | Piece | Linux | Windows | macOS |
 |---|---|---|---|
-| UI (Dioxus desktop) | WebKitGTK | WebView2 | WKWebView |
+| UI (Dioxus) | Blitz | Blitz | WKWebView |
 | Voice and video (LiveKit `libwebrtc`) | Prebuilt, shared code | Prebuilt, shared code | Prebuilt, shared code |
-| Microphone and speakers (`cpal`) | ALSA / PipeWire | WASAPI | CoreAudio |
+| Microphone and speakers (libwebrtc audio device module) | ALSA / PipeWire | WASAPI | CoreAudio |
 | Screen capture | PipeWire portal (Wayland and X11) | Windows Graphics Capture | ScreenCaptureKit (macOS 12.3+) |
 | System audio with a share | PipeWire | WASAPI loopback | ScreenCaptureKit (macOS 13+) |
 | Native video surface (if Prototype B picks one) | wgpu (Vulkan) | wgpu (Direct3D 12) | wgpu (Metal) |
@@ -2503,21 +2510,25 @@ Rules:
 
 ### Windows x64 release checks
 
-1. **Build and launch the desktop client.** Start with the default `desktop`
-   feature and the MSVC x64 target on a Windows runner. This is the Dioxus
-   WebView2 UI with native libwebrtc media. The Linux AppImage's
-   `native,vaapi` features are specific to that build. Once the Windows build
+The step list is in [WINDOWS.md](WINDOWS.md).
+
+1. **Build and launch the desktop client.** Use Blitz (`--no-default-features
+   --features native`) and the MSVC x64 target on Windows. The WebView2
+   build cannot show shares in the app. Leave out the Linux-only `vaapi`
+   feature. Once the Windows build
    works, add the Windows job for the confirmed entry point and keep the Linux
    and wasm jobs. Record the runner, Windows version and toolchain.
 2. **Test accounts and two-way voice on Windows.** Connect to the HTTPS Rust
    server and verify sign-in, saved-server credentials through Windows
    Credential Manager, file picking, and chat. Test microphone permission
    denied and granted, default and selected devices, mute/deafen, and repeat
-   join/leave with a second client. Test watching a remote 1080p30 share in
-   the WebView2 client.
+   join/leave with a second client. Test watching a remote 1080p30 share.
+   With two people sharing, the user chooses which share to watch.
 3. **Complete outgoing screen share before enabling the Windows control.**
    `crates/voice-engine/src/screen/windows.rs` opens the generic desktop
-   capturer and counts frames. Verify source selection, cancellation and the
+   capturer and counts frames. The user chooses Screen or Window, then picks a
+   source from a list. Use those capture types, because libwebrtc enables Windows
+   Graphics Capture for them and not for `Generic`. Verify source selection, cancellation and the
    actual capture backend on Windows. The callback must feed pixels into
    the native video source, respecting stride and the target size, with
    bounded buffering. Integrate it with the screen-send branch in
@@ -2526,9 +2537,10 @@ Rules:
    permission refusal and source closure. Record codec, capture/display
    frame rates, dropped frames, added latency, CPU and memory. Keep share
    audio availability tied to a working platform implementation.
-4. **Package and validate.** Produce an unsigned installer on GitHub Actions
-   for local validation. Check the WebView2 runtime on a clean Windows
-   install, launch from the Start menu, and verify upgrade and uninstall.
+4. **Tray icon.** Closing the window keeps the app and any call running. The
+   tray menu has Show and Quit. The current tray code is Linux only.
+5. **Package and validate.** Produce an unsigned installer on GitHub Actions
+   for local validation. On a clean Windows install, launch from the Start menu, and verify upgrade and uninstall.
    Add release signing via Actions secrets when available and exercise the
    signed installer on a clean machine before publishing.
 
@@ -2686,6 +2698,13 @@ let users select supported resolution and frame rate combinations, and show the 
 quality if the stream falls back to 1080p30.
 
 ## Status log
+
+- 2026-12-03: First Windows x64 build passed and the Blitz client opened. The prebuilt
+  libwebrtc needs the static C++ runtime, set in `.cargo/config.toml`.
+- 2026-12-03: Fixed `background-size` cover and contain in the vendored `blitz-paint` (bars on
+  voice backgrounds), and the Windows Share button ignoring clicks. Builds; untested in the app.
+- 2026-12-03: Chose Blitz for Windows and added `docs/WINDOWS.md`. Windows requirements
+  now include choosing a share to watch, sharing a screen or a window, and a tray icon.
 
 - 2026-12-03: Documented Windows x64 release checks after tracing the current
   build features and screen capture path. Windows build and runtime validation

@@ -217,12 +217,26 @@ impl<Rend: WindowRenderer> View<Rend> {
     }
 
     pub fn redraw(&mut self) {
+        // accordance-rs patch: redraw timing
+        let mark = crate::take_change_mark();
+        let began = Instant::now();
         let animation_time = self.current_animation_time();
         self.doc.resolve(animation_time);
+        let resolved = Instant::now();
         let (width, height) = self.doc.viewport().window_size;
         let scale = self.doc.viewport().scale_f64();
         self.renderer
             .render(|scene| paint_scene(scene, &self.doc, scale, width, height));
+
+        if let Some(mark) = mark {
+            eprintln!(
+                "light: drawn {:.0} ms after the app noticed (waited {:.0}, layout {:.0}, paint {:.0}) at {width}x{height}",
+                mark.elapsed().as_secs_f64() * 1000.0,
+                (began - mark).as_secs_f64() * 1000.0,
+                (resolved - began).as_secs_f64() * 1000.0,
+                resolved.elapsed().as_secs_f64() * 1000.0,
+            );
+        }
 
         if self.is_visible && self.doc.is_animating() {
             self.request_redraw();
