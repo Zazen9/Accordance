@@ -30,7 +30,7 @@ needed. Normal build, release, and recovery should work from the Rust checkout.
 | Target | Current state | Release evidence still needed |
 | --- | --- | --- |
 | Web | Dioxus WASM served by the standalone Rust server or Docker image. Local browser chat, voice and sharing checks passed. | Deployed HTTPS/WSS and two-way media across browsers and networks. |
-| Linux x64 and ARM64 | Blitz AppImage with VA-API and software H.264 fallback. An x64 AppImage opened on CachyOS/Plasma XWayland. Both architectures have native build jobs. | Tagged release assets, packaged voice and sharing, native Wayland close/restore, and an ARM64 desktop run. |
+| Linux x64 and ARM64 | Blitz AppImage with each GPU's own H.264 encoder (NVENC on NVIDIA, VA-API on AMD and Intel) and a software fallback. An x64 AppImage opened on CachyOS/Plasma XWayland. Both architectures have native build jobs. | Tagged release assets, packaged voice and sharing, native Wayland close/restore, and an ARM64 desktop run. |
 | Windows x64 | Windows 11 Blitz build opened and connected to voice. Screen/window picker and send path compile. Tray and unsigned installer passed local scripted checks. | GitHub jobs, real two-way audio and screen sharing, clean-machine installer and signing. |
 | macOS Intel and Apple Silicon | Supported target. | First build, capture and permission checks, packaging, signing and notarization. |
 | Docker amd64 and ARM64 | Rust image serves the web client, and an Unraid deployment was reported. | Deployed image identity, release workflow validation, real-client checks, and two-volume recovery. |
@@ -262,6 +262,8 @@ Detailed client checks: [MVP checklist](../CHECKLIST.md). Workspace reference:
    while the host library worked. Keep the software fallback.
 3. Confirm the motion-latency change on a real 1080p30 share. Synthetic
    median link delay fell from 181 ms to 34 ms with a 67 ms rate buffer.
+   Share once on Intel VA-API and once with `ACCORDANCE_SCREEN_GPU=nvidia`,
+   and check that the AppImage's FFmpeg has NVENC and `scale_cuda`.
    [Record](PLAN-NOTES.md#screen-share-motion-latency)
 4. Measure 1440p60 on the Radeon 780M and a true 1080p60 source where
    relevant. Compare NVIDIA paths on real hardware when available. Report
@@ -289,6 +291,11 @@ Detailed client checks: [MVP checklist](../CHECKLIST.md). Workspace reference:
 
 ## Status log
 
+- 2026-12-04: Linux screen encoding now follows the GPU vendor: NVENC on
+  NVIDIA's driver (CUDA scaling, CPU fallback), VA-API on AMD and Intel, the
+  display GPU first, libx264 last. Synthetic NVENC latency matched VA-API
+  (33 ms median) at 11.6 ms a frame. Real shares are still pending.
+  [Record](PLAN-NOTES.md#screen-share-motion-latency)
 - 2026-12-04: Condensed this plan. Measurements and completed-session evidence
   moved to [PLAN-NOTES.md](PLAN-NOTES.md). Next action is unchanged: a tagged
   Linux AppImage and checksum check.

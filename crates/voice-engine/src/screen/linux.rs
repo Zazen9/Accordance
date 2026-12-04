@@ -1,5 +1,6 @@
 //! Screen sharing on Linux: WebRTC's desktop capturer (xdg-desktop-portal and PipeWire,
-//! the one way that works on Wayland) feeds a hardware or software H264 encoder.
+//! the one way that works on Wayland) feeds a hardware or software H264 encoder: each
+//! GPU's own (NVENC on NVIDIA, VA-API on AMD and Intel; see `crate::gpu`), else libx264.
 //! The access units go to libwebrtc's pass-through encoder.
 //!
 //! Everything runs on one thread: the portal's D-Bus replies arrive on GLib's default
@@ -7,7 +8,8 @@
 
 use crate::{
     VideoEncoder,
-    vaapi::{Packet, RateFollower, ScreenEncoder, SoftwareScreenEncoder},
+    gpu::{self, Backend},
+    vaapi::{Codec, CpuScreenEncoder, FrameBudget, GpuApi, Packet, RateFollower, ScreenEncoder},
 };
 use libwebrtc::{
     desktop_capturer::{
@@ -53,28 +55,34 @@ struct State {
     fps: u32,
     encoder: Option<CaptureEncoder>,
     encoder_mode: VideoEncoder,
+    /// what encodes, for `ACCORDANCE_DEBUG_ENCODE`
+    encoder_name: String,
     rate: RateFollower,
+    budget: FrameBudget,
     started: Instant,
     error: Option<String>,
     ended: bool,
     /// per second, for `ACCORDANCE_DEBUG_ENCODE`: frames captured, "no frame yet" replies,
-    /// frames encoded, the last source size
+    /// frames encoded, captures skipped to keep within the bitrate, the last source size
     captured: u32,
     waiting: u32,
     encoded: u32,
+    skipped: u32,
     last_size: (u32, u32),
 }
 
 enum CaptureEncoder {
-    Hardware(ScreenEncoder),
-    Software(SoftwareScreenEncoder),
+    /// VA-API or NVENC with the frames scaled on the GPU
+    Gpu(ScreenEncoder),
+    /// libx264, or NVENC with the frames scaled on the CPU
+    Cpu(CpuScreenEncoder),
 }
 
 impl CaptureEncoder {
     fn source_size(&self) -> (u32, u32) {
         match self {
-            Self::Hardware(encoder) => encoder.source_size(),
-            Self::Software(encoder) => encoder.source_size(),
+            Self::Gpu(encoder) => encoder.source_size(),
+            Self::Cpu(encoder) => encoder.source_size(),
         }
     }
 
@@ -86,8 +94,20 @@ impl CaptureEncoder {
         stride: usize,
     ) -> Result<Vec<Packet>, String> {
         match self {
-            Self::Hardware(encoder) => encoder.encode(timestamp, keyframe, bgra, stride),
-            Self::Software(encoder) => encoder.encode(timestamp, keyframe, bgra, stride),
+            Self::Gpu(encoder) => encoder.encode(timestamp, keyframe, bgra, stride),
+            Self::Cpu(encoder) => encoder.encode(timestamp, keyframe, bgra, stride),
+        }
+    }
+
+    /// changes the bitrate in place where the encoder can; false when it must be opened
+    /// again (VA-API)
+    fn set_bitrate(&mut self, bitrate_bps: u64) -> bool {
+        match self {
+            Self::Gpu(encoder) => encoder.set_bitrate(bitrate_bps),
+            Self::Cpu(encoder) => {
+                encoder.set_bitrate(bitrate_bps);
+                true
+            }
         }
     }
 }
@@ -99,17 +119,62 @@ impl State {
         size: (u32, u32),
     ) -> Result<CaptureEncoder, String> {
         let bitrate = self.rate.current();
+
         if self.encoder_mode != VideoEncoder::Software {
-            match ScreenEncoder::new(source.0, source.1, size.0, size.1, self.fps, bitrate) {
-                Ok(encoder) => return Ok(CaptureEncoder::Hardware(encoder)),
-                Err(error) if self.encoder_mode == VideoEncoder::Hardware => return Err(error),
-                Err(error) => {
-                    tracing::info!(%error, "VA-API unavailable, using software screen encoding");
-                    self.encoder_mode = VideoEncoder::Software;
+            let mut first_error = None;
+
+            for backend in gpu::backends() {
+                let made = match &backend {
+                    Backend::Vaapi(node) => {
+                        ScreenEncoder::new(GpuApi::Vaapi(node), source, size, self.fps, bitrate)
+                            .map(|encoder| (CaptureEncoder::Gpu(encoder), backend.describe()))
+                    }
+                    // scaled with CUDA where FFmpeg has `scale_cuda`, else on the CPU
+                    Backend::Nvenc => {
+                        ScreenEncoder::new(GpuApi::Cuda, source, size, self.fps, bitrate)
+                            .map(|encoder| {
+                                (
+                                    CaptureEncoder::Gpu(encoder),
+                                    "h264_nvenc, CUDA scaling".into(),
+                                )
+                            })
+                            .or_else(|error| {
+                                tracing::debug!(%error, "no CUDA scaling, scaling on the CPU");
+                                CpuScreenEncoder::new(Codec::Nvenc, source, size, self.fps, bitrate)
+                                    .map(|encoder| {
+                                        (
+                                            CaptureEncoder::Cpu(encoder),
+                                            "h264_nvenc, CPU scaling".into(),
+                                        )
+                                    })
+                            })
+                    }
+                };
+
+                match made {
+                    Ok((encoder, name)) => {
+                        gpu::worked(&backend);
+                        self.encoder_name = name;
+                        return Ok(encoder);
+                    }
+                    Err(error) => {
+                        tracing::debug!(encoder = backend.describe(), %error, "cannot encode");
+                        first_error.get_or_insert(error);
+                    }
                 }
             }
+
+            let error = first_error.unwrap_or_else(|| "no GPU encoder".into());
+
+            if self.encoder_mode == VideoEncoder::Hardware {
+                return Err(error);
+            }
+            tracing::info!(%error, "no GPU encoder, using software screen encoding");
+            self.encoder_mode = VideoEncoder::Software;
         }
-        SoftwareScreenEncoder::new(source, size, self.fps, bitrate).map(CaptureEncoder::Software)
+
+        self.encoder_name = "libx264".into();
+        CpuScreenEncoder::new(Codec::X264, source, size, self.fps, bitrate).map(CaptureEncoder::Cpu)
     }
 
     fn on_frame(&mut self, width: u32, height: u32, bgra: &[u8], stride: usize) {
@@ -120,30 +185,38 @@ impl State {
         let size = fit((width, height), self.limit);
         let mut keyframe = self.source.take_keyframe_request();
 
-        // follow libwebrtc's bitrate target by reopening (see `RateFollower`)
+        // follow libwebrtc's bitrate target (see `RateFollower`)
         let rebitrate = self.source.take_rate_control_request().and_then(|request| {
             self.rate
                 .consider(request.target_bitrate_bps, Instant::now())
         });
-
-        // a new encoder for the first frame, a resized window or a new bitrate; it has to
-        // start with a keyframe
-        if self
+        let mut reopen = self
             .encoder
             .as_ref()
-            .is_none_or(|encoder| encoder.source_size() != (width, height))
-            || rebitrate.is_some()
+            .is_none_or(|encoder| encoder.source_size() != (width, height));
+
+        // libx264 and NVENC change rate in place; VA-API is opened again
+        if let Some(bitrate) = rebitrate
+            && !reopen
         {
+            reopen = !self
+                .encoder
+                .as_mut()
+                .expect("checked above")
+                .set_bitrate(bitrate);
+        }
+
+        // a new encoder for the first frame, a resized window or a new VA-API bitrate; it
+        // has to start with a keyframe
+        if reopen {
+            let first = self.encoder.is_none();
+
+            // the old one first: two encoders need not hold GPU memory at once
+            self.encoder = None;
             match self.open_encoder((width, height), size) {
                 Ok(encoder) => {
-                    if self.encoder.is_none()
-                        && std::env::var_os("ACCORDANCE_DEBUG_ENCODE").is_some()
-                    {
-                        let name = match &encoder {
-                            CaptureEncoder::Hardware(_) => "h264_vaapi",
-                            CaptureEncoder::Software(_) => "libx264",
-                        };
-                        eprintln!("capture: screen encoder {name}");
+                    if first && std::env::var_os("ACCORDANCE_DEBUG_ENCODE").is_some() {
+                        eprintln!("capture: screen encoder {}", self.encoder_name);
                     }
                     self.encoder = Some(encoder);
                     keyframe = true;
@@ -156,11 +229,24 @@ impl State {
         }
 
         let timestamp_us = self.started.elapsed().as_micros() as i64;
+        let bitrate = self.rate.current();
+
+        // a keyframe is always sent: the receiver is waiting for it
+        if !keyframe && !self.budget.allow(timestamp_us, bitrate) {
+            self.skipped += 1;
+            return;
+        }
+
         let encoder = self.encoder.as_mut().expect("made above");
 
         match encoder.encode(timestamp_us, keyframe, bgra, stride) {
             Ok(packets) => {
                 self.encoded += 1;
+                self.budget.spent(
+                    timestamp_us,
+                    bitrate,
+                    packets.iter().map(|packet| packet.data.len()).sum(),
+                );
 
                 for packet in packets {
                     self.source.capture_encoded_frame(&EncodedVideoFrame {
@@ -209,13 +295,16 @@ pub(crate) fn capture_and_encode(
         fps,
         encoder: None,
         encoder_mode,
+        encoder_name: String::new(),
         rate: RateFollower::new(ceiling_bps),
+        budget: FrameBudget::default(),
         started: Instant::now(),
         error: None,
         ended: false,
         captured: 0,
         waiting: 0,
         encoded: 0,
+        skipped: 0,
         last_size: (0, 0),
     }));
     let callback_state = Arc::clone(&state);
@@ -271,16 +360,19 @@ pub(crate) fn capture_and_encode(
 
             if debug && second.elapsed() >= Duration::from_secs(1) {
                 eprintln!(
-                    "capture: {} frames, {} without a frame, {} encoded, source {}x{}",
+                    "capture: {} frames, {} without a frame, {} encoded, {} skipped over the \
+                     bitrate, source {}x{}",
                     state.captured,
                     state.waiting,
                     state.encoded,
+                    state.skipped,
                     state.last_size.0,
                     state.last_size.1
                 );
                 state.captured = 0;
                 state.waiting = 0;
                 state.encoded = 0;
+                state.skipped = 0;
                 second = Instant::now();
             }
         }

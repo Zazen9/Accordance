@@ -7,13 +7,14 @@
 //! generated test pattern); [`ScreenEncoder`] takes captured BGRA frames of any size,
 //! uploads them to the GPU and converts and scales them there with VA-API video processing
 //! (`scale_vaapi`), so the CPU never touches the pixels beyond the upload.
-//! [`SoftwareScreenEncoder`] supplies the libx264 fallback for desktop capture.
+//! [`CpuScreenEncoder`] converts on the CPU for NVENC (NVIDIA's encoder, which takes
+//! frames from system memory) and for the libx264 fallback.
 //!
 //! Settings for real-time sending: Constrained Baseline (what browsers and libwebrtc both
 //! decode), no B-frames, one frame in flight, constant bitrate, the H264 level chosen by
-//! the encoder from the size and frame rate (3.1 for 720p30, 4.2 for 1080p60), keyframes
-//! only when asked for (or every ten seconds). Output is Annex B, with the parameter sets
-//! in band before each keyframe.
+//! the encoder from the size and frame rate (3.1 for 720p30, 4.2 for 1080p60), a rate
+//! buffer of about two frames, keyframes only when asked for (or every ten seconds).
+//! Output is Annex B, with the parameter sets in band before each keyframe.
 
 use ffmpeg_sys_next as ff;
 use std::{
@@ -52,28 +53,77 @@ fn check(code: c_int, what: &str) -> Result<c_int, String> {
     }
 }
 
-/// the default VA-API device (the first render node)
+/// the GPU interface a [`ScreenEncoder`] runs on
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum GpuApi<'a> {
+    /// VA-API on this render node, with `scale_vaapi` and `h264_vaapi`
+    Vaapi(&'a CStr),
+    /// CUDA on the default NVIDIA GPU, with `scale_cuda` and `h264_nvenc`
+    Cuda,
+}
+
+impl GpuApi<'_> {
+    fn device_type(self) -> ff::AVHWDeviceType {
+        match self {
+            Self::Vaapi(_) => ff::AVHWDeviceType::AV_HWDEVICE_TYPE_VAAPI,
+            Self::Cuda => ff::AVHWDeviceType::AV_HWDEVICE_TYPE_CUDA,
+        }
+    }
+
+    /// the pixel format of this API's GPU frames
+    fn frame_format(self) -> ff::AVPixelFormat {
+        match self {
+            Self::Vaapi(_) => ff::AVPixelFormat::AV_PIX_FMT_VAAPI,
+            Self::Cuda => ff::AVPixelFormat::AV_PIX_FMT_CUDA,
+        }
+    }
+}
+
+/// opens the device for `api`
 ///
 /// # Safety
 /// the returned reference must be released with `av_buffer_unref`
-unsafe fn open_device() -> Result<*mut ff::AVBufferRef, String> {
+unsafe fn open_device(api: GpuApi) -> Result<*mut ff::AVBufferRef, String> {
     let mut device = ptr::null_mut();
+    let node = match api {
+        GpuApi::Vaapi(node) => node.as_ptr(),
+        GpuApi::Cuda => ptr::null(),
+    };
 
     // SAFETY: av_hwdevice_ctx_create fills `device` on success
     unsafe {
         check(
-            ff::av_hwdevice_ctx_create(
-                &mut device,
-                ff::AVHWDeviceType::AV_HWDEVICE_TYPE_VAAPI,
-                ptr::null(),
-                ptr::null_mut(),
-                0,
-            ),
-            "opening the VA-API device",
+            ff::av_hwdevice_ctx_create(&mut device, api.device_type(), node, ptr::null_mut(), 0),
+            "opening the GPU device",
         )?;
     }
 
     Ok(device)
+}
+
+/// Makes an encoder with `make` on the first VA-API render node that can encode H264, in
+/// the order [`crate::gpu::backends`] gives (the GPU showing the desktop first).
+fn on_vaapi_device<T>(mut make: impl FnMut(&CStr) -> Result<T, String>) -> Result<T, String> {
+    let mut first_error = None;
+
+    for backend in crate::gpu::backends() {
+        let crate::gpu::Backend::Vaapi(node) = &backend else {
+            continue;
+        };
+
+        match make(node) {
+            Ok(made) => {
+                crate::gpu::worked(&backend);
+                return Ok(made);
+            }
+            Err(error) => {
+                tracing::debug!(device = %node.to_string_lossy(), %error, "VA-API cannot encode here");
+                first_error.get_or_insert(error);
+            }
+        }
+    }
+
+    Err(first_error.unwrap_or_else(|| "no VA-API device".into()))
 }
 
 /// a pool of VA-API surfaces of `format` (as uploaded from the CPU)
@@ -83,6 +133,7 @@ unsafe fn open_device() -> Result<*mut ff::AVBufferRef, String> {
 /// `av_buffer_unref`
 unsafe fn surface_pool(
     device: *mut ff::AVBufferRef,
+    api: GpuApi,
     format: ff::AVPixelFormat,
     width: u32,
     height: u32,
@@ -97,13 +148,13 @@ unsafe fn surface_pool(
 
         let frames = &mut *((*pool).data as *mut ff::AVHWFramesContext);
 
-        frames.format = ff::AVPixelFormat::AV_PIX_FMT_VAAPI;
+        frames.format = api.frame_format();
         frames.sw_format = format;
         frames.width = width as c_int;
         frames.height = height as c_int;
         frames.initial_pool_size = 4;
 
-        if let Err(error) = check(ff::av_hwframe_ctx_init(pool), "setting up VA-API frames") {
+        if let Err(error) = check(ff::av_hwframe_ctx_init(pool), "setting up GPU frames") {
             ff::av_buffer_unref(&mut pool);
             return Err(error);
         }
@@ -112,13 +163,37 @@ unsafe fn surface_pool(
     }
 }
 
-/// Opens hardware H264 for VA-API frames, or libx264 when `frames` is null.
+/// an H264 encoder in FFmpeg
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Codec {
+    /// `h264_vaapi`, taking VA-API surfaces
+    Vaapi,
+    /// `libx264`, on the CPU
+    X264,
+    /// `h264_nvenc`, NVIDIA's encoder, taking frames in system memory
+    Nvenc,
+}
+
+impl Codec {
+    fn name(self) -> &'static CStr {
+        match self {
+            Self::Vaapi => c"h264_vaapi",
+            Self::X264 => c"libx264",
+            Self::Nvenc => c"h264_nvenc",
+        }
+    }
+}
+
+/// Opens the H264 encoder `kind`, taking GPU frames from `frames` (VA-API surfaces for
+/// `h264_vaapi`, CUDA frames for NVENC) or, when `frames` is null, YUV 4:2:0 frames in
+/// system memory (libx264, NVENC).
 ///
 /// # Safety
-/// `frames` must be null or a valid VA-API frames context. The result must be freed
-/// with `avcodec_free_context`.
+/// `frames` must be null or a valid frames context of the API `kind` takes. The result
+/// must be freed with `avcodec_free_context`.
 unsafe fn open_h264(
     frames: *mut ff::AVBufferRef,
+    kind: Codec,
     width: u32,
     height: u32,
     fps: u32,
@@ -126,8 +201,7 @@ unsafe fn open_h264(
 ) -> Result<*mut ff::AVCodecContext, String> {
     // SAFETY: plain FFmpeg setup on a context this function owns until it returns it
     unsafe {
-        let software = frames.is_null();
-        let name = if software { c"libx264" } else { c"h264_vaapi" };
+        let name = kind.name();
         let codec = ff::avcodec_find_encoder_by_name(name.as_ptr());
 
         if codec.is_null() {
@@ -155,31 +229,49 @@ unsafe fn open_h264(
                 num: fps as c_int,
                 den: 1,
             };
-            c.pix_fmt = if software {
-                ff::AVPixelFormat::AV_PIX_FMT_YUV420P
-            } else {
-                ff::AVPixelFormat::AV_PIX_FMT_VAAPI
+            c.pix_fmt = match (kind, frames.is_null()) {
+                (Codec::Vaapi, _) => ff::AVPixelFormat::AV_PIX_FMT_VAAPI,
+                (Codec::Nvenc, false) => ff::AVPixelFormat::AV_PIX_FMT_CUDA,
+                _ => ff::AVPixelFormat::AV_PIX_FMT_YUV420P,
             };
             c.bit_rate = bitrate;
             c.rc_max_rate = bitrate;
-            // about half a second of buffer: steady enough for CBR, short enough for calls
-            c.rc_buffer_size = (bitrate / 2).min(c_int::MAX as i64) as c_int;
+            // A 67 ms rate buffer, two frames at 30 fps, keeps frames near the per-frame
+            // budget, so fast motion does not queue behind one large frame. With 500 ms, VA-API
+            // front-loaded bits and kept a standing backlog: `motion_latency` measured a
+            // 181 ms median link delay for 1080p30 at 4 Mb/s. With 67 ms it measured 34 ms.
+            c.rc_buffer_size = rate_buffer(bitrate);
             c.gop_size = (fps * 10) as c_int;
             c.max_b_frames = 0;
 
-            let options = if software {
-                &[
+            let options = match kind {
+                Codec::X264 => &[
                     (c"profile", c"baseline"),
                     (c"preset", c"ultrafast"),
                     (c"tune", c"zerolatency"),
                     (c"x264-params", c"annexb=1:repeat-headers=1:scenecut=0"),
-                ][..]
-            } else {
-                &[
+                ][..],
+                Codec::Vaapi => &[
                     (c"profile", c"constrained_baseline"),
                     (c"rc_mode", c"CBR"),
                     (c"async_depth", c"1"),
-                ][..]
+                ][..],
+                // ultra-low-latency tuning, no frames held back (`delay` defaults to the
+                // whole surface queue), requested keyframes as IDR with the parameter
+                // sets in band, no keyframes of its own at scene cuts. A quarter-size first
+                // pass keeps frames near their budget: in `motion_latency` it took the
+                // median link delay from 53 to 33 ms (VA-API: 34) for 0.8 ms more a frame
+                Codec::Nvenc => &[
+                    (c"profile", c"baseline"),
+                    (c"preset", c"p4"),
+                    (c"tune", c"ull"),
+                    (c"rc", c"cbr"),
+                    (c"multipass", c"qres"),
+                    (c"zerolatency", c"1"),
+                    (c"delay", c"0"),
+                    (c"forced-idr", c"1"),
+                    (c"no-scenecut", c"1"),
+                ][..],
             };
 
             for &(key, value) in options {
@@ -189,7 +281,7 @@ unsafe fn open_h264(
                 )?;
             }
 
-            if !software {
+            if !frames.is_null() {
                 c.hw_frames_ctx = ff::av_buffer_ref(frames);
             }
             check(
@@ -208,6 +300,25 @@ unsafe fn open_h264(
             }
         }
     }
+}
+
+/// sets the rate the encoder follows from its next frame (libx264 and NVENC reconfigure)
+///
+/// # Safety
+/// `context` must be an open encoder used only by this thread
+unsafe fn set_rate(context: *mut ff::AVCodecContext, bitrate_bps: u64) {
+    let bitrate = bitrate_bps.min(i64::MAX as u64) as i64;
+    // SAFETY: as documented above
+    let c = unsafe { &mut *context };
+
+    c.bit_rate = bitrate;
+    c.rc_max_rate = bitrate;
+    c.rc_buffer_size = rate_buffer(bitrate);
+}
+
+/// the rate buffer for `bitrate`: 67 ms, two frames at 30 fps (see `open_h264`)
+fn rate_buffer(bitrate: i64) -> c_int {
+    (bitrate / 15).min(c_int::MAX as i64) as c_int
 }
 
 /// Sends `picture` to the encoder and collects the access units.
@@ -298,8 +409,18 @@ pub(crate) struct H264Encoder {
 unsafe impl Send for H264Encoder {}
 
 impl H264Encoder {
-    /// opens the VA-API device and the encoder for `width` x `height` at `fps`
+    /// opens a VA-API device and the encoder for `width` x `height` at `fps`
     pub fn new(width: u32, height: u32, fps: u32, bitrate_bps: u64) -> Result<Self, String> {
+        on_vaapi_device(|node| Self::on_device(node, width, height, fps, bitrate_bps))
+    }
+
+    fn on_device(
+        node: &CStr,
+        width: u32,
+        height: u32,
+        fps: u32,
+        bitrate_bps: u64,
+    ) -> Result<Self, String> {
         let mut encoder = Self {
             device: ptr::null_mut(),
             frames: ptr::null_mut(),
@@ -312,14 +433,22 @@ impl H264Encoder {
         // SAFETY: plain FFmpeg setup; every pointer is checked before use, and `Drop`
         // frees whatever was made if a step fails
         unsafe {
-            encoder.device = open_device()?;
+            encoder.device = open_device(GpuApi::Vaapi(node))?;
             encoder.frames = surface_pool(
                 encoder.device,
+                GpuApi::Vaapi(node),
                 ff::AVPixelFormat::AV_PIX_FMT_NV12,
                 width,
                 height,
             )?;
-            encoder.context = open_h264(encoder.frames, width, height, fps, bitrate_bps)?;
+            encoder.context = open_h264(
+                encoder.frames,
+                Codec::Vaapi,
+                width,
+                height,
+                fps,
+                bitrate_bps,
+            )?;
             encoder.staging = ff::av_frame_alloc();
             encoder.packet = ff::av_packet_alloc();
 
@@ -399,10 +528,12 @@ impl Drop for H264Encoder {
     }
 }
 
-/// encodes captured BGRA frames: each is uploaded as a VA-API surface of the source's size,
-/// converted to NV12 and scaled to the send size by VA-API video processing (`scale_vaapi`)
-/// and encoded, all on the GPU
+/// Encodes captured BGRA frames on the GPU. Each is uploaded at the source's size, scaled
+/// to the send size and encoded: with VA-API, `scale_vaapi` also converts to NV12 for
+/// `h264_vaapi`; with CUDA, `scale_cuda` keeps BGRA (it cannot convert RGB to YUV) and
+/// NVENC converts as it encodes.
 pub(crate) struct ScreenEncoder {
+    codec: Codec,
     device: *mut ff::AVBufferRef,
     /// BGRA surfaces of the source's size, the upload target
     sources: *mut ff::AVBufferRef,
@@ -419,16 +550,25 @@ pub(crate) struct ScreenEncoder {
 unsafe impl Send for ScreenEncoder {}
 
 impl ScreenEncoder {
-    /// for `source_width` x `source_height` BGRA frames, sent as `width` x `height` at `fps`
+    /// on `api`, for `source_width` x `source_height` BGRA frames, sent as `width` x
+    /// `height` at `fps`
     pub fn new(
-        source_width: u32,
-        source_height: u32,
-        width: u32,
-        height: u32,
+        api: GpuApi,
+        (source_width, source_height): (u32, u32),
+        (width, height): (u32, u32),
         fps: u32,
         bitrate_bps: u64,
     ) -> Result<Self, String> {
+        let (codec, scaler, scale_options) = match api {
+            GpuApi::Vaapi(_) => (
+                Codec::Vaapi,
+                c"scale_vaapi",
+                format!("w={width}:h={height}:format=nv12"),
+            ),
+            GpuApi::Cuda => (Codec::Nvenc, c"scale_cuda", format!("w={width}:h={height}")),
+        };
         let mut encoder = Self {
+            codec,
             device: ptr::null_mut(),
             sources: ptr::null_mut(),
             graph: ptr::null_mut(),
@@ -442,9 +582,10 @@ impl ScreenEncoder {
 
         // SAFETY: FFmpeg setup as documented; `Drop` frees whatever was made if a step fails
         unsafe {
-            encoder.device = open_device()?;
+            encoder.device = open_device(api)?;
             encoder.sources = surface_pool(
                 encoder.device,
+                api,
                 ff::AVPixelFormat::AV_PIX_FMT_BGRA,
                 source_width,
                 source_height,
@@ -455,7 +596,7 @@ impl ScreenEncoder {
                 return Err("could not allocate a filter graph".into());
             }
 
-            // the source: VA-API frames from the BGRA pool
+            // the source: GPU frames from the BGRA pool
             encoder.input = ff::avfilter_graph_alloc_filter(
                 encoder.graph,
                 ff::avfilter_get_by_name(c"buffer".as_ptr()),
@@ -472,7 +613,7 @@ impl ScreenEncoder {
                 return Err("could not allocate the filter input parameters".into());
             }
 
-            (*parameters).format = ff::AVPixelFormat::AV_PIX_FMT_VAAPI as c_int;
+            (*parameters).format = api.frame_format() as c_int;
             (*parameters).width = source_width as c_int;
             (*parameters).height = source_height as c_int;
             (*parameters).time_base = ff::AVRational {
@@ -490,21 +631,24 @@ impl ScreenEncoder {
                 "setting up the filter input",
             )?;
 
-            // VA-API video processing: convert to NV12 and scale to the send size
+            // the GPU scaler, to the send size
             let mut scale = ptr::null_mut();
-            let options = CString::new(format!("w={width}:h={height}:format=nv12"))
-                .expect("no NUL in numbers");
+            let options = CString::new(scale_options).expect("no NUL in numbers");
+            let filter = ff::avfilter_get_by_name(scaler.as_ptr());
 
+            if filter.is_null() {
+                return Err(format!("FFmpeg has no {}", scaler.to_string_lossy()));
+            }
             check(
                 ff::avfilter_graph_create_filter(
                     &mut scale,
-                    ff::avfilter_get_by_name(c"scale_vaapi".as_ptr()),
+                    filter,
                     c"scale".as_ptr(),
                     options.as_ptr(),
                     ptr::null_mut(),
                     encoder.graph,
                 ),
-                "creating scale_vaapi",
+                "creating the GPU scaler",
             )?;
             check(
                 ff::avfilter_graph_create_filter(
@@ -534,10 +678,10 @@ impl ScreenEncoder {
             let scaled = ff::av_buffersink_get_hw_frames_ctx(encoder.output);
 
             if scaled.is_null() {
-                return Err("scale_vaapi gave no VA-API frames".into());
+                return Err("the GPU scaler gave no GPU frames".into());
             }
 
-            encoder.context = open_h264(scaled, width, height, fps, bitrate_bps)?;
+            encoder.context = open_h264(scaled, codec, width, height, fps, bitrate_bps)?;
             encoder.packet = ff::av_packet_alloc();
 
             if encoder.packet.is_null() {
@@ -546,6 +690,18 @@ impl ScreenEncoder {
         }
 
         Ok(encoder)
+    }
+
+    /// Changes the bitrate in place where the encoder can: NVENC (with the keyframe
+    /// FFmpeg forces), not VA-API. False when it must be opened again.
+    pub fn set_bitrate(&mut self, bitrate_bps: u64) -> bool {
+        if self.codec != Codec::Nvenc {
+            return false;
+        }
+
+        // SAFETY: the context is open and only used from this thread
+        unsafe { set_rate(self.context, bitrate_bps) };
+        true
     }
 
     /// the size of the frames this encoder was set up for
@@ -645,8 +801,10 @@ impl Drop for ScreenEncoder {
     }
 }
 
-/// Software fallback for the same H264 stream. Reuses padded conversion buffers.
-pub(crate) struct SoftwareScreenEncoder {
+/// Converts and scales captured BGRA frames on the CPU and encodes them with libx264 (the
+/// software fallback) or NVENC, which takes frames from system memory. Reuses padded
+/// conversion buffers.
+pub(crate) struct CpuScreenEncoder {
     context: *mut ff::AVCodecContext,
     packet: *mut ff::AVPacket,
     scaler: *mut ff::SwsContext,
@@ -656,10 +814,12 @@ pub(crate) struct SoftwareScreenEncoder {
 }
 
 // As for ScreenEncoder, the capture thread exclusively owns the FFmpeg objects.
-unsafe impl Send for SoftwareScreenEncoder {}
+unsafe impl Send for CpuScreenEncoder {}
 
-impl SoftwareScreenEncoder {
+impl CpuScreenEncoder {
+    /// `codec` is [`Codec::X264`] or [`Codec::Nvenc`]
     pub fn new(
+        codec: Codec,
         source_size: (u32, u32),
         size: (u32, u32),
         fps: u32,
@@ -705,13 +865,22 @@ impl SoftwareScreenEncoder {
             if encoder.scaler.is_null() || encoder.packet.is_null() {
                 return Err("could not allocate software encoder resources".into());
             }
-            encoder.context = open_h264(ptr::null_mut(), size.0, size.1, fps, bitrate)?;
+            encoder.context = open_h264(ptr::null_mut(), codec, size.0, size.1, fps, bitrate)?;
         }
         Ok(encoder)
     }
 
     pub fn source_size(&self) -> (u32, u32) {
         self.source_size
+    }
+
+    /// Changes the bitrate from the next frame without opening a new encoder: libx264 and
+    /// NVENC both reconfigure when they see the context's rate change. libx264 carries on
+    /// with no keyframe; FFmpeg's NVENC wrapper forces one on every rate change. VA-API
+    /// cannot change at all, so [`ScreenEncoder`] is opened again instead.
+    pub fn set_bitrate(&mut self, bitrate_bps: u64) {
+        // SAFETY: the context is open and only used from this thread
+        unsafe { set_rate(self.context, bitrate_bps) }
     }
 
     pub fn encode(
@@ -769,7 +938,7 @@ impl SoftwareScreenEncoder {
     }
 }
 
-impl Drop for SoftwareScreenEncoder {
+impl Drop for CpuScreenEncoder {
     fn drop(&mut self) {
         // SAFETY: each resource belongs to this encoder and may be null.
         unsafe {
@@ -838,16 +1007,69 @@ impl RateFollower {
     }
 }
 
+/// Skips captures while the encoded stream is ahead of its bitrate, as libwebrtc's own
+/// encoders do. libwebrtc cannot drop pre-encoded frames, so without this a burst of
+/// large frames (fast motion, a scene change) waits in the pacer and the network, and every
+/// later frame waits behind it. A skipped capture costs one frame of smoothness and is
+/// never a reference, so the stream stays decodable.
+#[derive(Default)]
+pub(crate) struct FrameBudget {
+    /// bits sent beyond what the bitrate has drained, as of `at_us`
+    debt_bits: f64,
+    at_us: i64,
+}
+
+impl FrameBudget {
+    /// encode while the backlog would drain within this long
+    const MAX_BACKLOG_MS: f64 = 100.0;
+
+    fn drain(&mut self, now_us: i64, bitrate_bps: u64) {
+        let elapsed = (now_us - self.at_us).max(0) as f64 / 1_000_000.0;
+        self.debt_bits = (self.debt_bits - elapsed * bitrate_bps as f64).max(0.0);
+        self.at_us = now_us;
+    }
+
+    /// whether to encode the capture at `now_us`
+    pub fn allow(&mut self, now_us: i64, bitrate_bps: u64) -> bool {
+        self.drain(now_us, bitrate_bps);
+        self.debt_bits <= bitrate_bps as f64 * Self::MAX_BACKLOG_MS / 1000.0
+    }
+
+    /// counts an encoded frame of `bytes`
+    pub fn spent(&mut self, now_us: i64, bitrate_bps: u64, bytes: usize) {
+        self.drain(now_us, bitrate_bps);
+        self.debt_bits += bytes as f64 * 8.0;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frame_budget_skips_only_while_behind() {
+        let mut budget = FrameBudget::default();
+        // 3 Mb/s: 100 kbit a frame at 30 fps, a 300 kbit backlog allowed
+        let rate = 3_000_000;
+
+        assert!(budget.allow(0, rate));
+        // a 1 Mbit keyframe: ten frames' worth
+        budget.spent(0, rate, 125_000);
+        assert!(!budget.allow(33_333, rate));
+        assert!(!budget.allow(200_000, rate));
+        // drained to 300 kbit after 233 ms
+        assert!(budget.allow(240_000, rate));
+        budget.spent(240_000, rate, 12_500);
+        assert!(budget.allow(273_333, rate));
+    }
     use std::time::{Duration, Instant};
 
     #[test]
     fn software_screen_encoder_scales_padded_capture_and_emits_key_then_delta() {
         let stride = 257 * 4 + 12;
         let pixels = vec![128; stride * 145];
-        let mut encoder = SoftwareScreenEncoder::new((257, 145), (192, 108), 30, 500_000).unwrap();
+        let mut encoder =
+            CpuScreenEncoder::new(Codec::X264, (257, 145), (192, 108), 30, 500_000).unwrap();
 
         let key = encoder.encode(0, true, &pixels, stride).unwrap();
         let delta = encoder.encode(33_333, false, &pixels, stride).unwrap();
@@ -934,6 +1156,19 @@ mod tests {
         (total / count, first.unwrap_or(0))
     }
 
+    /// `profile_idc`, the constraint flags and `level_idc` of the first SPS (Annex B)
+    fn sps_profile(packet: &[u8]) -> Option<(u8, u8, u8)> {
+        packet.windows(4).enumerate().find_map(|(at, w)| {
+            (w[..3] == [0, 0, 1] && w[3] & 0x1f == 7).then(|| {
+                Some((
+                    *packet.get(at + 4)?,
+                    *packet.get(at + 5)?,
+                    *packet.get(at + 6)?,
+                ))
+            })?
+        })
+    }
+
     /// the `level_idc` in the first SPS of the stream (Annex B), as a level number (31 is
     /// 3.1)
     fn sps_level(packet: &[u8]) -> Option<u8> {
@@ -968,54 +1203,75 @@ mod tests {
     /// captured frames of an odd size with padded rows, as the portal delivers them, are
     /// converted and scaled on the GPU and encoded at the send size
     #[test]
-    #[ignore = "needs a VA-API GPU"]
+    #[ignore = "needs a VA-API GPU; also runs NVENC where there is one"]
     fn screen_frames_are_scaled_and_encoded() {
         let (source_width, source_height) = (2561u32, 1533u32);
         let stride = source_width as usize * 4 + 60;
-        let mut encoder =
-            ScreenEncoder::new(source_width, source_height, 1920, 1080, 60, 8_000_000).unwrap();
-        let mut bgra = vec![0u8; stride * source_height as usize];
-        let mut bytes = 0;
-        let mut frames = 0;
-        let started = Instant::now();
+        let node = test_node();
 
-        for frame in 0..120u32 {
-            for (row, line) in bgra.chunks_mut(stride).enumerate() {
-                for (column, pixel) in line[..source_width as usize * 4]
-                    .as_chunks_mut::<4>()
-                    .0
-                    .iter_mut()
-                    .enumerate()
-                {
-                    let bar = ((column as u32 + frame * 8) / 32 % 2) as u8 * 200;
+        for api in [GpuApi::Vaapi(&node), GpuApi::Cuda] {
+            let mut encoder = match ScreenEncoder::new(
+                api,
+                (source_width, source_height),
+                (1920, 1080),
+                60,
+                8_000_000,
+            ) {
+                Ok(encoder) => encoder,
+                Err(error) if matches!(api, GpuApi::Cuda) => {
+                    println!("no CUDA encoder here: {error}");
+                    continue;
+                }
+                Err(error) => panic!("{error}"),
+            };
+            let mut bgra = vec![0u8; stride * source_height as usize];
+            let mut bytes = 0;
+            let mut frames = 0;
+            let started = Instant::now();
 
-                    *pixel = [bar, (row / 6) as u8, 255 - bar, 255];
+            for frame in 0..120u32 {
+                for (row, line) in bgra.chunks_mut(stride).enumerate() {
+                    for (column, pixel) in line[..source_width as usize * 4]
+                        .as_chunks_mut::<4>()
+                        .0
+                        .iter_mut()
+                        .enumerate()
+                    {
+                        let bar = ((column as u32 + frame * 8) / 32 % 2) as u8 * 200;
+
+                        *pixel = [bar, (row / 6) as u8, 255 - bar, 255];
+                    }
+                }
+
+                let packets = encoder
+                    .encode(i64::from(frame) * 16_667, frame == 0, &bgra, stride)
+                    .unwrap();
+
+                frames += packets.len();
+                bytes += packets.iter().map(|p| p.data.len()).sum::<usize>();
+
+                if frame == 0 {
+                    let sps = packets.iter().find_map(|packet| sps_profile(&packet.data));
+
+                    // Constrained Baseline (profile 66 with constraint_set1), level 4.2
+                    println!("{api:?}: profile, constraints, level {sps:?}");
+                    let (profile, constraints, level) = sps.expect("an SPS");
+                    assert_eq!(profile, 66, "baseline");
+                    assert_ne!(constraints & 0x40, 0, "constrained");
+                    assert_eq!(level, 42, "a 1080p60 stream");
                 }
             }
 
-            let packets = encoder
-                .encode(i64::from(frame) * 16_667, frame == 0, &bgra, stride)
-                .unwrap();
+            let elapsed = started.elapsed();
 
-            frames += packets.len();
-            bytes += packets.iter().map(|p| p.data.len()).sum::<usize>();
-
-            if frame == 0 {
-                let level = packets.iter().find_map(|packet| sps_level(&packet.data));
-
-                assert_eq!(level, Some(42), "a 1080p60 stream");
-            }
+            println!(
+                "{api:?}: {frames} frames out of 120, {} bytes a frame, {:.1} ms a frame \
+                 including the CPU drawing",
+                bytes / frames.max(1),
+                elapsed.as_secs_f64() * 1000.0 / 120.0
+            );
+            assert!(frames >= 118);
         }
-
-        let elapsed = started.elapsed();
-
-        println!(
-            "{frames} frames out of 120, {} bytes a frame, {:.1} ms a frame including the \
-             CPU drawing",
-            bytes / frames.max(1),
-            elapsed.as_secs_f64() * 1000.0 / 120.0
-        );
-        assert!(frames >= 118);
     }
 
     /// FFmpeg's VA-API encoder fixes its rate control when it opens (asking it for a new
@@ -1040,5 +1296,242 @@ mod tests {
             reopen.as_secs_f64() * 1000.0
         );
         assert!((low as f64) < high as f64 * 0.5);
+    }
+
+    /// the first VA-API render node this machine offers
+    fn test_node() -> CString {
+        crate::gpu::backends()
+            .into_iter()
+            .find_map(|backend| match backend {
+                crate::gpu::Backend::Vaapi(node) => Some(node),
+                crate::gpu::Backend::Nvenc => None,
+            })
+            .expect("a VA-API render node")
+    }
+
+    /// libx264 and NVENC follow a new bitrate on the next frames without a new encoder;
+    /// libx264 without a keyframe, NVENC with the one FFmpeg forces
+    #[test]
+    #[ignore = "the NVENC half needs an NVIDIA GPU"]
+    fn cpu_encoders_change_bitrate_in_place() {
+        let (width, height) = (1280u32, 720u32);
+        let stride = width as usize * 4;
+        let frames: Vec<Vec<u8>> = (0..120)
+            .map(|frame| {
+                let mut bgra = vec![0u8; stride * height as usize];
+                motion(width, height, stride, frame, &mut bgra);
+                bgra
+            })
+            .collect();
+
+        for codec in [Codec::X264, Codec::Nvenc] {
+            let Ok(mut encoder) =
+                CpuScreenEncoder::new(codec, (width, height), (width, height), 30, 4_000_000)
+            else {
+                println!("{}: unavailable here", codec.name().to_string_lossy());
+                continue;
+            };
+            // average bytes a frame and keyframes over `range`
+            let run = |encoder: &mut CpuScreenEncoder, range: std::ops::Range<usize>| {
+                let mut bytes = 0;
+                let mut keys = 0;
+                for index in range.clone() {
+                    let packets = encoder
+                        .encode(index as i64 * 33_333, index == 0, &frames[index], stride)
+                        .unwrap();
+                    bytes += packets.iter().map(|p| p.data.len()).sum::<usize>();
+                    keys += packets.iter().filter(|p| p.key).count();
+                }
+                (bytes / range.len(), keys)
+            };
+
+            run(&mut encoder, 0..30);
+            let (high, _) = run(&mut encoder, 30..60);
+            encoder.set_bitrate(1_000_000);
+            let (_, keys) = run(&mut encoder, 60..90);
+            let (low, _) = run(&mut encoder, 90..120);
+
+            println!(
+                "{}: {high} B a frame at 4 Mb/s, {low} at 1 Mb/s, {keys} keyframes after the \
+                 change",
+                codec.name().to_string_lossy()
+            );
+            let expected = if codec == Codec::Nvenc { 1 } else { 0 };
+            assert_eq!(keys, expected, "keyframes for a new rate");
+            assert!((low as f64) < high as f64 * 0.5, "the rate followed");
+        }
+    }
+
+    /// a BGRA desktop with a lot of motion: textured content panning fast in two
+    /// directions, a block sweeping across it and a full scene change every two seconds,
+    /// roughly a game or a video played full screen
+    fn motion(width: u32, height: u32, stride: usize, frame: u32, bgra: &mut [u8]) {
+        let scene = frame / 60;
+        let (dx, dy) = (frame * 23, frame * 11);
+        let block = (frame * 37) % width;
+
+        for (row, line) in bgra.chunks_mut(stride).take(height as usize).enumerate() {
+            let y = row as u32 + dy;
+
+            for (column, pixel) in line[..width as usize * 4]
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .enumerate()
+            {
+                let x = column as u32 + dx;
+                // smooth shapes, edges and fine grain, like real pictures
+                let mut h = (x / 3).wrapping_mul(0x9e37_79b1) ^ (y / 3).wrapping_mul(0x85eb_ca77);
+                h ^= scene.wrapping_mul(0xc2b2_ae3d);
+                h ^= h >> 15;
+                let grain = (h & 31) as u8;
+                let wave = ((x / 40 + y / 25 + scene * 3) % 8) as u8 * 26;
+                let inside = (column as u32).wrapping_sub(block) < 300 && row % 400 < 260;
+
+                *pixel = if inside {
+                    [30, 220, 240, 255]
+                } else {
+                    [
+                        wave.wrapping_add(grain),
+                        wave / 2 + grain,
+                        200 - wave / 2,
+                        255,
+                    ]
+                };
+            }
+        }
+    }
+
+    /// what high motion does to the delay a link at the target bitrate adds: each frame
+    /// waits for the bytes ahead of it to drain. Prints the frame sizes and that delay
+    /// for the hardware and software encoders, with and without [`FrameBudget`].
+    /// `cargo test --release -p voice-engine --features vaapi -- --ignored --nocapture
+    /// motion_latency`
+    #[test]
+    #[ignore = "a measurement; the hardware half needs a VA-API GPU"]
+    fn motion_latency() {
+        const FPS: u32 = 30;
+        const BITRATE: u64 = 4_000_000;
+        let (source_width, source_height) = (2560u32, 1440u32);
+        let stride = source_width as usize * 4;
+        let frames: Vec<Vec<u8>> = (0..240)
+            .map(|frame| {
+                let mut bgra = vec![0u8; stride * source_height as usize];
+                motion(source_width, source_height, stride, frame, &mut bgra);
+                bgra
+            })
+            .collect();
+        let budget = BITRATE as f64 / 8.0 / f64::from(FPS);
+        type Encode = Box<dyn FnMut(i64, bool, &[u8]) -> Vec<Packet>>;
+
+        // what the capture path can pick: each GPU path, NVENC fed from the CPU (FFmpeg
+        // without CUDA filters) and the software fallback
+        let variants = [
+            ("h264_vaapi", Some(Codec::Vaapi), None),
+            ("h264_nvenc, CUDA scaling", Some(Codec::Nvenc), None),
+            ("h264_nvenc, CPU scaling", None, Some(Codec::Nvenc)),
+            ("libx264", None, Some(Codec::X264)),
+        ];
+
+        for (label, gpu, cpu) in variants {
+            for dropping in [false, true] {
+                let source = (source_width, source_height);
+                let made: Result<Encode, String> = if let Some(codec) = gpu {
+                    let node = test_node();
+                    let api = if codec == Codec::Vaapi {
+                        GpuApi::Vaapi(&node)
+                    } else {
+                        GpuApi::Cuda
+                    };
+                    ScreenEncoder::new(api, source, (1920, 1080), FPS, BITRATE).map(
+                        |mut encoder| -> Encode {
+                            Box::new(move |t, key, bgra| {
+                                encoder.encode(t, key, bgra, stride).unwrap()
+                            })
+                        },
+                    )
+                } else {
+                    let codec = cpu.expect("one of the two");
+                    CpuScreenEncoder::new(codec, source, (1920, 1080), FPS, BITRATE).map(
+                        |mut encoder| -> Encode {
+                            Box::new(move |t, key, bgra| {
+                                encoder.encode(t, key, bgra, stride).unwrap()
+                            })
+                        },
+                    )
+                };
+                let mut encode = match made {
+                    Ok(encode) => encode,
+                    Err(error) => {
+                        println!("{label}: unavailable here: {error}");
+                        break;
+                    }
+                };
+                let mut gate = FrameBudget::default();
+                let mut sizes = Vec::new();
+                let mut delays = Vec::new();
+                let mut queued_bits = 0f64;
+                let mut skipped = 0;
+                let mut encode_time = Duration::ZERO;
+
+                for (index, bgra) in frames.iter().enumerate() {
+                    let at = index as i64 * 1_000_000 / i64::from(FPS);
+
+                    // the link drains a frame period's worth between captures
+                    queued_bits = (queued_bits - BITRATE as f64 / f64::from(FPS)).max(0.0);
+
+                    if dropping
+                        && index != 0
+                        && index != frames.len() / 2
+                        && !gate.allow(at, BITRATE)
+                    {
+                        skipped += 1;
+                        continue;
+                    }
+
+                    let started = Instant::now();
+                    // a keyframe at the start and one asked for halfway, as a viewer would
+                    let key = index == 0 || index == frames.len() / 2;
+                    let bytes: usize = encode(at, key, bgra)
+                        .iter()
+                        .map(|packet| packet.data.len())
+                        .sum();
+                    encode_time += started.elapsed();
+                    gate.spent(at, BITRATE, bytes);
+
+                    // the first second settles the rate control; measure after it
+                    queued_bits += bytes as f64 * 8.0;
+                    if index >= FPS as usize {
+                        sizes.push(bytes);
+                        delays.push(queued_bits / BITRATE as f64 * 1000.0);
+                    }
+                }
+
+                sizes.sort_unstable();
+                delays.sort_by(f64::total_cmp);
+                let percentile = |p: f64| delays[((delays.len() - 1) as f64 * p) as usize];
+                let encoded = sizes.len().max(1);
+
+                println!(
+                    "{} {}: {} frames encoded, {skipped} skipped, budget {budget:.0} B, \
+                     average {} B, largest {} B ({:.1}x budget), link delay median {:.0} ms, \
+                     p95 {:.0} ms, max {:.0} ms, encode {:.1} ms a frame",
+                    label,
+                    if dropping {
+                        "with budget"
+                    } else {
+                        "every frame"
+                    },
+                    sizes.len(),
+                    sizes.iter().sum::<usize>() / encoded,
+                    sizes.last().unwrap_or(&0),
+                    *sizes.last().unwrap_or(&0) as f64 / budget,
+                    percentile(0.5),
+                    percentile(0.95),
+                    percentile(1.0),
+                    encode_time.as_secs_f64() * 1000.0 / encoded as f64,
+                );
+            }
+        }
     }
 }

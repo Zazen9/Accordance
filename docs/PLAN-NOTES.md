@@ -104,11 +104,36 @@ frame 2.8× budget). With a 67 ms buffer (two frames at 30 fps) it measured
 below the target rate.
 
 Linux capture now skips a capture when the sent stream is more than 100 ms
-ahead of the bitrate (`FrameBudget`). Keyframes are always sent. VA-API tries
-each render node and remembers the one that encodes. On a hybrid NVIDIA +
-Intel laptop the default node was NVIDIA's decode-only driver, so shares fell
-back to libx264. `ACCORDANCE_VAAPI_DEVICE` forces a node. Software libx264 can
-still change bitrate in place. VA-API cannot, and reopens with a keyframe.
+ahead of the bitrate (`FrameBudget`). Keyframes are always sent. On a hybrid
+NVIDIA + Intel laptop the default VA-API node was NVIDIA's decode-only driver,
+so shares fell back to libx264.
+
+Encoder selection (`voice-engine/src/gpu.rs`) reads each render node's PCI
+vendor, driver and connected outputs from `/sys/class/drm`. The GPU driving a
+connected display goes first. NVIDIA's own driver gets NVENC; AMD, Intel and
+nouveau get VA-API on their own node; libx264 is last. The encoder that opened
+is remembered for reopens. `ACCORDANCE_SCREEN_GPU=nvidia|amd|intel` or a render
+node path puts that GPU first. On the development laptop (Quadro RTX 3000,
+Intel UHD on the panel) the default is Intel VA-API.
+
+NVENC uploads BGRA to CUDA, scales with `scale_cuda` (which keeps BGRA; it
+cannot convert RGB to YUV) and lets NVENC convert. FFmpeg builds without
+`scale_cuda` fall back to CPU scaling. Settings: baseline, p4, `tune=ull`, CBR,
+`multipass=qres`, `zerolatency`, `delay=0`, `forced-idr`, `no-scenecut`; it
+emits Constrained Baseline 4.2 at 1080p60 like VA-API. Same synthetic test,
+serial run on that laptop, with `FrameBudget`:
+
+| Encoder | Median / p95 link delay | Largest frame | Encode a frame |
+| --- | --- | --- | --- |
+| Intel VA-API | 34 / 40 ms | 1.4× | 19.6 ms |
+| NVENC, CUDA scaling | 33 / 40 ms | 1.7× | 11.6 ms |
+| NVENC, CPU scaling | 33 / 36 ms | 1.7× | 31.4 ms |
+| libx264 | 28 / 33 ms (16% under rate) | 1.6× | 26.9 ms |
+
+Without `multipass=qres`, NVENC measured 53 / 67 ms. FFmpeg's CLI put the CPU
+cost of the CUDA route at about 3.6 ms a 1440p frame against about 25 ms for
+CPU scaling. libx264 and NVENC change bitrate in place; FFmpeg's NVENC wrapper
+still forces one keyframe for each change. VA-API reopens with a keyframe.
 
 Blitz shares draw a 2 px `--accent` frame around the letterboxed picture,
 rounded in the call view and square in full screen. Real shares and visual
