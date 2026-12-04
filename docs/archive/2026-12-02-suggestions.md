@@ -1,3 +1,5 @@
+Archived 2026-12-04 from `SUGGESTIONS.md`. Not maintained; may be wrong. Open questions moved to `docs/PLAN.md`.
+
 # Suggestions from a read-only review
 
 **Date:** 2026-12-02

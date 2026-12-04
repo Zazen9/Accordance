@@ -4,8 +4,8 @@
 //! home connection whose public IP changes keeps working when the name follows it.
 //!
 //! The reference server looks the public IP up from ipify or ifconfig.me when nothing is
-//! set; this one contacts no outside service and guesses nothing (docs/PLAN.md, "As few
-//! outside services as possible"). Without the setting, media listens on loopback only.
+//! set; this one contacts no outside service and guesses nothing (docs/PLAN.md, "Outside
+//! services"). Without the setting, media listens on loopback only.
 
 pub fn resolve(configured: &str) -> Option<String> {
     let configured = configured.trim();

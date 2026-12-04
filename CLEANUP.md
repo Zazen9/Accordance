@@ -1,37 +1,92 @@
 # Accordance cleanup
 
-Open findings from the review of commit `2268163` and follow-ups carried over from the earlier working-tree review. Unticked findings are still open.
+Open defects, most severe first per area. High items block a release.
+Remove an item once fixed and linked from the plan's status log. Line links
+as of `f427faf`.
 
 ## Release and recovery
 
-- [ ] **High — Make pre-upgrade backups reliable.** The [migrator](crates/server/src/db/migrate.rs#L126) accepts a matching filename without checking its contents. The earlier review observed all 45 migrations running with a zero-byte file as the only snapshot. A valid snapshot can also be stale if the old server accepted writes between upgrade attempts. Write a fresh snapshot for each attempt, verify it, and publish it atomically before migrating. Test an interrupted backup and restore the replacement before retrying.
-- [ ] **Medium — Shut down cleanly on `SIGTERM`.** The [Docker entrypoint](docker/entrypoint.sh#L31) runs the server as PID 1, but [the server](crates/server/src/main.rs#L90) listens only for Ctrl-C. The earlier local container check ended with exit 137. Handle `SIGTERM` on Unix and verify shutdown with active HTTP and WebSocket clients.
-- [ ] **Medium — Cover both volumes in the recovery instructions.** [The Docker guide](website/docs/clients/docker.md) now covers the data and uploads volumes together. Rehearse sign-in, history, attachment downloads, upgrade, and rollback on a disposable instance.
+- [ ] **High — Make pre-upgrade backups reliable.** The
+  [migrator](crates/server/src/db/migrate.rs#L126) accepts a matching
+  snapshot filename without checking its contents. A review saw all 45
+  migrations run with a zero-byte file as the only snapshot, and a valid one
+  can be stale if the old server took writes between attempts. Write a fresh
+  snapshot for each attempt, verify it, and publish it atomically before
+  migrating. Test an interrupted backup and a restore before retrying.
+- [ ] **Medium — Shut down cleanly on `SIGTERM`.** The
+  [entrypoint](docker/entrypoint.sh#L31) runs the server as PID 1, and
+  [the server](crates/server/src/main.rs#L93) waits only for Ctrl-C, so a
+  container stop ends with exit 137. Handle `SIGTERM` on Unix and verify
+  shutdown with active HTTP and WebSocket clients.
 
 ## Sign-in and connections
 
-- [x] **High — Distinguish a rejected token from a temporary outage.** Fixed 2026-12-02. [Record](docs/PLAN-NOTES.md#account-deletion-and-startup-refusal).
-- [ ] **High — Reject redirects on credential-bearing login requests.** Both [desktop](crates/accordance-api/src/http.rs#L100) and [browser](crates/accordance-api/src/http.rs#L230) login use default redirect handling. Use explicit redirect rejection, as uploads already do, and validate server addresses using parsed URLs.
-- [ ] **High — Bound WebSocket work and make client closure atomic.** Add deadlines for connection parameters and requests, cap per-connection work and [outgoing queues](crates/server/src/trpc/mod.rs#L129), and register pending [calls and subscriptions](crates/trpc-client/src/lib.rs#L143) under the same lock used to mark the connection closed.
+- [ ] **High — Reject redirects on credential-bearing login requests.**
+  [`post_json`](crates/accordance-api/src/http.rs#L231) follows redirects on
+  both targets, though uploads already refuse them. Build the native client
+  with `reqwest::redirect::Policy::none()`, call
+  `.redirect(web_sys::RequestRedirect::Error)` on WASM before `.json(body)`,
+  and treat any `3xx` as `LoginError::Unexpected` in `read_answer`. Validate
+  server addresses as parsed URLs.
+- [ ] **High — Bound WebSocket work and make client closure atomic.** Add
+  deadlines for requests, cap per-connection work and
+  [outgoing queues](crates/server/src/trpc/mod.rs#L129), and register pending
+  [calls and subscriptions](crates/trpc-client/src/lib.rs#L143) under the
+  same lock that marks the connection closed. The sign-in deadline (60 s) is
+  done.
+- [ ] **Medium — Report a failed attachment session at sign-in.** On WASM,
+  [sign-in](crates/app/src/main.rs#L411) ignores
+  `attachment_browser_session(true)` errors, so previews and range requests
+  return 401 until the user opens a preview. Retry once on
+  `LoginError::Network`, then set `notice` ("Signed in, but file previews are
+  unavailable"). Surface the sign-out call's failure too
+  ([line 576](crates/app/src/main.rs#L576)): a failed cookie delete leaves the
+  browser session in place.
 
 ## Attachments and settings
 
-- [ ] **High — Make quota checks and attachment saves consistent.** [Quota admission](crates/server/src/files.rs#L527) can delete older attachments and still admit an upload that does not fit. Concurrent saves can make decisions against the same remaining space. Check recoverable space before deleting anything, coordinate admission with persistence, and test zero or insufficient candidates and simultaneous saves.
-- [ ] **Medium — Reconcile disk bytes with attachment records.** [Saving](crates/server/src/files.rs#L485) moves bytes before inserting the row; [deleting](crates/server/src/files.rs#L635) drops the row before unlinking and only logs unlink failures. [Cleanup](crates/server/src/jobs.rs#L28) only sees database rows. Make failed saves and deletes recoverable across restarts and account for retained bytes.
-- [ ] **Medium — Keep `config.ini` and the database in sync.** [The settings mutation](crates/server/src/trpc/procedures.rs#L773) commits before taking the file-side lock. [The mirror](crates/server/src/settings_file.rs#L177) treats read failures as an empty file and writes directly to the live path. Serialize the updates, distinguish a missing file from a failed read, and replace the file atomically.
-- [ ] **Medium — Implement or hide image recompression.** [Settings](crates/app/src/settings.rs#L2010) exposes the option, but [the server](crates/server/src/files.rs#L454) stores the original. Implement bounded recompression or mark it unavailable.
+- [ ] **High — Make quota eviction and attachment saves consistent.** With
+  `storageOverflowAction = delete`,
+  [quota admission](crates/server/src/files.rs#L527) deletes the oldest
+  attachments until it has freed enough, then admits the upload even if it
+  freed too little or nothing. Two uploads can also both pass against the same
+  usage. Run the check, deletes and new `files` insert in one
+  `BEGIN IMMEDIATE` transaction passed into `save_file`. Sum candidate sizes
+  first and refuse if they cannot cover the excess. Count freed bytes from
+  `RETURNING size`. Record deleted names in `account_file_deletions` and
+  unlink after commit. Keep the per-user check in the same transaction.
+- [ ] **Medium — Reconcile disk bytes with attachment records.**
+  [Saving](crates/server/src/files.rs#L485) moves bytes before inserting the
+  row, [deleting](crates/server/src/files.rs#L635) drops the row before
+  unlinking and only logs failures, and [cleanup](crates/server/src/jobs.rs#L28)
+  sees only database rows. Make failed saves and deletes recoverable across
+  restarts.
+- [ ] **Medium — Keep `config.ini` and the database in sync.**
+  [The settings mutation](crates/server/src/trpc/procedures.rs#L773) commits
+  before taking the file lock, and [the mirror](crates/server/src/settings_file.rs#L177)
+  treats a failed read as an empty file and writes the live path directly.
+  Serialize the updates, tell a missing file from a failed read, and replace
+  the file atomically.
+- [ ] **Medium — Implement or hide image recompression.**
+  [Settings](crates/app/src/settings.rs#L2010) offers it, but
+  [the server](crates/server/src/files.rs#L454) stores the original.
 
-## Voice and client parity
+## Voice and sharing
 
-- [x] **High — Clean up after a failed desktop voice join.** Fixed 2026-12-02. [Record](docs/PLAN-NOTES.md#voice-connectivity-evidence).
-- [ ] **High — Make screen-share stop retryable.** The committed [browser path](crates/voice-engine/src/web.rs) takes local screen state before renegotiation, so a failure skips the server close and a second stop has nothing to retry. In the earlier working-tree review, both engines also recorded audio as sent before `produce` succeeded, and browser audio cleanup could skip video teardown. Test refusal, stop, and restart in one call.
-- [ ] **Medium — Bound and verify Linux share-audio capture.** The earlier working-tree review found that `pactl` and `parec` have no subprocess deadlines and that `parec --version` ignores its exit status. Check both commands, document host requirements, and verify real capture, mute, stop, and restart in the AppImage on PulseAudio and PipeWire.
-- [ ] **Medium — Align release checks with supported clients.** [The deployment checklist](docs/PLAN.md#deployed-server-and-client-validation) includes chat edits, reactions, and search that the Rust client does not expose. Separate server API checks from UI checks. Windows screen capture remains a stub; macOS desktop capture is unverified.
-- [ ] **Low — Fix the public tRPC Rustdoc link.** [The crate docs](crates/trpc-client/src/lib.rs#L4) link to a private module. Use plain code text or a public link.
-- [ ] **Low — Format `ProfilePage`.** `cargo fmt --all --check` flagged its signature in [settings.rs](crates/app/src/settings.rs).
+- [ ] **High — Make screen-share stop retryable.**
+  [`stop_screen`](crates/voice-engine/src/web.rs) takes `sending.screen` and
+  stops local tracks before `stop_sending` and `close_producer` finish, so a
+  failure leaves the SFU producer open and a second stop finds nothing. Keep
+  `audio_sent` until that leg's producer is closed, add a `video_detached`
+  flag so a retry skips renegotiation, and take the screen only after
+  `close_producer(Screen)` succeeds. Let `close_media_section` succeed on an
+  already-closed mid. Test a `close_producer` failure followed by a second
+  `stop_video`.
+- [ ] **Medium — Bound Linux share-audio helpers.** `pactl` and `parec` have
+  no subprocess deadlines, and `parec --version` ignores its exit status.
+  Document the host requirements.
 
-## Validation checkpoint
+## Low
 
-On `2268163`, a disposable SQLite snapshot preserved fixture history and attachment metadata, passed integrity and foreign-key checks, and upgraded the restored copy from migration 44 to 45. This exercised the committed SQL, not the Rust migrator. Website packaging and entrypoint shell syntax also passed.
-
-The earlier working-tree review recorded passing workspace Clippy and tests, WASM checks, and targeted browser and synthetic voice checks. Full recovery through the running server, fresh Docker and AppImage builds, public HTTPS/WSS and Unraid runtime behavior, real capture, Windows/macOS/ARM64, and TypeScript compatibility remain unverified.
+- [ ] [The tRPC crate docs](crates/trpc-client/src/lib.rs#L4) link to the
+  private `protocol` module. Use plain code text.

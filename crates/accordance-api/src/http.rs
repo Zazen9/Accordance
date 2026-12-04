@@ -244,42 +244,6 @@ async fn post_json(url: &str, body: &Value) -> Result<(u16, String), LoginError>
     Ok((status, text))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reads_the_token() {
-        assert_eq!(
-            read_answer(200, r#"{"success":true,"token":"abc"}"#).unwrap(),
-            "abc"
-        );
-    }
-
-    #[test]
-    fn reads_field_and_rate_limit_errors() {
-        let rejected = read_answer(400, r#"{"errors":{"identity":"Invalid credentials"}}"#);
-        let limited = read_answer(
-            429,
-            r#"{"error":"Too many login attempts. Please try again shortly."}"#,
-        );
-
-        assert_eq!(rejected.unwrap_err().to_string(), "Invalid credentials");
-        assert_eq!(
-            limited.unwrap_err().to_string(),
-            "Too many login attempts. Please try again shortly."
-        );
-    }
-
-    #[test]
-    fn reports_an_unreadable_answer() {
-        assert!(matches!(
-            read_answer(502, "<html>"),
-            Err(LoginError::Unexpected { status: 502 })
-        ));
-    }
-}
-
 #[cfg(target_arch = "wasm32")]
 pub async fn attachment_browser_session(url: &str, token: Option<&str>) -> Result<(), LoginError> {
     use gloo_net::http::Request;
@@ -360,4 +324,40 @@ pub async fn attachment_preview(url: &str, token: &str) -> Result<String, LoginE
         bytes.extend_from_slice(&chunk);
     }
     Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_token() {
+        assert_eq!(
+            read_answer(200, r#"{"success":true,"token":"abc"}"#).unwrap(),
+            "abc"
+        );
+    }
+
+    #[test]
+    fn reads_field_and_rate_limit_errors() {
+        let rejected = read_answer(400, r#"{"errors":{"identity":"Invalid credentials"}}"#);
+        let limited = read_answer(
+            429,
+            r#"{"error":"Too many login attempts. Please try again shortly."}"#,
+        );
+
+        assert_eq!(rejected.unwrap_err().to_string(), "Invalid credentials");
+        assert_eq!(
+            limited.unwrap_err().to_string(),
+            "Too many login attempts. Please try again shortly."
+        );
+    }
+
+    #[test]
+    fn reports_an_unreadable_answer() {
+        assert!(matches!(
+            read_answer(502, "<html>"),
+            Err(LoginError::Unexpected { status: 502 })
+        ));
+    }
 }

@@ -10,7 +10,7 @@ services:
   accordance:
     # the Rust server image; to build it here instead:
     #   build: { context: .., dockerfile: docker/server.Dockerfile }
-    image: zazen9/accordance:rust-server-dev
+    image: zazen9/accordance:latest
     restart: unless-stopped
     environment:
       # your user and group IDs, so the data folder stays yours
