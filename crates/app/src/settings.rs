@@ -1299,6 +1299,11 @@ const ADMIN_PERMISSIONS: &[PermissionChoice] = &[
         "Move members between voice channels.",
     ),
     (
+        "SET_COMMANDER",
+        "Pick the Commander",
+        "Choose who others in a call quiet down for.",
+    ),
+    (
         "MANAGE_MESSAGES",
         "Manage messages",
         "Edit or delete anyone's messages.",

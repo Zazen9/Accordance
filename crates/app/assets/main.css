@@ -1419,6 +1419,60 @@ button.meta-link:hover:not(:disabled) {
   box-shadow: 0 0 0 1px var(--presence);
 }
 
+/* the Commander's crown, top left of a voice tile: gold for everyone; members who may
+   pick the Commander also see an outlined, embossed crown on every other tile */
+.tile {
+  position: relative;
+}
+
+.crown {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--secondary);
+  filter: drop-shadow(0 1px 0 rgb(0 0 0 / 0.35));
+  opacity: 0.6;
+}
+
+button.crown {
+  cursor: pointer;
+}
+
+button.crown:hover,
+button.crown:focus-visible {
+  opacity: 1;
+  background: rgb(255 255 255 / 0.08);
+}
+
+.tile.with-banner .crown {
+  color: rgb(255 255 255 / 0.8);
+}
+
+.crown.commander,
+.tile.with-banner .crown.commander {
+  color: var(--brand-gold);
+  opacity: 1;
+}
+
+.crown.commander .icon,
+.commander-mark .icon {
+  fill: var(--brand-gold);
+}
+
+.commander-mark {
+  display: inline-flex;
+  color: var(--brand-gold);
+}
+
 .tile-name {
   display: flex;
   gap: 6px;

@@ -690,6 +690,7 @@ pub mod events {
     pub const VOICE_REMOVE_EXTERNAL_STREAM: &str = "voiceRemoveExternalStream";
     pub const VOICE_NEW_PRODUCER: &str = "voiceNewProducer";
     pub const VOICE_PRODUCER_CLOSED: &str = "voiceProducerClosed";
+    pub const VOICE_COMMANDER_UPDATE: &str = "voiceCommanderUpdate";
     pub const EMOJI_CREATE: &str = "emojiCreate";
     pub const EMOJI_UPDATE: &str = "emojiUpdate";
     pub const EMOJI_DELETE: &str = "emojiDelete";

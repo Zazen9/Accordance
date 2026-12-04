@@ -89,6 +89,16 @@ fn initial_presence(connection: &Connection) -> Presence {
         .collect()
 }
 
+/// each voice channel's Commander, keyed by channel id
+fn initial_commanders(connection: &Connection) -> BTreeMap<i64, i64> {
+    connection
+        .server
+        .voice_map
+        .iter()
+        .filter_map(|(channel, state)| Some((channel.parse().ok()?, state.commander_id?)))
+        .collect()
+}
+
 /// tries a voice join gets in all when it fails for a transient reason
 const JOIN_ATTEMPTS: u32 = 3;
 
@@ -135,6 +145,7 @@ pub fn ServerView(
         .filter(|(original, _)| *original == connection)
         .map_or(connection, |(_, updated)| updated);
     let mut presence = use_signal(|| initial_presence(&connection));
+    let mut commanders = use_signal(|| initial_commanders(&connection));
     let mut voice = use_signal(|| None::<Rc<Voice>>);
     let mut current_channel = use_signal(|| None::<i64>);
     let mut speaking = use_signal(HashSet::<i64>::new);
@@ -499,6 +510,34 @@ pub fn ServerView(
 
     let session = connection.session.clone();
 
+    // each voice channel's Commander, as moderators pick them
+    use_future(move || {
+        let session = session.clone();
+
+        async move {
+            let Ok(mut updates) = session.on_voice_commander() else {
+                error.set(Some("could not subscribe to Commander changes".into()));
+                return;
+            };
+
+            while let Some(update) = updates.next().await {
+                let Some(update) = update.ok().and_then(|value| {
+                    serde_json::from_value::<accordance_api::types::VoiceCommander>(value).ok()
+                }) else {
+                    continue;
+                };
+                let mut commanders = commanders.write();
+
+                match update.commander_id {
+                    Some(commander) => commanders.insert(update.channel_id, commander),
+                    None => commanders.remove(&update.channel_id),
+                };
+            }
+        }
+    });
+
+    let session = connection.session.clone();
+
     // the app reconnects or returns to sign in when the server drops the connection
     use_future(move || {
         let session = session.clone();
@@ -615,6 +654,23 @@ pub fn ServerView(
             });
 
             let current: HashSet<i64> = hold.keys().copied().collect();
+
+            // the others quiet while the channel's Commander speaks, and come back up once
+            // they have been quiet for the speaking hold. Only a change reaches the media
+            let joined = voice.peek().clone();
+            if let Some(joined) = joined {
+                let channel = *current_channel.peek();
+                let commander = channel.and_then(|id| commanders.peek().get(&id).copied());
+                let users = channel
+                    .and_then(|id| presence.peek().get(&id).cloned())
+                    .unwrap_or_default();
+
+                joined
+                    .set_ducked_for(crate::voice::ducked_for(
+                        commander, own_id, &current, &users,
+                    ))
+                    .await;
+            }
 
             if *speaking.peek() != current {
                 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
@@ -939,6 +995,23 @@ pub fn ServerView(
         view.set(next);
     }
 
+    // owners and moderators pick the Commander from the voice tiles' crowns. The server
+    // checks `SET_COMMANDER` itself; this only decides whether the crowns are offered
+    let can_command = connection.server.can("SET_COMMANDER");
+    let set_commander = {
+        let session = connection.session.clone();
+
+        move |channel_id: i64, commander: Option<i64>| {
+            let session = session.clone();
+
+            spawn(async move {
+                if let Err(failure) = session.set_voice_commander(channel_id, commander).await {
+                    error.set(Some(format!("Could not change the Commander: {failure}")));
+                }
+            });
+        }
+    };
+
     let name_of = move |user_id: i64| {
         members
             .read()
@@ -1204,6 +1277,9 @@ pub fn ServerView(
                                                 size: "tiny",
                                             }
                                             span { class: "member-name", "{name_of(user_id)}" }
+                                            if commanders.read().get(&channel.id) == Some(&user_id) {
+                                                span { class: "commander-mark", title: "Commander", Svg { icon: Icon::Crown, size: 14 } }
+                                            }
                                             if state.sharing_screen {
                                                 span { title: "Sharing screen", Svg { icon: Icon::Monitor, size: 14 } }
                                             }
@@ -1363,6 +1439,7 @@ pub fn ServerView(
                                             &presence.read().get(&channel_id).cloned().unwrap_or_default(),
                                             &speaking.read(),
                                             own_id,
+                                            commanders.read().get(&channel_id).copied(),
                                             |user_id| {
                                                 let member = members.read().get(&user_id).cloned();
                                                 let url = |file: Option<&accordance_api::types::MessageFile>| {
@@ -1375,6 +1452,11 @@ pub fn ServerView(
                                                 }
                                             },
                                         ),
+                                        can_command,
+                                        on_commander: {
+                                            let set_commander = set_commander.clone();
+                                            move |commander| set_commander(channel_id, commander)
+                                        },
                                     }
                                     div { class: "controls", role: "toolbar", aria_label: "Call controls",
                                         button {

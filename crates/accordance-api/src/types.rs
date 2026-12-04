@@ -191,6 +191,9 @@ pub struct VoiceChannelState {
     /// keyed by user id; JSON object keys are always strings
     #[serde(default)]
     pub users: BTreeMap<String, VoiceUserState>,
+    /// the member the others duck under; absent when there is none
+    #[serde(default)]
+    pub commander_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -422,6 +425,15 @@ pub struct UserVoiceState {
     pub channel_id: i64,
     pub user_id: i64,
     pub state: VoiceUserState,
+}
+
+/// `voice.onCommanderUpdate`: who the channel's Commander is now
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceCommander {
+    pub channel_id: i64,
+    #[serde(default)]
+    pub commander_id: Option<i64>,
 }
 
 /// `voice.onLeave`

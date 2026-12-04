@@ -441,6 +441,8 @@ struct Inner {
     muted_shares: Mutex<HashSet<i64>>,
     /// members' voice gains, 1 unchanged; absent is 1
     member_volumes: Mutex<HashMap<i64, f32>>,
+    /// the speaking Commander, whose voice every other one ducks under
+    ducked_for: Mutex<Option<i64>>,
     /// the only screen share heard; `None` hears them all
     watched_share: Mutex<Option<i64>>,
     /// last, so the PeerConnections and tracks above are dropped before it
@@ -450,12 +452,18 @@ struct Inner {
 impl Inner {
     /// the playout gain of a member's voice
     fn member_volume(&self, user_id: i64) -> f32 {
-        self.member_volumes
+        let volume = self
+            .member_volumes
             .lock()
             .unwrap()
             .get(&user_id)
             .copied()
-            .map_or(1.0, crate::member_volume)
+            .map_or(1.0, crate::member_volume);
+
+        match *self.ducked_for.lock().unwrap() {
+            Some(commander) if commander != user_id => volume * crate::COMMANDER_DUCK,
+            _ => volume,
+        }
     }
 
     /// whether a received audio stream should be heard
@@ -612,6 +620,7 @@ impl Voice {
             sound_muted: AtomicBool::new(options.sound_muted),
             muted_shares: Mutex::new(HashSet::new()),
             member_volumes: Mutex::new(options.member_volumes.clone()),
+            ducked_for: Mutex::new(None),
             watched_share: Mutex::new(None),
             factory: Arc::clone(factory),
         });
@@ -1061,12 +1070,11 @@ impl Voice {
     /// plays `user_id`'s voice at `volume` (1 unchanged, 0 silent, up to
     /// [`crate::MAX_MEMBER_VOLUME`]), for this client only, from now and in later streams
     pub async fn set_member_volume(&self, user_id: i64, volume: f32) {
-        let volume = crate::member_volume(volume);
         self.inner
             .member_volumes
             .lock()
             .unwrap()
-            .insert(user_id, volume);
+            .insert(user_id, crate::member_volume(volume));
 
         let receiving = self.inner.receiving.lock().await;
 
@@ -1075,7 +1083,29 @@ impl Voice {
             .get(&(user_id, StreamKind::Audio))
             .and_then(|consumer| consumer.audio.as_ref())
         {
-            audio.set_volume(f64::from(volume));
+            audio.set_volume(f64::from(self.inner.member_volume(user_id)));
+        }
+    }
+
+    /// while `commander` speaks, every other voice plays at [`crate::COMMANDER_DUCK`] of
+    /// its volume; `None` restores them. For this client only
+    pub async fn set_ducked_for(&self, commander: Option<i64>) {
+        {
+            let mut ducked = self.inner.ducked_for.lock().unwrap();
+            if *ducked == commander {
+                return;
+            }
+            *ducked = commander;
+        }
+
+        let receiving = self.inner.receiving.lock().await;
+
+        for (&(user_id, kind), consumer) in &receiving.consumers {
+            if kind == StreamKind::Audio
+                && let Some(audio) = consumer.audio.as_ref()
+            {
+                audio.set_volume(f64::from(self.inner.member_volume(user_id)));
+            }
         }
     }
 
