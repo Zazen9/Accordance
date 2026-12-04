@@ -47,3 +47,14 @@ blitz-shell = { path = "vendor/blitz-shell" }
 # Expose WebRTC microphone processing on the existing native audio device path.
 libwebrtc = { path = "vendor/libwebrtc" }
 webrtc-sys = { path = "vendor/webrtc-sys" }
+
+# bindgen recurses deeply while reading FFmpeg's headers for `ffmpeg-sys-next`; unoptimized,
+# its build script overflows Windows' 1 MiB main-thread stack (the `nvenc` feature)
+[profile.dev.package.bindgen]
+opt-level = 3
+[profile.dev.package.ffmpeg-sys-next]
+opt-level = 3
+[profile.release.package.bindgen]
+opt-level = 3
+[profile.release.package.ffmpeg-sys-next]
+opt-level = 3

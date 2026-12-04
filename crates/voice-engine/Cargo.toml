@@ -19,10 +19,17 @@ tracing.workspace = true
 libwebrtc.workspace = true
 tokio = { workspace = true, features = ["net"] }
 
-# hardware H264 encoding through FFmpeg's VA-API encoder (the `vaapi` feature); needs
-# FFmpeg's development files at build time
-[target.'cfg(target_os = "linux")'.dependencies]
+# hardware H264 encoding through FFmpeg: VA-API and NVENC on Linux (the `vaapi` feature),
+# NVENC on Windows (the `nvenc` feature); needs FFmpeg's development files at build time
+# (on Windows, `FFMPEG_DIR` and `LIBCLANG_PATH`)
+[target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]
 ffmpeg-sys-next = { version = "9.1", default-features = false, features = ["avcodec", "avfilter", "swscale"], optional = true }
+
+# FFmpeg's DLLs are loaded at run time on Windows (see `src/ffmpeg_dll.rs`)
+[target.'cfg(target_os = "windows")'.dependencies]
+libloading = { version = "0.8.9", optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
 # webcam capture through Video4Linux (the `camera` feature); libwebrtc has no camera
 # capturer. MJPEG frames are decoded with zune-jpeg, since UVC cameras only reach 720p30
 # in MJPEG
@@ -76,6 +83,9 @@ features = [
 camera = ["dep:v4l", "dep:zune-jpeg"]
 # encode H264 on the GPU ourselves with FFmpeg's VA-API encoder (Linux); see `src/vaapi.rs`
 vaapi = ["dep:ffmpeg-sys-next"]
+# encode screen shares with NVIDIA's encoder through FFmpeg on Windows, falling back to
+# libwebrtc's software H264 without an NVIDIA GPU; the app needs FFmpeg's DLLs beside it
+nvenc = ["dep:ffmpeg-sys-next", "dep:libloading"]
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["net", "signal"] }

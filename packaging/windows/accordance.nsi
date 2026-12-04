@@ -1,5 +1,6 @@
 ; Windows installer for one user; needs no administrator rights.
 ; makensis /DVERSION=0.1.0 /DEXE=path\accordance.exe /DOUT=path\setup.exe accordance.nsi
+; /DFFMPEG=path\ffmpeg adds FFmpeg's DLLs (get-ffmpeg.ps1), for NVENC screen sharing
 
 Unicode true
 !include MUI2.nsh
@@ -49,6 +50,16 @@ FunctionEnd
 Section
   SetOutPath "$INSTDIR"
   File "/oname=accordance.exe" "${EXE}"
+!ifdef FFMPEG
+  ; loaded at run time for NVENC screen sharing (LGPL; see FFmpeg-LICENSE.txt)
+  File "${FFMPEG}\bin\avutil-61.dll"
+  File "${FFMPEG}\bin\avcodec-63.dll"
+  File "${FFMPEG}\bin\avfilter-12.dll"
+  File "${FFMPEG}\bin\avformat-63.dll"
+  File "${FFMPEG}\bin\swresample-7.dll"
+  File "${FFMPEG}\bin\swscale-10.dll"
+  File "/oname=FFmpeg-LICENSE.txt" "${FFMPEG}\LICENSE.txt"
+!endif
   WriteUninstaller "$INSTDIR\uninstall.exe"
   CreateShortcut "$SMPROGRAMS\Accordance.lnk" "$INSTDIR\accordance.exe"
   WriteRegStr HKCU "${KEY}" "DisplayName" "Accordance"
@@ -65,6 +76,13 @@ SectionEnd
 ; settings and the saved sign-in stay
 Section Uninstall
   Delete "$INSTDIR\accordance.exe"
+  Delete "$INSTDIR\avutil-61.dll"
+  Delete "$INSTDIR\avcodec-63.dll"
+  Delete "$INSTDIR\avfilter-12.dll"
+  Delete "$INSTDIR\avformat-63.dll"
+  Delete "$INSTDIR\swresample-7.dll"
+  Delete "$INSTDIR\swscale-10.dll"
+  Delete "$INSTDIR\FFmpeg-LICENSE.txt"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\Accordance.lnk"

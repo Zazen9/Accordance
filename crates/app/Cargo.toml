@@ -68,6 +68,10 @@ native = ["dioxus/native", "dep:blitz-screen", "dep:dioxus-native", "dep:blitz-s
 # screen sharing from the Linux desktop: portal capture and FFmpeg's VA-API H264 encoder
 # (needs FFmpeg's development files to build); the web build shares without it
 vaapi = ["voice-engine/vaapi"]
+# screen sharing from Windows encoded by NVIDIA's encoder (NVENC) through FFmpeg, with
+# libwebrtc's software H264 where there is none; needs FFmpeg's development files to build
+# and its DLLs beside `accordance.exe`
+nvenc = ["voice-engine/nvenc"]
 
 # a webview window around the native video path; not built for the Blitz renderer
 [[example]]

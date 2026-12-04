@@ -16,7 +16,14 @@ pub use native::{Voice, audio_devices, screen_sources, video_devices};
 mod gpu;
 #[cfg(target_os = "linux")]
 mod share_audio;
-#[cfg(all(target_os = "linux", feature = "vaapi"))]
+// FFmpeg loaded at run time on Windows, apart from libwebrtc's own copy
+#[cfg(all(target_os = "windows", feature = "nvenc"))]
+mod ffmpeg_dll;
+// FFmpeg's H264 encoders: VA-API and NVENC on Linux, NVENC on Windows
+#[cfg(any(
+    all(target_os = "linux", feature = "vaapi"),
+    all(target_os = "windows", feature = "nvenc")
+))]
 mod vaapi;
 
 #[cfg(any(target_os = "windows", all(target_os = "linux", feature = "vaapi")))]
@@ -54,7 +61,7 @@ const CONNECT_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// whether this build can send a screen share: the browser's `getDisplayMedia` on the
 /// web, on Linux desktop the portal capture with the `vaapi` feature's H264 encoder, and
-/// on Windows libwebrtc's capture and encoder
+/// on Windows libwebrtc's capture with NVENC (the `nvenc` feature) or libwebrtc's encoder
 pub const SCREEN_SHARE_SUPPORTED: bool = cfg!(any(
     target_arch = "wasm32",
     target_os = "windows",

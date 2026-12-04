@@ -121,17 +121,32 @@ jobs:
         shell: pwsh
         run: '"PYTHON3=${{ steps.python.outputs.python-path }}" >> $env:GITHUB_ENV'
 
+      # FFmpeg's headers and import libraries for the `nvenc` feature; bindgen reads the
+      # headers with the runner's LLVM
+      - name: Get FFmpeg
+        shell: pwsh
+        run: |
+          packaging/windows/get-ffmpeg.ps1 -Destination "$env:RUNNER_TEMP\ffmpeg"
+          "FFMPEG_DIR=$env:RUNNER_TEMP\ffmpeg" >> $env:GITHUB_ENV
+          "ACCORDANCE_FFMPEG_DIR=$env:RUNNER_TEMP\ffmpeg\bin" >> $env:GITHUB_ENV
+
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
 
       - name: Clippy
         run: cargo clippy --locked --target x86_64-pc-windows-msvc -p app --no-default-features --features native
 
+      - name: Clippy with NVENC
+        run: cargo clippy --locked --target x86_64-pc-windows-msvc -p app -p voice-engine --no-default-features --features app/native,app/nvenc --all-targets
+
       - name: Test the app
         run: cargo test --locked --target x86_64-pc-windows-msvc -p app --no-default-features --features native
 
+      # the NVENC tests need an NVIDIA GPU and are ignored here
       - name: Test voice and screen capture code
-        run: cargo test --locked --target x86_64-pc-windows-msvc -p voice-engine --lib
+        run: |
+          cargo test --locked --target x86_64-pc-windows-msvc -p voice-engine --lib
+          cargo test --locked --target x86_64-pc-windows-msvc -p voice-engine --lib --features nvenc
 
   wasm:
     name: Web build check

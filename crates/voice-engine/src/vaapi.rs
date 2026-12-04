@@ -1,5 +1,6 @@
 //! H264 encoding with FFmpeg's VA-API encoder (`h264_vaapi`), for the `vaapi`
-//! feature on Linux. LiveKit's own VA-API H264 encoder crashes Mesa's radeonsi driver
+//! feature on Linux, and with NVENC for the `nvenc` feature on Windows (the VA-API parts are
+//! Linux only). LiveKit's own VA-API H264 encoder crashes Mesa's radeonsi driver
 //! (see the plan), so the engine encodes here and hands the access units to libwebrtc's
 //! pass-through encoder.
 //!
@@ -16,13 +17,16 @@
 //! buffer of about two frames, keyframes only when asked for (or every ten seconds).
 //! Output is Annex B, with the parameter sets in band before each keyframe.
 
+#[cfg(target_os = "windows")]
+use crate::ffmpeg_dll as ff;
+#[cfg(target_os = "linux")]
 use ffmpeg_sys_next as ff;
 use std::{
     ffi::{CStr, CString, c_int},
     ptr,
 };
 
-/// `EAGAIN` on Linux
+/// `EAGAIN`, 11 on Linux and in the Windows C runtime
 const EAGAIN: c_int = 11;
 // libswscale's SWS_BILINEAR flag, a macro in older FFmpeg and an enum in newer versions.
 const BILINEAR: c_int = 2;
@@ -55,6 +59,7 @@ fn check(code: c_int, what: &str) -> Result<c_int, String> {
 
 /// the GPU interface a [`ScreenEncoder`] runs on
 #[derive(Clone, Copy, Debug)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) enum GpuApi<'a> {
     /// VA-API on this render node, with `scale_vaapi` and `h264_vaapi`
     Vaapi(&'a CStr),
@@ -103,6 +108,7 @@ unsafe fn open_device(api: GpuApi) -> Result<*mut ff::AVBufferRef, String> {
 
 /// Makes an encoder with `make` on the first VA-API render node that can encode H264, in
 /// the order [`crate::gpu::backends`] gives (the GPU showing the desktop first).
+#[cfg(target_os = "linux")]
 fn on_vaapi_device<T>(mut make: impl FnMut(&CStr) -> Result<T, String>) -> Result<T, String> {
     let mut first_error = None;
 
@@ -165,6 +171,7 @@ unsafe fn surface_pool(
 
 /// an H264 encoder in FFmpeg
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) enum Codec {
     /// `h264_vaapi`, taking VA-API surfaces
     Vaapi,
@@ -394,6 +401,7 @@ impl Drop for Frame {
 }
 
 /// encodes pictures written into an NV12 frame on the CPU (the test pattern)
+#[cfg(target_os = "linux")]
 pub(crate) struct H264Encoder {
     device: *mut ff::AVBufferRef,
     frames: *mut ff::AVBufferRef,
@@ -406,8 +414,10 @@ pub(crate) struct H264Encoder {
 
 // the FFmpeg objects belong to this encoder alone and are only used from one thread at a
 // time (the encoder thread)
+#[cfg(target_os = "linux")]
 unsafe impl Send for H264Encoder {}
 
+#[cfg(target_os = "linux")]
 impl H264Encoder {
     /// opens a VA-API device and the encoder for `width` x `height` at `fps`
     pub fn new(width: u32, height: u32, fps: u32, bitrate_bps: u64) -> Result<Self, String> {
@@ -515,6 +525,7 @@ impl H264Encoder {
     }
 }
 
+#[cfg(target_os = "linux")]
 impl Drop for H264Encoder {
     fn drop(&mut self) {
         // SAFETY: each free function accepts a null pointer, and each pointer is owned here
@@ -559,6 +570,9 @@ impl ScreenEncoder {
         fps: u32,
         bitrate_bps: u64,
     ) -> Result<Self, String> {
+        #[cfg(target_os = "windows")]
+        ff::load()?;
+
         let (codec, scaler, scale_options) = match api {
             GpuApi::Vaapi(_) => (
                 Codec::Vaapi,
@@ -825,6 +839,9 @@ impl CpuScreenEncoder {
         fps: u32,
         bitrate: u64,
     ) -> Result<Self, String> {
+        #[cfg(target_os = "windows")]
+        ff::load()?;
+
         let mut encoder = Self {
             context: ptr::null_mut(),
             packet: ptr::null_mut(),
@@ -1064,6 +1081,7 @@ mod tests {
     }
     use std::time::{Duration, Instant};
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn software_screen_encoder_scales_padded_capture_and_emits_key_then_delta() {
         let stride = 257 * 4 + 12;
@@ -1114,6 +1132,7 @@ mod tests {
         assert_eq!(rate.current(), RateFollower::FLOOR_BPS);
     }
 
+    #[cfg(target_os = "linux")]
     /// moving bars, a gradient and a little texture: ordinary, compressible content
     fn picture(frame: u32) -> impl FnOnce(&mut [u8], usize, &mut [u8], usize) {
         move |y, y_stride, uv, _| {
@@ -1130,6 +1149,7 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
     /// average bytes a frame over `frames`, and the first frame's size
     fn encode(
         encoder: &mut H264Encoder,
@@ -1156,6 +1176,7 @@ mod tests {
         (total / count, first.unwrap_or(0))
     }
 
+    #[cfg(target_os = "linux")]
     /// `profile_idc`, the constraint flags and `level_idc` of the first SPS (Annex B)
     fn sps_profile(packet: &[u8]) -> Option<(u8, u8, u8)> {
         packet.windows(4).enumerate().find_map(|(at, w)| {
@@ -1169,6 +1190,7 @@ mod tests {
         })
     }
 
+    #[cfg(target_os = "linux")]
     /// the `level_idc` in the first SPS of the stream (Annex B), as a level number (31 is
     /// 3.1)
     fn sps_level(packet: &[u8]) -> Option<u8> {
@@ -1182,6 +1204,7 @@ mod tests {
     /// the encoder picks the level from the size and frame rate: the stream's level matches
     /// its content, so streams up to 720p30 match the `42e01f` (level 3.1) that browsers and
     /// libwebrtc negotiate exactly, and larger ones carry the level they need
+    #[cfg(target_os = "linux")]
     #[test]
     #[ignore = "needs a VA-API GPU"]
     fn level_follows_size_and_rate() {
@@ -1202,6 +1225,7 @@ mod tests {
 
     /// captured frames of an odd size with padded rows, as the portal delivers them, are
     /// converted and scaled on the GPU and encoded at the send size
+    #[cfg(target_os = "linux")]
     #[test]
     #[ignore = "needs a VA-API GPU; also runs NVENC where there is one"]
     fn screen_frames_are_scaled_and_encoded() {
@@ -1277,6 +1301,7 @@ mod tests {
     /// FFmpeg's VA-API encoder fixes its rate control when it opens (asking it for a new
     /// bitrate mid-stream changed nothing), so following libwebrtc's target means opening
     /// a new encoder: this measures what that costs
+    #[cfg(target_os = "linux")]
     #[test]
     #[ignore = "needs a VA-API GPU"]
     fn reopening_changes_bitrate() {
@@ -1298,6 +1323,7 @@ mod tests {
         assert!((low as f64) < high as f64 * 0.5);
     }
 
+    #[cfg(target_os = "linux")]
     /// the first VA-API render node this machine offers
     fn test_node() -> CString {
         crate::gpu::backends()
@@ -1307,6 +1333,44 @@ mod tests {
                 crate::gpu::Backend::Nvenc => None,
             })
             .expect("a VA-API render node")
+    }
+
+    /// NVENC from padded captures, scaled on the GPU with CUDA and on the CPU: a keyframe
+    /// with its parameter sets in band, then a delta frame
+    #[test]
+    #[ignore = "needs an NVIDIA GPU"]
+    fn nvenc_scales_padded_capture_and_emits_key_then_delta() {
+        let stride = 1366 * 4 + 64;
+        let pixels: Vec<u8> = (0..stride * 768).map(|index| (index % 251) as u8).collect();
+        let source = (1366, 768);
+        let size = (1280, 720);
+        type Encode = Box<dyn FnMut(i64, bool) -> Vec<Packet>>;
+        let mut encoders: Vec<(&str, Encode)> = Vec::new();
+        let mut gpu = ScreenEncoder::new(GpuApi::Cuda, source, size, 30, 2_000_000).unwrap();
+        let mut cpu = CpuScreenEncoder::new(Codec::Nvenc, source, size, 30, 2_000_000).unwrap();
+        let pixels_gpu = pixels.clone();
+
+        encoders.push((
+            "CUDA scaling",
+            Box::new(move |t, key| gpu.encode(t, key, &pixels_gpu, stride).unwrap()),
+        ));
+        encoders.push((
+            "CPU scaling",
+            Box::new(move |t, key| cpu.encode(t, key, &pixels, stride).unwrap()),
+        ));
+
+        for (label, mut encode) in encoders {
+            let key = encode(0, true);
+            let delta = encode(33_333, false);
+
+            assert_eq!(key.len(), 1, "{label}");
+            assert!(key[0].key, "{label}");
+            // Annex B, starting with the sequence parameter set
+            assert!(key[0].data.starts_with(&[0, 0, 0, 1]), "{label}");
+            assert_eq!(key[0].data[4] & 0x1f, 7, "{label}");
+            assert_eq!(delta.len(), 1, "{label}");
+            assert!(!delta[0].key, "{label}");
+        }
     }
 
     /// libx264 and NVENC follow a new bitrate on the next frames without a new encoder;
@@ -1408,7 +1472,7 @@ mod tests {
     /// `cargo test --release -p voice-engine --features vaapi -- --ignored --nocapture
     /// motion_latency`
     #[test]
-    #[ignore = "a measurement; the hardware half needs a VA-API GPU"]
+    #[ignore = "a measurement; the hardware half needs a VA-API GPU (Linux) or NVIDIA"]
     fn motion_latency() {
         const FPS: u32 = 30;
         const BITRATE: u64 = 4_000_000;
@@ -1427,9 +1491,11 @@ mod tests {
         // what the capture path can pick: each GPU path, NVENC fed from the CPU (FFmpeg
         // without CUDA filters) and the software fallback
         let variants = [
+            #[cfg(target_os = "linux")]
             ("h264_vaapi", Some(Codec::Vaapi), None),
             ("h264_nvenc, CUDA scaling", Some(Codec::Nvenc), None),
             ("h264_nvenc, CPU scaling", None, Some(Codec::Nvenc)),
+            #[cfg(target_os = "linux")]
             ("libx264", None, Some(Codec::X264)),
         ];
 
@@ -1437,11 +1503,12 @@ mod tests {
             for dropping in [false, true] {
                 let source = (source_width, source_height);
                 let made: Result<Encode, String> = if let Some(codec) = gpu {
+                    #[cfg(target_os = "linux")]
                     let node = test_node();
-                    let api = if codec == Codec::Vaapi {
-                        GpuApi::Vaapi(&node)
-                    } else {
-                        GpuApi::Cuda
+                    let api = match codec {
+                        #[cfg(target_os = "linux")]
+                        Codec::Vaapi => GpuApi::Vaapi(&node),
+                        _ => GpuApi::Cuda,
                     };
                     ScreenEncoder::new(api, source, (1920, 1080), FPS, BITRATE).map(
                         |mut encoder| -> Encode {
