@@ -128,6 +128,8 @@ pub fn SettingsView(
     categories: Categories,
     page: SettingsPage,
     voice: Signal<Option<Rc<voice_engine::Voice>>>,
+    /// the microphones and speakers, as the voice controls list them
+    devices: Resource<voice_engine::Result<voice_engine::AudioDevices>>,
     on_page: EventHandler<SettingsPage>,
     branding: Branding,
     on_edit_branding: EventHandler<()>,
@@ -212,7 +214,7 @@ pub fn SettingsView(
                         ProfilePage { connection: connection.clone(), members, on_edit_profile }
                     },
                     SettingsPage::Appearance => rsx! { crate::appearance::AppearancePage {} },
-                    SettingsPage::Audio => rsx! { AudioPage { voice } },
+                    SettingsPage::Audio => rsx! { AudioPage { voice, devices } },
                     SettingsPage::Notifications => rsx! { NotificationsPage {} },
                     SettingsPage::About => rsx! { AboutPage { connection: connection.clone() } },
                     SettingsPage::Overview => rsx! {
@@ -460,8 +462,17 @@ fn UpdateSettings() -> Element {
 }
 
 #[component]
-fn AudioPage(voice: Signal<Option<Rc<voice_engine::Voice>>>) -> Element {
+fn AudioPage(
+    voice: Signal<Option<Rc<voice_engine::Voice>>>,
+    devices: Resource<voice_engine::Result<voice_engine::AudioDevices>>,
+) -> Element {
     let mut preferences = use_context::<Signal<crate::prefs::Preferences>>();
+    let found = devices
+        .read()
+        .as_ref()
+        .and_then(|found| found.as_ref().ok())
+        .cloned();
+    let joined = voice.read().is_some();
     let microphone = preferences.read().microphone;
     let supported = voice_engine::microphone_controls();
     let isolation_help = if cfg!(target_arch = "wasm32") {
@@ -477,6 +488,39 @@ fn AudioPage(voice: Signal<Option<Rc<voice_engine::Voice>>>) -> Element {
                 p { class: "secondary", "Saved in this browser. Echo cancellation and voice isolation apply the next time you join voice." }
             } else {
                 p { class: "secondary", "Saved on this device. Echo cancellation and voice isolation apply the next time you join voice." }
+            }
+            div { class: "settings-card",
+                h3 { class: "card-title", "Devices" }
+                p { class: "secondary card-body",
+                    if joined { "Changes apply the next time you join voice." } else { "Used when you join a voice channel." }
+                }
+                div { class: "card-body",
+                    crate::server::DevicePicker {
+                        label: "Microphone",
+                        devices: found.as_ref().map(|found| found.inputs.clone()),
+                        selected: preferences.read().input_device.clone(),
+                        disabled: false,
+                        on_change: move |id| {
+                            let mut current = preferences.write();
+                            current.input_device = id;
+                            current.save();
+                        },
+                    }
+                    crate::server::DevicePicker {
+                        label: "Speakers",
+                        devices: found.as_ref().map(|found| found.outputs.clone()),
+                        selected: preferences.read().output_device.clone(),
+                        disabled: false,
+                        on_change: move |id| {
+                            let mut current = preferences.write();
+                            current.output_device = id;
+                            current.save();
+                        },
+                    }
+                }
+                div { class: "card-body settings-actions",
+                    button { class: "quiet", onclick: move |_| devices.restart(), "Refresh devices" }
+                }
             }
             div { class: "settings-card switch-list",
                 Switch {

@@ -140,7 +140,15 @@ The order of remaining work after the urgent updater is open.
    cleared on leave or channel change), a badge on the tile and roster, and a
    duck in the receive path (bounded, no media-path change). Open: duck depth
    and release time, and whether the Commander can also be self-picked.
-7. **GIF picker.** Let users search a GIF provider such as GIPHY from the chat
+7. **Per-member volume.** A slider on each member (roster and voice tile),
+   0–200 %, saved per user on this device. Native libwebrtc 0.4.2 exposes
+   no playout volume per track: patch `vendor/webrtc-sys` to call the remote
+   source's `SetVolume` (0–10). Web: a `GainNode` per member (an audio
+   element cannot boost above 100 %). Open: whether it also scales shares.
+8. **Compressor.** Evens out loud and quiet voices. Open: on the
+   microphone before sending (WebRTC's AGC2 and limiter in the audio
+   processing module, one switch in Audio) or on playback per member.
+9. **GIF picker.** Let users search a GIF provider such as GIPHY from the chat
    composer and send a selected GIF inline in a text channel or DM.
 
 ## Decisions
@@ -198,7 +206,8 @@ The order of remaining work after the urgent updater is open.
 - **Settings:** personal Profile, Appearance (nine themes incl. System),
   Audio. Server pages (Overview, Channels, Roles, Invites, Moderation, Emojis,
   Storage) filtered by permission. Escape closes Settings, or first any dialog
-  opened over it (`crates/app/src/escape.rs`).
+  opened over it (`crates/app/src/escape.rs`). Audio also picks the
+  microphone and speakers, from the list the voice controls load.
 - **Saved servers:** desktop keeps one active connection, stores sign-ins in
   the OS credential store, asks before switching mid-call. Web needs a
   cross-origin policy first.
@@ -233,6 +242,10 @@ From the 2026-12-02 review; an answer becomes a decision.
 
 ## Status log
 
+- 2026-12-04: Settings → Audio picks the microphone and speakers. Planned,
+  at the user's request: per-member volume and a compressor (Requested
+  features 7–8). A Windows mic that went fuzzy and cut out is in CLEANUP,
+  waiting for a log.
 - 2026-12-04: Fixed the Windows update notice offering "Download" instead of
   "Update now": it checked in the 17 minutes before the installer reached
   `v0.1.6`. Automatic checks now wait for this platform's files, retrying
@@ -255,7 +268,4 @@ From the 2026-12-02 review; an answer becomes a decision.
   feature): synthetic 1080p30 median link delay 33 ms, as on Linux. Installer
   ships FFmpeg's DLLs (15.9 → 63.6 MB). Real share pending.
   [Record](PLAN-NOTES.md#windows-nvenc)
-- 2026-12-04: Text chat supports message reactions and server emoji selection.
-  Emoji settings support multi-image uploads and an OpenMoji starter pack.
-  [Record](PLAN-NOTES.md#message-reactions-and-emoji-uploads)
 Older: [PLAN-NOTES](PLAN-NOTES.md#earlier-status).

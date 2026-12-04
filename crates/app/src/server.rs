@@ -1278,6 +1278,7 @@ pub fn ServerView(
                             categories,
                             page,
                             voice,
+                            devices,
                             on_page: move |page| view.set(View::Settings(page)),
                             branding: branding.read().clone(),
                             on_edit_branding: move |_| branding_open.set(true),
@@ -1965,7 +1966,7 @@ fn SharePicker(mut source: Signal<Option<String>>) -> Element {
 /// a choice of microphone or speakers, with the system default first. `None` while the
 /// list is loading or could not be read, which leaves the default
 #[component]
-fn DevicePicker(
+pub(crate) fn DevicePicker(
     label: &'static str,
     devices: Option<Vec<AudioDevice>>,
     selected: Option<String>,

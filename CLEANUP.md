@@ -73,6 +73,12 @@ as of `f427faf`.
 
 ## Voice and sharing
 
+- [ ] **High — Windows microphone goes fuzzy, then cuts out.** Reported
+  2026-12-04 on the Windows app: sent audio worked for about a second,
+  sounded fuzzy, then stopped. Not reproduced. The voice diagnostics
+  (`server.rs`, every 5 s) go to stderr, which the release build has no
+  console for. Collect them by redirecting stderr, and note the
+  device, noise gate, echo cancellation and voice isolation settings.
 - [ ] **High — Make screen-share stop retryable.**
   [`stop_screen`](crates/voice-engine/src/web.rs) takes `sending.screen` and
   stops local tracks before `stop_sending` and `close_producer` finish, so a

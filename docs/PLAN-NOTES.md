@@ -446,6 +446,9 @@ Rotated-out status entries. Older history:
 `git show 01886e4ada6c0caffbaddb49b29a810df523a666:docs/PLAN.md`; 2026-12-02
 review in [archive](archive/2026-12-02-suggestions.md).
 
+- 2026-12-04: Text chat supports message reactions and server emoji selection.
+  Emoji settings support multi-image uploads and an OpenMoji starter pack.
+  [Record](PLAN-NOTES.md#message-reactions-and-emoji-uploads)
 - 2026-12-04: Released `v0.1.2` (`cb9d296`) as pre-release: x64/ARM64
   AppImages, Windows installer, website ZIP; checksums verify. Docker runs on
   Unraid; recovery rehearsed. `main` CI fails Clippy (fixed on `linux`).
