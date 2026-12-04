@@ -151,13 +151,15 @@ The order of remaining work after the urgent updater is open.
    processing module, one switch in Audio) or on playback per member.
 9. **GIF picker.** Let users search a GIF provider such as GIPHY from the chat
    composer and send a selected GIF inline in a text channel or DM.
-10. **Real voice isolation.** The switch drives WebRTC's noise suppression
-    (desktop `AudioOptions::noise_suppression`, browser `noiseSuppression`
-    or `voiceIsolation`), which removes steady noise only. Candidate: RNNoise
-    on the microphone after WebRTC's processing, beside the noise gate
-    (`nnnoiseless`, a pure-Rust BSD port, or the C library in
-    `vendor/webrtc-sys`); the web would need an AudioWorklet. A new
-    dependency: ask first.
+10. **Noise cancellation (RNNoise), desktop and web together** (decided
+    2026-12-04). The current switch drives WebRTC's noise suppression, which
+    removes steady noise only. RNNoise (`nnnoiseless` 0.5, pure-Rust BSD port
+    of Xiph's library) removes keyboards, fans, traffic and background chatter
+    from the microphone before sending. Desktop: a closure behind the
+    `webrtc-sys` capture post-processing beside the noise gate (480-sample
+    frames at 48 kHz, WebRTC's own 10 ms block). Web: the same crate built to
+    a small WASM module run in an AudioWorklet before the noise gate. Not
+    speech isolation: other people near the mic still come through.
 
 ## Decisions
 
