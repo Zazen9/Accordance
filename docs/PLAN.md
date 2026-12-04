@@ -62,6 +62,11 @@ Mark the step being worked on with **(in progress)**.
   attaches it and its checksum to the tag's release, and publishes that release. Its release
   script passed with a stand-in for `gh`; not yet run on GitHub. Next: push a version tag
   and download the installer from Releases.
+- **Linux AppImage release publishing (2026-12-03).** Manual runs from a
+  `v*` tag attach both AppImages and a combined checksum file to that GitHub
+  release after both build jobs pass. Branch runs upload Actions artifacts.
+  Next: run **Linux AppImage** from a version tag containing the updated
+  workflow, then download the three release assets and verify both checksums.
 
 - **Windows x64 release checkpoint (2026-12-03).** Windows uses Blitz
   (the `native` feature) so users can watch shares and choose which one.
@@ -2745,6 +2750,9 @@ quality if the stream falls back to 1080p30.
 
 - 2026-12-03: The Windows installer workflow publishes version-tag releases. Not yet run on
   GitHub.
+- 2026-12-03: Added GitHub Release uploads for Linux AppImage runs dispatched
+  from a version tag. Live release validation is pending.
+
 - 2026-12-03: Moved the last four settings menus to `SettingPicker`; Blitz has no `select`.
 - 2026-12-03: Fixed text fields that ignored clicks in the native app (chat, display name,
   setup token). Not yet seen in the app.
