@@ -342,6 +342,7 @@ dependencies = [
  "voice-engine",
  "wasm-bindgen",
  "web-sys",
+ "windows 0.61.3",
  "windows-sys 0.61.2",
  "zbus",
 ]
@@ -8400,6 +8401,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rnnoise-worklet"
+version = "0.1.0"
+dependencies = [
+ "nnnoiseless",
+]
+
+[[package]]
 name = "roxmltree"
 version = "0.20.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8926,6 +8934,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "sqlx",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tokio-stream",

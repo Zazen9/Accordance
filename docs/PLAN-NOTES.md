@@ -547,3 +547,63 @@ review in [archive](archive/2026-12-02-suggestions.md).
   AppImages).
 - 2026-12-02: Startup refusal reasons preserved, partial-join cleanup fixed,
   copied SQLite upgraded through migration 45 and again from a snapshot.
+
+## Update banner and About
+
+- The banner and About use the same in-app installer. The banner appears
+  when the platform installer and checksum are available. With automatic
+  checks enabled, the updater checks again every five minutes while waiting
+  for those files.
+- `cargo test --locked -p app --no-default-features --features native update::tests`
+  passed three tests. The live release check was skipped.
+- `cargo test --locked -p app update::tests` failed to link because this
+  machine lacks libxdo. Windows and AppImage installs were not run.
+
+## Member status and dynamic activity
+
+- The centered status picker saves Automatic, Away, Appear offline or
+  Dynamic on the server account. Dynamic publishes a game or a Spotify
+  track from supported desktop clients. A detected game takes priority across
+  sessions. Browser clients can display activity, and the existing status
+  route still returns its status-string map.
+- `cargo check --locked -p app --no-default-features --features native` and
+  `cargo check --locked -p app --no-default-features --features web --target wasm32-unknown-unknown`
+  passed. `cargo test --locked -p server db::migrate::tests` passed all three
+  migration tests. The full server test run passed 43 tests, including the
+  activity tests. Eight tests could not bind a local UDP socket in the sandbox.
+- Windows cross-check was blocked by DNS while fetching the Rust target.
+  Live status, Steam and Spotify checks are pending.
+
+## Browser audio processing
+
+- The web build embeds the freestanding `rnnoise-worklet` WASM module. The
+  microphone worklet processes 480 samples at a time at 48 kHz before the
+  noise gate. It can switch RNNoise live and falls back to browser noise
+  suppression if the module or sample rate is unavailable.
+- Audio settings offer separate browser playback compressor and expander
+  switches. They apply to received voice on the next join. Desktop playback
+  dynamics and live desktop microphone testing remain pending.
+- `cargo build --locked --release --target wasm32-unknown-unknown -p rnnoise-worklet`
+  and `node tools/web-voice-check/check-worklets.mjs` exercised the actual
+  WASM module, 128-sample render quanta, bypass, gate, compression, expansion
+  and stereo balance. The synthetic low-pass noise retained 0.01% of its input
+  power after processing. A live browser call was not run.
+- The native app check and the full browser WASM build passed:
+  `cargo check --locked -p app --no-default-features --features native` and
+  `cargo build --locked -p app --no-default-features --features web --target wasm32-unknown-unknown`.
+
+## Pre-upgrade snapshots and recovery
+
+- The SQLite migrator takes a fresh snapshot in a private temporary file
+  for each attempt. It opens the snapshot read-only, checks integrity,
+  flushes it and publishes it without replacing an existing backup.
+  Snapshot failures stop the upgrade before migration SQL runs.
+- `cargo test --locked -p server db::migrate::tests` passed all five tests,
+  including retry with empty, partial and stale snapshots, recovery into a
+  new database file, and refusal to migrate when the backup cannot be written.
+- The [Docker and Unraid guide](../website/docs/clients/docker.md) now covers
+  compressed full-volume archives, uncompressed SQLite snapshots and
+  recovery into fresh volumes. The shell snippets passed syntax checks,
+  `docker compose -f docker/compose.yaml config --quiet` passed, and a tar/gzip
+  archive round-tripped disposable Appdata and Storage files. Docker daemon
+  access was denied in this environment, so no live container recovery ran.

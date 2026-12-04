@@ -12,9 +12,9 @@ use crate::{
 use accordance_api::{
     CloseInfo,
     types::{
-        Category, Channel, ChannelType, DELETED_USER_NAME, DirectMessage, MemberStatus, Message,
-        OWNER_ROLE_ID, PublicUser, StreamKind, UserDeleted, UserLeftVoice, UserVoiceState,
-        VoiceStateUpdate, VoiceUserState,
+        Category, Channel, ChannelType, DELETED_USER_NAME, DirectMessage, MemberActivity,
+        MemberStatus, Message, OWNER_ROLE_ID, PresenceMode, PublicUser, StreamKind, UserDeleted,
+        UserLeftVoice, UserVoiceState, VoiceStateUpdate, VoiceUserState,
     },
 };
 use dioxus::prelude::*;
@@ -681,6 +681,7 @@ pub fn ServerView(
             let options = VoiceOptions {
                 input,
                 microphone: preferences.peek().microphone,
+                playback_dynamics: preferences.peek().playback_dynamics,
                 output: AudioOutput::Speakers,
                 mic_muted: state.mic_muted,
                 sound_muted: state.sound_muted,
@@ -1588,6 +1589,15 @@ pub fn ServerView(
     }
 }
 
+fn presence_mode_label(mode: PresenceMode) -> &'static str {
+    match mode {
+        PresenceMode::Automatic => "Automatic",
+        PresenceMode::Away => "Away",
+        PresenceMode::Offline => "Appear offline",
+        PresenceMode::Dynamic => "Dynamic",
+    }
+}
+
 #[component]
 fn MemberSidebar(
     connection: Connection,
@@ -1609,6 +1619,12 @@ fn MemberSidebar(
             .map(|member| (member.id, member.status))
             .collect::<BTreeMap<_, _>>()
     });
+    let mut mode = use_signal(PresenceMode::default);
+    let mut activities = use_signal(BTreeMap::<i64, MemberActivity>::new);
+    let mut status_open = use_signal(|| false);
+    let mut changing = use_signal(|| false);
+    let mut status_error = use_signal(|| None::<String>);
+    let mut change_generation = use_signal(|| 0_u64);
     let session = connection.session.clone();
     use_future(move || {
         let session = session.clone();
@@ -1616,17 +1632,35 @@ fn MemberSidebar(
         async move {
             loop {
                 let had_input = activity.replace(false);
-                match session.member_presence(had_input).await {
+                let generation = *change_generation.peek();
+                let local = if *mode.peek() == PresenceMode::Dynamic {
+                    crate::member_activity::detect().await
+                } else {
+                    MemberActivity::default()
+                };
+                match session.member_activity(had_input, local, None).await {
                     Ok(snapshot) => {
-                        if *statuses.peek() != snapshot {
-                            statuses.set(snapshot);
+                        if generation == *change_generation.peek() && !*changing.peek() {
+                            if *mode.peek() != snapshot.mode {
+                                mode.set(snapshot.mode);
+                            }
+                            if *statuses.peek() != snapshot.statuses {
+                                statuses.set(snapshot.statuses);
+                            }
+                            if *activities.peek() != snapshot.activities {
+                                activities.set(snapshot.activities);
+                            }
                         }
                     }
                     Err(accordance_api::Error::Closed { .. }) => break,
                     Err(accordance_api::Error::Server(error))
                         if error.code_name() == Some("NOT_FOUND") =>
                     {
-                        break;
+                        match session.member_presence(had_input).await {
+                            Ok(snapshot) if *statuses.peek() != snapshot => statuses.set(snapshot),
+                            Err(accordance_api::Error::Closed { .. }) => break,
+                            _ => {}
+                        }
                     }
                     Err(_) if had_input => activity.set(true),
                     Err(_) => {}
@@ -1658,6 +1692,64 @@ fn MemberSidebar(
                     onclick: move |_| on_settings.call(()),
                     Svg { icon: Icon::Gear }
                 }
+                div { class: "member-status-picker",
+                    button {
+                        class: "quiet member-status-button",
+                        aria_label: "Status: {presence_mode_label(mode())}",
+                        aria_expanded: status_open(),
+                        onclick: move |_| status_open.toggle(),
+                        span {
+                            class: match mode() {
+                                PresenceMode::Away => "member-status away",
+                                PresenceMode::Offline => "member-status",
+                                _ => "member-status online",
+                            },
+                        }
+                        "{presence_mode_label(mode())}"
+                    }
+                    if status_open() {
+                        div { class: "member-status-options", role: "group", aria_label: "Presence status",
+                            for option in [PresenceMode::Automatic, PresenceMode::Away, PresenceMode::Offline, PresenceMode::Dynamic] {
+                                button {
+                                    class: if mode() == option { "quiet active" } else { "quiet" },
+                                    disabled: changing(),
+                                    aria_pressed: mode() == option,
+                                    onclick: {
+                                        let session = connection.session.clone();
+                                        move |_| {
+                                            let session = session.clone();
+                                            changing.set(true);
+                                            status_error.set(None);
+                                            *change_generation.write() += 1;
+                                            spawn(async move {
+                                                let local = if option == PresenceMode::Dynamic {
+                                                    crate::member_activity::detect().await
+                                                } else {
+                                                    MemberActivity::default()
+                                                };
+                                                match session.member_activity(false, local, Some(option)).await {
+                                                    Ok(snapshot) => {
+                                                        mode.set(snapshot.mode);
+                                                        statuses.set(snapshot.statuses);
+                                                        activities.set(snapshot.activities);
+                                                        status_open.set(false);
+                                                    }
+                                                    Err(_) => status_error.set(Some("Could not change your status.".into())),
+                                                }
+                                                changing.set(false);
+                                            });
+                                        }
+                                    },
+                                    "{presence_mode_label(option)}"
+                                }
+                            }
+                            p { class: "secondary", "Dynamic shows your game while playing, or your Spotify track when no game is detected." }
+                            if let Some(error) = status_error() {
+                                p { role: "alert", "{error}" }
+                            }
+                        }
+                    }
+                }
                 button {
                     class: "icon-button",
                     aria_label: "Sign out",
@@ -1685,7 +1777,16 @@ fn MemberSidebar(
                         };
                         let content = rsx! {
                             span { class, role: "img", aria_label: label, title: label }
-                            span { class: "member-name", title: "{name}", "{name}" }
+                            span { class: "member-details",
+                                span { class: "member-name", title: "{name}", "{name}" }
+                                if let Some(activity) = activities.read().get(&id) {
+                                    if let Some(game) = &activity.game {
+                                        span { class: "member-activity", title: "Playing {game}", "Playing {game}" }
+                                    } else if let Some(music) = &activity.music {
+                                        span { class: "member-activity", title: "Listening to {music}", "Listening to {music}" }
+                                    }
+                                }
+                            }
                         };
                         rsx! {
                             li { key: "{id}",

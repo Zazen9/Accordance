@@ -146,9 +146,64 @@ struct Connection {
     details: SessionDetails,
     closing: bool,
     last_input: Instant,
+    activity: Option<(Instant, Activity)>,
+}
+
+#[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
+pub struct Activity {
+    pub game: Option<String>,
+    pub music: Option<String>,
 }
 
 impl Presence {
+    pub fn set_activity(&self, user_id: i64, connection: u64, activity: Option<Activity>) {
+        if let Some(socket) = self
+            .sockets
+            .lock()
+            .unwrap()
+            .get_mut(&user_id)
+            .and_then(|sockets| sockets.get_mut(&connection))
+        {
+            socket.activity = activity.map(|activity| (Instant::now(), activity));
+        }
+    }
+
+    pub fn clear_activity(&self, user_id: i64) {
+        if let Some(sockets) = self.sockets.lock().unwrap().get_mut(&user_id) {
+            for socket in sockets.values_mut() {
+                socket.activity = None;
+            }
+        }
+    }
+
+    pub fn activities(
+        &self,
+        dynamic_users: &std::collections::HashSet<i64>,
+    ) -> HashMap<i64, Activity> {
+        self.sockets
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|(&id, sockets)| {
+                if !dynamic_users.contains(&id) {
+                    return None;
+                }
+                let (_, activity) = sockets
+                    .values()
+                    .filter(|socket| !socket.closing)
+                    .filter_map(|socket| socket.activity.as_ref())
+                    .filter(|(at, _)| at.elapsed() < Duration::from_secs(45))
+                    .filter(|(_, activity)| activity.game.is_some() || activity.music.is_some())
+                    .max_by_key(|(at, activity)| (activity.game.is_some(), *at))?;
+                let mut activity = activity.clone();
+                if activity.game.is_some() {
+                    activity.music = None;
+                }
+                Some((id, activity))
+            })
+            .collect()
+    }
+
     pub fn add(
         &self,
         user_id: i64,
@@ -171,6 +226,7 @@ impl Presence {
                 details,
                 closing: false,
                 last_input: Instant::now(),
+                activity: None,
             },
         );
         true
@@ -428,6 +484,75 @@ impl Presence {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn activity_requires_dynamic_and_a_live_connection() {
+        let presence = Presence::default();
+        let (outgoing, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let details = SessionDetails::new("127.0.0.1".parse().unwrap(), None, None, 0);
+        presence.add(1, 10, outgoing, details);
+        presence.set_activity(
+            1,
+            10,
+            Some(Activity {
+                game: Some("OpenMW".into()),
+                music: None,
+            }),
+        );
+
+        assert!(presence.activities(&[].into()).is_empty());
+        assert_eq!(
+            presence.activities(&[1].into())[&1].game.as_deref(),
+            Some("OpenMW")
+        );
+        presence.clear_activity(1);
+        assert!(presence.activities(&[1].into()).is_empty());
+        presence.set_activity(
+            1,
+            10,
+            Some(Activity {
+                game: None,
+                music: Some("Track".into()),
+            }),
+        );
+        presence.remove(1, 10);
+        assert!(presence.activities(&[1].into()).is_empty());
+    }
+
+    #[test]
+    fn game_overrides_music_across_connections_until_it_stops() {
+        let presence = Presence::default();
+        let (outgoing, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let details = SessionDetails::new("127.0.0.1".parse().unwrap(), None, None, 0);
+        presence.add(1, 10, outgoing.clone(), details.clone());
+        presence.add(1, 11, outgoing, details);
+        let dynamic = [1].into();
+
+        presence.set_activity(
+            1,
+            10,
+            Some(Activity {
+                game: Some("OpenMW".into()),
+                music: Some("Local music".into()),
+            }),
+        );
+        presence.set_activity(
+            1,
+            11,
+            Some(Activity {
+                game: None,
+                music: Some("Remote music".into()),
+            }),
+        );
+        let activities = presence.activities(&dynamic);
+        assert_eq!(activities[&1].game.as_deref(), Some("OpenMW"));
+        assert_eq!(activities[&1].music, None);
+
+        presence.set_activity(1, 10, None);
+        let activities = presence.activities(&dynamic);
+        assert_eq!(activities[&1].game, None);
+        assert_eq!(activities[&1].music.as_deref(), Some("Remote music"));
+    }
 
     #[test]
     fn member_presence_tracks_multiple_connections() {

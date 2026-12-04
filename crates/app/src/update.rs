@@ -30,8 +30,6 @@ const INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 const FIRST_CHECK_AFTER: Duration = Duration::from_secs(15);
 /// between checks while a new release's files for this platform are still uploading
 const UNREADY_RETRY: Duration = Duration::from_secs(5 * 60);
-/// how many of those checks before the notice offers the release page instead
-const UNREADY_RETRIES: u32 = 12;
 
 /// a file attached to a release
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -229,13 +227,11 @@ pub async fn latest(include_prereleases: bool) -> Result<Option<Release>, String
 
 /// checks once and records the answer, unless an install is under way
 pub async fn check_now(status: Signal<Status>, include_prereleases: bool) {
-    check(status, include_prereleases, true).await;
+    check(status, include_prereleases).await;
 }
 
-/// checks once and records the answer. With `show_unready` off, a release whose files
-/// for this copy are not attached yet is not recorded, and this returns `true` so the
-/// caller can check again soon.
-async fn check(mut status: Signal<Status>, include_prereleases: bool, show_unready: bool) -> bool {
+/// checks once and returns whether the release still needs its installer files
+async fn check(mut status: Signal<Status>, include_prereleases: bool) -> bool {
     let busy = |status: &Signal<Status>| {
         matches!(
             *status.peek(),
@@ -247,7 +243,6 @@ async fn check(mut status: Signal<Status>, include_prereleases: bool, show_unrea
         return false;
     }
 
-    let before = status.peek().clone();
     status.set(Status::Checking);
 
     let answer = latest(include_prereleases).await;
@@ -256,14 +251,7 @@ async fn check(mut status: Signal<Status>, include_prereleases: bool, show_unrea
         return false;
     }
 
-    if !show_unready
-        && let Ok(Some(release)) = &answer
-        && release.awaiting_files()
-    {
-        status.set(before);
-        return true;
-    }
-
+    let awaiting_files = matches!(&answer, Ok(Some(release)) if release.awaiting_files());
     status.set(match answer {
         Ok(Some(release)) => Status::Available(release),
         Ok(None) => Status::UpToDate,
@@ -273,12 +261,12 @@ async fn check(mut status: Signal<Status>, include_prereleases: bool, show_unrea
         }
     });
 
-    false
+    awaiting_files
 }
 
 /// the automatic checks: soon after launch, then every few hours, while the setting is on.
 /// A release found before its files for this copy are attached is checked again every few
-/// minutes, so the notice offers "Update now" rather than the release page.
+/// minutes so the notice can offer "Update now" as soon as the files are ready.
 pub async fn run_checks(preferences: Signal<crate::prefs::Preferences>, status: Signal<Status>) {
     if !RELEASE {
         return;
@@ -286,24 +274,17 @@ pub async fn run_checks(preferences: Signal<crate::prefs::Preferences>, status: 
 
     crate::sleep(FIRST_CHECK_AFTER).await;
 
-    let mut unready_checks = 0;
-
     loop {
         let settings = preferences.peek().updates.clone();
-        let mut unready = false;
+        let awaiting_files =
+            settings.check_automatically && check(status, settings.include_prereleases).await;
 
-        if settings.check_automatically {
-            let show_unready = unready_checks >= UNREADY_RETRIES;
-            unready = check(status, settings.include_prereleases, show_unready).await;
-        }
-
-        if unready {
-            unready_checks += 1;
-            crate::sleep(UNREADY_RETRY).await;
+        crate::sleep(if awaiting_files {
+            UNREADY_RETRY
         } else {
-            unready_checks = 0;
-            crate::sleep(INTERVAL).await;
-        }
+            INTERVAL
+        })
+        .await;
     }
 }
 
@@ -513,11 +494,11 @@ pub fn UpdateNotice(in_call: bool) -> Element {
 
     match status() {
         Status::Available(release)
-            if skipped.as_deref() != Some(&release.version.to_string())
+            if release.installable()
+                && skipped.as_deref() != Some(&release.version.to_string())
                 && later.read().as_ref() != Some(&release.version) =>
         {
             let version = release.version.clone();
-            let installable = release.installable();
 
             rsx! {
                 div { class: "banner update", role: "status",
@@ -527,22 +508,20 @@ pub fn UpdateNotice(in_call: bool) -> Element {
                         span { "Accordance {version} is available." }
                     }
                     div { class: "banner-actions",
-                        if installable {
-                            button {
-                                class: "primary",
-                                onclick: {
-                                    let release = release.clone();
-                                    move |_| {
-                                        if in_call && !confirming() {
-                                            confirming.set(true);
-                                        } else {
-                                            confirming.set(false);
-                                            spawn(install(release.clone(), status));
-                                        }
+                        button {
+                            class: "primary",
+                            onclick: {
+                                let release = release.clone();
+                                move |_| {
+                                    if in_call && !confirming() {
+                                        confirming.set(true);
+                                    } else {
+                                        confirming.set(false);
+                                        spawn(install(release.clone(), status));
                                     }
-                                },
-                                "Update now"
-                            }
+                                }
+                            },
+                            "Update now"
                         }
                         if confirming() {
                             button { onclick: move |_| confirming.set(false), "Cancel" }
@@ -552,7 +531,7 @@ pub fn UpdateNotice(in_call: bool) -> Element {
                                     let page = release.page.clone();
                                     move |_| open_page(&page)
                                 },
-                                if installable { "Release notes" } else { "Download" }
+                                "Release notes"
                             }
                             button {
                                 onclick: {
@@ -614,7 +593,7 @@ pub fn UpdateNotice(in_call: bool) -> Element {
                                 let page = release.page.clone();
                                 move |_| open_page(&page)
                             },
-                            "Download"
+                            "Release notes"
                         }
                         button {
                             onclick: move |_| later.set(Some(version.clone())),

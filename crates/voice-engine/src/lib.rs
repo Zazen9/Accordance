@@ -150,7 +150,7 @@ pub struct MicrophoneSettings {
     pub gate_threshold_dbfs: i32,
     pub echo_cancellation: bool,
     /// "Noise cancellation" in Settings (the saved name predates it): WebRTC's or the
-    /// browser's noise suppression, and on the desktop RNNoise, which follows live
+    /// browser's noise suppression and RNNoise, which follows live
     pub voice_isolation: bool,
 }
 
@@ -176,10 +176,19 @@ impl MicrophoneSettings {
     }
 }
 
+/// Playback processing for received voice, after joining in the browser.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PlaybackDynamics {
+    pub compressor: bool,
+    pub expander: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct VoiceOptions {
     pub input: AudioInput,
     pub microphone: MicrophoneSettings,
+    pub playback_dynamics: PlaybackDynamics,
     pub output: AudioOutput,
     pub mic_muted: bool,
     /// join deafened: received audio is not played, as after [`Voice::set_state`]
@@ -205,6 +214,7 @@ impl Default for VoiceOptions {
         Self {
             input: AudioInput::Microphone,
             microphone: MicrophoneSettings::default(),
+            playback_dynamics: PlaybackDynamics::default(),
             output: AudioOutput::Speakers,
             mic_muted: false,
             sound_muted: false,

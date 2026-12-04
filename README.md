@@ -163,3 +163,7 @@ the Windows installer.
 
 The project website and its documentation are in [`website/`](website/). See
 [preview and publishing](website/PLAN.md#preview-and-publish).
+
+## License
+
+Accordance is licensed under the [MIT License](https://opensource.org/license/mit).

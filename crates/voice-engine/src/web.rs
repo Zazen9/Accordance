@@ -239,6 +239,7 @@ struct Consumer {
 
 struct ReceivedAudio {
     element: HtmlAudioElement,
+    playback: Option<ProcessedPlayback>,
     source: MediaStreamAudioSourceNode,
     meter: AbortHandle,
 }
@@ -249,6 +250,26 @@ impl Drop for ReceivedAudio {
         let _ = self.element.pause();
         self.element.set_src_object(None);
         let _ = self.source.disconnect();
+        drop(self.playback.take());
+    }
+}
+
+struct ProcessedPlayback {
+    feed: HtmlAudioElement,
+    stream: MediaStream,
+    processor: web_sys::AudioNode,
+}
+
+impl Drop for ProcessedPlayback {
+    fn drop(&mut self) {
+        let _ = self.feed.pause();
+        self.feed.set_src_object(None);
+        let _ = self.processor.disconnect();
+        for track in self.stream.get_audio_tracks().iter() {
+            if let Ok(track) = track.dyn_into::<MediaStreamTrack>() {
+                track.stop();
+            }
+        }
     }
 }
 
@@ -310,6 +331,7 @@ struct Inner {
     member_volumes: RefCell<HashMap<i64, f32>>,
     /// the speakers' `deviceId`, for `setSinkId`
     output_device: Option<String>,
+    playback_dynamics: crate::PlaybackDynamics,
 }
 
 impl Inner {
@@ -339,12 +361,34 @@ impl Voice {
     ///
     /// Call it from a user gesture (a click), or the browser may keep audio suspended and
     /// refuse the microphone prompt.
-    pub async fn join(session: &Session, channel_id: i64, options: VoiceOptions) -> Result<Self> {
-        let context = AudioContext::new().map_err(webrtc)?;
+    pub async fn join(
+        session: &Session,
+        channel_id: i64,
+        mut options: VoiceOptions,
+    ) -> Result<Self> {
+        let context_options = web_sys::AudioContextOptions::new();
+        context_options.set_sample_rate(48_000.0);
+        let context = AudioContext::new_with_context_options(&context_options)
+            .or_else(|_| AudioContext::new())
+            .map_err(webrtc)?;
 
         // a suspended context measures nothing; resuming needs a user gesture, which the
         // join button gives
         let _ = JsFuture::from(context.resume().map_err(webrtc)?).await;
+
+        let dynamics = options.playback_dynamics;
+        options.playback_dynamics =
+            if (dynamics.compressor || dynamics.expander) && supports_noise_gate() {
+                match prepare_playback(&context).await {
+                    Ok(()) => dynamics,
+                    Err(error) => {
+                        tracing::warn!(?error, "playback dynamics unavailable");
+                        crate::PlaybackDynamics::default()
+                    }
+                }
+            } else {
+                crate::PlaybackDynamics::default()
+            };
 
         let capture = match input_track(&context, &options).await {
             Ok(capture) => Rc::new(capture),
@@ -476,6 +520,7 @@ impl Voice {
             member_volumes: RefCell::new(options.member_volumes.clone()),
             screens: RefCell::new(HashMap::new()),
             output_device: options.output_device.clone(),
+            playback_dynamics: options.playback_dynamics,
         });
 
         // from here on dropping `voice` stops everything
@@ -623,6 +668,9 @@ impl Voice {
     }
 
     pub fn set_microphone_gate(&self, settings: MicrophoneSettings) {
+        if let Some(denoise) = &self.inner.capture.denoise {
+            denoise.set_value(f32::from(settings.voice_isolation));
+        }
         if let Some(threshold) = &self.inner.capture.gate_threshold {
             threshold.set_value(settings.gate_power());
         }
@@ -889,6 +937,7 @@ struct AudioCapture {
     /// The original microphone track when the noise gate supplies the send track.
     microphone: Option<MediaStreamTrack>,
     gate_threshold: Option<web_sys::AudioParam>,
+    denoise: Option<web_sys::AudioParam>,
     tone: Option<OscillatorNode>,
 }
 
@@ -915,11 +964,24 @@ extern "C" {
     #[wasm_bindgen(js_name = supportsNoiseGate)]
     fn supports_noise_gate() -> bool;
 
+    #[wasm_bindgen(js_name = preparePlayback, catch)]
+    async fn prepare_playback(context: &AudioContext) -> std::result::Result<(), JsValue>;
+
+    #[wasm_bindgen(js_name = connectPlayback, catch)]
+    fn connect_playback(
+        context: &AudioContext,
+        source: &MediaStreamAudioSourceNode,
+        compressor: bool,
+        expander: bool,
+    ) -> std::result::Result<Array, JsValue>;
+
     #[wasm_bindgen(js_name = gateMicrophone, catch)]
     async fn gate_microphone(
         context: &AudioContext,
         stream: &MediaStream,
         threshold: f32,
+        denoise: bool,
+        wasm: &[u8],
     ) -> std::result::Result<Array, JsValue>;
 }
 
@@ -948,7 +1010,9 @@ pub fn microphone_controls() -> MicrophoneSettings {
     MicrophoneSettings {
         noise_gate: devices.is_some() && supports_noise_gate(),
         echo_cancellation: supports("echoCancellation"),
-        voice_isolation: supports("voiceIsolation") || supports("noiseSuppression"),
+        voice_isolation: supports_noise_gate()
+            || supports("voiceIsolation")
+            || supports("noiseSuppression"),
         ..MicrophoneSettings::default()
     }
 }
@@ -996,14 +1060,28 @@ async fn input_track(context: &AudioContext, options: &VoiceOptions) -> Result<A
                 send_track: first_audio_track(&stream)?,
                 microphone: None,
                 gate_threshold: None,
+                denoise: None,
                 tone: None,
             };
             if supports_noise_gate() {
                 // The capture owns the raw track even if worklet setup fails or is cancelled.
-                match gate_microphone(context, &stream, settings.gate_power()).await {
+                const RNNOISE: &[u8] = include_bytes!(concat!(
+                    env!("OUT_DIR"),
+                    "/wasm32-unknown-unknown/release/rnnoise_worklet.wasm"
+                ));
+                match gate_microphone(
+                    context,
+                    &stream,
+                    settings.gate_power(),
+                    settings.voice_isolation,
+                    RNNOISE,
+                )
+                .await
+                {
                     Ok(gate) => {
                         let track = gate.get(0).dyn_into::<MediaStreamTrack>().map_err(webrtc)?;
                         capture.gate_threshold = Some(gate.get(1).dyn_into().map_err(webrtc)?);
+                        capture.denoise = Some(gate.get(2).dyn_into().map_err(webrtc)?);
                         capture.microphone =
                             Some(std::mem::replace(&mut capture.send_track, track));
                     }
@@ -1029,6 +1107,7 @@ async fn input_track(context: &AudioContext, options: &VoiceOptions) -> Result<A
                 send_track: first_audio_track(&destination.stream())?,
                 microphone: None,
                 gate_threshold: None,
+                denoise: None,
                 tone: Some(oscillator),
             })
         }
@@ -1512,13 +1591,45 @@ fn play_audio(
     // Chrome only feeds a remote WebRTC track into Web Audio while a media element plays
     // it, so there is always an element; Silent mutes it
     let element = HtmlAudioElement::new().map_err(webrtc)?;
+    let (source, analyser) = analyse(&inner.context, track)?;
+    let dynamics = inner.playback_dynamics;
+    let playback = if kind == StreamKind::Audio && (dynamics.compressor || dynamics.expander) {
+        match HtmlAudioElement::new().and_then(|feed| {
+            let result = connect_playback(
+                &inner.context,
+                &source,
+                dynamics.compressor,
+                dynamics.expander,
+            )?;
+            let playback = ProcessedPlayback {
+                stream: result.get(0).dyn_into()?,
+                processor: result.get(1).dyn_into()?,
+                feed,
+            };
+            playback.feed.set_muted(true);
+            playback.feed.set_autoplay(true);
+            playback.feed.set_src_object(Some(stream));
+            start_audio(&playback.feed);
+            Ok(playback)
+        }) {
+            Ok(playback) => Some(playback),
+            Err(error) => {
+                tracing::warn!(?error, "could not process received voice");
+                None
+            }
+        }
+    } else {
+        None
+    };
 
     element.set_autoplay(true);
     element.set_muted(!inner.plays(remote_id, kind));
     if kind == StreamKind::Audio {
         element.set_volume(inner.member_volume(remote_id));
     }
-    element.set_src_object(Some(stream));
+    element.set_src_object(Some(
+        playback.as_ref().map_or(stream, |audio| &audio.stream),
+    ));
 
     // `setSinkId` is missing in some browsers (Firefox before 116, Safari), which keep
     // the default output
@@ -1535,15 +1646,8 @@ fn play_audio(
         });
     }
 
-    if let Ok(playing) = element.play() {
-        spawn_local(async move {
-            if let Err(error) = JsFuture::from(playing).await {
-                tracing::warn!(error = ?error, "remote audio did not start playing");
-            }
-        });
-    }
+    start_audio(&element);
 
-    let (source, analyser) = analyse(&inner.context, track)?;
     let levels = Rc::clone(&inner.levels);
     let meter = spawn(measure(analyser, move |level| {
         // only voices light up the speaking indicators
@@ -1554,9 +1658,20 @@ fn play_audio(
 
     Ok(ReceivedAudio {
         element,
+        playback,
         source,
         meter,
     })
+}
+
+fn start_audio(element: &HtmlAudioElement) {
+    if let Ok(playing) = element.play() {
+        spawn_local(async move {
+            if let Err(error) = JsFuture::from(playing).await {
+                tracing::warn!(error = ?error, "remote audio did not start playing");
+            }
+        });
+    }
 }
 
 async fn stop_consuming(inner: &Rc<Inner>, remote_id: i64, kind: StreamKind) -> Result<()> {

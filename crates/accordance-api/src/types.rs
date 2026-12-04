@@ -92,6 +92,29 @@ pub enum MemberStatus {
     Offline,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PresenceMode {
+    #[default]
+    Automatic,
+    Away,
+    Offline,
+    Dynamic,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, serde::Serialize)]
+pub struct MemberActivity {
+    pub game: Option<String>,
+    pub music: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct MemberPresence {
+    pub mode: PresenceMode,
+    pub statuses: std::collections::BTreeMap<i64, MemberStatus>,
+    pub activities: std::collections::BTreeMap<i64, MemberActivity>,
+}
+
 pub const DELETED_USER_NAME: &str = "__deleted_user__";
 
 #[derive(Debug, Deserialize)]

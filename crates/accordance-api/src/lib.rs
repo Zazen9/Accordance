@@ -324,6 +324,20 @@ impl Session {
             .await
     }
 
+    pub async fn member_activity(
+        &self,
+        had_input: bool,
+        activity: MemberActivity,
+        mode: Option<PresenceMode>,
+    ) -> Result<MemberPresence, Error> {
+        self.client
+            .mutation(
+                "users.memberActivity",
+                Some(json!({ "hadInput": had_input, "activity": activity, "mode": mode })),
+            )
+            .await
+    }
+
     pub fn on_member_created(&self) -> Result<Subscription, Error> {
         self.client.subscribe("users.onCreate", NO_INPUT)
     }
