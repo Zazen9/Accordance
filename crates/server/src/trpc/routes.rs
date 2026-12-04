@@ -360,6 +360,7 @@ pub async fn call(
     let known = matches!(
         (method, path),
         ("mutation", "users.renewToken")
+            | ("mutation", "users.memberPresence")
             | ("query", "users.getAll")
             | ("query", "users.getInfo")
             | ("query", "users.getSessions")
@@ -452,6 +453,20 @@ pub async fn call(
     }
 
     authenticated(session)?;
+    if path == "users.memberPresence" {
+        check_rate_limit(session, path)?;
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Input {
+            had_input: bool,
+        }
+        let Input { had_input } = parse(input)?;
+        return Ok(Some(json!(session.state.presence.member_statuses(
+            session.user.id,
+            session.id,
+            had_input,
+        ))));
+    }
     session.state.presence.touch(session.user.id, session.id);
     check_rate_limit(session, path)?;
 

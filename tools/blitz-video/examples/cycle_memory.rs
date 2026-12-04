@@ -94,6 +94,7 @@ fn App() -> Element {
     let source = dioxus_native::use_wgpu(|| {
         VideoSource::new(
             move || latest.upgrade().and_then(|slot| slot.borrow().clone()),
+            Default::default(),
             false,
         )
     });

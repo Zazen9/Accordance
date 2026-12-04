@@ -1,6 +1,6 @@
 //! A signed-in server as the Archsage Sapphire workspace (`docs/design`): a sidebar with
-//! text and voice channels and a voice dock, and a main pane with the selected text
-//! channel or the joined voice channel's stage, call controls and screen sharing.
+//! text and voice channels and a voice dock, a main pane for chat and calls, and
+//! a right sidebar for server members.
 
 use crate::{
     Connection,
@@ -11,14 +11,15 @@ use crate::{
 use accordance_api::{
     CloseInfo,
     types::{
-        Category, Channel, ChannelType, DELETED_USER_NAME, DirectMessage, Message, OWNER_ROLE_ID,
-        PublicUser, StreamKind, UserDeleted, UserLeftVoice, UserVoiceState, VoiceStateUpdate,
-        VoiceUserState,
+        Category, Channel, ChannelType, DELETED_USER_NAME, DirectMessage, MemberStatus, Message,
+        OWNER_ROLE_ID, PublicUser, StreamKind, UserDeleted, UserLeftVoice, UserVoiceState,
+        VoiceStateUpdate, VoiceUserState,
     },
 };
 use dioxus::prelude::*;
 use futures::{StreamExt, future::ready};
 use std::{
+    cell::Cell,
     collections::{BTreeMap, HashMap, HashSet},
     rc::Rc,
     time::Duration,
@@ -143,6 +144,7 @@ pub fn ServerView(
     };
     let mut view = use_signal(move || first_text.map_or(View::Voice, View::Text));
     let mut show_members = use_signal(|| false);
+    let member_activity = use_hook(|| Rc::new(Cell::new(false)));
     let mut members = use_signal(|| {
         connection
             .server
@@ -353,7 +355,7 @@ pub fn ServerView(
         }
     });
     let mut opening_dm = use_signal(|| false);
-    let open_dm = {
+    let mut open_dm = {
         let session = session.clone();
         move |user_id: i64| {
             if opening_dm() {
@@ -949,18 +951,6 @@ pub fn ServerView(
             },
         )
     };
-    let mut member_list = members
-        .read()
-        .values()
-        .filter(|member| member.name != DELETED_USER_NAME)
-        .cloned()
-        .collect::<Vec<_>>();
-    member_list.sort_by(|a, b| {
-        a.name
-            .to_lowercase()
-            .cmp(&b.name.to_lowercase())
-            .then(a.id.cmp(&b.id))
-    });
     let mut dm_list = conversations
         .read()
         .values()
@@ -979,6 +969,11 @@ pub fn ServerView(
 
     rsx! {
         div { class: "workspace",
+            onkeydown: { let activity = member_activity.clone(); move |_| activity.set(true) },
+            onmousemove: { let activity = member_activity.clone(); move |_| activity.set(true) },
+            onmousedown: { let activity = member_activity.clone(); move |_| activity.set(true) },
+            ontouchstart: { let activity = member_activity.clone(); move |_| activity.set(true) },
+            onwheel: { let activity = member_activity.clone(); move |_| activity.set(true) },
             aside { class: "sidebar", aria_label: "Server navigation",
                 div { class: "sidebar-navigation",
                     div { class: "server-name",
@@ -1051,6 +1046,14 @@ pub fn ServerView(
                             },
                         }
                     }
+                    button {
+                        class: "row members-toggle",
+                        aria_controls: "server-members",
+                        aria_expanded: show_members(),
+                        onclick: move |_| show_members.toggle(),
+                        Svg { icon: Icon::Users }
+                        "Server members"
+                    }
                     if !text_channels.is_empty() {
                         section {
                             h3 { "Text channels" }
@@ -1075,33 +1078,6 @@ pub fn ServerView(
                                     class: if view() == View::DirectMessage(dm.channel_id, dm.user_id) { "row selected" } else { "row" },
                                     onclick: move |_| view.set(View::DirectMessage(dm.channel_id, dm.user_id)),
                                     {member_name(dm.user_id)}
-                                }
-                            }
-                        }
-                    }
-                    section {
-                        button {
-                            class: "row",
-                            aria_expanded: show_members(),
-                            onclick: move |_| show_members.toggle(),
-                            "Server members"
-                        }
-                        if show_members() {
-                            for member in member_list {
-                                if dms_enabled && member.id != own_id {
-                                    button {
-                                        key: "{member.id}",
-                                        class: "row",
-                                        disabled: opening_dm(),
-                                        title: "Open direct message",
-                                        onclick: {
-                                            let mut open_dm = open_dm.clone();
-                                            move |_| open_dm(member.id)
-                                        },
-                                        "{member.name}"
-                                    }
-                                } else {
-                                    div { key: "{member.id}", class: "row", "{member.name}" }
                                 }
                             }
                         }
@@ -1406,6 +1382,18 @@ pub fn ServerView(
                     },
                 }
             }
+            MemberSidebar {
+                connection: connection.clone(),
+                members,
+                activity: member_activity.clone(),
+                expanded: show_members(),
+                opening_dm: opening_dm(),
+                on_close: move |_| show_members.set(false),
+                on_dm: move |user_id| {
+                    show_members.set(false);
+                    open_dm(user_id);
+                },
+            }
             if branding_open() {
                 crate::brand::BrandingDialog {
                     connection: connection.clone(),
@@ -1493,6 +1481,109 @@ pub fn ServerView(
                     }
                 },
                 None => rsx! {},
+            }
+        }
+    }
+}
+
+#[component]
+fn MemberSidebar(
+    connection: Connection,
+    members: Signal<BTreeMap<i64, PublicUser>>,
+    activity: Rc<Cell<bool>>,
+    expanded: bool,
+    opening_dm: bool,
+    on_close: EventHandler<()>,
+    on_dm: EventHandler<i64>,
+) -> Element {
+    let mut statuses = use_signal(|| {
+        connection
+            .server
+            .users
+            .iter()
+            .map(|member| (member.id, member.status))
+            .collect::<BTreeMap<_, _>>()
+    });
+    let session = connection.session.clone();
+    use_future(move || {
+        let session = session.clone();
+        let activity = activity.clone();
+        async move {
+            loop {
+                let had_input = activity.replace(false);
+                match session.member_presence(had_input).await {
+                    Ok(snapshot) => {
+                        if *statuses.peek() != snapshot {
+                            statuses.set(snapshot);
+                        }
+                    }
+                    Err(accordance_api::Error::Closed { .. }) => break,
+                    Err(accordance_api::Error::Server(error))
+                        if error.code_name() == Some("NOT_FOUND") =>
+                    {
+                        break;
+                    }
+                    Err(_) if had_input => activity.set(true),
+                    Err(_) => {}
+                }
+                sleep(Duration::from_secs(15)).await;
+            }
+        }
+    });
+
+    let mut roster = members
+        .read()
+        .values()
+        .filter(|member| member.name != DELETED_USER_NAME)
+        .map(|member| (member.name.to_lowercase(), member.id, member.name.clone()))
+        .collect::<Vec<_>>();
+    roster.sort_unstable();
+
+    rsx! {
+        aside {
+            id: "server-members",
+            class: if expanded { "members-sidebar expanded" } else { "members-sidebar" },
+            aria_label: "Server members",
+            header { class: "members-header",
+                h3 { "Server members" }
+                button {
+                    class: "icon-button members-toggle",
+                    aria_label: "Close server members",
+                    onclick: move |_| on_close.call(()),
+                    Svg { icon: Icon::Close }
+                }
+            }
+            ul { class: "members-list",
+                for (_, id, name) in roster {
+                    {
+                        let (class, label) = match statuses.read().get(&id).copied().unwrap_or_default() {
+                            MemberStatus::Online => ("member-status online", "Online"),
+                            MemberStatus::Away => ("member-status away", "Away from keyboard"),
+                            MemberStatus::Offline => ("member-status", "Offline"),
+                        };
+                        let content = rsx! {
+                            span { class, role: "img", aria_label: label, title: label }
+                            span { class: "member-name", title: "{name}", "{name}" }
+                        };
+                        rsx! {
+                            li { key: "{id}",
+                                if connection.server.public_settings.direct_messages_enabled == Some(true)
+                                    && id != connection.server.own_user_id
+                                {
+                                    button {
+                                        class: "row",
+                                        disabled: opening_dm,
+                                        title: "Open direct message",
+                                        onclick: move |_| on_dm.call(id),
+                                        {content}
+                                    }
+                                } else {
+                                    div { class: "row", {content} }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

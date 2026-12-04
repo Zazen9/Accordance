@@ -12,6 +12,8 @@ mod native;
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::{Voice, audio_devices, screen_sources, video_devices};
 
+#[cfg(all(target_os = "linux", feature = "vaapi"))]
+mod gpu;
 #[cfg(target_os = "linux")]
 mod share_audio;
 #[cfg(all(target_os = "linux", feature = "vaapi"))]

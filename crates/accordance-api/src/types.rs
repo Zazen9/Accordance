@@ -56,6 +56,8 @@ pub struct Category {
 pub struct PublicUser {
     pub id: i64,
     pub name: String,
+    #[serde(default)]
+    pub status: MemberStatus,
     pub profile_color: Option<String>,
     pub bio: Option<String>,
     #[serde(default)]
@@ -66,6 +68,16 @@ pub struct PublicUser {
     /// the profile background, shown behind the member's voice tile
     #[serde(default)]
     pub banner: Option<MessageFile>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MemberStatus {
+    Online,
+    Away,
+    #[default]
+    #[serde(other)]
+    Offline,
 }
 
 pub const DELETED_USER_NAME: &str = "__deleted_user__";

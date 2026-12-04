@@ -10,7 +10,7 @@ Open findings from the review of commit `2268163` and follow-ups carried over fr
 
 ## Sign-in and connections
 
-- [x] **High — Distinguish a rejected token from a temporary outage.** Fixed 2026-12-02; see step 2 in [the plan](docs/PLAN.md#immediate-next-steps).
+- [x] **High — Distinguish a rejected token from a temporary outage.** Fixed 2026-12-02. [Record](docs/PLAN-NOTES.md#account-deletion-and-startup-refusal).
 - [ ] **High — Reject redirects on credential-bearing login requests.** Both [desktop](crates/accordance-api/src/http.rs#L100) and [browser](crates/accordance-api/src/http.rs#L230) login use default redirect handling. Use explicit redirect rejection, as uploads already do, and validate server addresses using parsed URLs.
 - [ ] **High — Bound WebSocket work and make client closure atomic.** Add deadlines for connection parameters and requests, cap per-connection work and [outgoing queues](crates/server/src/trpc/mod.rs#L129), and register pending [calls and subscriptions](crates/trpc-client/src/lib.rs#L143) under the same lock used to mark the connection closed.
 
@@ -23,10 +23,10 @@ Open findings from the review of commit `2268163` and follow-ups carried over fr
 
 ## Voice and client parity
 
-- [x] **High — Clean up after a failed desktop voice join.** Fixed 2026-12-02; see step 3 in [the plan](docs/PLAN.md#immediate-next-steps).
+- [x] **High — Clean up after a failed desktop voice join.** Fixed 2026-12-02. [Record](docs/PLAN-NOTES.md#voice-connectivity-evidence).
 - [ ] **High — Make screen-share stop retryable.** The committed [browser path](crates/voice-engine/src/web.rs) takes local screen state before renegotiation, so a failure skips the server close and a second stop has nothing to retry. In the earlier working-tree review, both engines also recorded audio as sent before `produce` succeeded, and browser audio cleanup could skip video teardown. Test refusal, stop, and restart in one call.
 - [ ] **Medium — Bound and verify Linux share-audio capture.** The earlier working-tree review found that `pactl` and `parec` have no subprocess deadlines and that `parec --version` ignores its exit status. Check both commands, document host requirements, and verify real capture, mute, stop, and restart in the AppImage on PulseAudio and PipeWire.
-- [ ] **Medium — Align release checks with supported clients.** [The deployment checklist](docs/PLAN.md#L68) includes chat edits, reactions, and search that the Rust client does not expose. Separate server API checks from UI checks. Windows screen capture remains a stub; macOS desktop capture is unverified.
+- [ ] **Medium — Align release checks with supported clients.** [The deployment checklist](docs/PLAN.md#deployed-server-and-client-validation) includes chat edits, reactions, and search that the Rust client does not expose. Separate server API checks from UI checks. Windows screen capture remains a stub; macOS desktop capture is unverified.
 - [ ] **Low — Fix the public tRPC Rustdoc link.** [The crate docs](crates/trpc-client/src/lib.rs#L4) link to a private module. Use plain code text or a public link.
 - [ ] **Low — Format `ProfilePage`.** `cargo fmt --all --check` flagged its signature in [settings.rs](crates/app/src/settings.rs).
 

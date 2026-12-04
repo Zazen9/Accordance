@@ -76,6 +76,27 @@ impl Theme {
             Theme::System => "system",
         }
     }
+
+    /// the theme's `--accent` from `assets/main.css`, for drawing that cannot use CSS (the
+    /// frame around a screen share); System follows the window's light or dark theme
+    #[cfg(all(
+        feature = "native",
+        not(feature = "desktop"),
+        not(target_arch = "wasm32")
+    ))]
+    pub fn accent(self, system_dark: bool) -> [u8; 3] {
+        match self {
+            Theme::Sapphire => [0xa5, 0xbb, 0xff],
+            Theme::Ink => [0xcc, 0xd9, 0xf8],
+            Theme::System if system_dark => [0xcc, 0xd9, 0xf8],
+            Theme::Parchment | Theme::System => [0x2e, 0x51, 0x8b],
+            Theme::Pearl => [0x57, 0x47, 0x8f],
+            Theme::RoseOpal => [0x8a, 0x2f, 0x63],
+            Theme::Abalone => [0x8f, 0xe0, 0xd2],
+            Theme::BlackPearl => [0xd5, 0xcc, 0xf2],
+            Theme::Dusk => [0xff, 0xb9, 0xa3],
+        }
+    }
 }
 
 /// what a screen share asks for; the defaults are the React client's (1080p, 30 fps,
@@ -191,6 +212,44 @@ mod store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// the `--accent` of the `nth` rule whose selector list contains `selector`
+    fn css_accent(selector: &str, nth: usize) -> [u8; 3] {
+        let css = include_str!("../assets/main.css");
+        let at = css
+            .match_indices(selector)
+            .nth(nth)
+            .unwrap_or_else(|| panic!("no rule {nth} for {selector}"))
+            .0;
+        let rule = &css[at..];
+        let body = &rule[..rule.find('}').unwrap()];
+        let value = body.split("--accent:").nth(1).unwrap().trim_start();
+        let hex = &value[1..7];
+
+        [0, 2, 4].map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+    }
+
+    #[test]
+    fn accents_match_the_stylesheet() {
+        for theme in Theme::ALL {
+            let selector = match theme {
+                Theme::Sapphire => ":root {".to_owned(),
+                other => format!("[data-theme=\"{}\"]", other.attribute()),
+            };
+
+            // System's first rule is the dark one (shared with Ink); its second, the light
+            assert_eq!(theme.accent(true), css_accent(&selector, 0), "{theme:?}");
+            if theme == Theme::System {
+                assert_eq!(
+                    theme.accent(false),
+                    css_accent(&selector, 1),
+                    "light system"
+                );
+            } else {
+                assert_eq!(theme.accent(false), theme.accent(true), "{theme:?}");
+            }
+        }
+    }
 
     #[test]
     fn reads_saved_and_partial_and_broken_preferences() {
