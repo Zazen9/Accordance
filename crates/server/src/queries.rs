@@ -335,11 +335,13 @@ pub async fn get_public_users(
     settings: &Map<String, Value>,
 ) -> Result<Vec<Map<String, Value>>> {
     let sql = format!(
-        "SELECT u.id, u.name, u.profile_color, u.bio, u.banned, u.avatar_id, u.banner_id,
-                u.created_at, u.identity, {}, {}
-         FROM users u
-         LEFT JOIN files a ON a.id = u.avatar_id
-         LEFT JOIN files b ON b.id = u.banner_id",
+        "SELECT users.id, users.name, users.profile_color, users.bio, users.banned,
+                users.avatar_id, users.banner_id, users.created_at, users.identity,
+                ({}) AS is_system, {}, {}
+         FROM users
+         LEFT JOIN files a ON a.id = users.avatar_id
+         LEFT JOIN files b ON b.id = users.banner_id",
+        crate::db::system_user::IS_SYSTEM,
         schema::select_list("files", "a", "avatar_"),
         schema::select_list("files", "b", "banner_")
     );
@@ -398,6 +400,9 @@ pub async fn get_public_users(
                 "roleIds".into(),
                 json!(roles_by_user.get(&id).cloned().unwrap_or_default()),
             );
+            if row.get::<i64, _>("is_system") != 0 {
+                user.insert("isSystem".into(), Value::Bool(true));
+            }
             user
         })
         .collect())
@@ -722,12 +727,22 @@ pub async fn get_direct_message_conversations(
     pool: &SqlitePool,
     user_id: i64,
 ) -> Result<Vec<Value>> {
-    let rows =
-        sqlx::query("SELECT * FROM direct_messages WHERE user_one_id = ? OR user_two_id = ?")
-            .bind(user_id)
-            .bind(user_id)
-            .fetch_all(pool)
-            .await?;
+    let sql = format!(
+        "SELECT dm.* FROM direct_messages dm
+         WHERE (dm.user_one_id = ? OR dm.user_two_id = ?)
+           AND NOT EXISTS (
+               SELECT 1 FROM users
+               WHERE users.id = CASE WHEN dm.user_one_id = ? THEN dm.user_two_id ELSE dm.user_one_id END
+                 AND ({})
+           )",
+        crate::db::system_user::IS_SYSTEM
+    );
+    let rows = sqlx::query(&sql)
+        .bind(user_id)
+        .bind(user_id)
+        .bind(user_id)
+        .fetch_all(pool)
+        .await?;
 
     if rows.is_empty() {
         return Ok(Vec::new());

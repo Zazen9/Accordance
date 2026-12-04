@@ -282,11 +282,14 @@ pub fn Chat(
                                     div { class: "message-body",
                                         div { class: "message-head",
                                             strong { "{author}" }
-                                            time { "{sent.label(today())}" }
-                                            if can_delete {
-                                                button { class: "quiet", r#type: "button", disabled: deleting(),
-                                                    onclick: move |_| deletion.set(Some(Deletion::Message(message_id))),
-                                                    "Delete message"
+                                            span { class: "message-meta",
+                                                time { "{sent.label(today())}" }
+                                                if can_delete {
+                                                    span { class: "meta-dot", aria_hidden: "true", "·" }
+                                                    button { class: "meta-link", r#type: "button", disabled: deleting(),
+                                                        onclick: move |_| deletion.set(Some(Deletion::Message(message_id))),
+                                                        "Delete message"
+                                                    }
                                                 }
                                             }
                                         }
@@ -501,6 +504,8 @@ fn AttachmentCard(
     );
     let can_preview = image || (video && cfg!(any(target_arch = "wasm32", feature = "desktop")));
 
+    let delete_id = file.id.filter(|_| can_delete);
+
     rsx! {
         div { class: "message-attachment",
             a {
@@ -509,20 +514,27 @@ fn AttachmentCard(
                 Svg { icon: Icon::Paperclip, size: 22 }
                 span { "{file.original_name}" }
             }
-            if can_preview {
-                button {
-                    class: "quiet", r#type: "button",
-                    aria_expanded: expanded,
-                    onclick: {
-                        let name = file.name.clone();
-                        move |_| selected_preview.set((!expanded).then(|| name.clone()))
-                    },
-                    if expanded { "Close preview" } else { "Preview" }
-                }
-            }
-            if let Some(id) = file.id.filter(|_| can_delete) {
-                button { class: "quiet", r#type: "button", onclick: move |_| on_delete.call(id),
-                    "Delete attachment"
+            if can_preview || delete_id.is_some() {
+                span { class: "attachment-actions",
+                    if can_preview {
+                        button {
+                            class: "meta-link", r#type: "button",
+                            aria_expanded: expanded,
+                            onclick: {
+                                let name = file.name.clone();
+                                move |_| selected_preview.set((!expanded).then(|| name.clone()))
+                            },
+                            if expanded { "Close preview" } else { "Preview" }
+                        }
+                    }
+                    if can_preview && delete_id.is_some() {
+                        span { class: "meta-dot", aria_hidden: "true", "·" }
+                    }
+                    if let Some(id) = delete_id {
+                        button { class: "meta-link", r#type: "button", onclick: move |_| on_delete.call(id),
+                            "Delete attachment"
+                        }
+                    }
                 }
             }
             if expanded {

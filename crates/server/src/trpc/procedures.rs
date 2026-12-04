@@ -397,7 +397,11 @@ pub async fn open_direct_message(
         .bind(input.user_id)
         .fetch_optional(pool)
         .await?;
-    invariant(banned == Some(0), "NOT_FOUND", "User not found")?;
+    invariant(
+        banned == Some(0) && !crate::db::system_user::is(pool, input.user_id).await?,
+        "NOT_FOUND",
+        "User not found",
+    )?;
 
     let (one, two) = if me < input.user_id {
         (me, input.user_id)

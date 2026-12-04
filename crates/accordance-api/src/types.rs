@@ -68,6 +68,18 @@ pub struct PublicUser {
     /// the profile background, shown behind the member's voice tile
     #[serde(default)]
     pub banner: Option<MessageFile>,
+    /// built-in system account (e.g. the "Accordance" account that wrote the welcome message)
+    #[serde(default)]
+    pub is_system: bool,
+}
+
+impl PublicUser {
+    /// True for the built-in "Accordance" system account (user 1). Newer servers send
+    /// `isSystem: true`; against older servers fall back to user 1 named "Accordance"
+    /// with no roles (see `server::db::system_user`).
+    pub fn is_system_account(&self) -> bool {
+        self.is_system || (self.id == 1 && self.name == "Accordance" && self.role_ids.is_empty())
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
