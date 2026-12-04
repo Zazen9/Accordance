@@ -1,7 +1,7 @@
 name: Windows installer
 
 # - run by hand on a branch: builds and tests the installer only
-# - a pushed v* tag (or a run by hand on one): also attaches it to that tag's release
+# - a pushed v* tag (or a run by hand on one): also publishes it in that tag's release
 
 on:
   workflow_dispatch:
@@ -122,6 +122,8 @@ jobs:
               { echo "$UNSIGNED_NOTE"; echo; echo "$body"; } > notes.md
               gh release edit "$RELEASE_TAG" --notes-file notes.md
             fi
+            # it also creates it as a draft, which only maintainers can see
+            gh release edit "$RELEASE_TAG" --draft=false
           else
-            gh release create "$RELEASE_TAG" "${files[@]}" --verify-tag --draft --generate-notes --notes "$UNSIGNED_NOTE"
+            gh release create "$RELEASE_TAG" "${files[@]}" --verify-tag --generate-notes --notes "$UNSIGNED_NOTE"
           fi
