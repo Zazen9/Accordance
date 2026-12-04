@@ -478,7 +478,7 @@ fn AudioPage(
     let isolation_help = if cfg!(target_arch = "wasm32") {
         "Uses your browser’s voice isolation or background-noise suppression."
     } else {
-        "Uses WebRTC noise suppression to reduce background sounds."
+        "Removes background noise such as keyboards, fans and traffic (RNNoise). Voices near your microphone still come through."
     };
 
     rsx! {
@@ -487,7 +487,7 @@ fn AudioPage(
             if cfg!(target_arch = "wasm32") {
                 p { class: "secondary", "Saved in this browser. Echo cancellation and voice isolation apply the next time you join voice." }
             } else {
-                p { class: "secondary", "Saved on this device. Echo cancellation and voice isolation apply the next time you join voice." }
+                p { class: "secondary", "Saved on this device. Echo cancellation applies the next time you join voice; the others at once." }
             }
             div { class: "settings-card",
                 h3 { class: "card-title", "Devices" }
@@ -554,7 +554,7 @@ fn AudioPage(
                     },
                 }
                 Switch {
-                    label: "Voice isolation",
+                    label: "Noise cancellation",
                     help: isolation_help,
                     checked: microphone.voice_isolation,
                     supported: supported.voice_isolation,
@@ -562,6 +562,13 @@ fn AudioPage(
                         let mut current = preferences.write();
                         current.microphone.voice_isolation = checked;
                         current.save();
+                        let settings = current.microphone;
+                        drop(current);
+                        // RNNoise follows at once on the desktop; the browser's own
+                        // suppression waits for the next join
+                        if let Some(voice) = voice.peek().as_ref() {
+                            voice.set_microphone_gate(settings);
+                        }
                     },
                 }
             }

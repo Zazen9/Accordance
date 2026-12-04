@@ -464,12 +464,43 @@ click outside closes it.
   bridge. Not run: hearing the change at 0, 50 and 200 % in a call, on
   Linux and Windows; the menu's placement near window edges in Blitz.
 
+## RNNoise noise cancellation
+
+Desktop built 2026-12-04 on `dev`; web not started.
+
+- **Where:** WebRTC allows one capture post-processor, already the noise
+  gate (`vendor/webrtc-sys/src/peer_connection_factory.cpp`). It now calls a
+  Rust `MicrophoneDenoiser` first, through a cxx `extern "Rust"` type, when
+  `MicrophoneGateState::denoise` is set (`set_microphone_denoise`, live).
+  Only 48 kHz blocks of 480 samples (RNNoise's frame, WebRTC's 10 ms) are
+  cleaned; any other rate passes through. Up to two channels, each with its
+  own state. The level meter and gate see the cleaned signal.
+- **Rust:** `voice_engine::native::denoiser` holds two `DenoiseState`s and
+  one input buffer, made before the call: no allocation on the audio
+  thread. Samples stay on the 16-bit PCM scale both sides use.
+- **Dependency:** `nnnoiseless` 0.5.2 (BSD-3, pure Rust), default features
+  off; adds `rustfft`, `realfft`, `easyfft` and their helpers to the lock.
+- **Measured** (synthetic, 300 blocks, energy kept after 1 s): low-passed
+  noise near -22 dBFS 0 %; white noise -20 dBFS about 60 %, -40 dBFS about
+  75 % (its energy reaches past RNNoise's 20 kHz top band); a 100 Hz tone
+  falls from 94 % to 42 % over 6 s. Test:
+  `the_denoiser_removes_steady_noise_and_ignores_odd_blocks`.
+- **Not run:** a real microphone with keyboard, fan and speech, on Linux
+  and Windows; whether APM ever processes at another rate on real devices
+  (then RNNoise silently does nothing); CPU on the capture thread.
+
 ## Earlier status
 
 Rotated-out status entries. Older history:
 `git show 01886e4ada6c0caffbaddb49b29a810df523a666:docs/PLAN.md`; 2026-12-02
 review in [archive](archive/2026-12-02-suggestions.md).
 
+- 2026-12-04: Released the updater and About page in `v0.1.5`: tag
+  versions for client and server, GitHub check every 6 h, notice with Update
+  now, Later and Skip, SHA-256-checked install for the Windows installer and
+  AppImage. Replaced and relaunched the AppImage on Omarchy. Clean shutdown
+  of the outgoing AppImage and the Windows update are pending.
+  [Record](PLAN-NOTES.md#updates-and-about)
 - 2026-12-04: Planned, at the user's request: urgent in-app updates with an
   About page; share bitrate from size and fps; notification sound; ring to
   join; game status; full profiles with top 5 games.

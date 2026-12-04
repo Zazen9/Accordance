@@ -31,41 +31,48 @@ without the TypeScript project.
 
 ## Immediate next steps
 
-`v0.1.2` (`cb9d296`) is a published pre-release running on Unraid. Steps 2–4
-can run in parallel. Higher resolutions wait for the packaged 1080p30
-baseline. [Release record](PLAN-NOTES.md#release-v012)
+**Handover (2026-12-04, end of session).** Work is on `dev`, 8 commits ahead
+of `origin/dev`, **not pushed**; nothing since `v0.1.6` is released.
+`v0.1.6` (`c8e418d`) is the latest pre-release; `main` CI is green, `linux`
+is merged and Windows NVENC ships in the installer. None of the items below
+has been heard or seen in a running client: every one needs a live check.
 
-**Urgent (requested 2026-12-04; released in `v0.1.5`): updates and
-an About page.** Done when a released client shows its version, finds a newer
-release, tells the user and installs it from inside the app. Built: version
-stamping from the tag, About page, checker, in-app notice, download, checksum
-and install. The AppImage replacement and relaunch worked on Omarchy, with
-a Wayland shutdown crash from the outgoing build. Confirm a clean handoff
-from a tagged build containing the Wayland fix and test the Windows update.
-A notice that offered "Download" on Windows (release checked before its
-installer was attached) is fixed, unreleased. Open: a tray notice and web
-reload. See [Updates and About](#updates-and-about-urgent).
+**In progress: RNNoise noise cancellation** (Requested features 10). Desktop
+built and committed; web not started. Next: run the desktop build on a real
+microphone (typing, fan, speech) and add a debug line showing whether
+RNNoise runs, since a capture rate other than 48 kHz skips it silently. Then
+the web half: `nnnoiseless` as a separate WASM module (no wasm-bindgen) in
+an AudioWorklet before `noise_gate.js`, which needs a build step for that
+module. [Record](PLAN-NOTES.md#rnnoise-noise-cancellation)
 
-1. **Merge `linux` into `main`; confirm CI passes.** `linux` fixes `main`'s
-   Clippy failures (`items after a test module` in
-   `crates/accordance-api/src/http.rs`; `Theme::accent` hidden from test
-   builds) and adds tag triggers (`5a5c4dc`). Local workspace, native and
-   WASM Clippy pass.
-2. **Unraid proxy and media routes:** NGINX is the only route to 4991, 40000
-   forwards TCP+UDP, attachments refuse anonymous and legacy signed URLs.
-   Record the image digest. [Checks](../CHECKLIST.md#server-and-docker)
-3. **Linux and web clients vs Unraid** (disposable accounts): x64 AppImage on
-   native Wayland + browser, then a client outside the LAN, then Firefox.
-   [Checks](../CHECKLIST.md#web-and-linux-clients)
-4. **Windows from the `v0.1.2` installer:** sign-in, chat, two-way voice,
-   watching shares, sending screen and window to a browser.
-   [Checks](../CHECKLIST.md#windows-x64)
-5. **Windows NVENC (in progress, on `windows`, not pushed):**
-   built and synthetic-tested on the RTX 3070 Ti laptop; CI and installer
-   jobs now fetch FFmpeg. Next: a real share to a browser with
-   `ACCORDANCE_DEBUG_ENCODE=1` (expect `h264_nvenc, CUDA scaling`), then CI on
-   the branch, then the fallback on a PC without NVIDIA.
+**Waiting on the user:** a Windows log for the microphone that went fuzzy
+and cut out (CLEANUP, High; the command is there).
+
+**Built this session, unchecked live:** the update notice waits for the
+platform's files ([Updates](PLAN-NOTES.md#updates-and-about)); Escape closes
+Settings and dialogs; device pickers in Settings → Audio; per-member volume
+by right-click ([Record](PLAN-NOTES.md#per-member-volume)); screen shares
+sized to the frame (no side bars); left sidebar 250 px.
+
+**Next, in order:**
+
+1. Push `dev`, let CI build Windows (first Windows build of both
+   `vendor/webrtc-sys` patches), and tag a pre-release for live checks:
+   AppImage-to-AppImage update with the Wayland fix, the Windows update.
+2. RNNoise web half (above), then the playback compressor (item 8).
+3. CLEANUP's High items, backups first (data loss on upgrade).
+4. Appear offline (item 11), then music, then game activity (item 4).
+5. Live checks: Unraid routes, Linux/web/Windows clients, the packaged
+   1080p30 baseline. [Server](../CHECKLIST.md#server-and-docker),
+   [clients](../CHECKLIST.md#web-and-linux-clients),
+   [Windows](../CHECKLIST.md#windows-x64)
+6. Windows NVENC on a real share (`ACCORDANCE_DEBUG_ENCODE=1`, expect
+   `h264_nvenc, CUDA scaling`) and the fallback without NVIDIA.
    [Record](PLAN-NOTES.md#windows-nvenc)
+
+**Urgent updater status:** released in `v0.1.5`. Open: a clean
+AppImage handoff from a build with the Wayland fix, the Windows update, a
+tray notice and web reload. See [Updates and About](#updates-and-about-urgent).
 
 Close CLEANUP's High items before promoting out of pre-release.
 
@@ -152,20 +159,19 @@ The order of remaining work after the urgent updater is open.
    on the web (audio element volume; boosting would need a Web Audio path),
    saved per server on this device. Voices only, not share audio.
    [Record](PLAN-NOTES.md#per-member-volume)
-8. **Compressor.** Evens out loud and quiet voices. Open: on the
-   microphone before sending (WebRTC's AGC2 and limiter in the audio
-   processing module, one switch in Audio) or on playback per member.
+8. **Compressor, on playback** (decided 2026-12-04). Evens out loud and
+   quiet members and limits the per-member boost so 200 % does not clip;
+   one switch in Audio. Not on the microphone.
 9. **GIF picker.** Let users search a GIF provider such as GIPHY from the chat
    composer and send a selected GIF inline in a text channel or DM.
 10. **Noise cancellation (RNNoise), desktop and web together** (decided
-    2026-12-04). The current switch drives WebRTC's noise suppression, which
-    removes steady noise only. RNNoise (`nnnoiseless` 0.5, pure-Rust BSD port
-    of Xiph's library) removes keyboards, fans, traffic and background chatter
-    from the microphone before sending. Desktop: a closure behind the
-    `webrtc-sys` capture post-processing beside the noise gate (480-sample
-    frames at 48 kHz, WebRTC's own 10 ms block). Web: the same crate built to
-    a small WASM module run in an AudioWorklet before the noise gate. Not
-    speech isolation: other people near the mic still come through.
+    2026-12-04). **Desktop built, untested live:** `nnnoiseless` runs in
+    WebRTC's capture processor before the noise gate, switched live by the
+    renamed "Noise cancellation" switch (which also keeps WebRTC's
+    suppression, from the next join). **Web next:** the same crate as a small
+    WASM module in an AudioWorklet before the gate. Not speech isolation:
+    voices near the mic still come through.
+    [Record](PLAN-NOTES.md#rnnoise-noise-cancellation)
 11. **Appear offline.** A status choice (Online / Appear offline) by the
     member's avatar: others see them as Offline and with no activity;
     they still see themselves, marked "Invisible". Server: a per-account flag
@@ -264,6 +270,11 @@ From the 2026-12-02 review; an answer becomes a decision.
 
 ## Status log
 
+- 2026-12-04: Built RNNoise noise cancellation on the desktop (renamed
+  switch, applies live): removes low rumble almost entirely in a synthetic
+  test, keeps about 60 % of plain white noise. Not heard on a real
+  microphone yet; web half next. Compressor decided: on playback.
+  [Record](PLAN-NOTES.md#rnnoise-noise-cancellation)
 - 2026-12-04: Screen shares no longer sit in a wider black box: the Blitz
   canvas takes the frame's shape, and the web `<video>` sizes itself (the
   sender never padded). Unchecked live. Voice isolation is wired through on
@@ -287,10 +298,4 @@ From the 2026-12-02 review; an answer becomes a decision.
 - 2026-12-04: Planned, at the user's request: a voice "Commander" (item 6 in
   Requested features) that a moderator or owner selects and who ducks the
   rest of the room while talking. Nothing built.
-- 2026-12-04: Released the updater and About page in `v0.1.5`: tag
-  versions for client and server, GitHub check every 6 h, notice with Update
-  now, Later and Skip, SHA-256-checked install for the Windows installer and
-  AppImage. Replaced and relaunched the AppImage on Omarchy. Clean shutdown
-  of the outgoing AppImage and the Windows update are pending.
-  [Record](PLAN-NOTES.md#updates-and-about)
 Older: [PLAN-NOTES](PLAN-NOTES.md#earlier-status).

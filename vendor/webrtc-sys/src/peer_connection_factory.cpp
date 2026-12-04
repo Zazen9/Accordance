@@ -53,12 +53,17 @@ namespace livekit_ffi {
 namespace {
 
 // WebRTC runs this on its capture thread after echo and noise processing.
+// Accordance: the denoiser (RNNoise, in Rust) runs first when enabled, so the
+// level and the gate see the cleaned signal. RNNoise takes 480-sample frames
+// at 48 kHz, which is WebRTC's 10 ms block at that rate; other rates skip it.
 class MicrophoneNoiseGate final : public webrtc::CustomProcessing {
  public:
-  explicit MicrophoneNoiseGate(std::shared_ptr<MicrophoneGateState> state)
-      : state_(std::move(state)) {}
+  MicrophoneNoiseGate(std::shared_ptr<MicrophoneGateState> state,
+                      std::shared_ptr<rust::Box<MicrophoneDenoiser>> denoiser)
+      : state_(std::move(state)), denoiser_(std::move(denoiser)) {}
 
   void Initialize(int sample_rate_hz, int /* num_channels */) override {
+    sample_rate_hz_ = sample_rate_hz;
     hold_frames_ = sample_rate_hz * 150 / 1000;
     attack_step_ = 1000.0f / (sample_rate_hz * 5);
     release_step_ = 1000.0f / (sample_rate_hz * 40);
@@ -70,6 +75,15 @@ class MicrophoneNoiseGate final : public webrtc::CustomProcessing {
     const size_t frames = audio->num_frames();
     const size_t channels = audio->num_channels();
     auto samples = audio->channels();
+
+    if (denoiser_ && state_->denoise.load(std::memory_order_relaxed) &&
+        sample_rate_hz_ == 48000 && frames == 480) {
+      for (size_t channel = 0; channel < channels; ++channel) {
+        (*denoiser_)->process(channel,
+                              rust::Slice<float>(samples[channel], frames));
+      }
+    }
+
     float energy = 0.0f;
     for (size_t channel = 0; channel < channels; ++channel) {
       for (size_t frame = 0; frame < frames; ++frame) {
@@ -110,6 +124,8 @@ class MicrophoneNoiseGate final : public webrtc::CustomProcessing {
 
  private:
   std::shared_ptr<MicrophoneGateState> state_;
+  std::shared_ptr<rust::Box<MicrophoneDenoiser>> denoiser_;
+  int sample_rate_hz_ = 0;
   int hold_frames_ = 0;
   int remaining_hold_ = 0;
   float attack_step_ = 0.0f;
@@ -267,7 +283,8 @@ PeerConnectionFactory::PeerConnectionFactory(
   if (microphone_.meter) {
     microphone_gate_ = std::make_shared<MicrophoneGateState>();
     audio_processing->SetCapturePostProcessing(
-        std::make_unique<MicrophoneNoiseGate>(microphone_gate_));
+        std::make_unique<MicrophoneNoiseGate>(microphone_gate_,
+                                              microphone_.denoiser));
   }
   dependencies.audio_processing_builder = std::move(audio_processing);
 
@@ -397,18 +414,28 @@ void PeerConnectionFactory::set_microphone_gate(float power) const {
   }
 }
 
+void PeerConnectionFactory::set_microphone_denoise(bool enabled) const {
+  if (microphone_gate_) {
+    microphone_gate_->denoise.store(enabled, std::memory_order_relaxed);
+  }
+}
+
 float PeerConnectionFactory::microphone_input_power() const {
   return microphone_gate_ ? microphone_gate_->input_power.load(std::memory_order_relaxed)
                           : 0.0f;
 }
 
 std::shared_ptr<PeerConnectionFactory>
-create_peer_connection_factory_with_microphone(bool echo_cancellation,
-                                               bool noise_suppression,
-                                               float gate_power) {
+create_peer_connection_factory_with_microphone(
+    bool echo_cancellation,
+    bool noise_suppression,
+    float gate_power,
+    rust::Box<MicrophoneDenoiser> denoiser) {
   auto factory = std::make_shared<PeerConnectionFactory>(
       RtcRuntime::create(), false, false,
-      MicrophoneProcessing{echo_cancellation, noise_suppression, true});
+      MicrophoneProcessing{
+          echo_cancellation, noise_suppression, true,
+          std::make_shared<rust::Box<MicrophoneDenoiser>>(std::move(denoiser))});
   factory->set_microphone_gate(gate_power);
   return factory;
 }

@@ -149,6 +149,8 @@ pub struct MicrophoneSettings {
     pub noise_gate: bool,
     pub gate_threshold_dbfs: i32,
     pub echo_cancellation: bool,
+    /// "Noise cancellation" in Settings (the saved name predates it): WebRTC's or the
+    /// browser's noise suppression, and on the desktop RNNoise, which follows live
     pub voice_isolation: bool,
 }
 

@@ -34,10 +34,13 @@ class PeerConnectionFactory;
 class AudioDeviceController;
 class PeerConnectionObserverWrapper;
 class VideoEncoderFactory;
+struct MicrophoneDenoiser;
 std::shared_ptr<PeerConnectionFactory>
-create_peer_connection_factory_with_microphone(bool echo_cancellation,
-                                               bool noise_suppression,
-                                               float gate_power);
+create_peer_connection_factory_with_microphone(
+    bool echo_cancellation,
+    bool noise_suppression,
+    float gate_power,
+    rust::Box<MicrophoneDenoiser> denoiser);
 }  // namespace livekit_ffi
 #include "webrtc-sys/src/peer_connection_factory.rs.h"
 
@@ -53,11 +56,16 @@ struct MicrophoneProcessing {
   bool echo_cancellation = true;
   bool noise_suppression = true;
   bool meter = false;
+  // Accordance: a Rust denoiser run on the capture thread before the gate;
+  // shared only to hand it from the factory to its capture processor
+  std::shared_ptr<rust::Box<MicrophoneDenoiser>> denoiser;
 };
 
 struct MicrophoneGateState {
   std::atomic<float> input_power{0.0f};
   std::atomic<float> threshold_power{0.0f};
+  // Accordance: whether the denoiser runs; changed live
+  std::atomic<bool> denoise{false};
 };
 
 class PeerConnectionFactory {
@@ -101,6 +109,7 @@ class PeerConnectionFactory {
   std::shared_ptr<AudioDeviceController> audio_device() const;
   bool zero_playout_delay_enabled() const;
   void set_microphone_gate(float power) const;
+  void set_microphone_denoise(bool enabled) const;
   float microphone_input_power() const;
 
  private:
