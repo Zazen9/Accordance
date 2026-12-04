@@ -193,7 +193,7 @@ Not started; order after the urgent updater is open.
 
 ## Deferred product work
 
-- **Client parity:** server already supports edits, reactions, pins, threads,
+- **Client parity:** server already supports edits, pins, threads,
   search, mentions, typing, unreads; client lacks them, plus link previews and
   workspace shortcuts to Appearance, audio devices and share quality. Also:
   priority speaker (one moderator-assigned member per room, others ducked),
@@ -230,6 +230,9 @@ From the 2026-12-02 review; an answer becomes a decision.
   feature): synthetic 1080p30 median link delay 33 ms, as on Linux. Installer
   ships FFmpeg's DLLs (15.9 → 63.6 MB). Real share pending.
   [Record](PLAN-NOTES.md#windows-nvenc)
+- 2026-12-04: Text chat supports message reactions and server emoji selection.
+  Emoji settings support multi-image uploads and an OpenMoji starter pack.
+  [Record](PLAN-NOTES.md#message-reactions-and-emoji-uploads)
 - 2026-12-04: Released `v0.1.2` (`cb9d296`) as pre-release: x64/ARM64
   AppImages, Windows installer, website ZIP; checksums verify. Docker runs on
   Unraid; recovery rehearsed. `main` CI fails Clippy (fixed on `linux`).

@@ -3,6 +3,57 @@
 Evidence cited by [PLAN.md](PLAN.md). Finished records are condensed; full
 text is in git history.
 
+## Wayland tray quit
+
+2026-12-04. Three x64 AppImage core dumps on Omarchy showed Mesa EGL calling
+into Wayland during exit. Dioxus keeps a renderer clone outside its event loop,
+and wgpu's EGL backend borrows the loop's display. The Blitz launch now retains
+an owned Wayland display handle until Dioxus returns.
+
+- `cargo check --locked --offline -p app --no-default-features --features "native vaapi"`
+  and the corresponding `cargo build ... --bin accordance` passed.
+- The locally repacked x64 AppImage exited with status 0 on two native Wayland
+  tray quits and one XWayland tray quit through the desktop D-Bus menu endpoint.
+  A default-backend `WAYLAND_DEBUG=client` trace showed Mesa EGL tearing down.
+- Forcing `WGPU_BACKEND=gl` hit a Vello shader initialization panic before quit.
+  ARM64 and the release packaging workflow were not exercised.
+
+## Attachment preview spacing
+
+2026-12-04. Attachment previews stack below the file controls, and timeline
+children keep their content height inside the scroll area. A headless Chromium
+fixture using the shared stylesheet verified that 82 px placeholders cleared
+the next message and day divider at 180, 340 and 720 px chat widths.
+The packaged Blitz client and live Unraid avatar files were not checked.
+
+## Message reactions and emoji uploads
+
+2026-12-04. Text chat uses the existing reaction mutation and message update
+subscription. The server emoji picker returns the same catalog included at
+join and requires an authenticated session with `REACT_TO_MESSAGES`. The
+server still checks channel access before any reaction write. The management
+catalog and emoji uploads retain `MANAGE_EMOJIS`.
+
+Emoji settings accept up to 20 images per selection, bounded to 5 MiB per
+image and 20 MiB total. The bundled OpenMoji starter pack contains eight
+unmodified CC BY-SA 4.0 PNGs and skips names already present on the server.
+The default Member role keeps its existing permissions.
+
+- `cargo test --locked --offline -p accordance-api -p server` passed 60 tests,
+  including the reaction catalog permission and custom reaction toggle test.
+- `cargo check --locked --offline -p app --no-default-features --features native` passed.
+- `cargo check --locked --offline -p app --target wasm32-unknown-unknown --no-default-features --features web` passed.
+
+Packaged-client interaction, a live upload and a multi-client reaction session
+were not checked.
+
+## Storage filesystem metrics
+
+2026-12-04. The server queries the configured storage path directly with
+`statvfs`. The previous device-name filter could skip a userspace filesystem
+and report an unrelated mount. `cargo check --locked -p server` passed.
+Live Unraid storage was not checked.
+
 ## Compact chat previews
 
 2026-12-04. Chat presents image attachments and server-provided link metadata

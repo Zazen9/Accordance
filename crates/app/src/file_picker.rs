@@ -114,60 +114,93 @@ pub fn FilePicker(
     on_pick: EventHandler<Result<PickedFile, String>>,
     children: Element,
 ) -> Element {
+    rsx! {
+        FilesPicker {
+            class, title, kind, max_bytes, disabled,
+            max_files: 1,
+            on_pick: move |result: Result<Vec<PickedFile>, String>| {
+                on_pick.call(result.map(|mut files| files.remove(0)));
+            },
+            {children}
+        }
+    }
+}
+
+/// Reads at most 20 MiB across a selection. A failed read leaves the selection unsubmitted.
+#[component]
+pub fn FilesPicker(
+    class: &'static str,
+    title: &'static str,
+    kind: FileKind,
+    max_bytes: u64,
+    max_files: usize,
+    disabled: bool,
+    on_pick: EventHandler<Result<Vec<PickedFile>, String>>,
+    children: Element,
+) -> Element {
+    let mut picking = use_signal(|| false);
+    let unavailable = disabled || picking();
+    let total_limit = if max_files == 1 {
+        max_bytes
+    } else {
+        20 * 1024 * 1024
+    };
     #[cfg(feature = "native")]
     {
         let pick = move |_| {
-            if disabled {
+            if disabled || *picking.peek() {
                 return;
             }
+            picking.set(true);
 
             spawn(async move {
                 let mut dialog = rfd::AsyncFileDialog::new().set_title(title);
-
                 if !kind.extensions.is_empty() {
                     dialog = dialog.add_filter(kind.label, kind.extensions);
                 }
-
-                // dismissing the dialog is not an error
-                let Some(handle) = dialog.pick_file().await else {
-                    return;
+                let handles = if max_files == 1 {
+                    dialog.pick_file().await.map(|file| vec![file])
+                } else {
+                    dialog.pick_files().await
                 };
-                let name = handle.file_name();
-                let path = existing_path(handle.path());
+                if let Some(handles) = handles.filter(|files| !files.is_empty()) {
+                    let paths: Vec<_> = handles
+                        .iter()
+                        .map(|file| (file.file_name(), file.path().to_owned()))
+                        .collect();
+                    let result = tokio::task::spawn_blocking(move || {
+                        use std::io::Read;
 
-                // read here rather than with `FileHandle::read`, which unwraps I/O errors
-                // and takes the whole app down when the portal's path cannot be opened
-                let read = tokio::task::spawn_blocking(move || {
-                    let size = std::fs::metadata(&path)?.len();
-
-                    if size > max_bytes {
-                        return Ok(None);
-                    }
-
-                    std::fs::read(&path).map(Some)
-                })
-                .await;
-
-                match read {
-                    Ok(Ok(Some(bytes))) => on_pick.call(Ok(PickedFile { name, bytes })),
-                    Ok(Ok(None)) => on_pick.call(Err(too_large(max_bytes))),
-                    Ok(Err(error)) => on_pick.call(Err(format!(
-                        "Could not read {}: {error}",
-                        handle.path().display()
-                    ))),
-                    Err(_) => on_pick.call(Err("Could not read the file.".into())),
+                        check_count(paths.len(), max_files)?;
+                        let mut used = 0;
+                        let mut files = Vec::new();
+                        for (name, path) in paths {
+                            let limit = max_bytes.min(total_limit - used);
+                            let mut bytes = Vec::new();
+                            let read = std::fs::File::open(existing_path(&path))
+                                .and_then(|file| file.take(limit + 1).read_to_end(&mut bytes));
+                            read.map_err(|error| format!("Could not read {name}: {error}"))?;
+                            check_size(&name, bytes.len() as u64, used, max_bytes, total_limit)?;
+                            used += bytes.len() as u64;
+                            files.push(PickedFile { name, bytes });
+                        }
+                        Ok(files)
+                    })
+                    .await;
+                    picking.set(false);
+                    on_pick.call(
+                        result.unwrap_or_else(|_| Err("Could not read the selection.".into())),
+                    );
+                } else {
+                    picking.set(false);
                 }
             });
         };
 
         rsx! {
             button {
-                r#type: "button",
-                class,
-                title,
-                aria_label: title,
-                disabled,
-                onclick: pick,
+                r#type: "button", class, title, aria_label: title,
+                disabled: unavailable, onclick: pick,
                 {children}
             }
         }
@@ -175,9 +208,7 @@ pub fn FilePicker(
 
     #[cfg(not(feature = "native"))]
     {
-        // a new input after each pick, so choosing the same file again still fires
         let mut version = use_signal(|| 0_u64);
-
         rsx! {
             label { class, title,
                 {children}
@@ -186,33 +217,68 @@ pub fn FilePicker(
                     key: "{version}",
                     r#type: "file",
                     accept: kind.mime_types,
-                    disabled,
+                    multiple: (max_files > 1).then_some(true),
+                    disabled: unavailable,
                     onchange: move |event| {
-                        let Some(file) = event.files().into_iter().next() else {
-                            return;
-                        };
-
-                        version += 1;
-
-                        if file.size() > max_bytes {
-                            on_pick.call(Err(too_large(max_bytes)));
+                        if disabled || *picking.peek() {
                             return;
                         }
-
+                        let files = event.files();
+                        if files.is_empty() {
+                            return;
+                        }
+                        version += 1;
+                        picking.set(true);
                         spawn(async move {
-                            match file.read_bytes().await {
-                                Ok(bytes) => on_pick.call(Ok(PickedFile {
-                                    name: file.name(),
-                                    bytes: bytes.to_vec(),
-                                })),
-                                Err(_) => on_pick.call(Err("Could not read the file.".into())),
-                            }
+                            let result = async {
+                                check_count(files.len(), max_files)?;
+                                let mut used = 0;
+                                let mut picked = Vec::new();
+                                for file in files {
+                                    let name = file.name();
+                                    check_size(&name, file.size(), used, max_bytes, total_limit)?;
+                                    let bytes = file.read_bytes().await
+                                        .map_err(|_| format!("Could not read {name}."))?;
+                                    check_size(&name, bytes.len() as u64, used, max_bytes, total_limit)?;
+                                    used += bytes.len() as u64;
+                                    picked.push(PickedFile { name, bytes: bytes.to_vec() });
+                                }
+                                Ok(picked)
+                            }.await;
+                            picking.set(false);
+                            on_pick.call(result);
                         });
                     },
                 }
             }
         }
     }
+}
+
+fn check_count(count: usize, limit: usize) -> Result<(), String> {
+    if count > limit {
+        return Err(format!("Choose up to {limit} files at a time."));
+    }
+    Ok(())
+}
+
+fn check_size(
+    name: &str,
+    size: u64,
+    used: u64,
+    file_limit: u64,
+    total_limit: u64,
+) -> Result<(), String> {
+    if size > file_limit {
+        return Err(format!("{name}: {}", too_large(file_limit)));
+    }
+    if size > total_limit - used {
+        return Err(format!(
+            "Choose up to {} MiB in total.",
+            total_limit / (1024 * 1024)
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

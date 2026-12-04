@@ -42,6 +42,10 @@ pub fn Chat(
     let mut deletion = use_signal(|| None::<Deletion>);
     let mut deleting = use_signal(|| false);
     let mut delete_error = use_signal(|| None::<String>);
+    let can_react = connection.server.can("REACT_TO_MESSAGES");
+    let mut reaction_picker = use_signal(|| None::<i64>);
+    let mut reaction_busy = use_signal(|| false);
+    let mut reaction_error = use_signal(|| None::<String>);
     let selected_preview = use_signal(|| None::<String>);
 
     // "Today" becomes "Yesterday" at midnight while the chat stays open
@@ -226,6 +230,25 @@ pub fn Chat(
         format!("Message #{channel_name}")
     };
 
+    let react = use_callback({
+        let session = connection.session.clone();
+        move |(message_id, emoji): (i64, String)| {
+            if *reaction_busy.peek() {
+                return;
+            }
+            reaction_picker.set(None);
+            reaction_error.set(None);
+            reaction_busy.set(true);
+            let session = session.clone();
+            spawn(async move {
+                if let Err(error) = session.toggle_reaction(message_id, &emoji).await {
+                    reaction_error.set(Some(error.to_string()));
+                }
+                reaction_busy.set(false);
+            });
+        }
+    });
+
     let delete_session = connection.session.clone();
     rsx! {
         div { class: "chat", style: preferences.read().chat_style(),
@@ -285,6 +308,15 @@ pub fn Chat(
                                             strong { "{author}" }
                                             span { class: "message-meta",
                                                 time { "{sent.label(today())}" }
+                                                if can_react {
+                                                    button {
+                                                        class: "icon-button reaction-add", r#type: "button",
+                                                        aria_label: "Add reaction", title: "Add reaction",
+                                                        disabled: reaction_busy(),
+                                                        onclick: move |_| reaction_picker.set(Some(message_id)),
+                                                        Svg { icon: Icon::Smile, size: 16 }
+                                                    }
+                                                }
                                                 if can_delete {
                                                     span { class: "meta-dot", aria_hidden: "true", "·" }
                                                     button { class: "meta-link", r#type: "button", disabled: deleting(),
@@ -308,11 +340,46 @@ pub fn Chat(
                                                 on_delete: move |id| deletion.set(Some(Deletion::Attachment(id))),
                                             }
                                         }
+                                        if !message.reactions.is_empty() {
+                                            div { class: "message-reactions", aria_label: "Reactions",
+                                                for (emoji, (count, mine, file)) in grouped_reactions(message, connection.server.own_user_id) {
+                                                    {
+                                                        let label = format!("{emoji}, {count} reactions");
+                                                        let display = reaction_label(emoji);
+                                                        let value = emoji.to_owned();
+                                                        let url = file.map(|file| connection.session.message_file_url(file));
+                                                        rsx! {
+                                                            button {
+                                                                key: "{emoji}", r#type: "button",
+                                                                class: if mine { "reaction-button selected" } else { "reaction-button" },
+                                                                aria_label: "{label}", title: "{label}", aria_pressed: mine,
+                                                                disabled: !can_react || reaction_busy(),
+                                                                onclick: move |_| react.call((message_id, value.clone())),
+                                                                if let Some(url) = url {
+                                                                    img { src: "{url}", alt: "{display}" }
+                                                                } else {
+                                                                    span { "{display}" }
+                                                                }
+                                                                span { "{count}" }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
+                }
+            }
+            if let Some(message_id) = reaction_picker() {
+                ReactionPicker {
+                    key: "{message_id}",
+                    connection: connection.clone(),
+                    on_close: move |_| reaction_picker.set(None),
+                    on_pick: move |emoji| react.call((message_id, emoji)),
                 }
             }
             div { class: "composer", role: "form",
@@ -428,6 +495,111 @@ pub fn Chat(
             }
             if let Some(message) = send_error() {
                 p { class: "error composer-error", role: "alert", "{message}" }
+            }
+            if let Some(message) = reaction_error() {
+                p { class: "error composer-error", role: "alert", "{message}" }
+            }
+        }
+    }
+}
+
+fn grouped_reactions(
+    message: &Message,
+    own_id: i64,
+) -> BTreeMap<&str, (usize, bool, Option<&MessageFile>)> {
+    let mut groups = BTreeMap::new();
+    for reaction in &message.reactions {
+        let (count, mine, file) = groups
+            .entry(reaction.emoji.as_str())
+            .or_insert((0, false, None));
+        *count += 1;
+        *mine |= reaction.user_id == Some(own_id);
+        if file.is_none() {
+            *file = reaction.file.as_ref();
+        }
+    }
+    groups
+}
+
+fn reaction_label(emoji: &str) -> String {
+    if emoji.is_ascii() {
+        format!(":{emoji}:")
+    } else {
+        emoji.to_owned()
+    }
+}
+
+const QUICK_REACTIONS: &[(&str, &str)] = &[
+    ("👍", "Thumbs up"),
+    ("👎", "Thumbs down"),
+    ("❤️", "Heart"),
+    ("😂", "Laugh"),
+    ("🎉", "Celebrate"),
+    ("👀", "Eyes"),
+    ("🔥", "Fire"),
+    ("🤔", "Thinking"),
+];
+
+#[component]
+fn ReactionPicker(
+    connection: Connection,
+    on_close: EventHandler<()>,
+    on_pick: EventHandler<String>,
+) -> Element {
+    let session = connection.session.clone();
+    let catalog = use_resource(move || {
+        let session = session.clone();
+        async move {
+            let mut emojis = session.reaction_emojis().await?;
+            emojis.sort_by(|a, b| a.name.cmp(&b.name));
+            Ok::<_, accordance_api::Error>(emojis)
+        }
+    });
+    let mut search = use_signal(String::new);
+    let filter = search.read().trim().to_lowercase();
+    let catalog = catalog.read();
+    rsx! {
+        crate::server::Modal { title: "Add reaction", on_close,
+            div { class: "message-reactions",
+                for &(emoji, label) in QUICK_REACTIONS {
+                    button {
+                        key: "{emoji}", class: "reaction-button", r#type: "button",
+                        title: label, aria_label: label,
+                        onclick: move |_| on_pick.call(emoji.to_owned()),
+                        "{emoji}"
+                    }
+                }
+            }
+            match catalog.as_ref() {
+                Some(Ok(emojis)) if !emojis.is_empty() => rsx! {
+                    label { class: "field",
+                        "Server emojis"
+                        input {
+                            r#type: "search", placeholder: "Filter server emojis", value: "{search}",
+                            oninput: move |event| search.set(event.value()),
+                        }
+                    }
+                    div { class: "message-reactions reaction-catalog",
+                        for emoji in emojis.iter().filter(|emoji| emoji.name.contains(&filter)) {
+                            {
+                                let name = emoji.name.clone();
+                                let label = reaction_label(&name);
+                                let url = connection.session.message_file_url(&emoji.file);
+                                rsx! {
+                                    button {
+                                        key: "{emoji.id}", class: "reaction-button", r#type: "button",
+                                        title: "{label}", aria_label: "{label}",
+                                        onclick: move |_| on_pick.call(name.clone()),
+                                        img { src: "{url}", alt: "{label}", loading: "lazy" }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                Some(Err(_)) => rsx! { p { class: "secondary", "Could not load server emojis." } },
+                None => rsx! { p { class: "secondary", role: "status", "Loading server emojis…" } },
+                _ => rsx! {},
             }
         }
     }

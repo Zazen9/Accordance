@@ -268,11 +268,13 @@ fn main() {
         #[cfg(any(target_os = "linux", windows))]
         tray::start();
 
-        dioxus_native::launch_cfg(
-            App,
-            Vec::new(),
-            vec![Box::new(Config::new().with_window_attributes(window))],
-        );
+        blitz_shell::with_display_lifetime(|| {
+            dioxus_native::launch_cfg(
+                App,
+                Vec::new(),
+                vec![Box::new(Config::new().with_window_attributes(window))],
+            );
+        });
     }
 
     #[cfg(any(

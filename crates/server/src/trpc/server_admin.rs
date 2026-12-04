@@ -8,7 +8,7 @@ use crate::{
 };
 use serde_json::{Map, Value, json};
 use sqlx::Row;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 type Result<T> = std::result::Result<T, TrpcError>;
 
@@ -121,10 +121,7 @@ async fn used_file_quota(state: &AppState) -> Result<i64> {
     Ok(used.unwrap_or(0))
 }
 
-/// `getDiskMetrics` (`utils/metrics.ts`). The reference lists file systems through
-/// systeminformation (`df -lkPTx squashfs`, keeping device-backed lines) and picks the
-/// longest mount containing the data path, or else the first one listed. The same rule
-/// runs here over `/proc/self/mounts`, with `statvfs` sizes in whole KiB as `df -k` gives
+/// `getDiskMetrics` reports filesystem sizes in whole KiB, expressed as bytes.
 async fn disk_metrics(state: &AppState) -> Result<Value> {
     // the disk the uploaded files are on
     let (total, used) = disk_usage(&state.paths.storage).unwrap_or((0, 0));
@@ -137,58 +134,13 @@ async fn disk_metrics(state: &AppState) -> Result<Value> {
 }
 
 fn disk_usage(data: &Path) -> Option<(i64, i64)> {
-    let mounts = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();
-    let mount = disk_mount(&mounts, data).unwrap_or_else(|| data.to_path_buf());
-    let stat = rustix::fs::statvfs(&mount).ok()?;
+    let stat = rustix::fs::statvfs(data).ok()?;
     let fragment = stat.f_frsize.max(1);
     let kib = |blocks: u64| -> i64 { (blocks.saturating_mul(fragment) / 1024 * 1024) as i64 };
     Some((
         kib(stat.f_blocks),
         kib(stat.f_blocks.saturating_sub(stat.f_bfree)),
     ))
-}
-
-/// the mount `getDiskForDataPath` would choose from a mount table
-fn disk_mount(mounts: &str, data: &Path) -> Option<PathBuf> {
-    let disks: Vec<PathBuf> = mounts
-        .lines()
-        .filter_map(|line| {
-            let mut fields = line.split(' ');
-            let source = fields.next()?;
-            let target = fields.next()?;
-            let kind = fields.next()?;
-            (source.starts_with('/') && kind != "squashfs").then(|| PathBuf::from(unescape(target)))
-        })
-        .collect();
-
-    disks
-        .iter()
-        .filter(|mount| data.starts_with(mount))
-        .max_by_key(|mount| mount.as_os_str().len())
-        .or_else(|| disks.first())
-        .cloned()
-}
-
-/// mount table paths escape space, tab, newline and backslash as octal (`\040`)
-fn unescape(field: &str) -> String {
-    let bytes = field.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'\\'
-            && i + 3 < bytes.len()
-            && let Some(code) = std::str::from_utf8(&bytes[i + 1..i + 4])
-                .ok()
-                .and_then(|digits| u8::from_str_radix(digits, 8).ok())
-        {
-            out.push(code);
-            i += 4;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// `getStorageUsageByPlugin` (`db/queries/files.ts`)
@@ -217,39 +169,4 @@ async fn plugin_storage(state: &AppState) -> Result<Value> {
             })
             .collect(),
     ))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const MOUNTS: &str = "proc /proc proc rw 0 0
-overlay / overlay rw 0 0
-/dev/nvme0n1p2 /home btrfs rw 0 0
-tmpfs /tmp tmpfs rw 0 0
-/dev/loop0 /snap/core squashfs ro 0 0
-/dev/sdb1 /home/bun/.config/my\\040data ext4 rw 0 0
-/dev/sdc1 /home/bun/.config btrfs rw 0 0
-";
-
-    #[test]
-    fn picks_the_longest_device_mount_containing_the_data_path() {
-        let pick = |path: &str| disk_mount(MOUNTS, Path::new(path)).unwrap();
-        assert_eq!(
-            pick("/home/bun/.config/accordance"),
-            Path::new("/home/bun/.config")
-        );
-        assert_eq!(
-            pick("/home/bun/.config/my data/x"),
-            Path::new("/home/bun/.config/my data")
-        );
-        assert_eq!(pick("/home/bruce/data"), Path::new("/home"));
-        // tmpfs, overlay and squashfs are not listed: the first device mount is used
-        assert_eq!(pick("/tmp/data"), Path::new("/home"));
-        assert_eq!(pick("/snap/core/data"), Path::new("/home"));
-        assert_eq!(
-            disk_mount("overlay / overlay rw 0 0", Path::new("/data")),
-            None
-        );
-    }
 }

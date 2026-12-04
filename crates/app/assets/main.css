@@ -589,7 +589,7 @@ input[type="password"] {
 
 .workspace {
   display: grid;
-  grid-template-columns: fit-content(20%) minmax(0, 1fr) minmax(170px, 220px);
+  grid-template-columns: 200px minmax(0, 1fr) minmax(170px, 220px);
   /* an explicit row: Blitz sizes an implicit `auto` row to its content instead of
      stretching it to the grid's height, which left the sidebar and main pane short */
   grid-template-rows: minmax(0, 1fr);
@@ -620,7 +620,7 @@ input[type="password"] {
 .members-actions {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
   gap: 4px;
   margin-bottom: 10px;
 }
@@ -661,7 +661,7 @@ button.members-toggle {
 
 @media (max-width: 960px) {
   .workspace {
-    grid-template-columns: fit-content(20%) minmax(0, 1fr);
+    grid-template-columns: 200px minmax(0, 1fr);
   }
 
   button.members-toggle {
@@ -968,6 +968,10 @@ button.members-toggle {
 }
 
 /* Blitz includes Dioxus's comment placeholders in flex gaps. Space visible siblings. */
+.timeline > * {
+  flex-shrink: 0;
+}
+
 .timeline > * + * {
   margin-top: 22px;
 }
@@ -1031,6 +1035,44 @@ button.meta-link:hover:not(:disabled) {
   color: var(--text);
   border-color: transparent;
   text-decoration: underline;
+}
+
+.message-meta .reaction-add {
+  width: 28px;
+  height: 28px;
+  align-self: center;
+}
+
+.message-reactions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.reaction-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 32px;
+  min-height: 30px;
+  padding: 3px 7px;
+}
+
+.reaction-button.selected {
+  border-color: var(--accent);
+  background: var(--panel);
+}
+
+.reaction-button img {
+  width: 20px;
+  height: 20px;
+  object-fit: contain;
+}
+
+.reaction-catalog {
+  max-height: 240px;
+  overflow-y: auto;
 }
 
 /* between messages sent on different days */
@@ -2241,15 +2283,15 @@ button.primary,
 
 .message-attachment {
   display: flex;
+  flex-direction: column;
+  align-items: flex-start;
   min-width: 0;
   max-width: 100%;
-  flex-wrap: wrap;
-  align-items: center;
   gap: 0.5rem;
 }
 
 .attachment-preview-frame {
-  flex-basis: 100%;
+  width: 100%;
   min-width: 0;
 }
 
@@ -2314,7 +2356,6 @@ button.attachment-action {
 }
 
 .attachment-row {
-  flex-basis: 100%;
   gap: 2px;
 }
 

@@ -410,6 +410,18 @@ impl Session {
         self.client.subscribe("messages.onDelete", NO_INPUT)
     }
 
+    pub async fn toggle_reaction(&self, message_id: i64, emoji: &str) -> Result<(), Error> {
+        self.mutation_without_output(
+            "messages.toggleReaction",
+            Some(json!({ "messageId": message_id, "emoji": emoji })),
+        )
+        .await
+    }
+
+    pub async fn reaction_emojis(&self) -> Result<Vec<EmojiDetails>, Error> {
+        self.client.query("emojis.getForReactions", NO_INPUT).await
+    }
+
     pub async fn delete_message(&self, id: i64) -> Result<(), Error> {
         self.mutation_without_output("messages.delete", Some(json!({ "messageId": id })))
             .await
