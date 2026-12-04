@@ -1,19 +1,17 @@
 # accordance-rs
 
-Rust rebuild of Accordance. The reference implementation is `../accordance`.
+Rust rebuild of Accordance. The TypeScript reference is `../accordance`.
 
-**Read `docs/PLAN.md` before starting any work.** It holds the goal, decisions, current
-phase, scope and risks.
+**Read `docs/PLAN.md` before starting any work**, then check whether its
+in-progress step actually took effect. **Follow `AGENTS.md`** for engineering
+rules.
 
-**Follow `AGENTS.md` for project-wide performance, portability, build-efficiency, and
-resumability guidelines.** Keep changing status and detailed technical findings in
-`docs/PLAN.md`, not in `AGENTS.md`.
+**Keep `docs/PLAN.md` current in the same change.** A decision, scope change,
+answered question or finished step updates the plan and adds a status-log
+line. After every completed step, "Immediate next steps" must say what is in
+progress, what partly happened, and what to do next: a session can end at any
+moment.
 
-**Keep `docs/PLAN.md` current.** Any change that makes a decision, changes scope, starts or
-finishes a phase, or answers an open question must update the plan in the same change and
-add a line to its status log. See the "Keeping this plan current" section there.
-
-**Keep "Immediate next steps" in `docs/PLAN.md` current after every completed step.**
-A session can end at any moment (usage limits, crashes), so the list must always say what
-is in progress, what partly happened, and what to do next. Start each session by reading
-it and checking whether the in-progress step actually took effect.
+Where things live: acceptance checks in `CHECKLIST.md`, defects in
+`CLEANUP.md`, evidence in `docs/PLAN-NOTES.md`. Do not read `docs/archive/`
+unless the task needs history.

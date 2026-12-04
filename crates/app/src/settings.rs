@@ -1,7 +1,7 @@
 //! The Settings view (`docs/design/archsage-sapphire-voice-settings.png`): a settings
 //! list beside the page it opens, in place of the main pane. The Server group holds the
 //! administration pages, each shown only to members with the permission it needs.
-//! Pages arrive in slices (docs/PLAN.md, "Admin screens"); Overview is the first.
+//! Overview is the first page.
 
 use crate::{
     Connection,

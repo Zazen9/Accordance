@@ -1,5 +1,5 @@
 //! The Accordance server in Rust. Its tRPC procedures, HTTP routes and SQLite database
-//! began as those of the TypeScript server, which "reference" means in this code. See `docs/PLAN.md`, "Immediate next steps", S1–S6.
+//! began as those of the TypeScript server, which "reference" means in this code. See `docs/PLAN.md`.
 
 mod activity_log;
 mod auth;

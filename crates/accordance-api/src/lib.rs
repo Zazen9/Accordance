@@ -40,7 +40,7 @@ impl ServerUrl {
             http: address.to_owned(),
         };
 
-        // every hop is encrypted (docs/PLAN.md, slice F): unencrypted HTTP only to the
+        // every hop is encrypted (docs/PLAN.md, "Network and privacy"): unencrypted HTTP only to the
         // user's own machine or network
         if url.unencrypted() && !is_local_host(url.host()) {
             return Err("servers on the internet need https://".into());

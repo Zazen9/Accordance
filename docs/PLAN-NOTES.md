@@ -1,8 +1,7 @@
 # Plan notes
 
-Evidence and measurements moved out of [PLAN.md](PLAN.md) on 2026-12-04.
-The operating plan stays the resume point. This file is the record those
-steps cite.
+The evidence that [PLAN.md](PLAN.md) cites. A record whose checks have all
+passed collapses to a few lines; its full text stays in git.
 
 ## Linux release publish
 
@@ -27,8 +26,11 @@ capture of that Wayland window. XWayland already showed normal spacing above
 the first message. Publishing needs working GitHub credentials. SSH access
 returned `Permission denied (publickey)`.
 
-Spacing reproduction, artifact path, and checksum:
-[Handover](HANDOVER.md#linux-chat-spacing).
+Chat spacing: Blitz counted Dioxus comment placeholders in the timeline's
+flex gap, so the stylesheet now spaces adjacent elements. Headless Blitz top
+padding went from 156 to 24 CSS px, with 22 px between messages. In the
+packaged XWayland capture the first avatar began 36 physical px below the
+header divider.
 
 ## Attachment sessions
 
@@ -65,8 +67,8 @@ viewing client stayed signed in and the fixture message disappeared. The web
 bundle used Dioxus CLI 0.7.10 and
 `dx build --package app --platform web --no-default-features --features web --locked`.
 
-Session commands and the Unraid HTTPS follow-up are in
-[Handover](HANDOVER.md).
+The Unraid HTTPS follow-up is in the
+[checklist](../CHECKLIST.md#server-and-docker).
 
 ## Account deletion and startup refusal
 
@@ -82,8 +84,8 @@ event updates the member list.
 Startup cleanup on a copied disposable SQLite database and storage fixture
 removed the legacy account, message, and disk file. Both unrelated fixture
 accounts remained. Open-DM removal and a repeat against copied Unraid volumes
-are still open. Procedure and commands:
-[Handover](HANDOVER.md#permanent-account-deletion).
+are still open. Code: [removal RPC](../crates/server/src/trpc/accounts.rs),
+[database purge](../crates/server/src/db/account_deletion.rs).
 
 Startup errors distinguish credential rejection from outages (fixed
 2026-12-02). A later change added a 10-second WebSocket sign-in deadline and
@@ -175,10 +177,62 @@ The server sends a WebSocket ping after 30 s idle and closes after another
 10 s without an incoming frame. Proxy drops, graceful close, two sessions,
 and reconnect racing cleanup have not been tested.
 
+## Linux desktop tray and microphone
+
+2026-12-03. With a tray host, **X** hides the window on X11 or minimizes it on
+Wayland and the call keeps running; the menu has **Show** and **Quit**. On
+Plasma XWayland the extracted AppImage restored twice and exited cleanly from
+the tray menu, and without a tray host **X** exited cleanly. The noise gate
+threshold runs −72 to 0 dBFS, and the meter reads after processing and before
+the gate. `mic_stress` passed all 16 join and mute combinations on a PipeWire
+virtual mic: with the gate closed the meter read 0.0437 RMS and the listener
+0.0000; lowering the threshold restored 0.0575. Voice dock buttons are 44×44
+px with 24 px icons.
+
+## Windows bring-up
+
+2026-12-03, Windows 11 Pro 10.0.26200, RTX 3070 Ti laptop.
+
+- Toolchain: Rust 1.100.1 MSVC, VS Build Tools 17.14 (MSVC 14.44, SDK
+  10.0.26100), Python 3.12.10, NSIS 3.13. Without Python, `stylo` fails with
+  "Can't find python". Without `crt-static`, linking fails with LNK2038.
+- The debug app joined voice and sent 798 packets. Receiving audio is
+  unverified. The user confirmed the window looks right.
+- `windows_probe` listed H.264 for sending. A release build captured 90 frames
+  in 3 s at 2560×1440. The first enumerated window gave 1×1 frames, so the
+  picker must skip or explain unusable windows. Share did nothing until the
+  first screen was picked by default.
+- The speaking light now reads the microphone directly and polls every 30 ms;
+  the user confirmed it keeps up. Blitz swapped `cover` and `contain` on large
+  voice backgrounds; fixed, not yet seen in the app.
+- Scripted tray test passed (close, Show, Quit, Explorer restart message).
+  Silent NSIS install, reinstall and uninstall passed on the development PC;
+  install and uninstall stop with code 2 while the app runs. The unsigned
+  installer is 15.8 MB.
+- On GitHub, Windows checks passed on `main` (`3fcca2f`) and the installer
+  workflow passed for `v0.1.0`, including its install test. Attaching the
+  installer to a release has not run yet.
+
 ## Earlier status
 
-Condensed from the plan on 2026-12-04. Entries above expand the items that
-still have open checks.
+Status-log entries rotated out of the plan. Older history:
+`git show 01886e4ada6c0caffbaddb49b29a810df523a666:docs/PLAN.md`. The
+2026-12-02 review suggestions are in
+[archive](archive/2026-12-02-suggestions.md).
+
+- 2026-12-04: Condensed the plan; measurements moved here.
+- 2026-12-03: Account deletion is permanent on both removal routes, including
+  legacy `wipe: false`. Startup purge passed on copied synthetic data. Chat
+  spacing fix measured 24 px top padding. WebSocket sign-in deadline is 60 s.
+  [Record](#account-deletion-and-startup-refusal)
+- 2026-12-03: Release-upload job added for Linux x64, ARM64, and checksums.
+  `v0.1.0` failed on the tray-icon path (`52d78fc6`).
+  [Record](#linux-release-publish) · [Windows](#windows-bring-up)
+- 2026-12-03: Mediasoup transport-drop deadlock, named ICE resolution, and
+  Firefox audio cleanup fixed locally (`dc9a26a`).
+  [Record](#voice-connectivity-evidence)
+- 2026-12-03: On `2268163`, a disposable SQLite snapshot passed integrity and
+  foreign-key checks and the restored copy upgraded from migration 44 to 45.
 
 - 2026-12-03: Made attachment signing mandatory, removed the unsigned option,
   scoped attachment signatures separately from public assets, and checked

@@ -6,7 +6,7 @@ name: Publish Rust Server Docker Image
 # tags below.
 #
 # - run by hand: the tag chosen (rust-server-dev by default; dev once the Rust server
-#   replaces the reference image, docs/PLAN.md S6)
+#   replaces the reference image)
 # - a pushed v* tag (v1.2.3): 1.2.3 and latest
 
 on:

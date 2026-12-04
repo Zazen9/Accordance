@@ -1,5 +1,5 @@
 //! Scheduled jobs (`crons/`). Only the orphaned file cleanup is ported; metrics sampling
-//! and rollup are deferred (see `docs/PLAN.md`, S4.D).
+//! and rollup are deferred (`docs/PLAN.md`, "Deferred product work").
 
 use crate::{db::now_millis, files, state::AppState};
 use std::{
