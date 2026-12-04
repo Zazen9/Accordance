@@ -99,6 +99,37 @@ impl AppState {
     }
 }
 
+#[cfg(test)]
+pub(crate) async fn test_state() -> AppState {
+    use crate::config::{ServerConfig, WebRtcConfig};
+
+    let pool = crate::db::memory().await;
+    let dir = std::env::temp_dir().join(format!("accordance-test-{}", uuid::Uuid::now_v7()));
+    let port = std::net::UdpSocket::bind("0.0.0.0:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let config = Config {
+        server: ServerConfig {
+            host: String::new(),
+            port: 0,
+            backup_database: false,
+            trusted_proxies: Vec::new(),
+            rate_limiters_enabled: false,
+            allow_insecure_http: false,
+        },
+        web_rtc: WebRtcConfig {
+            port,
+            max_bitrate: 1_000_000,
+            announced_address: "127.0.0.1".into(),
+            internal_announced_address: None,
+        },
+    };
+    let paths = Paths::with_storage(dir.clone(), dir);
+    AppState::new(pool, config, paths).await.unwrap()
+}
+
 /// signed-in WebSocket connections per user (`userSockets` in `utils/wss.ts`); a user is
 /// online while they have at least one. Each connection keeps the sender of its outgoing
 /// queue, so the server can close a user's connections (`disconnectUser`)

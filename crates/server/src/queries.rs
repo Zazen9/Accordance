@@ -83,7 +83,13 @@ pub async fn get_user_by_token(state: &AppState, token: &str) -> Result<Option<U
     let Some(claims) = crate::auth::verify_token(&state.secret, token) else {
         return Ok(None);
     };
+    get_user_by_claims(state, claims).await
+}
 
+pub async fn get_user_by_claims(
+    state: &AppState,
+    claims: crate::auth::Claims,
+) -> Result<Option<User>> {
     let Some(user) = get_user_by_id(&state.pool, claims.user_id).await? else {
         return Ok(None);
     };

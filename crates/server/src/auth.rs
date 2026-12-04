@@ -38,12 +38,21 @@ pub struct Claims {
 }
 
 pub fn sign_token(secret: &str, user_id: i64, token_version: i64) -> Result<String, String> {
+    sign_token_for(secret, user_id, token_version, TOKEN_LIFETIME_SECONDS)
+}
+
+pub fn sign_token_for(
+    secret: &str,
+    user_id: i64,
+    token_version: i64,
+    lifetime: i64,
+) -> Result<String, String> {
     let iat = crate::db::now_millis() / 1000;
     let claims = Claims {
         user_id,
         token_version,
         iat,
-        exp: iat + TOKEN_LIFETIME_SECONDS,
+        exp: iat + lifetime,
     };
 
     jsonwebtoken::encode(

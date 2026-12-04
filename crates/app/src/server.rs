@@ -1561,7 +1561,7 @@ fn EditDisplayName(
 
 /// a dialog over the workspace; Escape or the close button dismisses it
 #[component]
-fn Modal(title: &'static str, on_close: EventHandler<()>, children: Element) -> Element {
+pub(crate) fn Modal(title: &'static str, on_close: EventHandler<()>, children: Element) -> Element {
     rsx! {
         div {
             class: "backdrop",

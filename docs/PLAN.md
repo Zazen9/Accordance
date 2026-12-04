@@ -38,7 +38,8 @@ needed. Normal build, release, and recovery should work from the Rust checkout.
    its **Direct Cargo build diagnostics**. Record the tag and artifact hashes.
    The failed `v0.1.0` run used `52d78fc6`, which predates the upload job and
    the Linux tray icon path fix. Dispatch from a new tag containing both
-   changes and the chat spacing fix. The local x64 candidate opened on
+   changes, the chat spacing fix, and the session-based attachment changes.
+   Local tag `v0.1.2` predates the attachment work. The earlier x64 candidate opened on
    XWayland and showed normal spacing above the first message. Compare
    the installed build's tag or hash, then verify the new release on
    native Wayland. [Handover](HANDOVER.md#linux-chat-spacing)
@@ -51,11 +52,12 @@ needed. Normal build, release, and recovery should work from the Rust checkout.
    currently deployed image tag and digest and the candidate being tested.
    [Docker recovery guide](../website/docs/clients/docker.md) · [Release findings](../CLEANUP.md#release-and-recovery)
 
-   Expiring signatures are mandatory for message attachments, including DMs
-   and existing uploads. Before widening public access, deploy the change on
-   a disposable Unraid instance and verify unsigned and expired downloads
-   are denied through NGINX. Purge any previously cached attachment responses
-   and keep signed query strings out of proxy logs.
+   Message attachments, including DMs and existing uploads, require a valid
+   account session and access to the originating conversation on every
+   request. On disposable Unraid, verify that NGINX denies anonymous requests
+   and legacy signed URLs, lets an authorized browser sign in, and preserves
+   authenticated video range requests. Purge cached attachment responses
+   before deploying and forward protected downloads to the Rust server.
 
    The WebSocket sign-in deadline is 60 seconds. Next, bound connections,
    queued responses, in-flight calls and subscriptions. On Unraid, verify that the
@@ -93,6 +95,16 @@ disposable one-message window to finish the spacing check. Publishing needs
 working GitHub credentials. Startup cleanup passed on copied synthetic data.
 Live shared-chat removal passed on packaged XWayland and in Chromium.
 Verify the open DM and repeat against copied Unraid volumes.
+For the attachment change, run the authenticated download and preview
+smoke test through the disposable HTTPS proxy. The Blitz renderer can
+preview images and opens shared videos in the authenticated browser.
+A headless Blitz render of the authenticated native fetch showed images at
+natural size and scaled down within 36 by 24 rem, matching Chromium. A
+uinput pointer click on the 00:22 debug XWayland build opened Preview and
+rendered the protected image (0 to 235307 solid-blue pixels). That binary
+predates the frame that keeps natural size, so the live image still stretched
+across the row. Natural size remains the headless measurement. In-window
+video playback on Blitz still needs a desktop playback path.
 
 ## Deployed server and client validation
 
@@ -274,6 +286,29 @@ tile mounted. Use comparable runs before accepting performance claims.
   Keep explicit release tags and documented backups for operator upgrades.
 
 ## Status log
+
+- 2026-12-04: A virtual pointer click on the debug XWayland window opened
+  Preview and rendered the protected blue image (0 to 235307 solid-blue
+  pixels). `xdotool` still cannot move the pointer under KWin. The binary
+  predates the preview-frame stylesheet, so the live image stretched across
+  the row; natural size remains the headless measurement.
+
+- 2026-12-04: Attachment previews no longer stretch small images to the
+  row. Blitz stretches block-level and flex-item images to their container,
+  so the preview now sits inline in a full-width frame. A headless Blitz
+  check through the native authenticated fetch measured 64×64, 540×302 and
+  90×360 for 64×64, 1600×900 and 300×1200 images. Chromium gave the same
+  sizes. Anonymous requests returned 401.
+
+- 2026-12-04: Replaced bearer links for shared files with authenticated,
+  permission-checked downloads. Browser sign-in issues a one-hour HttpOnly
+  attachment cookie with an independent signing scope. Added in-app image
+  preview, video preview on browser and WebView renderers, and live message
+  and attachment deletion for authors and members with message-management
+  permission, including the owner. The server regression covers copied
+  legacy links, revoked and expired credentials, private DM access and
+  authenticated byte ranges. Keep the upload directory behind the server
+  so a static or cached response cannot bypass the check.
 
 - 2026-12-04: Verified live deletion in open shared chat on the x64 AppImage
   under XWayland and in Chromium. After a second account submitted the admin

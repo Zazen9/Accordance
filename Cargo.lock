@@ -114,6 +114,7 @@ dependencies = [
 name = "accordance-api"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "futures",
  "gloo-net 0.8.0",
  "reqwest 0.13.5",

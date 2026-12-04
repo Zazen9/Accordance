@@ -2,6 +2,7 @@
 //! `/healthz`, `/info` and `/login`; uploads, `/public`, OIDC, the media proxy and the
 //! plugin routes follow in later phases.
 
+pub(crate) mod attachment_session;
 mod interface;
 pub(crate) mod login;
 
@@ -39,7 +40,17 @@ pub fn router(state: AppState) -> Router {
                 limit_http,
             )),
         )
-        .route("/public/{*path}", get(crate::files::public))
+        .route(
+            "/public/{*path}",
+            get(crate::files::public).merge(
+                post(attachment_session::login)
+                    .route_layer(middleware::from_fn_with_state(state.clone(), login::limit)),
+            ),
+        )
+        .route(
+            "/attachment-session",
+            post(attachment_session::exchange).delete(attachment_session::clear),
+        )
         .route(
             "/media-proxy",
             get(crate::media_preview::proxy).route_layer(middleware::from_fn_with_state(
@@ -100,7 +111,7 @@ const HSTS: &str = "max-age=31536000";
 /// `/healthz` answers either way, for uptime checks
 async fn transport_security(
     State(state): State<AppState>,
-    request: Request,
+    mut request: Request,
     next: Next,
 ) -> Response {
     let Some(ConnectInfo(peer)) = request
@@ -127,6 +138,9 @@ async fn transport_security(
         );
     }
 
+    request
+        .extensions_mut()
+        .insert(attachment_session::Secure(secure));
     let mut response = next.run(request).await;
     if secure {
         response.headers_mut().insert(
@@ -167,10 +181,9 @@ async fn common_headers(mut response: Response) -> Response {
         HeaderValue::from_static("nosniff"),
     );
     headers.insert("x-frame-options", HeaderValue::from_static("DENY"));
-    headers.insert(
-        "referrer-policy",
-        HeaderValue::from_static("strict-origin-when-cross-origin"),
-    );
+    headers
+        .entry("referrer-policy")
+        .or_insert(HeaderValue::from_static("strict-origin-when-cross-origin"));
     headers.insert("x-accordance-version", version.clone());
     headers.insert("x-sharkord-version", version);
     response

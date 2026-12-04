@@ -9,7 +9,9 @@ use crate::{
     local_time::LocalTime,
     sleep,
 };
-use accordance_api::types::{DELETED_USER_NAME, Message, MessageCursor, PublicUser, UserDeleted};
+use accordance_api::types::{
+    DELETED_USER_NAME, Message, MessageCursor, MessageDeleted, MessageFile, PublicUser, UserDeleted,
+};
 use dioxus::prelude::*;
 use std::{collections::BTreeMap, time::Duration};
 
@@ -36,6 +38,10 @@ pub fn Chat(
     let mut draft = use_signal(String::new);
     let mut file = use_signal(|| None::<PickedFile>);
     let mut sending = use_signal(|| false);
+    let mut deletion = use_signal(|| None::<Deletion>);
+    let mut deleting = use_signal(|| false);
+    let mut delete_error = use_signal(|| None::<String>);
+    let selected_preview = use_signal(|| None::<String>);
 
     // "Today" becomes "Yesterday" at midnight while the chat stays open
     let mut today = use_signal(|| LocalTime::now().day);
@@ -125,6 +131,46 @@ pub fn Chat(
     });
 
     let session = connection.session.clone();
+    use_future(move || {
+        let session = session.clone();
+        async move {
+            let Ok(mut events) = session.on_message_updated() else {
+                return;
+            };
+            while let Some(event) = events.next_as::<Message>().await {
+                if let Ok(message) = event
+                    && message.channel_id == channel_id
+                {
+                    if let Some(existing) =
+                        messages.write().get_mut(&(message.created_at, message.id))
+                    {
+                        *existing = message;
+                    }
+                }
+            }
+        }
+    });
+
+    let session = connection.session.clone();
+    use_future(move || {
+        let session = session.clone();
+        async move {
+            let Ok(mut events) = session.on_message_deleted() else {
+                return;
+            };
+            while let Some(event) = events.next_as::<MessageDeleted>().await {
+                if let Ok(event) = event
+                    && event.channel_id == channel_id
+                {
+                    messages
+                        .write()
+                        .retain(|_, message| message.id != event.message_id);
+                }
+            }
+        }
+    });
+
+    let session = connection.session.clone();
     // a click or Enter rather than the form's submit event, which Blitz does not deliver
     let mut submit = move || {
         let text = draft().trim().to_owned();
@@ -181,6 +227,7 @@ pub fn Chat(
         format!("Message #{channel_name}")
     };
 
+    let delete_session = connection.session.clone();
     rsx! {
         div { class: "chat",
             section { class: "timeline", aria_label: "Messages",
@@ -215,6 +262,9 @@ pub fn Chat(
                         let photo = member
                             .and_then(|member| member.avatar)
                             .map(|file| connection.session.message_file_url(&file));
+                        let can_delete = connection.server.own_user_id == message.user_id
+                            || connection.server.can("MANAGE_MESSAGES");
+                        let message_id = message.id;
                         rsx! {
                             Fragment { key: "{message.id}",
                                 if new_day {
@@ -235,17 +285,22 @@ pub fn Chat(
                                         div { class: "message-head",
                                             strong { "{author}" }
                                             time { "{sent.label(today())}" }
+                                            if can_delete {
+                                                button { class: "quiet", r#type: "button", disabled: deleting(),
+                                                    onclick: move |_| deletion.set(Some(Deletion::Message(message_id))),
+                                                    "Delete message"
+                                                }
+                                            }
                                         }
                                         p { "{plain_text(&message.content)}" }
                                         for attachment in &message.files {
-                                            a {
+                                            AttachmentCard {
                                                 key: "{attachment.name}",
-                                                class: "file-card",
-                                                href: connection.session.message_file_url(attachment),
-                                                target: "_blank",
-                                                rel: "noopener noreferrer",
-                                                Svg { icon: Icon::Paperclip, size: 22 }
-                                                span { "{attachment.original_name}" }
+                                                connection: connection.clone(),
+                                                file: attachment.clone(),
+                                                can_delete: can_delete && !deleting(),
+                                                selected_preview,
+                                                on_delete: move |id| deletion.set(Some(Deletion::Attachment(id))),
                                             }
                                         }
                                     }
@@ -315,6 +370,57 @@ pub fn Chat(
                     if sending() { "Sending…" } else { "Send" }
                 }
             }
+            if let Some(action) = deletion() {
+                crate::server::Modal {
+                    title: action.prompt(),
+                    on_close: move |_| {
+                        if !deleting() {
+                            deletion.set(None);
+                            delete_error.set(None);
+                        }
+                    },
+                    if let Some(error) = delete_error() {
+                        p { class: "error", role: "alert", "{error}" }
+                    }
+                    div { class: "dialog-actions",
+                        button {
+                            class: "danger-button", r#type: "button", disabled: deleting(),
+                            onclick: move |_| {
+                                let session = delete_session.clone();
+                                deleting.set(true);
+                                delete_error.set(None);
+                                spawn(async move {
+                                    let result = match action {
+                                        Deletion::Message(id) => session.delete_message(id).await,
+                                        Deletion::Attachment(id) => session.delete_attachment(id).await,
+                                    };
+                                    deleting.set(false);
+                                    match result {
+                                        Ok(()) => {
+                                            match action {
+                                                Deletion::Message(id) => messages.write().retain(|_, message| message.id != id),
+                                                Deletion::Attachment(id) => {
+                                                    for message in messages.write().values_mut() {
+                                                        message.files.retain(|file| file.id != Some(id));
+                                                    }
+                                                }
+                                            }
+                                            deletion.set(None);
+                                        }
+                                        Err(error) => delete_error.set(Some(error.to_string())),
+                                    }
+                                });
+                            },
+                            "Delete"
+                        }
+                        button { r#type: "button", disabled: deleting(),
+                            onclick: move |_| {
+                                deletion.set(None);
+                                delete_error.set(None);
+                            }, "Cancel" }
+                    }
+                }
+            }
             if let Some(message) = send_error() {
                 p { class: "error composer-error", role: "alert", "{message}" }
             }
@@ -363,4 +469,101 @@ fn plain_text(html: &str) -> String {
     }
     text.push_str(rest);
     html_escape::decode_html_entities(text.trim_end()).into_owned()
+}
+
+#[derive(Clone, Copy)]
+enum Deletion {
+    Message(i64),
+    Attachment(i64),
+}
+
+impl Deletion {
+    fn prompt(self) -> &'static str {
+        match self {
+            Self::Message(_) => "Delete this message and its attachments?",
+            Self::Attachment(_) => "Delete this attachment?",
+        }
+    }
+}
+
+#[component]
+fn AttachmentCard(
+    connection: Connection,
+    file: MessageFile,
+    can_delete: bool,
+    selected_preview: Signal<Option<String>>,
+    on_delete: EventHandler<i64>,
+) -> Element {
+    let url = connection.session.attachment_url(&file);
+    let expanded = selected_preview.read().as_deref() == Some(file.name.as_str());
+    let video = matches!(file.mime_type.as_deref(), Some("video/mp4" | "video/webm"));
+    let image = matches!(
+        file.mime_type.as_deref(),
+        Some("image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/avif")
+    );
+    let can_preview = image || (video && cfg!(any(target_arch = "wasm32", feature = "desktop")));
+
+    rsx! {
+        div { class: "message-attachment",
+            a {
+                class: "file-card",
+                href: "{url}", target: "_blank", rel: "noopener noreferrer",
+                Svg { icon: Icon::Paperclip, size: 22 }
+                span { "{file.original_name}" }
+            }
+            if can_preview {
+                button {
+                    class: "quiet", r#type: "button",
+                    aria_expanded: expanded,
+                    onclick: {
+                        let name = file.name.clone();
+                        move |_| selected_preview.set((!expanded).then(|| name.clone()))
+                    },
+                    if expanded { "Close preview" } else { "Preview" }
+                }
+            }
+            if let Some(id) = file.id.filter(|_| can_delete) {
+                button { class: "quiet", r#type: "button", onclick: move |_| on_delete.call(id),
+                    "Delete attachment"
+                }
+            }
+            if expanded {
+                // the frame takes the full row so the media keeps its own size
+                div { class: "attachment-preview-frame",
+                    AttachmentPreview { key: "{file.name}", connection, file, video }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn AttachmentPreview(connection: Connection, file: MessageFile, video: bool) -> Element {
+    let alt = file.original_name.clone();
+    let preview = use_resource(move || {
+        let session = connection.session.clone();
+        let file = file.clone();
+        async move {
+            #[cfg(target_arch = "wasm32")]
+            let result = session
+                .attachment_browser_session(true)
+                .await
+                .map(|_| session.attachment_url(&file));
+            #[cfg(not(target_arch = "wasm32"))]
+            let result = session.attachment_preview(&file).await;
+            result.map_err(|error| error.to_string())
+        }
+    });
+    match preview.read().as_ref() {
+        Some(Ok(src)) if video => rsx! {
+            video { class: "attachment-preview", src: "{src}", controls: true, playsinline: true,
+                preload: "metadata",
+            }
+        },
+        Some(Ok(src)) => rsx! {
+            img { class: "attachment-preview", src: "{src}", alt: "{alt}" }
+        },
+        Some(Err(error)) => rsx! { p { class: "error", role: "alert", "{error}" } },
+        None => rsx! { p { role: "status", "Loading preview…" } },
+    }
 }

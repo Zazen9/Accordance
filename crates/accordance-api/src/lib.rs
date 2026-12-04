@@ -390,6 +390,42 @@ impl Session {
         self.client.subscribe("messages.onNew", NO_INPUT)
     }
 
+    pub fn on_message_updated(&self) -> Result<Subscription, Error> {
+        self.client.subscribe("messages.onUpdate", NO_INPUT)
+    }
+
+    pub fn on_message_deleted(&self) -> Result<Subscription, Error> {
+        self.client.subscribe("messages.onDelete", NO_INPUT)
+    }
+
+    pub async fn delete_message(&self, id: i64) -> Result<(), Error> {
+        self.mutation_without_output("messages.delete", Some(json!({ "messageId": id })))
+            .await
+    }
+
+    pub async fn delete_attachment(&self, id: i64) -> Result<(), Error> {
+        self.mutation_without_output("files.delete", Some(json!({ "fileId": id })))
+            .await
+    }
+
+    /// Stable attachment address. Credentials travel in a separate HTTP header or cookie.
+    pub fn attachment_url(&self, file: &MessageFile) -> String {
+        self.server
+            .http(&format!("/public/{}", encode_component(&file.name)))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn attachment_preview(&self, file: &MessageFile) -> Result<String, LoginError> {
+        http::attachment_preview(&self.attachment_url(file), &self.token()).await
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub async fn attachment_browser_session(&self, token: bool) -> Result<(), LoginError> {
+        let url = self.server.http("/attachment-session");
+        let token = token.then(|| self.token());
+        http::attachment_browser_session(&url, token.as_deref()).await
+    }
+
     /// uploads a file for later use (a message attachment, a logo); returns its
     /// temporary id
     pub async fn upload_file(&self, name: &str, bytes: Vec<u8>) -> Result<String, LoginError> {

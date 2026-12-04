@@ -1,5 +1,53 @@
 # Accordance Rust handover
 
+## December 4 checkpoint — attachment sessions and deletion
+
+The attachment changes are on `linux`. Local tag `v0.1.2` at `71a1731`
+predates them. Shared attachments now require a valid account session and
+access to their channel or DM on every request. A separate browser sign-in
+issues a one-hour HttpOnly attachment cookie. The app has preview and delete
+controls. Authors and users with message-management permission, including
+the owner, can delete a message or an individual attachment.
+
+- All 46 server tests passed with loopback sockets available. The focused
+  regression covers old signed URLs, expired and revoked sessions, private
+  DM permissions and authenticated byte ranges.
+- Fresh Chromium and Linux Blitz builds succeeded. Chromium passed separate
+  browser sign-in, inline image and WebM previews, sender attachment deletion,
+  owner deletion, live updates and denial for an unrelated member.
+- Native Blitz displayed the attachment and Preview button under XWayland.
+  A virtual pointer click opened Preview and rendered the image, as explained
+  below. A headless Blitz render verified natural-size image layout.
+  In-window video playback on Blitz is still missing.
+  Shared videos open through the authenticated browser.
+
+Image previews now keep their natural size and scale down within 36 by
+24 rem. Blitz stretched the old flex-item image to the full row, so the
+preview sits inline in a full-width `.attachment-preview-frame`. The headless
+checker in the session scratchpad used `Session::attachment_preview` against a
+disposable server and rendered the expanded card with `main.css` through
+Blitz's CPU renderer. Blitz measured 64×64, 540×302 and 90×360 for 64×64,
+1600×900 and 300×1200 images. Headless Chromium gave 64×64, 540×304 and 90×360.
+Anonymous requests got 401. Native, WASM, `cargo fmt` and `git diff --check`
+passed.
+
+The old harness `/tmp/accordance-secure-files-native.sh` cannot pass on this
+KWin Wayland session because `xdotool mousemove` leaves the pointer where it
+was. A uinput pointer can. On the debug XWayland window
+`target/dx/accordance/debug/linux/app/accordance` (built 00:22), the pointer
+landed on **Preview** within 3 logical pixels. The control changed to
+**Close preview** and the protected image rendered: solid blue pixels went
+from 0 to 235307. That binary predates the preview frame in `main.css`, so
+the image still stretched across the row. The natural-size layout remains
+the headless result. A rebuild of the live window ran out of space on the
+15G tmpfs. Then verify anonymous denial, browser cookie security and video
+ranges through disposable Unraid HTTPS. The local Docker socket denied
+access to the current user. Purge older proxy or CDN attachment responses
+before rollout.
+[Reverse proxy checklist](REVERSE_PROXY.md#checklist)
+
+## December 3 checkpoint
+
 December 3, 2026. The local x64 AppImage contains the chat spacing fix and opened on Plasma XWayland. Permanent account deletion is implemented and tested on disposable server data. Both changes are in the working tree and still need release and deployment verification. [Project plan](PLAN.md)
 
 ## Resume from this checkout
@@ -51,7 +99,7 @@ git diff --check
 
 ## Deployment security
 
-The reported topology uses NGINX HTTPS and WSS on 443 with the Accordance HTTP port 4991 private. NGINX Stream forwards TCP and UDP 40000 for WebRTC. Before wider exposure, verify the deployed image digest and signed attachment behavior, purge cached attachment responses if applicable, and keep signed query strings out of logs. Signed links are usable by their holders until expiry. The WebSocket sign-in deadline is in the working tree. Connection and queue limits remain open. [Reverse proxy guide](REVERSE_PROXY.md) · [Deployment plan](PLAN.md#deployed-server-and-client-validation)
+The reported topology uses NGINX HTTPS and WSS on 443 with the Accordance HTTP port 4991 private. NGINX Stream forwards TCP and UDP 40000 for WebRTC. Before wider exposure, verify the deployed image digest, purge cached attachment responses, and check that attachment downloads through NGINX require a live session and access to the conversation. Keep legacy signed query strings out of logs. Connection and queue limits remain open. [Reverse proxy guide](REVERSE_PROXY.md) · [Deployment plan](PLAN.md#deployed-server-and-client-validation)
 
 ## Earlier desktop and media checkpoint
 

@@ -692,6 +692,27 @@ pub async fn remove_file(state: &AppState, file_id: i64) -> Result<(), sqlx::Err
     Ok(())
 }
 
+/// Retire a detached attachment and reserve its disk name until cleanup succeeds.
+pub async fn retire_attachment(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    file_id: i64,
+) -> Result<(), sqlx::Error> {
+    let name: Option<String> = sqlx::query_scalar(
+        "DELETE FROM files WHERE id = ?1
+         AND NOT EXISTS (SELECT 1 FROM message_files WHERE file_id = ?1) RETURNING name",
+    )
+    .bind(file_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    if let Some(name) = name {
+        sqlx::query("INSERT OR IGNORE INTO account_file_deletions (name) VALUES (?)")
+            .bind(name)
+            .execute(&mut **tx)
+            .await?;
+    }
+    Ok(())
+}
+
 /// `saveReplacementImage`: an image upload saved for an avatar, banner or logo; no file
 /// id clears it
 pub async fn save_replacement_image(
@@ -792,13 +813,44 @@ async fn serve_public(
         return Ok(json_error(StatusCode::NOT_FOUND, "File not found"));
     }
 
+    if attachment {
+        use crate::http::attachment_session;
+        let Some(user) = attachment_session::viewer(state, request.headers()).await? else {
+            return Ok(attachment_session::prompt(&name, false));
+        };
+        let channels: Vec<i64> = sqlx::query_scalar(
+            "SELECT DISTINCT m.channel_id FROM message_files mf
+             JOIN messages m ON m.id = mf.message_id WHERE mf.file_id = ?",
+        )
+        .bind(id)
+        .fetch_all(&state.pool)
+        .await?;
+        let mut allowed = false;
+        for channel in channels {
+            if permissions::assert_channel_access(state, channel, user.id)
+                .await
+                .is_ok()
+            {
+                allowed = true;
+                break;
+            }
+        }
+        if !allowed {
+            return Ok(json_error(
+                StatusCode::FORBIDDEN,
+                "You cannot view this attachment",
+            ));
+        }
+    }
+
     let settings = settings::get(state).await?;
     let flag = |key: &str| settings.get(key).and_then(Value::as_bool) == Some(true);
     let logo_id = settings.get("logoId").and_then(Value::as_i64);
 
-    let protected = attachment || (flag("storageSignedUrlsIncludeAssets") && Some(id) != logo_id);
+    let signed_asset = !attachment && flag("storageSignedUrlsIncludeAssets") && Some(id) != logo_id;
+    let protected = attachment || signed_asset;
 
-    if protected {
+    if signed_asset {
         let (Some(token), Some(expires)) = (query.get("accessToken"), query.get("expires")) else {
             return Ok(json_error(StatusCode::FORBIDDEN, "Forbidden"));
         };
@@ -806,7 +858,7 @@ async fn serve_public(
             return Ok(json_error(StatusCode::FORBIDDEN, "Forbidden"));
         };
 
-        let expected = settings::file_token(&state.secret, id, expires, attachment);
+        let expected = settings::file_token(&state.secret, id, expires);
 
         if now_millis() >= expires || !auth::safe_compare(&expected, token) {
             return Ok(json_error(StatusCode::FORBIDDEN, "Forbidden"));
@@ -898,6 +950,12 @@ async fn serve_public(
         header::CACHE_CONTROL,
         HeaderValue::from_static(cache_control),
     );
+    if attachment {
+        headers.insert(
+            "cross-origin-resource-policy",
+            HeaderValue::from_static("same-origin"),
+        );
+    }
     if protected {
         headers.insert(
             header::REFERRER_POLICY,

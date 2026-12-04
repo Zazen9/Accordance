@@ -236,12 +236,21 @@ pub struct Message {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MessageFile {
+    pub id: Option<i64>,
     pub name: String,
     pub original_name: String,
+    pub mime_type: Option<String>,
     #[serde(rename = "_accessToken")]
     pub access_token: Option<String>,
     #[serde(rename = "_accessTokenExpiresAt")]
     pub access_token_expires_at: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageDeleted {
+    pub message_id: i64,
+    pub channel_id: i64,
 }
 
 #[derive(Debug, Deserialize)]
