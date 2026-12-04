@@ -140,12 +140,10 @@ pub fn Chat(
             while let Some(event) = events.next_as::<Message>().await {
                 if let Ok(message) = event
                     && message.channel_id == channel_id
-                {
-                    if let Some(existing) =
+                    && let Some(existing) =
                         messages.write().get_mut(&(message.created_at, message.id))
-                    {
-                        *existing = message;
-                    }
+                {
+                    *existing = message;
                 }
             }
         }
