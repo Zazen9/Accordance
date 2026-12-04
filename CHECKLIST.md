@@ -1,10 +1,9 @@
 # Release acceptance checklist
 
-Open checks for the first release, by target. Each item passes when the
-behavior is seen on the packaged build against the Rust Docker image, with
-disposable accounts and data. Order and priority: [the plan](docs/PLAN.md).
-Evidence goes in [PLAN-NOTES](docs/PLAN-NOTES.md); remove an item once it
-passes and its record is linked from the plan's status log.
+Open first-release checks. An item passes when seen on the packaged build
+against the Rust Docker image, with disposable accounts and data. Priority:
+[the plan](docs/PLAN.md). Evidence goes in [PLAN-NOTES](docs/PLAN-NOTES.md);
+remove an item once it passes and the plan's status log links its record.
 
 ## Server and Docker
 

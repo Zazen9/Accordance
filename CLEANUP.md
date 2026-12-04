@@ -1,8 +1,8 @@
 # Accordance cleanup
 
-Open defects, most severe first within each area. Close the High items before
-calling a release ready. Remove an item once it is fixed and its record is
-linked from the plan's status log. Line links are as of `f427faf`.
+Open defects, most severe first per area. High items block a release.
+Remove an item once fixed and linked from the plan's status log. Line links
+as of `f427faf`.
 
 ## Release and recovery
 
