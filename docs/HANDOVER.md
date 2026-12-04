@@ -9,15 +9,20 @@ Wayland window with `DISPLAY` unset. The active-window capture selected a
 different Accordance window, so the Wayland spacing check is still open.
 The candidate server purged a legacy account, its message and its stored
 file at startup on a copied disposable database and storage fixture.
-Both unrelated fixture accounts remained. The Unraid volume check and
-two-client UI check remain open. GitHub SSH access returned
+Both unrelated fixture accounts remained. The x64 AppImage on XWayland and
+a fresh web build in Chromium each stayed signed in and removed a deleted
+member's message from open shared chat after a second account sent the admin
+request. The Unraid volume check and open DM check remain open. GitHub SSH access returned
 `Permission denied (publickey)`.
 
 1. Launch the local x64 AppImage below and confirm a channel with one message has normal top padding. Record the tag or hash of the Linux build that showed the gap. The packaged XWayland check passed, while the installed build reported by the user and native Wayland remain unverified.
 2. Test the server upgrade with copied Unraid database and upload volumes. Check that the legacy placeholder and its content disappear. Delete a disposable account while a second client is viewing shared chat or its DM. Verify that both desktop and web remove the account and its content from the open view.
 3. Review and commit the intended changes before tagging. For release assets, run **Linux AppImage** from a new tag containing the icon fix, the chat fix, and the release-upload workflow. A rerun of an old workflow uses the old commit. Confirm both architecture jobs pass and verify the release checksums. [Linux AppImage workflow](../.github/workflows/linux-appimage.yml)
 
-The checked-out branch is `linux` at `f11d014`, also the local tracking ref for `origin/linux`. The local tracking ref for `origin/main` is `7500666` and contains the tray icon fix `79fbc9c`. `f11d014` requires expiring signatures for message attachments. The working tree also contains the 60-second WebSocket sign-in deadline, client changes for live account removal, and plan updates. The new `crates/server/src/db/account_deletion.rs` file is untracked and belongs with the account deletion changes.
+The checked-out branch is `linux`. Commit `63876d7` includes chat spacing,
+permanent account removal and the 60-second WebSocket sign-in deadline. The
+local tracking ref for `origin/linux` is `f11d014`, which requires expiring
+signatures for message attachments. The tray icon fix `79fbc9c` is an ancestor.
 
 ## Linux chat spacing
 

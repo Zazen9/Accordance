@@ -1,6 +1,6 @@
 # Accordance in Rust
 
-Last updated 2026-12-03
+Last updated 2026-12-04
 
 ## Goal
 
@@ -90,8 +90,9 @@ baseline.
 
 The local x64 candidate reached native Wayland window creation. Capture the
 disposable one-message window to finish the spacing check. Publishing needs
-working GitHub credentials. Startup cleanup passed on copied synthetic data,
-and the Unraid volume and live client checks remain open.
+working GitHub credentials. Startup cleanup passed on copied synthetic data.
+Live shared-chat removal passed on packaged XWayland and in Chromium.
+Verify the open DM and repeat against copied Unraid volumes.
 
 ## Deployed server and client validation
 
@@ -273,6 +274,12 @@ tile mounted. Use comparable runs before accepting performance claims.
   Keep explicit release tags and documented backups for operator upgrades.
 
 ## Status log
+
+- 2026-12-04: Verified live deletion in open shared chat on the x64 AppImage
+  under XWayland and in Chromium. After a second account submitted the admin
+  removal, the viewing client stayed signed in and the fixture message
+  disappeared. The web bundle used Dioxus CLI 0.7.10 and
+  `dx build --package app --platform web --no-default-features --features web --locked`.
 
 - 2026-12-03: Reconfirmed the local x64 AppImage checksum and verified
   native Wayland window creation with X11 disabled. Started the server on
