@@ -52,7 +52,7 @@ impl Paths {
         Ok(paths)
     }
 
-    fn with_storage(data: PathBuf, storage: PathBuf) -> Self {
+    pub(crate) fn with_storage(data: PathBuf, storage: PathBuf) -> Self {
         Self {
             db: data.join("db.sqlite"),
             backups: data.join("backups"),

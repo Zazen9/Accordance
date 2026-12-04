@@ -7,8 +7,8 @@ Last updated: 2026-12-03
 
 ## Status
 
-The app builds and opens on Windows 11. Its log shows a connected voice call.
-Current step: **3, basics**.
+The app runs on Windows 11, and GitHub builds an unsigned installer. Most features still
+need testing by people. Current step: **6, test a real share**. Steps 3 to 5 are also open.
 
 ## What the app must do
 
@@ -98,7 +98,7 @@ Deploy the server fix from `dc9a26a` first. Without it, joins can hang.
 - [x] Pass the chosen source to `start_capture`
 - [x] Convert each BGRA frame to I420, respecting stride, and send the newest frame
 - [x] Mark the share live on its first frame
-- [ ] Turn on the Share button once this works
+- [x] Turn on the Share button (sharing itself is unconfirmed)
 - [ ] Test a browser viewer, closing the shared window, and repeat start and stop
 - [ ] Record frame rates, dropped frames, delay, CPU and memory
 
@@ -123,7 +123,8 @@ Deploy the server fix from `dc9a26a` first. Without it, joins can hang.
 
 ### 9. Automatic builds and release
 
-- [ ] Add Windows to GitHub Actions, for checks and the installer (written, not yet run)
+- [x] Add Windows to GitHub Actions, for checks and the installer
+- [x] Attach the installer to version-tag releases (not yet run on GitHub)
 - [ ] Set up signing
 - [ ] Update the website and README
 
@@ -135,6 +136,10 @@ Deploy the server fix from `dc9a26a` first. Without it, joins can hang.
 
 ## Log
 
+- 2026-12-03: The installer workflow runs on `v*` tags and attaches the installer and its
+  `.sha256` file to the release. Not yet run on GitHub.
+- 2026-12-03: On GitHub, the Windows client checks passed on `main` (`3fcca2f`) and the
+  installer workflow passed for tag `v0.1.0`, including its install and uninstall test.
 - 2026-12-03: Installed NSIS 3.13 and built the unsigned installer (15.8 MB). On the development
   PC, silent install, reinstall, starting from the Start menu and uninstall passed. Install and
   uninstall stop with code 2 while the app runs. Not tested: the visible installer pages, a

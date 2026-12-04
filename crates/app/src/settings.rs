@@ -8,6 +8,7 @@ use crate::{
     brand::{Branding, ServerEmblem},
     file_picker::{FilePicker, IMAGE, PickedFile},
     icons::{Icon, Svg},
+    server::SettingPicker,
 };
 use accordance_api::{
     AdminMember, GeneralSettings, Invite, MemberSession, NewInvite, OverrideTarget, RoleDetails,
@@ -238,7 +239,7 @@ fn AudioPage(voice: Signal<Option<Rc<voice_engine::Voice>>>) -> Element {
                 p { class: "secondary", "Saved on this device. Echo cancellation and voice isolation apply the next time you join voice." }
             }
             div { class: "settings-card switch-list",
-                AudioSwitch {
+                Switch {
                     label: "Noise gate",
                     help: "Silences the microphone when input drops below the threshold.",
                     checked: microphone.noise_gate,
@@ -257,7 +258,7 @@ fn AudioPage(voice: Signal<Option<Rc<voice_engine::Voice>>>) -> Element {
                 if supported.noise_gate {
                     NoiseGateThreshold { voice }
                 }
-                AudioSwitch {
+                Switch {
                     label: "Acoustic echo cancellation",
                     help: "Reduces sound from your speakers that feeds back into your microphone.",
                     checked: microphone.echo_cancellation,
@@ -268,7 +269,7 @@ fn AudioPage(voice: Signal<Option<Rc<voice_engine::Voice>>>) -> Element {
                         current.save();
                     },
                 }
-                AudioSwitch {
+                Switch {
                     label: "Voice isolation",
                     help: isolation_help,
                     checked: microphone.voice_isolation,
@@ -384,20 +385,24 @@ fn NoiseGateThreshold(voice: Signal<Option<Rc<voice_engine::Voice>>>) -> Element
     }
 }
 
+/// A yes/no choice as a button: checkboxes do not respond in the desktop renderer.
 #[component]
-fn AudioSwitch(
-    label: &'static str,
-    help: &'static str,
+pub(crate) fn Switch(
+    #[props(into)] label: String,
+    #[props(into, default)] help: String,
     checked: bool,
-    supported: bool,
+    #[props(default = true)] supported: bool,
+    /// without the padding of a row in a settings card
+    #[props(default)]
+    compact: bool,
     on_change: EventHandler<bool>,
 ) -> Element {
     rsx! {
         button {
-            class: "switch-row audio-switch",
+            class: if compact { "switch-row switch compact" } else { "switch-row switch" },
             r#type: "button",
             role: "switch",
-            aria_label: label,
+            aria_label: "{label}",
             aria_checked: checked,
             disabled: !supported,
             onclick: move |_| {
@@ -405,12 +410,14 @@ fn AudioSwitch(
                     on_change.call(!checked);
                 }
             },
-            span { class: "audio-switch-state", aria_hidden: "true",
+            span { class: "switch-state", aria_hidden: "true",
                 if checked { "On" } else { "Off" }
             }
             span { class: "switch-text",
-                strong { "{label}" }
-                small { class: "secondary", "{help}" }
+                if compact { span { "{label}" } } else { strong { "{label}" } }
+                if !help.is_empty() {
+                    small { class: "secondary", "{help}" }
+                }
                 if !supported && cfg!(target_arch = "wasm32") {
                     small { class: "secondary", "Unavailable in this browser" }
                 }
@@ -593,16 +600,12 @@ fn OverviewForm(
         }
         section { class: "settings-card switch-list",
             for (index, (key, label, help)) in SWITCHES.iter().enumerate() {
-                label { key: "{key}", class: "switch-row",
-                    input {
-                        r#type: "checkbox",
-                        checked: switches.read()[index].1,
-                        onchange: move |event| switches.write()[index].1 = event.checked(),
-                    }
-                    span { class: "switch-text",
-                        strong { "{label}" }
-                        small { class: "secondary", "{help}" }
-                    }
+                Switch {
+                    key: "{key}",
+                    label: *label,
+                    help: *help,
+                    checked: switches.read()[index].1,
+                    on_change: move |on| switches.write()[index].1 = on,
                 }
             }
         }
@@ -641,6 +644,14 @@ const EXPIRY_CHOICES: &[(&str, i64)] = &[
 ];
 
 const HOUR_MS: i64 = 3_600_000;
+
+/// (value, label) pairs for a `SettingPicker`
+fn number_choices(choices: &[(&str, i64)]) -> Vec<(String, String)> {
+    choices
+        .iter()
+        .map(|(label, value)| (value.to_string(), (*label).to_owned()))
+        .collect()
+}
 
 /// "expires in 3 days", "expired", or "never expires"
 fn expiry_text(expires_at: Option<i64>, now: i64) -> String {
@@ -841,34 +852,26 @@ fn NewInviteForm(
         section { class: "settings-card invite-form",
             h3 { "New invite" }
             div { class: "form-grid",
-                label { class: "field",
-                    "Uses"
-                    select {
-                        onchange: move |event| uses.set(event.value().parse().unwrap_or(0)),
-                        for (label, value) in USE_CHOICES.iter() {
-                            option { value: "{value}", selected: uses() == *value, "{label}" }
-                        }
-                    }
+                SettingPicker {
+                    label: "Uses",
+                    choices: number_choices(USE_CHOICES),
+                    current: uses().to_string(),
+                    on_change: move |value: String| uses.set(value.parse().unwrap_or(0)),
                 }
-                label { class: "field",
-                    "Expires after"
-                    select {
-                        onchange: move |event| hours.set(event.value().parse().unwrap_or(0)),
-                        for (label, value) in EXPIRY_CHOICES.iter() {
-                            option { value: "{value}", selected: hours() == *value, "{label}" }
-                        }
-                    }
+                SettingPicker {
+                    label: "Expires after",
+                    choices: number_choices(EXPIRY_CHOICES),
+                    current: hours().to_string(),
+                    on_change: move |value: String| hours.set(value.parse().unwrap_or(0)),
                 }
                 if !roles.is_empty() {
-                    label { class: "field",
-                        "Also give role"
-                        select {
-                            onchange: move |event| role.set(event.value().parse().ok()),
-                            option { value: "", selected: role().is_none(), "None" }
-                            for item in roles {
-                                option { value: "{item.id}", selected: role() == Some(item.id), "{item.name}" }
-                            }
-                        }
+                    SettingPicker {
+                        label: "Also give role",
+                        choices: std::iter::once((String::new(), "None".to_owned()))
+                            .chain(roles.iter().map(|item| (item.id.to_string(), item.name.clone())))
+                            .collect::<Vec<_>>(),
+                        current: role().map(|id| id.to_string()).unwrap_or_default(),
+                        on_change: move |value: String| role.set(value.parse().ok()),
                     }
                 }
                 label { class: "field",
@@ -1325,38 +1328,29 @@ fn RoleEditor(
                 section { key: "{title}", class: "settings-card switch-list",
                     h3 { class: "card-title", "{title}" }
                     for (permission, label, help) in list.iter() {
-                        label { key: "{permission}", class: "switch-row",
-                            input {
-                                r#type: "checkbox",
-                                checked: granted.read().iter().any(|held| held == permission),
-                                onchange: move |event| {
-                                    let mut list = granted.write();
-                                    list.retain(|held| held != permission);
-                                    if event.checked() {
-                                        list.push(permission.to_string());
-                                    }
-                                },
-                            }
-                            span { class: "switch-text",
-                                strong { "{label}" }
-                                small { class: "secondary", "{help}" }
-                            }
+                        Switch {
+                            key: "{permission}",
+                            label: *label,
+                            help: *help,
+                            checked: granted.read().iter().any(|held| held == permission),
+                            on_change: move |on| {
+                                let mut list = granted.write();
+                                list.retain(|held| held != permission);
+                                if on {
+                                    list.push(permission.to_string());
+                                }
+                            },
                         }
                     }
                 }
             }
         }
         section { class: "settings-card switch-list",
-            label { class: "switch-row",
-                input {
-                    r#type: "checkbox",
-                    checked: quota_on(),
-                    onchange: move |event| quota_on.set(event.checked()),
-                }
-                span { class: "switch-text",
-                    strong { "Own storage quota" }
-                    small { class: "secondary", "Give members of this role a different upload space than the server's." }
-                }
+            Switch {
+                label: "Own storage quota",
+                help: "Give members of this role a different upload space than the server's.",
+                checked: quota_on(),
+                on_change: move |on| quota_on.set(on),
             }
             if quota_on() {
                 label { class: "field quota-field",
@@ -1406,13 +1400,13 @@ fn RoleEditor(
             }
             if !others.is_empty() {
                 div { class: "add-member card-body",
-                    select {
-                        aria_label: "Member to add",
-                        onchange: move |event| adding.set(event.value().parse().ok()),
-                        option { value: "", selected: adding().is_none(), "Add a member…" }
-                        for member in others {
-                            option { value: "{member.id}", selected: adding() == Some(member.id), "{member.name}" }
-                        }
+                    SettingPicker {
+                        label: "Member to add",
+                        choices: std::iter::once((String::new(), "Add a member…".to_owned()))
+                            .chain(others.iter().map(|member| (member.id.to_string(), member.name.clone())))
+                            .collect::<Vec<_>>(),
+                        current: adding().map(|id| id.to_string()).unwrap_or_default(),
+                        on_change: move |value: String| adding.set(value.parse().ok()),
                     }
                     button {
                         class: "quiet",
@@ -1722,13 +1716,11 @@ fn MemberDetail(
             section { class: "settings-card invite-form",
                 h3 { "Remove account" }
                 p { class: "secondary", "Deletes the account. Their messages stay under a \"Deleted user\" name unless you delete them too." }
-                label { class: "check",
-                    input {
-                        r#type: "checkbox",
-                        checked: wipe(),
-                        onchange: move |event| wipe.set(event.checked()),
-                    }
-                    "Also delete their messages, files and reactions"
+                Switch {
+                    label: "Also delete their messages, files and reactions",
+                    checked: wipe(),
+                    compact: true,
+                    on_change: move |on| wipe.set(on),
                 }
                 div { class: "settings-actions role-danger",
                     button {
@@ -2495,34 +2487,28 @@ fn StorageForm(
                 for (_, key, label, help, kind) in STORAGE_FIELDS.iter().filter(|field| field.0 == group) {
                     match *kind {
                         StorageKind::Toggle => rsx! {
-                            label { key: "{key}", class: "switch-row",
-                                input {
-                                    r#type: "checkbox",
-                                    checked: values.read().get(key).map(String::as_str) == Some("true"),
-                                    onchange: move |event| {
-                                        values.write().insert(key, event.checked().to_string());
-                                    },
-                                }
-                                span { class: "switch-text",
-                                    strong { "{label}" }
-                                    small { class: "secondary", "{help}" }
-                                }
+                            Switch {
+                                key: "{key}",
+                                label: *label,
+                                help: *help,
+                                checked: values.read().get(key).map(String::as_str) == Some("true"),
+                                on_change: move |on: bool| {
+                                    values.write().insert(key, on.to_string());
+                                },
                             }
                         },
                         StorageKind::Choice(options) => rsx! {
-                            label { key: "{key}", class: "field storage-field",
-                                "{label}"
-                                select {
-                                    onchange: move |event| {
-                                        values.write().insert(key, event.value());
+                            div { key: "{key}", class: "storage-field",
+                                SettingPicker {
+                                    label: *label,
+                                    choices: options
+                                        .iter()
+                                        .map(|(value, text)| (value.to_string(), text.to_string()))
+                                        .collect::<Vec<_>>(),
+                                    current: values.read().get(key).cloned().unwrap_or_default(),
+                                    on_change: move |value: String| {
+                                        values.write().insert(key, value);
                                     },
-                                    for (value, text) in options.iter() {
-                                        option {
-                                            value: "{value}",
-                                            selected: values.read().get(key).map(String::as_str) == Some(*value),
-                                            "{text}"
-                                        }
-                                    }
                                 }
                             }
                         },
@@ -2839,13 +2825,16 @@ fn CategoryCard(
             }
             if can_channels {
                 div { class: "add-member card-body",
-                    select {
-                        aria_label: "New channel type",
-                        onchange: move |event| {
-                            new_kind.set(if event.value() == "VOICE" { ChannelType::Voice } else { ChannelType::Text });
+                    SettingPicker {
+                        label: "New channel type",
+                        choices: vec![
+                            ("TEXT".to_owned(), "Text".to_owned()),
+                            ("VOICE".to_owned(), "Voice".to_owned()),
+                        ],
+                        current: if new_kind() == ChannelType::Voice { "VOICE" } else { "TEXT" },
+                        on_change: move |value: String| {
+                            new_kind.set(if value == "VOICE" { ChannelType::Voice } else { ChannelType::Text });
                         },
-                        option { value: "TEXT", selected: new_kind() == ChannelType::Text, "Text" }
-                        option { value: "VOICE", selected: new_kind() == ChannelType::Voice, "Voice" }
                     }
                     input {
                         aria_label: "New channel name in {category.name}",
@@ -2967,13 +2956,11 @@ fn ChannelRow(
                             oninput: move |event| topic.set(event.value()),
                         }
                     }
-                    label { class: "check",
-                        input {
-                            r#type: "checkbox",
-                            checked: private(),
-                            onchange: move |event| private.set(event.checked()),
-                        }
-                        "Private: only roles and members given access see it"
+                    Switch {
+                        label: "Private: only roles and members given access see it",
+                        checked: private(),
+                        compact: true,
+                        on_change: move |on| private.set(on),
                     }
                 }
                 button { class: "quiet", onclick: move |_| editing.set(false), "Cancel" }
@@ -3186,16 +3173,25 @@ fn ChannelPermissionsEditor(
             }
         }
         section { class: "settings-card add-member card-body",
-            select {
-                aria_label: "Role or member to add",
-                onchange: move |event| adding.set(event.value()),
-                option { value: "", selected: adding.read().is_empty(), "Add a role or member…" }
-                for (id, name) in roles.iter().filter(|(id, _)| !targets.contains_key(&OverrideTarget::Role(**id))) {
-                    option { value: "role:{id}", "Role: {name}" }
-                }
-                for member in members.read().values().filter(|member| !targets.contains_key(&OverrideTarget::Member(member.id))) {
-                    option { value: "member:{member.id}", "{member.name}" }
-                }
+            SettingPicker {
+                label: "Role or member to add",
+                choices: std::iter::once((String::new(), "Add a role or member…".to_owned()))
+                    .chain(
+                        roles
+                            .iter()
+                            .filter(|(id, _)| !targets.contains_key(&OverrideTarget::Role(**id)))
+                            .map(|(id, name)| (format!("role:{id}"), format!("Role: {name}"))),
+                    )
+                    .chain(
+                        members
+                            .read()
+                            .values()
+                            .filter(|member| !targets.contains_key(&OverrideTarget::Member(member.id)))
+                            .map(|member| (format!("member:{}", member.id), member.name.clone())),
+                    )
+                    .collect::<Vec<_>>(),
+                current: adding(),
+                on_change: move |value: String| adding.set(value),
             }
             button { class: "quiet", disabled: adding.read().is_empty(), onclick: add,
                 Svg { icon: Icon::Plus }
@@ -3268,22 +3264,18 @@ fn OverrideCard(
             }
             div { class: "permission-grid card-body",
                 for (permission, label) in shown {
-                    label { key: "{permission}", class: "check",
-                        input {
-                            r#type: "checkbox",
-                            checked: granted.read().contains(&permission),
-                            onchange: {
-                                let permission = permission.clone();
-                                move |event: FormEvent| {
-                                    let mut list = granted.write();
-                                    list.retain(|held| *held != permission);
-                                    if event.checked() {
-                                        list.push(permission.clone());
-                                    }
-                                }
-                            },
-                        }
-                        "{label}"
+                    Switch {
+                        key: "{permission}",
+                        label,
+                        checked: granted.read().contains(&permission),
+                        compact: true,
+                        on_change: move |on| {
+                            let mut list = granted.write();
+                            list.retain(|held| *held != permission);
+                            if on {
+                                list.push(permission.clone());
+                            }
+                        },
                     }
                 }
             }
