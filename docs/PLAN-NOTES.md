@@ -3,6 +3,50 @@
 Evidence cited by [PLAN.md](PLAN.md). Finished records are condensed; full
 text is in git history.
 
+## Inline message editing
+
+2026-12-04. Authors can open the pencil beside the reaction button on an
+editable message. The floppy-disk icon saves and the X or Escape cancels.
+Failed saves keep the draft. The trash icon retains the existing message
+delete permissions and confirmation. Attachments stay in place while the
+text is edited.
+
+The client sends `messages.edit` with `messageId` and escaped HTML `content`
+using the same plain-text encoding as the composer. Editing rich content
+through this client saves the visible text in that format. The existing
+`messages.onUpdate` subscription applies the server's update.
+
+- `cargo test --locked --offline -p accordance-api --lib types::chat_tests`
+  passed against the reference chat fixture, including the `editable` flag.
+- `cargo check --locked --offline -p app --no-default-features --features "native vaapi"`
+  and `cargo check --locked --offline -p app --target wasm32-unknown-unknown --no-default-features --features web`
+  passed.
+- `cargo test --locked --offline -p blitz-dom -p app --no-default-features --features app/native --lib growing_textarea_wraps_caps_and_resets`
+  passed with native autofocus enabled.
+- Live handover check is still open. In an author and a second viewer session,
+  save a multiline edit, verify both timelines update and an existing
+  attachment remains, then verify cancel and confirmed delete. Check the
+  native editor's focus and the absence of an edit button for the viewer.
+  Windows and macOS builds were not run.
+
+## Chat composer wrapping
+
+2026-12-04. The composer wraps at the available width between its controls.
+The native Blitz textarea measures the wrapped editor layout. The browser
+uses a hidden sizing element with the same text metrics. Both cap the
+visible field at three lines.
+
+- `cargo test --locked --offline -p blitz-dom --lib` passed all seven tests,
+  including wrapping a long word, the height cap, wheel scrolling, thumb
+  dragging, and resetting the field.
+- `cargo check --locked --offline -p app --no-default-features --features "native vaapi"`
+  and `cargo check --locked --offline -p app --target wasm32-unknown-unknown --no-default-features --features web`
+  passed.
+- A headless Chromium layout check using the app CSS passed for one, two,
+  and three lines, a trailing newline, a long word at reduced width, and
+  resetting the field. Live chat in the native window and Windows/macOS
+  builds were not checked.
+
 ## TrueNAS SCALE Custom App
 
 2026-12-04. `docker compose -f docker/truenas.yaml config --format json`

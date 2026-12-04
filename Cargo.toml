@@ -42,6 +42,8 @@ web-sys = "0.3"
 # PATCHED.md). Remove when upstream does
 [patch.crates-io]
 blitz-paint = { path = "vendor/blitz-paint" }
+# Size the chat textarea from its wrapped native editor layout.
+blitz-dom = { path = "vendor/blitz-dom" }
 # vendor/blitz-shell lets the app see window events (remembering size and maximized)
 blitz-shell = { path = "vendor/blitz-shell" }
 # Expose WebRTC microphone processing on the existing native audio device path.

@@ -434,6 +434,14 @@ impl Session {
         self.client.query("emojis.getForReactions", NO_INPUT).await
     }
 
+    pub async fn edit_message(&self, message_id: i64, content: &str) -> Result<(), Error> {
+        self.mutation_without_output(
+            "messages.edit",
+            Some(json!({ "messageId": message_id, "content": content })),
+        )
+        .await
+    }
+
     pub async fn delete_message(&self, id: i64) -> Result<(), Error> {
         self.mutation_without_output("messages.delete", Some(json!({ "messageId": id })))
             .await

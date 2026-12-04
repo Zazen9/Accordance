@@ -1039,8 +1039,7 @@ button.members-toggle {
   gap: 0 6px;
 }
 
-.message-head time,
-.meta-dot {
+.message-head time {
   color: var(--secondary);
   font-size: 0.8rem;
 }
@@ -1063,7 +1062,7 @@ button.meta-link:hover:not(:disabled) {
   text-decoration: underline;
 }
 
-.message-meta .reaction-add {
+.message-meta .message-action {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1188,16 +1187,62 @@ button.meta-link:hover:not(:disabled) {
   min-width: 0;
 }
 
-.composer textarea {
-  width: 100%;
-  min-height: 38px;
-  max-height: 160px;
-  resize: vertical;
-  background: transparent;
-  border: 0;
-  padding: 8px 4px;
+.composer-editor {
+  position: relative;
+  min-width: 0;
 }
 
+.composer-editor textarea,
+.composer-sizer {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-height: calc(4.125em + 16px);
+  line-height: 1.375;
+  padding: 8px 8px 8px 4px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.composer-editor textarea {
+  display: block;
+  resize: none;
+  background: transparent;
+  border: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.composer-sizer {
+  visibility: hidden;
+  overflow: hidden;
+  scrollbar-gutter: stable;
+}
+
+.composer-sizer + textarea {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  scrollbar-gutter: stable;
+}
+
+.composer > button,
+.composer > .attach {
+  flex-shrink: 0;
+}
+
+.message-edit {
+  align-self: stretch;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.message-edit:focus-within {
+  border-color: var(--accent);
+}
+
+.message-edit textarea:focus-visible,
 .composer textarea:focus-visible {
   outline: none;
 }
@@ -2337,7 +2382,8 @@ button.primary,
 
 /* Keep chat typography independent of controls and server settings. */
 .chat-message-text,
-.composer textarea,
+.composer-editor textarea,
+.composer-sizer,
 .chat-font-preview {
   font-family: var(--chat-font, system-ui, sans-serif);
   font-size: var(--chat-size, 1rem);

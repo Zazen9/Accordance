@@ -256,6 +256,7 @@ pub struct Message {
     pub channel_id: i64,
     pub user_id: i64,
     pub content: String,
+    pub editable: Option<bool>,
     pub created_at: i64,
     pub parent_message_id: Option<i64>,
     pub files: Vec<MessageFile>,
@@ -429,13 +430,16 @@ mod chat_tests {
         assert_eq!(live.files[0].original_name, "fixture.txt");
         assert!(live.files[0].access_token.is_none());
         assert!(live.parent_message_id.is_none());
+        assert_eq!(live.editable, Some(true));
 
         let mut updated = fixture["onNew"].clone();
+        updated["editable"] = Value::Bool(false);
         updated["reactions"] = serde_json::json!([
             { "emoji": "👍", "userId": 5, "file": null },
             { "emoji": "party", "userId": null, "file": updated["files"][0] }
         ]);
         let updated: Message = serde_json::from_value(updated).unwrap();
+        assert_eq!(updated.editable, Some(false));
         assert_eq!(updated.reactions[0].user_id, Some(5));
         assert_eq!(updated.reactions[1].emoji, "party");
         assert!(updated.reactions[1].file.is_some());

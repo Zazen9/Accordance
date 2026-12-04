@@ -20,6 +20,7 @@ Unmodified copy of `blitz-shell` 0.2.3 from crates.io (MIT OR Apache-2.0,
   uses so the app can match its Wayland ID and X11 class to the desktop entry.
 - Re-export winit's window `Theme`, so the app can match colours it draws itself (the
   screen-share frame) to the theme that drives `prefers-color-scheme`.
+- Enable Blitz DOM autofocus so the inline chat editor takes focus when opened.
 
 Every edit is marked `accordance-rs patch`. Drop this copy when Blitz offers window
 access to apps, or re-apply when updating Blitz.

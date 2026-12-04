@@ -20,6 +20,13 @@ const MAX_ATTACHMENT_BYTES: u64 = 10 * 1024 * 1024;
 /// how often to check whether the day has changed
 const DAY_CHECK: Duration = Duration::from_secs(30);
 
+struct MessageEdit {
+    key: (i64, i64),
+    draft: String,
+    saving: bool,
+    error: Option<String>,
+}
+
 #[component]
 pub fn Chat(
     connection: Connection,
@@ -39,6 +46,7 @@ pub fn Chat(
     let mut draft = use_signal(String::new);
     let mut file = use_signal(|| None::<PickedFile>);
     let mut sending = use_signal(|| false);
+    let mut edit = use_signal(|| None::<MessageEdit>);
     let mut deletion = use_signal(|| None::<Deletion>);
     let mut deleting = use_signal(|| false);
     let mut delete_error = use_signal(|| None::<String>);
@@ -197,10 +205,7 @@ pub fn Chat(
                             .map_err(|error| error.to_string())?,
                     );
                 }
-                let content = format!(
-                    "<p>{}</p>",
-                    html_escape::encode_text(&text).replace('\n', "<br>")
-                );
+                let content = message_html(&text);
                 session
                     .send_message(channel_id, &content, &uploaded)
                     .await
@@ -249,7 +254,71 @@ pub fn Chat(
         }
     });
 
+    use_effect(move || {
+        let key = edit.read().as_ref().map(|edit| edit.key);
+        if key.is_some_and(|key| !messages.read().contains_key(&key)) {
+            edit.set(None);
+        }
+    });
+
+    let own_user_id = connection.server.own_user_id;
+    let save_edit = use_callback({
+        let session = connection.session.clone();
+        move |()| {
+            let (key, replacement) = {
+                let edit = edit.peek();
+                let Some(edit) = edit.as_ref().filter(|edit| !edit.saving) else {
+                    return;
+                };
+                (edit.key, edit.draft.trim().to_owned())
+            };
+            let original = {
+                let messages = messages.peek();
+                let Some(message) = messages.get(&key) else {
+                    return;
+                };
+                if message.user_id != own_user_id
+                    || message.editable == Some(false)
+                    || replacement.is_empty()
+                    || replacement == plain_text(&message.content).trim()
+                {
+                    return;
+                }
+                message.content.clone()
+            };
+
+            if let Some(edit) = edit.write().as_mut() {
+                edit.saving = true;
+                edit.error = None;
+            }
+            let session = session.clone();
+            spawn(async move {
+                let content = message_html(&replacement);
+                match session.edit_message(key.1, &content).await {
+                    Ok(()) => {
+                        // The live update may already have supplied the server's content.
+                        if let Some(message) = messages.write().get_mut(&key)
+                            && message.content == original
+                        {
+                            message.content = content;
+                        }
+                        if edit.peek().as_ref().is_some_and(|edit| edit.key == key) {
+                            edit.set(None);
+                        }
+                    }
+                    Err(error) => {
+                        if let Some(edit) = edit.write().as_mut().filter(|edit| edit.key == key) {
+                            edit.saving = false;
+                            edit.error = Some(error.to_string());
+                        }
+                    }
+                }
+            });
+        }
+    });
+
     let delete_session = connection.session.clone();
+    let active = edit.read();
     rsx! {
         div { class: "chat", style: preferences.read().chat_style(),
             section { class: "timeline", aria_label: "Messages",
@@ -284,10 +353,14 @@ pub fn Chat(
                         let photo = member
                             .and_then(|member| member.avatar)
                             .map(|file| connection.session.message_file_url(&file));
-                        let can_delete = connection.server.own_user_id == message.user_id
-                            || connection.server.can("MANAGE_MESSAGES");
+                        let is_author = own_user_id == message.user_id;
+                        let can_delete = is_author || connection.server.can("MANAGE_MESSAGES");
                         let message_id = message.id;
+                        let key = (message.created_at, message_id);
                         let text = plain_text(&message.content);
+                        let can_edit = is_author && message.editable != Some(false);
+                        let current_edit = active.as_ref().filter(|edit| edit.key == key);
+                        let initial_draft = text.clone();
                         rsx! {
                             Fragment { key: "{message.id}",
                                 if new_day {
@@ -314,23 +387,93 @@ pub fn Chat(
                                                 }
                                                 if can_react {
                                                     button {
-                                                        class: "icon-button reaction-add", r#type: "button",
+                                                        class: "icon-button message-action", r#type: "button",
                                                         aria_label: "Add reaction", title: "Add reaction",
                                                         disabled: reaction_busy(),
                                                         onclick: move |_| reaction_picker.set(Some(message_id)),
                                                         Svg { icon: Icon::Smile, size: 16 }
                                                     }
                                                 }
+                                                if let Some(current) = current_edit {
+                                                    button {
+                                                        class: "icon-button message-action", r#type: "button",
+                                                        aria_label: "Save changes", title: "Save changes",
+                                                        disabled: current.saving || current.draft.trim().is_empty()
+                                                            || current.draft.trim() == text.trim(),
+                                                        onclick: move |_| save_edit.call(()),
+                                                        Svg { icon: Icon::Save, size: 16 }
+                                                    }
+                                                    button {
+                                                        class: "icon-button message-action", r#type: "button",
+                                                        aria_label: "Cancel edit", title: "Cancel edit",
+                                                        disabled: current.saving,
+                                                        onclick: move |_| edit.set(None),
+                                                        Svg { icon: Icon::Close, size: 16 }
+                                                    }
+                                                } else if can_edit {
+                                                    button {
+                                                        class: "icon-button message-action", r#type: "button",
+                                                        aria_label: "Edit message", title: "Edit message",
+                                                        disabled: active.is_some() || deleting(),
+                                                        onclick: move |_| {
+                                                            edit.set(Some(MessageEdit {
+                                                                key,
+                                                                draft: initial_draft.clone(),
+                                                                saving: false,
+                                                                error: None,
+                                                            }));
+                                                        },
+                                                        Svg { icon: Icon::Pencil, size: 16 }
+                                                    }
+                                                }
                                                 if can_delete {
-                                                    span { class: "meta-dot", aria_hidden: "true", "·" }
-                                                    button { class: "meta-link", r#type: "button", disabled: deleting(),
+                                                    button {
+                                                        class: "icon-button message-action", r#type: "button",
+                                                        aria_label: "Delete message", title: "Delete message",
+                                                        disabled: deleting() || current_edit.is_some(),
                                                         onclick: move |_| deletion.set(Some(Deletion::Message(message_id))),
-                                                        "Delete message"
+                                                        Svg { icon: Icon::Trash, size: 16 }
                                                     }
                                                 }
                                             }
                                         }
-                                        p { class: "chat-message-text", "{text}" }
+                                        if let Some(current) = current_edit {
+                                            div { class: "composer-editor message-edit",
+                                                if !cfg!(feature = "native") {
+                                                    div { class: "composer-sizer", aria_hidden: "true", "{current.draft} " }
+                                                }
+                                                textarea {
+                                                    aria_label: "Edit message",
+                                                    autofocus: true,
+                                                    rows: "1",
+                                                    "data-grow": "",
+                                                    disabled: current.saving.then_some(true),
+                                                    value: "{current.draft}",
+                                                    oninput: move |event| {
+                                                        if let Some(edit) = edit.write().as_mut() {
+                                                            edit.draft = event.value();
+                                                            edit.error = None;
+                                                        }
+                                                    },
+                                                    onkeydown: move |event| {
+                                                        if event.key() == Key::Escape
+                                                            && edit.peek().as_ref().is_some_and(|edit| !edit.saving)
+                                                        {
+                                                            event.prevent_default();
+                                                            edit.set(None);
+                                                        }
+                                                    },
+                                                }
+                                            }
+                                            if current.saving {
+                                                span { class: "secondary", role: "status", "Saving changes…" }
+                                            }
+                                            if let Some(error) = &current.error {
+                                                p { class: "error", role: "alert", "{error}" }
+                                            }
+                                        } else {
+                                            p { class: "chat-message-text", "{text}" }
+                                        }
                                         for preview in message.metadata.as_array().into_iter().flatten().take(4) {
                                             {link_preview(&connection, preview)}
                                         }
@@ -417,25 +560,32 @@ pub fn Chat(
                             }
                         }
                     }
-                    textarea {
-                        onkeydown: {
-                            let mut submit = submit.clone();
-                            move |event: KeyboardEvent| {
-                                // Enter sends and Shift+Enter starts a new line, as in the
-                                // React client
-                                if event.key() == Key::Enter && !event.modifiers().shift() {
-                                    event.prevent_default();
-                                    submit();
+                    div { class: "composer-editor",
+                        if !cfg!(feature = "native") {
+                            // Match the textarea's wrapping, including an empty trailing line.
+                            div { class: "composer-sizer", aria_hidden: "true", "{draft} " }
+                        }
+                        textarea {
+                            onkeydown: {
+                                let mut submit = submit.clone();
+                                move |event: KeyboardEvent| {
+                                    // Enter sends and Shift+Enter starts a new line, as in the
+                                    // React client
+                                    if event.key() == Key::Enter && !event.modifiers().shift() {
+                                        event.prevent_default();
+                                        submit();
+                                    }
                                 }
-                            }
-                        },
-                        aria_label: "{composer_label}",
-                        placeholder: "{composer_label}",
-                        rows: "1",
-                        // not `false`: Blitz treats a "disabled" attribute of any value as disabled
-                        disabled: sending().then_some(true),
-                        value: "{draft}",
-                        oninput: move |event| draft.set(event.value()),
+                            },
+                            aria_label: "{composer_label}",
+                            placeholder: "{composer_label}",
+                            rows: "1",
+                            "data-grow": "",
+                            // not `false`: Blitz treats a "disabled" attribute of any value as disabled
+                            disabled: sending().then_some(true),
+                            value: "{draft}",
+                            oninput: move |event| draft.set(event.value()),
+                        }
                     }
                 }
                 button {
@@ -657,6 +807,10 @@ fn insert_message(history: &mut BTreeMap<(i64, i64), Message>, message: Message)
     if history.len() > MAX_MESSAGES {
         history.pop_first();
     }
+}
+
+fn message_html(text: &str) -> String {
+    format!("<p>{}</p>", html_escape::encode_text(text).replace('\n', "<br>"))
 }
 
 // Render server HTML as escaped Dioxus text during the first compatibility slice.

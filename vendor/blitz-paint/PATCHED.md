@@ -20,6 +20,9 @@ Unmodified copy of `blitz-paint` 0.2.1 from crates.io (MIT OR Apache-2.0,
   (`render/background.rs` `compute_background_size`). Upstream swaps them when the image
   is larger than the box, which left bars on voice tile backgrounds.
 
+- The growing chat textarea paints its scrollbar thumb above the clipped text
+  (`render.rs` `render_element`). The DOM patch handles scrollbar interaction.
+
 Upstream Blitz 0.2.4 also ignores `font-family` inside inputs (its editor copies only
 font size, line height and colour), so the masked dots are spaced evenly rather than
 by glyph advance.

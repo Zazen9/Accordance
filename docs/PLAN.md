@@ -189,8 +189,10 @@ The order of remaining work after the urgent updater is open.
 ## Built client features
 
 - **Chat:** channels, DMs, live history, attachments (preview, delete), local
-  timestamps, day separators, member sidebar with presence. Plain-text
-  composer.
+  timestamps, day separators, member sidebar with presence. The plain-text
+  composer wraps and grows to three lines. Authors can edit their own
+  messages in place with pencil and save icons. The trash icon opens the
+  existing delete confirmation. [Handover](PLAN-NOTES.md#inline-message-editing)
 - **Settings:** personal Profile, Appearance (nine themes incl. System),
   Audio. Server pages (Overview, Channels, Roles, Invites, Moderation, Emojis,
   Storage) filtered by permission.
