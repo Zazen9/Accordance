@@ -1,7 +1,7 @@
 //! Full screen for the Blitz window, which Dioxus has no API for. The window event hook
 //! (`main.rs`) hands the window over; everything runs on the UI thread.
 
-use blitz_shell::{Fullscreen, Window};
+use blitz_shell::{Fullscreen, Theme, Window};
 use std::sync::{
     Arc, Mutex, Weak,
     atomic::{AtomicBool, Ordering},
@@ -48,6 +48,12 @@ pub fn escape_pressed() {
 /// whether Escape was pressed since `enter` or the last call
 pub fn take_escape() -> bool {
     ESCAPE.swap(false, Ordering::Relaxed)
+}
+
+/// whether the window has a dark theme, as Blitz decides `prefers-color-scheme` (light
+/// when the desktop does not say)
+pub fn system_dark() -> bool {
+    window().is_some_and(|window| window.theme() == Some(Theme::Dark))
 }
 
 /// what the window is now; the desktop can refuse or end full screen by itself

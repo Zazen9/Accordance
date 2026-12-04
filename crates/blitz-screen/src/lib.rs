@@ -3,17 +3,30 @@
 
 use dioxus_native::{CustomPaintCtx, CustomPaintSource, DeviceHandle, TextureHandle};
 use std::{
+    cell::Cell,
+    rc::Rc,
     sync::{Arc, Weak},
     time::{Duration, Instant},
 };
 use voice_engine::VideoFrame;
 
-/// BT.601 limited range, the same conversion as the WebGL viewer
+/// BT.601 limited range, the same conversion as the WebGL viewer. The picture fills the
+/// viewport, inset by the border, whose corners are rounded; outside the rounded frame is
+/// the black of the letterbox. Edges are antialiased over one pixel.
 const SHADER: &str = r#"
 @group(0) @binding(0) var ty: texture_2d<f32>;
 @group(0) @binding(1) var tu: texture_2d<f32>;
 @group(0) @binding(2) var tv: texture_2d<f32>;
 @group(0) @binding(3) var smp: sampler;
+
+struct Params {
+    color: vec4<f32>,
+    // the framed area in pixels
+    size: vec2<f32>,
+    width: f32,
+    radius: f32,
+};
+@group(0) @binding(4) var<uniform> params: Params;
 
 struct Out { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> };
 
@@ -25,13 +38,73 @@ struct Out { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> };
     return out;
 }
 
+// signed distance from `p` (relative to the centre) to a rectangle of half size `half`
+// with corners of `radius`; negative inside
+fn rounded(p: vec2<f32>, half: vec2<f32>, radius: f32) -> f32 {
+    let q = abs(p) - half + vec2<f32>(radius);
+    return length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - radius;
+}
+
 @fragment fn fs(in: Out) -> @location(0) vec4<f32> {
-    let y = 1.1643 * (textureSample(ty, smp, in.uv).r - 0.0625);
-    let u = textureSample(tu, smp, in.uv).r - 0.5;
-    let v = textureSample(tv, smp, in.uv).r - 0.5;
-    return vec4<f32>(y + 1.5958 * v, y - 0.39173 * u - 0.8129 * v, y + 2.017 * u, 1.0);
+    let p = in.uv * params.size;
+    let half = params.size * 0.5;
+    let width = params.width;
+    let uv = (p - vec2<f32>(width)) / (params.size - vec2<f32>(2.0 * width));
+
+    let y = 1.1643 * (textureSample(ty, smp, uv).r - 0.0625);
+    let u = textureSample(tu, smp, uv).r - 0.5;
+    let v = textureSample(tv, smp, uv).r - 0.5;
+    let picture = vec3<f32>(y + 1.5958 * v, y - 0.39173 * u - 0.8129 * v, y + 2.017 * u);
+
+    let frame = clamp(0.5 - rounded(p - half, half, params.radius), 0.0, 1.0);
+    let inside = clamp(
+        0.5 - rounded(p - half, half - vec2<f32>(width), max(params.radius - width, 0.0)),
+        0.0,
+        1.0,
+    );
+    let color = mix(params.color.rgb, picture, inside);
+
+    return vec4<f32>(color * frame, 1.0);
 }
 "#;
+
+/// A frame drawn around the picture, inside the canvas, so it follows the picture's
+/// letterboxed shape. Sizes are in CSS pixels; the default draws no frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Border {
+    /// sRGB, as written in CSS
+    pub color: [u8; 3],
+    pub width: f32,
+    pub radius: f32,
+}
+
+/// where the framed picture goes in an output of `output` pixels for a frame of `frame`
+/// pixels with a border `width` pixels wide: the largest area with the frame's aspect
+/// ratio, plus the border, centred, in whole pixels as `[x, y, width, height]`, and the
+/// border width used (none when the output is too small for one)
+fn framed_viewport(output: (u32, u32), frame: (u32, u32), width: f32) -> ([f32; 4], f32) {
+    let (out_w, out_h) = (output.0 as f32, output.1 as f32);
+    let width = width.round();
+    let width = if out_w > 4.0 * width && out_h > 4.0 * width {
+        width
+    } else {
+        0.0
+    };
+    let scale =
+        ((out_w - 2.0 * width) / frame.0 as f32).min((out_h - 2.0 * width) / frame.1 as f32);
+    let w = (frame.0 as f32 * scale + 2.0 * width).round().min(out_w);
+    let h = (frame.1 as f32 * scale + 2.0 * width).round().min(out_h);
+
+    (
+        [
+            ((out_w - w) / 2.0).floor(),
+            ((out_h - h) / 2.0).floor(),
+            w,
+            h,
+        ],
+        width,
+    )
+}
 
 struct Planes {
     width: u32,
@@ -53,6 +126,8 @@ struct Gpu {
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
+    /// the shader's `Params`
+    params: wgpu::Buffer,
     planes: Option<Planes>,
     output: Option<Output>,
 }
@@ -71,17 +146,23 @@ struct Stats {
 /// Draws only the latest decoded frame and reuses the GPU textures between draws.
 pub struct VideoSource<F> {
     latest_frame: F,
+    border: Rc<Cell<Border>>,
     gpu: Option<Gpu>,
     last_frame: Weak<VideoFrame>,
+    /// the border and scale the output texture was last drawn with
+    drawn_border: Option<(Border, f64)>,
     stats: Option<Stats>,
 }
 
 impl<F> VideoSource<F> {
-    pub fn new(latest_frame: F, diagnostics: bool) -> Self {
+    /// `border` is read at each paint; a change shows at the next one
+    pub fn new(latest_frame: F, border: Rc<Cell<Border>>, diagnostics: bool) -> Self {
         Self {
             latest_frame,
+            border,
             gpu: None,
             last_frame: Weak::new(),
+            drawn_border: None,
             stats: diagnostics.then(Stats::new),
         }
     }
@@ -131,6 +212,16 @@ impl Gpu {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -164,6 +255,12 @@ impl Gpu {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
+        let params = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("frame"),
+            size: 32,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
 
         Self {
             device,
@@ -171,6 +268,7 @@ impl Gpu {
             pipeline,
             layout,
             sampler,
+            params,
             planes: None,
             output: None,
         }
@@ -230,6 +328,10 @@ impl Gpu {
                         binding: 3,
                         resource: wgpu::BindingResource::Sampler(&self.sampler),
                     },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: self.params.as_entire_binding(),
+                    },
                 ],
             });
 
@@ -273,11 +375,24 @@ impl Gpu {
         }
     }
 
-    /// converts the current planes into the output texture
-    fn convert(&self) {
+    /// converts the current planes into the output texture, framed by `border` (in
+    /// physical pixels)
+    fn convert(&self, border: Border) {
         let (Some(planes), Some(output)) = (&self.planes, &self.output) else {
             return;
         };
+        let ([x, y, w, h], width) = framed_viewport(
+            (output.width, output.height),
+            (planes.width, planes.height),
+            border.width,
+        );
+        let [r, g, b] = border.color.map(|c| f32::from(c) / 255.0);
+        let radius = border.radius.min(w / 2.0).min(h / 2.0);
+        let params: [f32; 8] = [r, g, b, 1.0, w, h, width, radius];
+        let bytes: Vec<u8> = params.iter().flat_map(|v| v.to_ne_bytes()).collect();
+
+        self.queue.write_buffer(&self.params, 0, &bytes);
+
         let view = output.texture.create_view(&Default::default());
         let mut encoder = self.device.create_command_encoder(&Default::default());
 
@@ -298,20 +413,10 @@ impl Gpu {
                 occlusion_query_set: None,
             });
 
-            // letterbox: the largest area with the frame's aspect ratio, centred, the rest
-            // left black, so a window of any shape shows the picture unstretched
-            let scale = (output.width as f32 / planes.width as f32)
-                .min(output.height as f32 / planes.height as f32);
-            let (w, h) = (planes.width as f32 * scale, planes.height as f32 * scale);
-
-            pass.set_viewport(
-                (output.width as f32 - w) / 2.0,
-                (output.height as f32 - h) / 2.0,
-                w,
-                h,
-                0.0,
-                1.0,
-            );
+            // letterbox: the largest area with the frame's aspect ratio (and its border),
+            // centred, the rest left black, so a window of any shape shows the picture
+            // unstretched
+            pass.set_viewport(x, y, w, h, 0.0, 1.0);
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &planes.bind_group, &[]);
             pass.draw(0..3, 0..1);
@@ -336,7 +441,7 @@ impl<F: Fn() -> Option<Arc<VideoFrame>> + 'static> CustomPaintSource for VideoSo
         mut ctx: CustomPaintCtx<'_>,
         width: u32,
         height: u32,
-        _scale: f64,
+        scale: f64,
     ) -> Option<TextureHandle> {
         let gpu = self.gpu.as_mut()?;
 
@@ -391,8 +496,21 @@ impl<F: Fn() -> Option<Arc<VideoFrame>> + 'static> CustomPaintSource for VideoSo
             changed = true;
         }
 
+        let border = self.border.get();
+
+        if self.drawn_border != Some((border, scale)) {
+            self.drawn_border = Some((border, scale));
+            changed = true;
+        }
+
         if changed {
-            gpu.convert();
+            let scale = scale as f32;
+
+            gpu.convert(Border {
+                width: border.width * scale,
+                radius: border.radius * scale,
+                ..border
+            });
         }
 
         if let (Some(stats), Some(started)) = (&mut self.stats, started) {
@@ -425,5 +543,34 @@ impl<F: Fn() -> Option<Arc<VideoFrame>> + 'static> CustomPaintSource for VideoSo
         }
 
         gpu.output.as_ref().map(|output| output.handle.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::framed_viewport;
+
+    #[test]
+    fn frames_the_letterboxed_picture() {
+        // no border: the picture's own area, centred
+        assert_eq!(
+            framed_viewport((1000, 1000), (1920, 1080), 0.0),
+            ([0.0, 218.0, 1000.0, 563.0], 0.0)
+        );
+        // a 4 px border inside the output, around a picture 992 wide
+        assert_eq!(
+            framed_viewport((1000, 1000), (1920, 1080), 4.0),
+            ([0.0, 217.0, 1000.0, 566.0], 4.0)
+        );
+        // the output's own aspect ratio: the border takes the edge, the picture shrinks
+        assert_eq!(
+            framed_viewport((1920, 1080), (1920, 1080), 2.0),
+            ([1.0, 0.0, 1917.0, 1080.0], 2.0)
+        );
+        // too small an output for a border
+        assert_eq!(
+            framed_viewport((6, 6), (1920, 1080), 2.0),
+            ([0.0, 1.0, 6.0, 3.0], 0.0)
+        );
     }
 }

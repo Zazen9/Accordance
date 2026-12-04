@@ -101,7 +101,7 @@ fn App() -> Element {
     let mut status = use_signal(|| "joining…".to_owned());
     // bumped when a new frame arrives, so Blitz paints again
     let mut sequence = use_signal(|| 0u64);
-    let source = use_wgpu(|| VideoSource::new(latest_frame, true));
+    let source = use_wgpu(|| VideoSource::new(latest_frame, Default::default(), true));
 
     use_future(move || async move {
         match join().await {

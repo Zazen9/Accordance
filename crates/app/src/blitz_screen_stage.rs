@@ -6,9 +6,10 @@ use crate::{
     voice::{ShareFullscreen, ShareMute, sharer_name},
 };
 use accordance_api::types::StreamKind;
+use blitz_screen::Border;
 use dioxus::prelude::*;
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
@@ -19,6 +20,8 @@ use voice_engine::{VideoFrame, Voice};
 struct ScreenSurface {
     source: u64,
     frame: Rc<RefCell<Option<Arc<VideoFrame>>>>,
+    /// the theme's frame around the picture, read by the paint source
+    border: Rc<Cell<Border>>,
     /// whose share is collapsed; kept while other channels are open
     collapsed: Signal<Option<i64>>,
     /// whose share was chosen, kept the same way
@@ -30,18 +33,24 @@ struct ScreenSurface {
 pub fn use_screen_surface() {
     let frame = use_hook(|| Rc::new(RefCell::new(None::<Arc<VideoFrame>>)));
     let latest = Rc::downgrade(&frame);
+    let border = use_hook(|| Rc::new(Cell::new(Border::default())));
     let diagnostics = std::env::var_os("ACCORDANCE_BLITZ_VIDEO_STATS").is_some();
-    let source = dioxus_native::use_wgpu(|| {
-        blitz_screen::VideoSource::new(
-            move || latest.upgrade().and_then(|slot| slot.borrow().clone()),
-            diagnostics,
-        )
+    let source = dioxus_native::use_wgpu({
+        let border = border.clone();
+        move || {
+            blitz_screen::VideoSource::new(
+                move || latest.upgrade().and_then(|slot| slot.borrow().clone()),
+                border,
+                diagnostics,
+            )
+        }
     });
     let collapsed = use_signal(|| None);
     let watching = use_signal(|| None);
     use_context_provider(|| ScreenSurface {
         source,
         frame,
+        border,
         collapsed,
         watching,
     });
@@ -201,7 +210,12 @@ fn ScreenTile(
                 }
             }
             if !hidden {
-                ScreenPicture { user_id, voice, on_double_click: move |()| toggle_full.call(()) }
+                ScreenPicture {
+                    user_id,
+                    voice,
+                    full: full(),
+                    on_double_click: move |()| toggle_full.call(()),
+                }
             }
         }
     }
@@ -211,6 +225,7 @@ fn ScreenTile(
 fn ScreenPicture(
     user_id: i64,
     voice: Signal<Option<Rc<Voice>>>,
+    full: bool,
     on_double_click: EventHandler<()>,
 ) -> Element {
     // Blitz sends no double-click events
@@ -219,6 +234,19 @@ fn ScreenPicture(
     let mut redraw = use_signal(|| 0u64);
     let mut presenter = use_signal(|| user_id);
     use_effect(use_reactive!(|user_id| presenter.set(user_id)));
+
+    // the theme's accent around the picture: rounded like the page's panels in the
+    // call, square in full screen so the corners of the share stay visible
+    let preferences = use_context::<Signal<crate::prefs::Preferences>>();
+    let mut system_dark = use_signal(crate::fullscreen::system_dark);
+    let accent = preferences.read().theme.accent(system_dark());
+    let border = Border {
+        color: accent,
+        width: 2.0,
+        radius: if full { 0.0 } else { 8.0 },
+    };
+    surface.border.set(border);
+    let [r, g, b] = accent;
 
     use_drop({
         let frame = surface.frame.clone();
@@ -231,7 +259,16 @@ fn ScreenPicture(
             let frame = frame.clone();
             async move {
                 let mut previous = None;
+                let mut theme_checked = Instant::now();
                 loop {
+                    // the desktop's light or dark theme, for System; it rarely changes
+                    if theme_checked.elapsed() >= Duration::from_secs(1) {
+                        theme_checked = Instant::now();
+                        let dark = crate::fullscreen::system_dark();
+                        if *system_dark.peek() != dark {
+                            system_dark.set(dark);
+                        }
+                    }
                     let current = voice.peek().as_ref().and_then(|voice| {
                         voice.latest_frame(*presenter.peek(), StreamKind::Screen)
                     });
@@ -257,6 +294,8 @@ fn ScreenPicture(
             class: "blitz-screen",
             "src": "{surface.source}",
             "data-frame": "{redraw}",
+            // a new frame colour or shape repaints the canvas
+            "data-border": "{r:02x}{g:02x}{b:02x}-{full}",
             onclick: move |_| {
                 let now = Instant::now();
                 let double = last_click

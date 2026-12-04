@@ -45,6 +45,9 @@ pub use winit::window::{CursorIcon, Fullscreen, Icon, Window};
 pub use winit::dpi::{LogicalPosition, LogicalSize};
 pub use winit::event::{ElementState, WindowEvent};
 pub use winit::keyboard::{Key, NamedKey};
+// accordance-rs patch: the window's light or dark theme, which Blitz matches to
+// `prefers-color-scheme`, for app drawing that cannot use CSS.
+pub use winit::window::Theme;
 // accordance-rs patch: set the Linux application ID through Blitz's winit version.
 #[cfg(target_os = "linux")]
 pub use winit::platform::wayland::WindowAttributesExtWayland;
