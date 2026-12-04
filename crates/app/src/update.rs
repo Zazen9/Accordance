@@ -92,6 +92,7 @@ pub struct Later(pub Signal<Option<Version>>);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Install {
     /// installed by the Windows installer, in the per-user programs folder
+    #[cfg_attr(not(windows), allow(dead_code))]
     WindowsInstaller,
     /// an AppImage at this path
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
