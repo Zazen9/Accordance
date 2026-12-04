@@ -29,6 +29,9 @@ mod server_picker;
 mod settings;
 #[cfg(all(feature = "native", any(target_os = "linux", windows)))]
 mod tray;
+#[cfg(not(target_arch = "wasm32"))]
+mod update;
+mod version;
 mod voice;
 #[cfg(not(target_arch = "wasm32"))]
 mod window_state;
@@ -51,6 +54,8 @@ const FAVICON: &str = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/s
 pub struct Connection {
     pub session: Session,
     pub server: Rc<JoinedServer>,
+    /// what the server reported in the handshake, for the About page
+    pub server_version: Rc<str>,
 }
 
 impl PartialEq for Connection {
@@ -298,6 +303,15 @@ fn App() -> Element {
     // one copy of the saved preferences for every view, so a save never writes back
     // another view's stale copy
     let preferences = use_context_provider(|| Signal::new(prefs::Preferences::load()));
+
+    // release builds look for a newer release now and then (Settings → About)
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let updates = use_context_provider(|| update::Updates(Signal::new(update::Status::Idle)));
+        use_context_provider(|| update::Later(Signal::new(None)));
+
+        use_hook(|| spawn(update::run_checks(preferences, updates.0)));
+    }
 
     // the app's outer element carries `data-theme`; the page's root gets it too, for the
     // page around it (not on Blitz, which runs no script)

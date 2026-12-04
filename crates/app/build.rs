@@ -7,6 +7,7 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=assets/icons/accordance.ico");
     bundle_chat_fonts();
+    let version = stamp_version();
 
     // other systems, and building for Windows from them, go without
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows")
@@ -24,14 +25,15 @@ fn main() {
     let icon = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"))
         .join("assets/icons/accordance.ico");
     let icon = icon.display().to_string().replace('\\', "/");
-    let version = env::var("CARGO_PKG_VERSION").expect("CARGO_PKG_VERSION");
-    let part = |name: &str| env::var(name).expect("package version");
-    let numbers = format!(
-        "{},{},{},0",
-        part("CARGO_PKG_VERSION_MAJOR"),
-        part("CARGO_PKG_VERSION_MINOR"),
-        part("CARGO_PKG_VERSION_PATCH")
-    );
+    // Windows wants four numbers: the release's, without a pre-release suffix
+    let mut parts = version
+        .split(['-', '+'])
+        .next()
+        .unwrap_or_default()
+        .split('.')
+        .map(|part| part.parse::<u16>().unwrap_or(0));
+    let mut part = || parts.next().unwrap_or(0);
+    let numbers = format!("{},{},{},0", part(), part(), part());
     let script = out.join("accordance.rc");
     let resource = out.join("accordance.res");
 
@@ -76,6 +78,37 @@ END
         .expect("run rc.exe");
     assert!(status.success(), "rc.exe failed");
     println!("cargo:rustc-link-arg-bins={}", resource.display());
+}
+
+/// The version the app reports, for the About page and update checks:
+/// `ACCORDANCE_VERSION` (the release tag, with or without its `v`; set by the release
+/// workflows) or the package's own. `ACCORDANCE_APP_RELEASE` says which: only release
+/// builds look for updates. `ACCORDANCE_COMMIT` is the commit they were built from.
+fn stamp_version() -> String {
+    println!("cargo:rerun-if-env-changed=ACCORDANCE_VERSION");
+    println!("cargo:rerun-if-env-changed=ACCORDANCE_COMMIT");
+
+    let tagged = env::var("ACCORDANCE_VERSION")
+        .ok()
+        .map(|tag| tag.trim().trim_start_matches('v').to_owned())
+        .filter(|version| !version.is_empty());
+    let version = tagged
+        .clone()
+        .unwrap_or_else(|| env::var("CARGO_PKG_VERSION").expect("CARGO_PKG_VERSION"));
+    let commit: String = env::var("ACCORDANCE_COMMIT")
+        .unwrap_or_default()
+        .chars()
+        .filter(char::is_ascii_hexdigit)
+        .take(12)
+        .collect();
+
+    println!("cargo:rustc-env=ACCORDANCE_APP_VERSION={version}");
+    println!(
+        "cargo:rustc-env=ACCORDANCE_APP_RELEASE={}",
+        if tagged.is_some() { "1" } else { "" }
+    );
+    println!("cargo:rustc-env=ACCORDANCE_APP_COMMIT={commit}");
+    version
 }
 
 /// Embed fonts for plain Cargo builds and packaged clients alike.

@@ -40,26 +40,41 @@ jobs:
         with:
           python-version: "3.12"
 
+      # NVENC screen sharing: headers to build with, DLLs to ship
+      - name: Get FFmpeg
+        run: |
+          packaging/windows/get-ffmpeg.ps1 -Destination "$env:RUNNER_TEMP\ffmpeg"
+          "FFMPEG_DIR=$env:RUNNER_TEMP\ffmpeg" >> $env:GITHUB_ENV
+
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: windows-x64-installer
 
-      # no RUSTFLAGS here: it would replace crt-static in .cargo/config.toml
+      # no RUSTFLAGS here: it would replace crt-static in .cargo/config.toml.
+      # A tag's build reports that version and looks for updates
       - name: Build
         env:
           PYTHON3: ${{ steps.python.outputs.python-path }}
-        run: cargo build --locked --release --target $env:TARGET -p app --no-default-features --features native
+          ACCORDANCE_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+          ACCORDANCE_COMMIT: ${{ github.sha }}
+        run: cargo build --locked --release --target $env:TARGET -p app --no-default-features --features native,nvenc
 
       - name: Build installer
         run: |
           $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
           if (-not (Test-Path $nsis)) { choco install nsis --yes --no-progress }
-          $metadata = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
-          $version = ($metadata.packages | Where-Object name -eq 'app').version
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $version = $env:GITHUB_REF_NAME -replace '^v', ''
+          } else {
+            $metadata = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+            $version = ($metadata.packages | Where-Object name -eq 'app').version
+          }
+          # NSIS wants plain numbers: drop a pre-release suffix
+          $version = ($version -split '[-+]')[0]
           $out = "$env:RUNNER_TEMP\installer"
           New-Item -ItemType Directory -Force $out | Out-Null
-          & $nsis /WX "/DVERSION=$version" "/DEXE=$PWD\target\$env:TARGET\release\accordance.exe" "/DOUT=$out\accordance-windows-x64-setup.exe" packaging\windows\accordance.nsi
+          & $nsis /WX "/DVERSION=$version" "/DEXE=$PWD\target\$env:TARGET\release\accordance.exe" "/DFFMPEG=$env:FFMPEG_DIR" "/DOUT=$out\accordance-windows-x64-setup.exe" packaging\windows\accordance.nsi
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Test install and uninstall
@@ -72,10 +87,12 @@ jobs:
             if ($process.ExitCode) { throw "Install failed: $($process.ExitCode)" }
           }
           if (-not (Test-Path "$folder\accordance.exe")) { throw 'The program was not installed' }
+          if (-not (Test-Path "$folder\avcodec-63.dll")) { throw 'FFmpeg was not installed' }
           if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Accordance.lnk")) { throw 'No Start menu entry' }
           # _? keeps the uninstaller in place so that -Wait sees it finish
           Start-Process "$folder\uninstall.exe" -ArgumentList '/S', "_?=$folder" -Wait
           if (Test-Path "$folder\accordance.exe") { throw 'The program was not removed' }
+          if (Test-Path "$folder\avcodec-63.dll") { throw 'FFmpeg was not removed' }
 
       - name: Generate checksum
         working-directory: ${{ runner.temp }}/installer

@@ -1,5 +1,6 @@
 //! embeds the Drizzle migrations (`migrations/`) in journal order, so the binary carries
-//! them and applies them the way Drizzle does (`src/db/migrate.rs`)
+//! them and applies them the way Drizzle does (`src/db/migrate.rs`), and stamps the
+//! version the server reports
 
 use std::{env, fmt::Write, fs, path::Path};
 
@@ -9,6 +10,7 @@ fn main() {
     let journal_path = dir.join("meta").join("_journal.json");
 
     println!("cargo::rerun-if-changed={}", dir.display());
+    stamp_version();
 
     let journal: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&journal_path).unwrap()).unwrap();
@@ -36,4 +38,16 @@ fn main() {
         out,
     )
     .unwrap();
+}
+
+/// `ACCORDANCE_VERSION` (the release tag, with or without its `v`; set by the Docker
+/// workflow on a tag) or the package's own, as `ACCORDANCE_SERVER_VERSION`
+fn stamp_version() {
+    println!("cargo::rerun-if-env-changed=ACCORDANCE_VERSION");
+    let version = env::var("ACCORDANCE_VERSION")
+        .ok()
+        .map(|tag| tag.trim().trim_start_matches('v').to_owned())
+        .filter(|version| !version.is_empty())
+        .unwrap_or_else(|| env::var("CARGO_PKG_VERSION").unwrap());
+    println!("cargo::rustc-env=ACCORDANCE_SERVER_VERSION={version}");
 }

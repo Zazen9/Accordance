@@ -83,9 +83,29 @@ then Firefox. Repeat the smoke test on ARM64 when hardware is available.
 - [ ] Send a screen and a window to a browser at readable 1080p30, including
   cancel, closing the shared window, stop and restart. Record fps, drops,
   delay, CPU and memory.
+- [ ] NVENC on a real share: `ACCORDANCE_DEBUG_ENCODE=1` shows
+  `h264_nvenc, CUDA scaling`; a browser shows readable 1080p30 with fast
+  motion. Without an NVIDIA GPU or FFmpeg's DLLs, sharing still works
+  (software H.264).
 - [ ] Close to tray during a call, see the DM alert, restore, Quit.
 - [ ] Install, upgrade and uninstall on a clean Windows 11 PC.
 - [ ] Release signing, then the Windows download on the website and README.
+
+## Updates
+
+Install the previous tagged release, then publish a newer pre-release.
+
+- [ ] Settings → About shows the tag's version, "Release build" and the
+  commit; the server line shows the server's tag version.
+- [ ] Within a minute of launch the notice offers the newer version; Later
+  hides it until the next launch; Skip this version hides it for good.
+- [ ] Windows: Update now downloads, quits, installs silently and restarts on
+  the new version; settings and sign-in are kept.
+- [ ] AppImage: Update now replaces the file in place and restarts on the
+  new version.
+- [ ] During a call, Update now asks before leaving it.
+- [ ] Turning off "Check automatically" stops the checks (no request to
+  api.github.com after a restart).
 
 ## After the first release
 

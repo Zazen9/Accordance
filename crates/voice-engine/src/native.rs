@@ -1256,6 +1256,16 @@ async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
         })
         .transpose()
         .map_err(Error::WebRtc)?;
+
+    // A Windows screen share in H264 encodes with NVENC through FFmpeg where this computer
+    // has it, as Linux does; otherwise libwebrtc encodes (software H264)
+    #[cfg(all(target_os = "windows", feature = "nvenc"))]
+    let nvenc = options.input == VideoInput::Screen
+        && h264
+        && options.encoder != VideoEncoder::Software
+        && tokio::task::spawn_blocking(crate::screen::nvenc_available)
+            .await
+            .unwrap_or(false);
     let mut sending = inner.sending.lock().await;
     #[cfg(all(target_os = "linux", feature = "vaapi"))]
     let encoded = hardware.is_some() || options.input == VideoInput::Screen;
@@ -1265,7 +1275,16 @@ async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
     } else {
         NativeVideoSource::new(resolution.clone(), options.kind == StreamKind::Screen)
     };
-    #[cfg(not(all(target_os = "linux", feature = "vaapi")))]
+    #[cfg(all(target_os = "windows", feature = "nvenc"))]
+    let source = if nvenc {
+        NativeVideoSource::new_encoded(resolution.clone())
+    } else {
+        NativeVideoSource::new(resolution.clone(), options.kind == StreamKind::Screen)
+    };
+    #[cfg(not(any(
+        all(target_os = "linux", feature = "vaapi"),
+        all(target_os = "windows", feature = "nvenc")
+    )))]
     let source = NativeVideoSource::new(resolution.clone(), options.kind == StreamKind::Screen);
     let track = inner
         .factory
@@ -1294,6 +1313,12 @@ async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
     };
     #[cfg(all(target_os = "linux", feature = "vaapi"))]
     let backend = if encoded {
+        VideoEncoderBackend::PreEncoded
+    } else {
+        backend
+    };
+    #[cfg(all(target_os = "windows", feature = "nvenc"))]
+    let backend = if nvenc {
         VideoEncoderBackend::PreEncoded
     } else {
         backend
@@ -1411,6 +1436,16 @@ async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
             let chosen = options.device.clone();
             let errors = Arc::clone(&inner.video_errors);
             let live = Arc::clone(&live);
+            #[cfg(feature = "nvenc")]
+            let encode = if nvenc {
+                crate::screen::Encode::Nvenc {
+                    ceiling_bps: ceiling,
+                }
+            } else {
+                crate::screen::Encode::Libwebrtc
+            };
+            #[cfg(not(feature = "nvenc"))]
+            let encode = crate::screen::Encode::Libwebrtc;
 
             tokio::task::spawn_blocking(move || {
                 let result = crate::screen::capture(
@@ -1418,6 +1453,7 @@ async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
                     source,
                     resolution,
                     fps,
+                    encode,
                     &stop,
                     &live,
                 );

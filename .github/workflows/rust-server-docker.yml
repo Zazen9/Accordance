@@ -61,6 +61,8 @@ jobs:
           context: .
           file: docker/server.Dockerfile
           platforms: ${{ matrix.platform }}
+          build-args: |
+            ACCORDANCE_VERSION=${{ github.ref_type == 'tag' && github.ref_name || '' }}
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           cache-from: type=gha,scope=rust-server-${{ matrix.runner }}
           cache-to: type=gha,mode=max,scope=rust-server-${{ matrix.runner }}

@@ -9,5 +9,7 @@ pub(crate) use linux::capture_and_encode;
 
 #[cfg(target_os = "windows")]
 mod windows;
+#[cfg(all(target_os = "windows", feature = "nvenc"))]
+pub(crate) use windows::nvenc_available;
 #[cfg(target_os = "windows")]
-pub(crate) use windows::{capture, sources};
+pub(crate) use windows::{Encode, capture, sources};

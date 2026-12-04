@@ -932,6 +932,16 @@ button.members-toggle {
   border-radius: var(--radius);
 }
 
+.banner.update {
+  border-color: var(--accent);
+}
+
+.banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .empty-state {
   display: grid;
   place-items: center;

@@ -24,7 +24,7 @@ without the TypeScript project.
 | --- | --- | --- |
 | Web | WASM served by the server/Docker. Local chat, voice, sharing passed. | Deployed HTTPS/WSS; two-way media across browsers and networks. |
 | Linux x64/ARM64 | Blitz AppImage in `v0.1.2`. H.264 per GPU: NVENC (NVIDIA), VA-API (AMD/Intel), libx264 fallback. | Packaged voice and sharing, native Wayland close/restore, ARM64 run. |
-| Windows x64 | Unsigned NSIS installer in `v0.1.2`; joins voice on Win 11; tray scripted checks pass. | Two-way audio and sharing, clean-machine install, signing. |
+| Windows x64 | Unsigned NSIS installer in `v0.1.2`; joins voice on Win 11; tray scripted checks pass. Screen shares: NVENC through FFmpeg (`nvenc` feature, on `windows`), libwebrtc software H.264 otherwise. | Two-way audio and sharing, NVENC on a real share, clean-machine install, signing. |
 | macOS | Supported target, not built yet. | Build, capture/permissions, packaging, signing, notarization. |
 | Docker amd64/ARM64 | `v0.1.2` runs on Unraid; install/restart/upgrade/rollback rehearsed. | Unraid proxy and media checks, real clients. |
 | iOS, Android, Xbox | Deferred. | [Mobile roadmap](MOBILE_ROADMAP.md). |
@@ -34,6 +34,14 @@ without the TypeScript project.
 `v0.1.2` (`cb9d296`) is a published pre-release running on Unraid. Steps 2–4
 can run in parallel. Higher resolutions wait for the packaged 1080p30
 baseline. [Release record](PLAN-NOTES.md#release-v012)
+
+**Urgent (requested 2026-12-04; built on `windows`, not pushed): updates and
+an About page.** Done when a released client shows its version, finds a newer
+release, tells the user and installs it from inside the app. Built: version
+stamping from the tag, About page, checker, in-app notice, download, checksum
+and install. Next: tag a pre-release from this branch, install the older one,
+then update from it on Windows and as an AppImage. Open: a tray notice, the
+web reload. See [Updates and About](#updates-and-about-urgent).
 
 1. **Merge `linux` into `main`; confirm CI passes.** `linux` fixes `main`'s
    Clippy failures (`items after a test module` in
@@ -49,6 +57,12 @@ baseline. [Release record](PLAN-NOTES.md#release-v012)
 4. **Windows from the `v0.1.2` installer:** sign-in, chat, two-way voice,
    watching shares, sending screen and window to a browser.
    [Checks](../CHECKLIST.md#windows-x64)
+5. **Windows NVENC (in progress, on `windows`, not pushed):**
+   built and synthetic-tested on the RTX 3070 Ti laptop; CI and installer
+   jobs now fetch FFmpeg. Next: a real share to a browser with
+   `ACCORDANCE_DEBUG_ENCODE=1` (expect `h264_nvenc, CUDA scaling`), then CI on
+   the branch, then the fallback on a PC without NVIDIA.
+   [Record](PLAN-NOTES.md#windows-nvenc)
 
 Close CLEANUP's High items before promoting out of pre-release.
 
@@ -64,6 +78,59 @@ Close CLEANUP's High items before promoting out of pre-release.
 3. Measure 1440p60 on the Radeon 780M, then 4K30. GPU-resident frames or
    hardware decode only if measurements justify them.
 
+## Updates and About (urgent)
+
+Requested 2026-12-04; replaces "in-app update checks deferred". The checker
+contacts GitHub Releases, an outside service the user asked for; give it a
+setting to turn it off.
+
+- **About page** (Settings): client version and commit (from the build),
+  connected server's version, platform and build (AppImage, installer, web),
+  licences (FFmpeg LGPL on Windows), links to Releases.
+- **Checker and notifier:** at launch and every few hours, read the latest
+  release from GitHub's API (pre-releases only if opted in); compare
+  versions; show a notice in the app and in the tray, once per version, with
+  "Update now", "Later" and "Skip this version".
+- **Updater:** download the release asset and its `SHA256SUMS`, verify, then
+  Windows: run the installer silently and restart (the installer already
+  waits for the app to quit); Linux AppImage: replace `$APPIMAGE` next to
+  itself and relaunch; web: reload when the server reports a newer bundle.
+  Never update during a call without asking. Unsigned installers mean the
+  checksum comes from the same release; signing (open) closes that gap.
+- **Server version:** the About page also tells the admin when the server is
+  older than the client expects; the server is updated by its Docker image.
+
+Built so far: `crates/app/src/update.rs` and `version.rs`; the About page and
+update settings in Settings → About; installer `/RELAUNCH`. Release workflows
+pass the tag as `ACCORDANCE_VERSION`; other builds say "Development build" and
+never check. [Record](PLAN-NOTES.md#updates-and-about)
+
+## Requested features (2026-12-04)
+
+Not started; order after the urgent updater is open.
+
+1. **Screen-share bitrate from size and frame rate.** Today the bitrate is a
+   fixed choice (2500, 6000, 10000 or 16000 kb/s; 6000 default) whatever the
+   resolution and fps. Precompute the default from pixels per second (e.g.
+   1080p30 vs 1440p60 vs 4K30), measured for readable text and fast motion
+   with `motion_latency` and real shares; keep a manual override. The encoder
+   still follows congestion below it.
+2. **Notifications and sound.** Confirm desktop notifications arrive for DMs
+   and mentions on Linux and Windows (and in the browser), and add a
+   notification sound with on/off and a choice of sound in Settings.
+3. **Ring to join.** From a voice channel, ring a member: their clients ring
+   with a sound and an Accept/Decline prompt; Accept joins that channel.
+   Needs a server event, rate limits and a timeout; respect deafen and do
+   not disturb.
+4. **Game status under the name.** Show "Playing <game>" under a member's
+   name in the member list and on voice tiles. Detect running games on the
+   desktop client (opt-in; process names against a game list, or Steam's
+   running app ID), send through presence; clear on exit.
+5. **Full profiles with top 5 games.** Profile page with avatar, banner, bio
+   and links, plus the five most-played games. Source to decide: playtime
+   recorded from game status (no outside service) or the Steam Web API
+   (outside service, API key, member opt-in; see Open questions).
+
 ## Decisions
 
 - **Signaling:** keep tRPC-compatible JSON and mediasoup SDP behavior,
@@ -78,8 +145,10 @@ Close CLEANUP's High items before promoting out of pre-release.
   never change playback speed.
 - **Desktop renderer:** Blitz (`--no-default-features --features native`) on
   Linux and Windows; the WebView2 `desktop` build can't play shares. Windows:
-  build only the `app` package, software H.264 (OpenH264) first, measure
-  before adding Media Foundation or NVENC.
+  build only the `app` package. Screen shares use NVENC through FFmpeg's
+  DLLs, loaded at run time (libwebrtc links its own partial FFmpeg under the
+  same names), with libwebrtc's software H.264 when NVENC won't open. AMD/Intel
+  (`h264_amf`, `h264_qsv`) later.
 - **Server deployment:** web bundle at `/`. Preserve non-root PUID/PGID, the
   Unraid template, optional uploads volume, `/healthz`, the 45 SQL
   migrations, `tools/fixtures/migration-ledger.json` and the
@@ -100,7 +169,9 @@ Close CLEANUP's High items before promoting out of pre-release.
 - **Builds:** GitHub Actions, locked dependencies, native runners. A `v*` tag
   runs Docker, Linux AppImage and Windows installer; website packaging is
   manual. Windows needs MSVC, Python 3.12 (`stylo`) and the repo's
-  `crt-static` setting (a `RUSTFLAGS` env var would override it). Server
+  `crt-static` setting (a `RUSTFLAGS` env var would override it); the
+  `nvenc` feature also needs `FFMPEG_DIR` from
+  `packaging/windows/get-ffmpeg.ps1` and libclang. Server
   builds need `PYTHON` pointing at a Python with pip (mediasoup worker).
   Signing secrets stay in Actions. Docker labels and server-reported version
   must match the tag.
@@ -130,8 +201,8 @@ Close CLEANUP's High items before promoting out of pre-release.
 - **Link safety:** leaving prompt with disguised-link warnings and per-user
   trusted domains, server allow/block list, optional local threat feeds.
 - **Server extensions:** build features in the server first; WASM plugin host
-  only for a concrete use case. Metrics, in-app update checks and more
-  restart-only settings UI deferred.
+  only for a concrete use case. Metrics and more restart-only settings UI
+  deferred.
 
 ## Open questions
 
@@ -143,9 +214,22 @@ From the 2026-12-02 review; an answer becomes a decision.
 3. Link safety: prompt and admin list only, or also threat feeds?
 4. TOTP in the first Rust release or later?
 5. Linux share audio: keep "everything except Accordance", or one app?
+6. Top 5 games: from playtime Accordance records, or from Steam's API?
 
 ## Status log
 
+- 2026-12-04: Built the updater and About page (`windows`, not pushed): tag
+  versions for client and server, GitHub check every 6 h, notice with Update
+  now, Later and Skip, SHA-256-checked install for the Windows installer and
+  AppImage. A live test reads `v0.1.4`'s files. An end-to-end update is pending.
+  [Record](PLAN-NOTES.md#updates-and-about)
+- 2026-12-04: Planned, at the user's request: urgent in-app updates with an
+  About page; share bitrate from size and fps; notification sound; ring to
+  join; game status; full profiles with top 5 games.
+- 2026-12-04: Windows screen shares encode with NVENC through FFmpeg (`nvenc`
+  feature): synthetic 1080p30 median link delay 33 ms, as on Linux. Installer
+  ships FFmpeg's DLLs (15.9 → 63.6 MB). Real share pending.
+  [Record](PLAN-NOTES.md#windows-nvenc)
 - 2026-12-04: Released `v0.1.2` (`cb9d296`) as pre-release: x64/ARM64
   AppImages, Windows installer, website ZIP; checksums verify. Docker runs on
   Unraid; recovery rehearsed. `main` CI fails Clippy (fixed on `linux`).
@@ -153,15 +237,8 @@ From the 2026-12-02 review; an answer becomes a decision.
 - 2026-12-04: Doc sweep: checks only in `CHECKLIST.md`, defects only in
   `CLEANUP.md`; added `tools/docs/check_links.py`. Later condensed all
   directive docs for context size.
-- 2026-12-04: `v*` tags start Docker, AppImage and Windows workflows. Website
-  packaging is manual but attaches its ZIP when run on a tag.
 - 2026-12-04: Member roster moved to a right sidebar with authenticated
   presence (5-min idle, per-session input). Builds and server presence test
   pass; packaged two-account check open.
-- 2026-12-04: Linux encoder follows GPU vendor (display GPU first, libx264
-  last). Synthetic NVENC matched VA-API at 33 ms median; real shares pending.
-  [Record](PLAN-NOTES.md#screen-share-motion-latency)
-- 2026-12-04: 67 ms rate buffer cut synthetic median link delay 181 → 34 ms.
-  Shares get an accent frame. Real shares pending.
 
 Older: [PLAN-NOTES](PLAN-NOTES.md#earlier-status).
