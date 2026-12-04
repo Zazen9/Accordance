@@ -198,12 +198,53 @@ join/mute combinations on a PipeWire virtual mic. Voice dock buttons 44×44 px,
   PC; install/uninstall exit code 2 while the app runs. Installer 15.8 MB,
   unsigned. CI Windows checks and installer workflow pass.
 
+## Windows NVENC
+
+2026-12-04, Windows 11 Pro, RTX 3070 Ti laptop (driver 32.0.16.1088),
+BtbN FFmpeg `n9.1-7-gb19b76de55-20261203` LGPL shared.
+
+- Same encoder code as Linux (`vaapi.rs`): CUDA upload + `scale_cuda`, else
+  CPU scaling; `RateFollower`, `FrameBudget`, same NVENC options. Capture stays
+  libwebrtc's (`screen/windows.rs`); unchanged pictures are re-encoded every
+  500 ms and at once on a keyframe request.
+- `native.rs` probes NVENC once per process (a 320×180 encoder) and picks the
+  pass-through source only for H.264 shares not set to Software.
+- libwebrtc's `webrtc.lib` defines `avcodec_*`/`av_*` (its H.264 decoder).
+  Linked normally, our calls bound to it: "no h264_nvenc", CUDA device ENOMEM,
+  while `avfilter`/`swscale` came from the real DLLs. `ffmpeg_dll.rs` loads
+  `avutil-61`, `avcodec-63`, `avfilter-12`, `swscale-10` from the exe's folder
+  (or `ACCORDANCE_FFMPEG_DIR`) and calls by address; the exe imports no
+  FFmpeg DLL, so it starts without them.
+- `bindgen` overflows the 1 MiB stack unoptimized; workspace profiles build
+  `bindgen` and `ffmpeg-sys-next` at `opt-level = 3`.
+- `motion_latency` (release, 2560×1440 → 1080p30, 4 Mb/s):
+
+| Encoder | Median / p95 / max delay | Largest frame | Encode/frame |
+| --- | --- | --- | --- |
+| NVENC, CUDA scaling | 33 / 39 / 56 ms | 1.7× | 6.4 ms |
+| NVENC, CPU scaling | 33 / 37 / 56 ms | 1.7× | 12.3 ms |
+
+  Bitrate change in place: 16.7 kB → 6.4 kB a frame, one forced keyframe.
+  libwebrtc's software path not measured for comparison.
+- Installer 15.9 MB → 63.6 MB with `avutil`, `avcodec`, `avfilter`,
+  `avformat`, `swresample`, `swscale` (`avfilter` needs `avformat`) and
+  `FFmpeg-LICENSE.txt`. Dropping CUDA scaling would drop `avfilter` and
+  `avformat`.
+- Open: a real share (`ACCORDANCE_DEBUG_ENCODE=1`), CI on GitHub, Linux build
+  of the shared code (cfg changes only), the fallback without NVIDIA or DLLs,
+  and pinning the FFmpeg archive (BtbN's `latest` 9.1 is rebuilt per patch).
+
 ## Earlier status
 
 Rotated-out status entries. Older history:
 `git show 01886e4ada6c0caffbaddb49b29a810df523a666:docs/PLAN.md`; 2026-12-02
 review in [archive](archive/2026-12-02-suggestions.md).
 
+- 2026-12-04: Linux encoder follows GPU vendor (display GPU first, libx264
+  last). Synthetic NVENC matched VA-API at 33 ms median; real shares pending.
+  [Record](PLAN-NOTES.md#screen-share-motion-latency)
+- 2026-12-04: 67 ms rate buffer cut synthetic median link delay 181 → 34 ms.
+  Shares get an accent frame. Real shares pending.
 - 2026-12-04: Session-checked attachment downloads, preview, live deletion.
   [Record](#attachment-sessions)
 - 2026-12-03: Permanent account deletion; 60 s sign-in deadline; chat spacing

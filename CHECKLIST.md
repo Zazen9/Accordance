@@ -83,6 +83,10 @@ then Firefox. Repeat the smoke test on ARM64 when hardware is available.
 - [ ] Send a screen and a window to a browser at readable 1080p30, including
   cancel, closing the shared window, stop and restart. Record fps, drops,
   delay, CPU and memory.
+- [ ] NVENC on a real share: `ACCORDANCE_DEBUG_ENCODE=1` shows
+  `h264_nvenc, CUDA scaling`; a browser shows readable 1080p30 with fast
+  motion. Without an NVIDIA GPU or FFmpeg's DLLs, sharing still works
+  (software H.264).
 - [ ] Close to tray during a call, see the DM alert, restore, Quit.
 - [ ] Install, upgrade and uninstall on a clean Windows 11 PC.
 - [ ] Release signing, then the Windows download on the website and README.
