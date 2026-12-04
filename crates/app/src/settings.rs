@@ -6,7 +6,7 @@
 use crate::{
     Connection,
     brand::{Branding, ServerEmblem},
-    file_picker::{FilePicker, IMAGE, PickedFile},
+    file_picker::{FilePicker, FilesPicker, IMAGE, PickedFile},
     icons::{Icon, Svg},
     server::SettingPicker,
 };
@@ -2050,6 +2050,70 @@ fn emoji_name(raw: &str) -> String {
     name.trim_matches('_').chars().take(24).collect()
 }
 
+// OpenMoji 16.0.0 color PNGs, CC BY-SA 4.0. See assets/openmoji/README.md.
+const OPENMOJI_STARTER: &[(&str, &[u8])] = &[
+    (
+        "openmoji_thumbs_up",
+        include_bytes!("../assets/openmoji/1F44D.png"),
+    ),
+    (
+        "openmoji_heart",
+        include_bytes!("../assets/openmoji/2764.png"),
+    ),
+    (
+        "openmoji_laugh",
+        include_bytes!("../assets/openmoji/1F602.png"),
+    ),
+    (
+        "openmoji_party",
+        include_bytes!("../assets/openmoji/1F389.png"),
+    ),
+    (
+        "openmoji_eyes",
+        include_bytes!("../assets/openmoji/1F440.png"),
+    ),
+    (
+        "openmoji_fire",
+        include_bytes!("../assets/openmoji/1F525.png"),
+    ),
+    (
+        "openmoji_hooray",
+        include_bytes!("../assets/openmoji/1F64C.png"),
+    ),
+    (
+        "openmoji_think",
+        include_bytes!("../assets/openmoji/1F914.png"),
+    ),
+];
+
+async fn upload_emojis(
+    session: &accordance_api::Session,
+    files: Vec<(PickedFile, String)>,
+) -> Result<usize, String> {
+    let count = files.len();
+    for (added, (file, name)) in files.into_iter().enumerate() {
+        // Commit each upload before its temporary file can expire while other images upload.
+        let result = async {
+            let id = session
+                .upload_file(&file.name, file.bytes)
+                .await
+                .map_err(|error| error.to_string())?;
+            session
+                .add_emoji(&id, &name)
+                .await
+                .map_err(|error| error.to_string())
+        }
+        .await;
+        if let Err(error) = result {
+            return Err(format!(
+                "Added {added} of {count} emojis. Could not add {} ({error}).",
+                file.name
+            ));
+        }
+    }
+    Ok(count)
+}
+
 /// an emoji as the page shows it: id, name, image link, who added it
 #[derive(Clone, PartialEq)]
 struct EmojiRow {
@@ -2119,6 +2183,92 @@ fn EmojisPage(connection: Connection) -> Element {
         }
     };
 
+    let mut bulk_status = use_signal(|| None::<String>);
+    let bulk_upload = {
+        let session = connection.session.clone();
+        move |selection: Result<Vec<PickedFile>, String>| {
+            if *busy.peek() {
+                return;
+            }
+            bulk_status.set(None);
+            error.set(None);
+            let files = selection.and_then(|files| {
+                files
+                    .into_iter()
+                    .map(|file| {
+                        let name = emoji_name(&file.name);
+                        if name.is_empty() {
+                            Err(format!(
+                                "Rename {} to include letters or digits.",
+                                file.name
+                            ))
+                        } else {
+                            Ok((file, name))
+                        }
+                    })
+                    .collect::<Result<Vec<_>, _>>()
+            });
+            let files = match files {
+                Ok(files) => files,
+                Err(message) => {
+                    error.set(Some(message));
+                    return;
+                }
+            };
+            busy.set(true);
+            let session = session.clone();
+            spawn(async move {
+                match upload_emojis(&session, files).await {
+                    Ok(count) => bulk_status.set(Some(format!("Added {count} emojis."))),
+                    Err(message) => error.set(Some(message)),
+                }
+                emojis.restart();
+                busy.set(false);
+            });
+        }
+    };
+    let import_openmoji = {
+        let session = connection.session.clone();
+        move |_| {
+            if *busy.peek() {
+                return;
+            }
+            busy.set(true);
+            error.set(None);
+            bulk_status.set(None);
+            let session = session.clone();
+            spawn(async move {
+                let result = async {
+                    let existing = session.emojis().await.map_err(|error| error.to_string())?;
+                    let files = OPENMOJI_STARTER
+                        .iter()
+                        .filter(|(name, _)| !existing.iter().any(|emoji| emoji.name == *name))
+                        .map(|(name, bytes)| {
+                            (
+                                PickedFile {
+                                    name: format!("{name}.png"),
+                                    bytes: bytes.to_vec(),
+                                },
+                                (*name).to_owned(),
+                            )
+                        })
+                        .collect();
+                    upload_emojis(&session, files).await
+                }
+                .await;
+                match result {
+                    Ok(0) => bulk_status.set(Some(
+                        "The OpenMoji starter pack is already installed.".into(),
+                    )),
+                    Ok(count) => bulk_status.set(Some(format!("Added {count} OpenMoji emojis."))),
+                    Err(message) => error.set(Some(message)),
+                }
+                emojis.restart();
+                busy.set(false);
+            });
+        }
+    };
+
     let current = emojis.read().clone();
 
     rsx! {
@@ -2166,6 +2316,38 @@ fn EmojisPage(connection: Connection) -> Element {
             }
             if !new_name.is_empty() {
                 small { class: "secondary", "Members will type :{new_name}:" }
+            }
+        }
+        section { class: "settings-card invite-form",
+            h3 { "Bulk upload" }
+            div { class: "emoji-add",
+                FilesPicker {
+                    class: "quiet file-button",
+                    title: "Upload up to 20 images",
+                    kind: IMAGE,
+                    max_bytes: MAX_EMOJI_BYTES,
+                    max_files: 20,
+                    disabled: busy(),
+                    on_pick: bulk_upload,
+                    Svg { icon: Icon::Plus }
+                    "Upload images…"
+                }
+                button { class: "quiet", r#type: "button", disabled: busy(), onclick: import_openmoji,
+                    "Add OpenMoji starter pack"
+                }
+            }
+            small { class: "secondary", "Bulk uploads use filenames for emoji names. Up to 5 MiB per image and 20 MiB per selection." }
+            small { class: "secondary",
+                "Eight starter emojis designed by "
+                a { href: "https://openmoji.org/", target: "_blank", rel: "noopener noreferrer", "OpenMoji" }
+                " under "
+                a { href: "https://creativecommons.org/licenses/by-sa/4.0/", target: "_blank", rel: "noopener noreferrer", "CC BY-SA 4.0" }
+                "."
+            }
+            if busy() {
+                p { role: "status", "Adding emojis…" }
+            } else if let Some(message) = bulk_status() {
+                p { role: "status", "{message}" }
             }
         }
         if let Some(message) = error() {

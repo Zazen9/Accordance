@@ -1,7 +1,6 @@
 //! Server emojis (`routers/emojis`, `helpers/emojis.ts`): uploads saved as emoji
-//! files under unique names, renames that keep names unique, and deletes that remove
-//! the file. All of it needs `MANAGE_EMOJIS`. Not ported: plugin events and the
-//! activity log (S4).
+//! files under unique names, renames, deletes, and a catalog for message reactions.
+//! Management needs `MANAGE_EMOJIS`; the reaction catalog needs `REACT_TO_MESSAGES`.
 
 use super::{
     Session, TrpcError,
@@ -124,8 +123,16 @@ async fn authorize(session: &Session) -> Result<()> {
 /// `emojis.getAll`
 pub async fn get_all(session: &Session) -> Result<Value> {
     authorize(session).await?;
+    catalog(session.state()).await
+}
 
-    let state = session.state();
+pub async fn get_for_reactions(session: &Session) -> Result<Value> {
+    permissions::needs_permission(&session.state().pool, session.user.id, "REACT_TO_MESSAGES")
+        .await?;
+    catalog(session.state()).await
+}
+
+async fn catalog(state: &AppState) -> Result<Value> {
     let settings = settings::get(state).await?;
     Ok(Value::Array(queries::get_emojis(state, &settings).await?))
 }
@@ -270,4 +277,95 @@ pub async fn delete(session: &Session, input: EmojiId) -> Result<()> {
         json!({ "name": name }),
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn reaction_permission_exposes_catalog_without_emoji_management() {
+        use super::super::{SessionState, routes::call};
+        use std::sync::{Arc, Mutex};
+
+        let state = crate::state::test_state().await;
+        sqlx::raw_sql(
+            "INSERT INTO users (id, identity, name, password, created_at, last_login_at)
+             VALUES (10, 'reactor', 'Reactor', 'unused', 0, 0);
+             INSERT INTO user_roles (user_id, role_id, created_at) VALUES (10, 2, 0);",
+        )
+        .execute(&state.pool)
+        .await
+        .unwrap();
+        let user = queries::get_user_by_id(&state.pool, 10)
+            .await
+            .unwrap()
+            .unwrap();
+        let (outgoing, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let session = Arc::new(Session {
+            id: 1,
+            state,
+            user,
+            address: "127.0.0.1:10000".parse().unwrap(),
+            user_agent: None,
+            mutable: Mutex::new(SessionState::default()),
+            outgoing: outgoing.clone(),
+        });
+        let catalog = || call(&session, "query", "emojis.getForReactions", None);
+        assert_eq!(catalog().await.unwrap_err().code, "UNAUTHORIZED");
+        let details = crate::sessions::SessionDetails::new(session.address.ip(), None, None, 0);
+        assert!(session.state.presence.add(10, 1, outgoing, details));
+        session.mutable.lock().unwrap().authenticated = true;
+        assert_eq!(catalog().await.unwrap_err().code, "FORBIDDEN");
+
+        sqlx::raw_sql(
+            "INSERT INTO role_permissions (role_id, permission, created_at)
+             VALUES (2, 'REACT_TO_MESSAGES', 0);
+             INSERT INTO files (id, name, original_name, md5, user_id, size, mime_type, extension, created_at)
+             VALUES (10, 'party.png', 'party.png', 'fixture', 10, 10, 'image/png', 'png', 0);
+             INSERT INTO emojis (name, file_id, user_id, created_at) VALUES ('party', 10, 10, 0);",
+        )
+        .execute(&session.state.pool)
+        .await
+        .unwrap();
+        let available = catalog().await.unwrap().unwrap();
+        assert_eq!(available[0]["name"], "party");
+        assert_eq!(available[0]["file"]["name"], "party.png");
+        assert_eq!(
+            call(&session, "query", "emojis.getAll", None)
+                .await
+                .unwrap_err()
+                .code,
+            "FORBIDDEN"
+        );
+
+        let message_id: i64 = sqlx::query_scalar("SELECT id FROM messages LIMIT 1")
+            .fetch_one(&session.state.pool)
+            .await
+            .unwrap();
+        let toggle = || {
+            call(
+                &session,
+                "mutation",
+                "messages.toggleReaction",
+                Some(json!({
+                    "messageId": message_id, "emoji": "party"
+                })),
+            )
+        };
+        toggle().await.unwrap();
+        let message = crate::messages::get_message(&session.state, message_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(message["reactions"][0]["emoji"], "party");
+        assert_eq!(message["reactions"][0]["file"]["name"], "party.png");
+        assert_eq!(message["reactions"][0]["userId"], 10);
+        toggle().await.unwrap();
+        let message = crate::messages::get_message(&session.state, message_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(message["reactions"], json!([]));
+    }
 }

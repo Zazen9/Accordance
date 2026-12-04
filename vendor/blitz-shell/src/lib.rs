@@ -105,6 +105,29 @@ pub struct Config {
     pub base_url: Option<String>,
 }
 
+// accordance-rs patch: Dioxus keeps a renderer clone outside its event loop.
+// Mesa EGL borrows winit's Wayland display and needs it until that clone drops.
+#[cfg(target_os = "linux")]
+thread_local! {
+    static DISPLAY_HANDLE: std::cell::RefCell<Option<winit::event_loop::OwnedDisplayHandle>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Run a desktop launch while retaining the display through renderer teardown.
+pub fn with_display_lifetime(launch: impl FnOnce()) {
+    #[cfg(target_os = "linux")]
+    let _display_guard = {
+        struct DisplayGuard;
+        impl Drop for DisplayGuard {
+            fn drop(&mut self) {
+                DISPLAY_HANDLE.with(|handle| handle.take());
+            }
+        }
+        DisplayGuard
+    };
+    launch();
+}
+
 /// Build an event loop for the application
 pub fn create_default_event_loop<Event>() -> EventLoop<Event> {
     let mut ev_builder = EventLoop::<Event>::with_user_event();
@@ -116,6 +139,14 @@ pub fn create_default_event_loop<Event>() -> EventLoop<Event> {
 
     let event_loop = ev_builder.build().unwrap();
     event_loop.set_control_flow(ControlFlow::Wait);
+
+    #[cfg(target_os = "linux")]
+    {
+        use winit::platform::wayland::EventLoopExtWayland;
+        if event_loop.is_wayland() {
+            DISPLAY_HANDLE.with(|handle| handle.replace(Some(event_loop.owned_display_handle())));
+        }
+    }
 
     event_loop
 }

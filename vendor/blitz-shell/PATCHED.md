@@ -12,6 +12,8 @@ Unmodified copy of `blitz-shell` 0.2.3 from crates.io (MIT OR Apache-2.0,
   the view.
 - Linux and Windows tray events wake the UI event loop to show a window or quit by dropping
   the views and exiting the event loop.
+- Retain winit's owned Wayland display until Dioxus drops the renderer clone it
+  keeps outside the event loop, so Mesa EGL can finish tearing down on quit.
 - Re-export the Linux window naming extension from the same winit version Blitz
   uses so the app can match its Wayland ID and X11 class to the desktop entry.
 - Re-export winit's window `Theme`, so the app can match colours it draws itself (the

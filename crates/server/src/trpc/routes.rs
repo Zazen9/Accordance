@@ -434,6 +434,7 @@ pub async fn call(
             | ("mutation", "users.changeAvatar")
             | ("mutation", "users.changeBanner")
             | ("query", "emojis.getAll")
+            | ("query", "emojis.getForReactions")
             | ("mutation", "emojis.add")
             | ("mutation", "emojis.update")
             | ("mutation", "emojis.delete")
@@ -615,6 +616,7 @@ pub async fn call(
             nothing(super::profile::change_image(session, parse(input)?, true).await)
         }
         "emojis.getAll" => super::emojis::get_all(session).await.map(Some),
+        "emojis.getForReactions" => super::emojis::get_for_reactions(session).await.map(Some),
         "emojis.add" => nothing(super::emojis::add(session, parse(input)?).await),
         "emojis.update" => nothing(super::emojis::update(session, parse(input)?).await),
         "emojis.delete" => nothing(super::emojis::delete(session, parse(input)?).await),

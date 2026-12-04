@@ -256,7 +256,17 @@ pub struct Message {
     pub parent_message_id: Option<i64>,
     pub files: Vec<MessageFile>,
     #[serde(default)]
+    pub reactions: Vec<MessageReaction>,
+    #[serde(default)]
     pub metadata: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageReaction {
+    pub emoji: String,
+    pub user_id: Option<i64>,
+    pub file: Option<MessageFile>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -415,6 +425,16 @@ mod chat_tests {
         assert_eq!(live.files[0].original_name, "fixture.txt");
         assert!(live.files[0].access_token.is_none());
         assert!(live.parent_message_id.is_none());
+
+        let mut updated = fixture["onNew"].clone();
+        updated["reactions"] = serde_json::json!([
+            { "emoji": "👍", "userId": 5, "file": null },
+            { "emoji": "party", "userId": null, "file": updated["files"][0] }
+        ]);
+        let updated: Message = serde_json::from_value(updated).unwrap();
+        assert_eq!(updated.reactions[0].user_id, Some(5));
+        assert_eq!(updated.reactions[1].emoji, "party");
+        assert!(updated.reactions[1].file.is_some());
     }
 }
 
