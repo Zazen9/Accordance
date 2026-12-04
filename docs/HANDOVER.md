@@ -65,7 +65,7 @@ request. The Unraid volume check and open DM check remain open. GitHub SSH acces
 
 1. Launch the local x64 AppImage below and confirm a channel with one message has normal top padding. Record the tag or hash of the Linux build that showed the gap. The packaged XWayland check passed, while the installed build reported by the user and native Wayland remain unverified.
 2. Test the server upgrade with copied Unraid database and upload volumes. Check that the legacy placeholder and its content disappear. Delete a disposable account while a second client is viewing shared chat or its DM. Verify that both desktop and web remove the account and its content from the open view.
-3. Review and commit the intended changes before tagging. For release assets, run **Linux AppImage** from a new tag containing the icon fix, the chat fix, and the release-upload workflow. A rerun of an old workflow uses the old commit. Confirm both architecture jobs pass and verify the release checksums. [Linux AppImage workflow](../.github/workflows/linux-appimage.yml)
+3. Review and commit the intended changes before tagging. For release assets, push a new `v*` tag (or create a release with one), which runs **Linux AppImage** by itself, from a commit containing the icon fix, the chat fix, and the release-upload workflow. A rerun of an old workflow uses the old commit. Confirm both architecture jobs pass and verify the release checksums. [Linux AppImage workflow](../.github/workflows/linux-appimage.yml)
 
 The checked-out branch is `linux`. Commit `63876d7` includes chat spacing,
 permanent account removal and the 60-second WebSocket sign-in deadline. The

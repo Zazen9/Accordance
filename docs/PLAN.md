@@ -52,8 +52,9 @@ Wayland one-message spacing capture, open-DM removal, copied Unraid volumes,
 authenticated download through the disposable HTTPS proxy, and in-window Blitz
 video playback. [Attachment record](PLAN-NOTES.md#attachment-sessions)
 
-1. **Get a tagged Linux candidate.** Run **Linux AppImage** from a new `v*`
-   tag whose commit contains the release-upload job, the tray-icon path fix,
+1. **Get a tagged Linux candidate.** Push a new `v*` tag (or create a
+   release with one); **Linux AppImage** now runs on it by itself. The
+   tag's commit must contain the release-upload job, the tray-icon path fix,
    the chat spacing fix, and the session-based attachment changes. `v0.1.0`
    (`52d78fc6`, run `47242428408`) predates the upload job and the icon fix.
    Local tag `v0.1.2` predates the attachment work. Both architecture jobs
@@ -296,6 +297,10 @@ Detailed client checks: [MVP checklist](../CHECKLIST.md). Workspace reference:
   explicit release tags and documented backups for operator upgrades.
 
 ## Status log
+
+- 2026-12-04: A `v*` tag or new release now starts the Docker, Linux
+  AppImage and Windows installer workflows. Website packaging is manual only;
+  run by hand on a tag, it still attaches its ZIP to that release.
 
 - 2026-12-04: Moved the server member roster to a right sidebar. Added
   authenticated presence snapshots with a five-minute inactivity threshold
