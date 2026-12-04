@@ -299,6 +299,18 @@ impl Session {
         self.client.subscribe("dms.onConversationUpdate", NO_INPUT)
     }
 
+    pub async fn member_presence(
+        &self,
+        had_input: bool,
+    ) -> Result<std::collections::BTreeMap<i64, MemberStatus>, Error> {
+        self.client
+            .mutation(
+                "users.memberPresence",
+                Some(json!({ "hadInput": had_input })),
+            )
+            .await
+    }
+
     pub fn on_member_created(&self) -> Result<Subscription, Error> {
         self.client.subscribe("users.onCreate", NO_INPUT)
     }

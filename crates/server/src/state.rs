@@ -12,6 +12,7 @@ use sqlx::SqlitePool;
 use std::{
     collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
 use tokio::sync::broadcast;
 
@@ -144,6 +145,7 @@ struct Connection {
     outgoing: Outgoing,
     details: SessionDetails,
     closing: bool,
+    last_input: Instant,
 }
 
 impl Presence {
@@ -168,6 +170,7 @@ impl Presence {
                 outgoing,
                 details,
                 closing: false,
+                last_input: Instant::now(),
             },
         );
         true
@@ -183,6 +186,44 @@ impl Presence {
         {
             socket.details.last_active_at = crate::db::now_millis();
         }
+    }
+
+    /// A user is online if any connected session has recent input.
+    pub fn member_statuses(
+        &self,
+        user_id: i64,
+        connection: u64,
+        had_input: bool,
+    ) -> HashMap<i64, &'static str> {
+        const AWAY_AFTER: Duration = Duration::from_secs(5 * 60);
+
+        let mut sockets = self.sockets.lock().unwrap();
+        let now = Instant::now();
+        if had_input
+            && let Some(socket) = sockets
+                .get_mut(&user_id)
+                .and_then(|connections| connections.get_mut(&connection))
+        {
+            socket.last_input = now;
+            socket.details.last_active_at = crate::db::now_millis();
+        }
+
+        sockets
+            .iter()
+            .filter_map(|(&id, connections)| {
+                let last_input = connections
+                    .values()
+                    .filter(|socket| !socket.closing)
+                    .map(|socket| socket.last_input)
+                    .max()?;
+                let status = if now.duration_since(last_input) >= AWAY_AFTER {
+                    "away"
+                } else {
+                    "online"
+                };
+                Some((id, status))
+            })
+            .collect()
     }
 
     pub fn mark_voice_session(&self, user_id: i64, connection: u64, channel: Option<i64>) {
@@ -381,6 +422,51 @@ impl Presence {
 
     pub fn is_online(&self, user_id: i64) -> bool {
         self.sockets.lock().unwrap().contains_key(&user_id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn member_presence_tracks_multiple_connections() {
+        let presence = Presence::default();
+        let (outgoing, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let details = SessionDetails::new("127.0.0.1".parse().unwrap(), None, None, 0);
+        assert!(presence.add(1, 10, outgoing.clone(), details.clone()));
+        assert!(presence.add(1, 11, outgoing, details));
+        assert_eq!(
+            presence.member_statuses(1, 10, false).get(&1),
+            Some(&"online")
+        );
+
+        for socket in presence
+            .sockets
+            .lock()
+            .unwrap()
+            .get_mut(&1)
+            .unwrap()
+            .values_mut()
+        {
+            socket.last_input -= Duration::from_secs(301);
+        }
+        assert_eq!(
+            presence.member_statuses(1, 10, false).get(&1),
+            Some(&"away")
+        );
+        assert_eq!(
+            presence.member_statuses(1, 11, true).get(&1),
+            Some(&"online")
+        );
+
+        presence.remove(1, 11);
+        assert_eq!(
+            presence.member_statuses(1, 10, false).get(&1),
+            Some(&"away")
+        );
+        presence.remove(1, 10);
+        assert!(presence.member_statuses(1, 10, false).is_empty());
     }
 }
 

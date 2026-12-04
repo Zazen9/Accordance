@@ -589,7 +589,7 @@ input[type="password"] {
 
 .workspace {
   display: grid;
-  grid-template-columns: minmax(230px, 300px) minmax(0, 1fr);
+  grid-template-columns: minmax(230px, 300px) minmax(0, 1fr) minmax(170px, 220px);
   /* an explicit row: Blitz sizes an implicit `auto` row to its content instead of
      stretching it to the grid's height, which left the sidebar and main pane short */
   grid-template-rows: minmax(0, 1fr);
@@ -604,6 +604,73 @@ input[type="password"] {
   padding: 16px 12px 12px;
   background: var(--sidebar);
   border-right: 1px solid var(--line);
+}
+
+.members-sidebar {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+  padding: 16px 12px 12px;
+  background: var(--sidebar);
+  border-left: 1px solid var(--line);
+}
+
+.members-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.members-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+}
+
+.member-status {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #888c96;
+}
+
+.member-status.online {
+  background: #2faa63;
+}
+
+.member-status.away {
+  background: #e5b828;
+}
+
+button.members-toggle {
+  display: none;
+}
+
+@media (max-width: 960px) {
+  .workspace {
+    grid-template-columns: minmax(230px, 300px) minmax(0, 1fr);
+  }
+
+  button.members-toggle {
+    display: flex;
+  }
+
+  .members-sidebar {
+    display: none;
+  }
+
+  .members-sidebar.expanded {
+    display: grid;
+    position: fixed;
+    inset: 0 0 0 auto;
+    width: min(260px, 85vw);
+    z-index: 5;
+    box-shadow: -8px 0 24px #0006;
+  }
 }
 
 .sidebar-navigation {
@@ -1620,6 +1687,8 @@ input[type="password"] {
 
 /* a share in full screen: everything else in the workspace makes way */
 .share-fullscreen .sidebar,
+.share-fullscreen .members-sidebar.expanded,
+.share-fullscreen .members-sidebar,
 .share-fullscreen .side-panel,
 .share-fullscreen .toolbar,
 .share-fullscreen .voice-chat,
@@ -2155,6 +2224,7 @@ input[type="password"] {
 }
 
 .sidebar,
+.members-sidebar,
 .side-panel {
   background-image: var(--sidebar-sheen);
 }

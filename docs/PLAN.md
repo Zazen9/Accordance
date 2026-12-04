@@ -104,6 +104,12 @@ video playback. [Attachment record](PLAN-NOTES.md#attachment-sessions)
    old deleted-user placeholder separately on a copied database and storage
    volume.
 
+   With a matching client and server, use two accounts to check the right
+   member sidebar, opening a DM, and the narrow-window members drawer.
+   Leave one client idle for five minutes, resume input, then disconnect
+   its last session. Verify yellow, green, and gray after each transition
+   within the next presence refresh (15 seconds).
+
 4. **Run Windows CI and the installer workflow alongside the Linux build.**
    Use the installer to check sign-in, chat, and two-way voice, then watch
    and switch shares and send a real screen and window to a browser. The
@@ -290,6 +296,11 @@ Detailed client checks: [MVP checklist](../CHECKLIST.md). Workspace reference:
   explicit release tags and documented backups for operator upgrades.
 
 ## Status log
+
+- 2026-12-04: Moved the server member roster to a right sidebar. Added
+  authenticated presence snapshots with a five-minute inactivity threshold
+  and per-session input tracking. Blitz and WASM build checks and the focused
+  server presence test passed. Packaged two-account validation is in step 3.
 
 - 2026-12-04: Linux screen encoding now follows the GPU vendor: NVENC on
   NVIDIA's driver (CUDA scaling, CPU fallback), VA-API on AMD and Intel, the
