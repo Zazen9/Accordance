@@ -26,45 +26,36 @@ needed. Normal build, release, and recovery should work from the Rust checkout.
 | Target | Current state | Release evidence still needed |
 | --- | --- | --- |
 | Web | Dioxus WASM served by the Rust server or Docker image. Local browser chat, voice and sharing checks passed. | Deployed HTTPS/WSS and two-way media across browsers and networks. |
-| Linux x64 and ARM64 | Blitz AppImage. Each GPU uses its own H.264 encoder (NVENC on NVIDIA, VA-API on AMD and Intel), with libx264 as the fallback. An x64 AppImage opened on CachyOS/Plasma XWayland. | Tagged release assets, packaged voice and sharing, native Wayland close/restore, an ARM64 desktop run. |
-| Windows x64 | Blitz build opened on Windows 11 and joined voice. Screen/window picker and send path build. Tray and unsigned NSIS installer passed scripted local checks. | GitHub release run, real two-way audio and sharing, clean-machine installer, signing. |
+| Linux x64 and ARM64 | Blitz AppImage, released in `v0.1.2`. Each GPU uses its own H.264 encoder (NVENC on NVIDIA, VA-API on AMD and Intel), with libx264 as the fallback. | Packaged voice and sharing, native Wayland close/restore, an ARM64 desktop run. |
+| Windows x64 | Unsigned NSIS installer released in `v0.1.2`. Opened on Windows 11 and joined voice. Tray passed scripted checks. | Real two-way audio and sharing, clean-machine installer, signing. |
 | macOS Intel and Apple Silicon | Supported target. | First build, capture and permission checks, packaging, signing and notarization. |
-| Docker amd64 and ARM64 | Rust image serves the web client. An Unraid deployment was reported. | Deployed image identity, release workflow run, real-client checks, two-volume recovery. |
+| Docker amd64 and ARM64 | `v0.1.2` image serves the web client and runs on Unraid. Install, restart, upgrade and rollback were rehearsed. | Unraid proxy and media checks, real-client checks. |
 | iOS, Android, Xbox | Deferred. | See [mobile roadmap](MOBILE_ROADMAP.md). |
 
 ## Immediate next steps
 
-Steps 1, 2 and 4 can run at the same time. Step 3 uses the image identified in
-step 2. Keep higher resolutions behind the packaged 1080p30 baseline.
-Publishing needs working GitHub credentials.
+Release `v0.1.2` (`cb9d296`) is published as a pre-release and runs on
+Unraid. Steps 2–4 test it and can run at the same time. Keep higher
+resolutions behind the packaged 1080p30 baseline.
+[Release record](PLAN-NOTES.md#release-v012)
 
-Built locally and not yet on a tagged release: session-checked attachments
-with preview and live deletion, permanent account deletion, chat spacing,
-motion-latency encoding, the share accent frame, and the member sidebar with
-presence.
-
-1. **Get a tagged Linux candidate.** Push a new `v*` tag (or create a release
-   with one) on a commit that has all of the above. That starts the Docker,
-   Linux AppImage and Windows installer workflows. Both AppImage jobs must pass
-   the startup smoke test. Download the AppImages and
-   `accordance-linux-SHA256SUMS`, run `sha256sum -c`, and record the tag and
-   hashes. If a bundle fails, start with its **Direct Cargo build
-   diagnostics**. [Publish record](PLAN-NOTES.md#linux-release-publish)
-2. **Check server recovery before changing the deployment.** On disposable
-   Docker volumes, rehearse fresh install, restart, upgrade and rollback with
-   the data and uploads volumes together. Fix the snapshot and `SIGTERM`
-   defects first. Then verify the Unraid proxy and attachment access.
-   Record the deployed image tag and digest.
-   [Checks](../CHECKLIST.md#server-and-docker) ·
-   [Docker guide](../website/docs/clients/docker.md)
-3. **Validate the packaged clients against that image.** Disposable accounts.
-   Linux x64 on native Wayland plus a browser first, then one client outside
-   the LAN, then Firefox. [Checks](../CHECKLIST.md#web-and-linux-clients)
-4. **Validate Windows from the release installer.** Sign-in, chat, two-way
+1. **Make CI pass on `main`.** Clippy fails with `items after a test module`
+   in `crates/accordance-api/src/http.rs`: `attachment_browser_session` and
+   `attachment_preview` sit below the `tests` module. Then merge `linux`,
+   which also carries the new tag triggers (`5a5c4dc`).
+2. **Check the Unraid proxy and media routes.** NGINX is the only route to
+   port 4991, port 40000 forwards over TCP and UDP, and attachments refuse
+   anonymous requests and legacy signed URLs. Record the image digest.
+   [Checks](../CHECKLIST.md#server-and-docker)
+3. **Validate the Linux and web clients against Unraid.** Disposable
+   accounts. The x64 AppImage on native Wayland plus a browser first, then one
+   client outside the LAN, then Firefox.
+   [Checks](../CHECKLIST.md#web-and-linux-clients)
+4. **Validate Windows from the `v0.1.2` installer.** Sign-in, chat, two-way
    voice, watching shares, and sending a screen and a window to a browser.
    [Checks](../CHECKLIST.md#windows-x64)
 
-Before calling the release ready, close the High items in
+Before promoting a release out of pre-release, close the High items in
 [CLEANUP.md](../CLEANUP.md).
 
 ## Screen-share performance follow-up
@@ -171,6 +162,10 @@ From the 2026-12-02 review. An answer becomes a decision above.
 
 ## Status log
 
+- 2026-12-04: Released `v0.1.2` (`cb9d296`) as a pre-release with x64 and
+  ARM64 AppImages, the Windows installer and the website ZIP; all checksums
+  verify. The Docker image runs on Unraid, and recovery was rehearsed. CI on
+  `main` fails Clippy. [Record](PLAN-NOTES.md#release-v012)
 - 2026-12-04: Swept the directive docs. Retired the handover, Windows guide,
   review notes and suggestions. Acceptance checks now live only in
   `CHECKLIST.md`, defects only in `CLEANUP.md`. Added
@@ -187,9 +182,6 @@ From the 2026-12-02 review. An answer becomes a decision above.
   [Record](PLAN-NOTES.md#screen-share-motion-latency)
 - 2026-12-04: A 67 ms rate buffer cut synthetic median link delay from 181 ms
   to 34 ms. Shares get an accent frame. Real shares pending.
-- 2026-12-04: Attachment downloads require a session and conversation access,
-  with in-app preview and live deletion. In-window Blitz video and the Unraid
-  proxy check are open. [Record](PLAN-NOTES.md#attachment-sessions)
 
 Older entries: [PLAN-NOTES.md](PLAN-NOTES.md#earlier-status).
 

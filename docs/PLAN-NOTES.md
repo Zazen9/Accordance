@@ -3,28 +3,24 @@
 The evidence that [PLAN.md](PLAN.md) cites. A record whose checks have all
 passed collapses to a few lines; its full text stays in git.
 
-## Linux release publish
+## Release v0.1.2
 
-The failed `v0.1.0` Linux AppImage run was GitHub Actions `47242428408` on
-commit `52d78fc6`. That commit predates the release-upload job and the Linux
-tray icon path fix. The downloaded x64 log was a compile-time path error for
-the embedded tray icon (`../assets/icons/32x32.png` in `src/tray/linux.rs`).
-The fix uses `../../assets/icons/32x32.png` (`79fbc9c`). Tagged x64 and ARM64
-builds and startup checks are still pending. Local upload-script cases for
-the x64, ARM64, and checksum release upload passed. Live GitHub release
-validation has not.
+2026-12-04. Tag `v0.1.2` on `cb9d296` (merge of PR #9 into `main`), published
+as a pre-release. Runs: Linux AppImage `47307042676`, Docker `47306123218`,
+Windows installer `47306122988`, website `47306122865`; all succeeded. Assets:
+x64 and ARM64 AppImages with `accordance-linux-SHA256SUMS`, the Windows
+installer with its `.sha256`, and `accordance-website.zip`. Downloaded copies
+pass `sha256sum -c`. The release contains session-checked attachments,
+permanent account deletion, the chat spacing fix, motion-latency encoding, the
+share accent frame and the presence sidebar. Not in it: the tag-trigger
+change `5a5c4dc`. CI on `main` failed Clippy (`items after a test module`,
+`crates/accordance-api/src/http.rs`).
 
-Local tag `v0.1.2` (`71a1731`) predates the session-based attachment work.
-Dispatch from a new tag that contains the upload job, the icon fix, the chat
-spacing fix, and the attachment changes. A rerun of an old workflow uses the
-old commit.
+The user reported the `v0.1.2` image running on Unraid and a completed
+install, restart, upgrade and rollback rehearsal on disposable volumes.
 
-On 2026-12-03 the local x64 AppImage checksum was reconfirmed and a native
-Wayland window was created with X11 disabled. The installed build's tag or
-hash still needs comparing, and the one-message spacing check still needs a
-capture of that Wayland window. XWayland already showed normal spacing above
-the first message. Publishing needs working GitHub credentials. SSH access
-returned `Permission denied (publickey)`.
+`v0.1.0` (`52d78fc6`, run `47242428408`) failed on the tray-icon path, fixed
+in `79fbc9c`.
 
 Chat spacing: Blitz counted Dioxus comment placeholders in the timeline's
 flex gap, so the stylesheet now spaces adjacent elements. Headless Blitz top
@@ -210,8 +206,8 @@ px with 24 px icons.
   install and uninstall stop with code 2 while the app runs. The unsigned
   installer is 15.8 MB.
 - On GitHub, Windows checks passed on `main` (`3fcca2f`) and the installer
-  workflow passed for `v0.1.0`, including its install test. Attaching the
-  installer to a release has not run yet.
+  workflow passed for `v0.1.0`, including its install test. `v0.1.2` attached
+  the installer and its checksum to the release.
 
 ## Earlier status
 
@@ -220,6 +216,8 @@ Status-log entries rotated out of the plan. Older history:
 2026-12-02 review suggestions are in
 [archive](archive/2026-12-02-suggestions.md).
 
+- 2026-12-04: Attachment downloads require a session and conversation access,
+  with in-app preview and live deletion. [Record](#attachment-sessions)
 - 2026-12-04: Condensed the plan; measurements moved here.
 - 2026-12-03: Account deletion is permanent on both removal routes, including
   legacy `wipe: false`. Startup purge passed on copied synthetic data. Chat
@@ -227,7 +225,7 @@ Status-log entries rotated out of the plan. Older history:
   [Record](#account-deletion-and-startup-refusal)
 - 2026-12-03: Release-upload job added for Linux x64, ARM64, and checksums.
   `v0.1.0` failed on the tray-icon path (`52d78fc6`).
-  [Record](#linux-release-publish) · [Windows](#windows-bring-up)
+  [Record](#release-v012) · [Windows](#windows-bring-up)
 - 2026-12-03: Mediasoup transport-drop deadlock, named ICE resolution, and
   Firefox audio cleanup fixed locally (`dc9a26a`).
   [Record](#voice-connectivity-evidence)

@@ -8,9 +8,6 @@ passes and its record is linked from the plan's status log.
 
 ## Server and Docker
 
-- [ ] Fresh install, restart, upgrade and rollback on disposable volumes,
-  restoring the data and uploads volumes together. Then sign-in, history and
-  attachment downloads work. Use a separate Compose project and copied data.
 - [ ] Upgrade a copy of the Unraid database and upload volumes. The legacy
   deleted-user placeholder and its content disappear; other accounts remain.
 - [ ] First-owner claim and restart on a fresh instance.
@@ -61,8 +58,6 @@ then Firefox. Repeat the smoke test on ARM64 when hardware is available.
 
 ## Linux AppImage
 
-- [ ] Both architectures build from a tag, pass the startup smoke test, and
-  match `accordance-linux-SHA256SUMS`.
 - [ ] A real microphone: device choice, noise gate checked by a second
   listener, settings kept after relaunch. Echo cancellation and voice
   isolation apply on the next join.
@@ -79,8 +74,6 @@ then Firefox. Repeat the smoke test on ARM64 when hardware is available.
 
 ## Windows x64
 
-- [ ] The release workflow attaches the installer and its `.sha256` to a
-  tagged release.
 - [ ] Sign in, restart and stay signed in (Credential Manager). Chat, file
   picking, themes and window size.
 - [ ] Two-way voice with microphone permission allowed and denied, device
