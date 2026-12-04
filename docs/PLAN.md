@@ -58,16 +58,36 @@ Always current: updated after every completed step, so work can resume from here
 session ends without warning (usage limits, crashes). Each step names what "done" means.
 Mark the step being worked on with **(in progress)**.
 
+- **Checkboxes, invite menus and the Accordance account (2026-12-03, in progress).** Not
+  committed. Every checkbox is now the Audio page's `Switch`. The invite form uses
+  `SettingPicker`. The built-in Accordance account (user 1) has no roles and cannot sign in;
+  existing databases are fixed at the next start. Windows Blitz Clippy and its 23 tests
+  passed. Not yet seen in the running app or on Linux.
+  All 43 server tests passed on Windows in a temporary copy (Linux-only disk check stubbed,
+  LF migrations, short paths). Next: check the switches and invite menus in a new AppImage
+  (it needs the build failure below fixed). The four
+  other settings menus (add a role member, storage choices, channel type, add a channel
+  permission) also use `SettingPicker` now; not yet seen in the app.
+
+- **Native message box (2026-12-03, in progress).** Not committed. Clicking the box did not
+  focus it: `disabled: false` becomes a `disabled="false"` attribute, and Blitz treats any
+  `disabled` attribute as disabled. A headless click-and-type test showed the fault and the
+  fix (`then_some(true)`). Also fixed: display name and setup token. Next: type and send a
+  message in a rebuilt native app.
+
 - **Linux AppImage build failure (2026-12-03).** The AppImage workflow failed at
   **Build AppImage** on x64 and ARM64 for tag `v0.1.0` (`52d78fc`). It last passed at
-  `18f5ec7`. The cause is unknown; the log needs a signed-in GitHub account. Linux CI
-  passed on `main`, but it does not build the `native` and `vaapi` features. Next: read
-  the log, fix it, rerun the workflow, then check the tray and voice backgrounds on Linux.
+  `18f5ec7`. Cause: moving the tray code to `src/tray/` broke the 32x32 icon path in
+  `tray/linux.rs`. Fixed in the working tree, not yet built on Linux. Linux CI passed on
+  `main` because it does not build the `native` and `vaapi` features. Next: rerun the
+  workflow, then check the tray and voice backgrounds on Linux.
 
 - **Windows x64 release checkpoint (2026-12-03).** Windows uses Blitz (`native`). Pull
   request 1 merged `dev` into `main` (`3fcca2f`), and CI passed there, including the
   Windows client job. The Windows installer workflow passed for tag `v0.1.0` and
-  uploaded an unsigned installer.
+  uploaded an unsigned installer. The workflow now also runs on `v*` tags and attaches the
+  installer and checksum to the tag's release (a draft if it has to create one). Not yet
+  run on GitHub: check it on the next tag. `v0.1.0` itself predates the change.
   - Built, not confirmed by a viewer: sharing a screen or window, and the Share button.
   - Built, not confirmed in the app: the fix for bars on voice backgrounds.
   - Passed scripts on the development PC: tray close, Show and Quit; silent install,
@@ -2695,6 +2715,14 @@ quality if the stream falls back to 1080p30.
 
 ## Status log
 
+- 2026-12-03: Moved the last four settings menus to `SettingPicker`; Blitz has no `select`.
+- 2026-12-03: Fixed text fields that ignored clicks in the native app (chat, display name,
+  setup token). Not yet seen in the app.
+- 2026-12-03: Fixed the tray icon path that broke the Linux AppImage build. Not yet rebuilt.
+- 2026-12-03: Replaced the remaining checkboxes with switches and the invite form's lists with
+  menus. Removed the built-in Accordance account's owner role and blocked its sign-in.
+- 2026-12-03: The Windows installer workflow now attaches its files to version-tag releases,
+  with a note that the installer is unsigned. Not yet run on GitHub.
 - 2026-12-03: Merged `dev` into `main` (`3fcca2f`) and tagged `v0.1.0` at `52d78fc`. CI passed
   on `main`. The Windows installer and server image workflows passed for the tag. The first
   server image run was cancelled; a rerun by hand passed. The AppImage workflow failed on

@@ -374,10 +374,6 @@ input[type="password"] {
   letter-spacing: 0.08em;
 }
 
-input[type="checkbox"] {
-  accent-color: var(--accent);
-}
-
 .field {
   display: flex;
   flex-direction: column;
@@ -389,13 +385,6 @@ input[type="checkbox"] {
 .field select,
 .field input {
   color: var(--text);
-}
-
-.check {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 0.9rem;
 }
 
 .badge {
@@ -1503,6 +1492,14 @@ input[type="checkbox"] {
   }
 }
 
+.setting-menu {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+}
+
 .setting-options {
   display: flex;
   flex-direction: column;
@@ -1743,12 +1740,7 @@ input[type="checkbox"] {
   border-top: 1px solid var(--line);
 }
 
-.switch-row input {
-  margin-top: 3px;
-  accent-color: var(--accent);
-}
-
-.audio-switch {
+.switch {
   justify-content: flex-start;
   text-align: left;
   border: 0;
@@ -1756,7 +1748,7 @@ input[type="checkbox"] {
   background: transparent;
 }
 
-.audio-switch-state {
+.switch-state {
   flex: none;
   min-width: 2.5rem;
   text-align: center;
@@ -1764,9 +1756,14 @@ input[type="checkbox"] {
   border-radius: 4px;
 }
 
-.audio-switch[aria-checked="true"] .audio-switch-state {
+.switch[aria-checked="true"] .switch-state {
   background: var(--accent);
   color: var(--on-accent);
+}
+
+.switch.compact {
+  padding: 2px 0;
+  font-size: 0.9rem;
 }
 
 .switch-text {
@@ -1900,6 +1897,7 @@ input[type="checkbox"] {
 
 .form-grid {
   display: grid;
+  align-items: start;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: 12px;
 }
@@ -1975,16 +1973,18 @@ input[type="checkbox"] {
 
 .add-member {
   display: flex;
+  align-items: flex-end;
   gap: 8px;
   border-top: 1px solid var(--line);
 }
 
-.add-member select {
+.add-member .field {
   flex: 1;
+  min-width: 0;
 }
 
 .quota-field {
-  padding: 0 16px 12px 44px;
+  padding: 0 16px 12px 68px;
 }
 
 .role-danger {

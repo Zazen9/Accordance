@@ -1435,13 +1435,11 @@ pub fn ServerView(
                                 current.save();
                             },
                         }
-                        label { class: "check",
-                            input {
-                                r#type: "checkbox",
-                                checked: test_tone(),
-                                onchange: move |event| test_tone.set(event.checked()),
-                            }
-                            "Send a test tone instead of the microphone"
+                        crate::settings::Switch {
+                            label: "Send a test tone instead of the microphone",
+                            checked: test_tone(),
+                            compact: true,
+                            on_change: move |on| test_tone.set(on),
                         }
                         div { class: "dialog-actions",
                             button { class: "quiet", onclick: move |_| devices.restart(), "Refresh devices" }
@@ -1490,7 +1488,7 @@ fn EditDisplayName(
                 input {
                     value: "{name}",
                     maxlength: "24",
-                    disabled: busy(),
+                    disabled: busy().then_some(true),
                     oninput: move |event| name.set(event.value()),
                     onkeydown: move |event| {
                         if event.key() == Key::Enter {
@@ -1751,7 +1749,7 @@ fn DevicePicker(
 
 /// Blitz does not implement an HTML select. Use ordinary buttons on that renderer.
 #[component]
-fn SettingPicker(
+pub(crate) fn SettingPicker(
     label: &'static str,
     choices: Vec<(String, String)>,
     current: String,
@@ -1772,6 +1770,7 @@ fn SettingPicker(
             div { class: "field", role: "group", aria_label: label,
                 span { "{label}" }
                 button {
+                    class: "setting-menu",
                     r#type: "button",
                     disabled,
                     aria_expanded: open() && !disabled,
@@ -1780,7 +1779,8 @@ fn SettingPicker(
                             open.toggle();
                         }
                     },
-                    "{selected_name}"
+                    span { "{selected_name}" }
+                    Svg { icon: Icon::ChevronDown, size: 16 }
                 }
                 if open() && !disabled {
                     div { class: "setting-options",
@@ -1859,7 +1859,7 @@ fn ClaimServer(
                     r#type: "password",
                     value: "{token}",
                     autocomplete: "off",
-                    disabled: pending(),
+                    disabled: pending().then_some(true),
                     oninput: move |event| token.set(event.value()),
                 }
             }

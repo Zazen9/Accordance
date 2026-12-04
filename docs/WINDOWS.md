@@ -124,6 +124,7 @@ Deploy the server fix from `dc9a26a` first. Without it, joins can hang.
 ### 9. Automatic builds and release
 
 - [x] Add Windows to GitHub Actions, for checks and the installer
+- [x] Attach the installer to version-tag releases (not yet run on GitHub)
 - [ ] Set up signing
 - [ ] Update the website and README
 
@@ -135,6 +136,8 @@ Deploy the server fix from `dc9a26a` first. Without it, joins can hang.
 
 ## Log
 
+- 2026-12-03: The installer workflow runs on `v*` tags and attaches the installer and its
+  `.sha256` file to the release. Not yet run on GitHub.
 - 2026-12-03: On GitHub, the Windows client checks passed on `main` (`3fcca2f`) and the
   installer workflow passed for tag `v0.1.0`, including its install and uninstall test.
 - 2026-12-03: Installed NSIS 3.13 and built the unsigned installer (15.8 MB). On the development
