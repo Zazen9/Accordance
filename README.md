@@ -1,24 +1,77 @@
-# Accordance
+<p align="center">
+  <img src="website/assets/accordance.png" width="96" alt="Accordance logo">
+</p>
 
-Accordance is a self-hosted chat and voice server with text channels, direct messages,
-file attachments, and screen sharing. The Rust server ships as a Docker image and serves
-the web client at `/`. Desktop clients connect to the same server.
+<h1 align="center">Accordance</h1>
 
-## Linux desktop AppImage
+<p align="center">
+  Self-hosted chat, voice and screen sharing for your own community.
+</p>
 
-Download the AppImage for your architecture from GitHub Releases, or use the
-**Linux AppImage** workflow artifacts for development builds. To publish both
-architectures and their checksums, run **Linux AppImage** in GitHub Actions and
-select a `v*` tag under **Use workflow from**. Use a tag on a commit containing
-the release workflow.
-Make `accordance-linux-x64.AppImage` or `accordance-linux-arm64.AppImage` executable
-and run it.
+<p align="center">
+  <a href="https://accordance.chat"><b>accordance.chat</b> (Coming Soon)</a> ·
+  <a href="https://hub.docker.com/r/zazen9/accordance">Docker Hub</a> ·
+  <a href="https://github.com/Zazen9/accordance-rs/releases">Downloads</a> ·
+  <a href="website/docs/index.md">Documentation</a>
+</p>
 
-On Wayland, use your desktop's AppImage integration if available so it can
-find the bundled launcher and icon. To register them manually, place the
-AppImage where you want to keep it, open a shell in that directory, and run
-the following commands in Bash. They use `desktop-file-install` and
-`xdg-icon-resource`, provided by `desktop-file-utils` and `xdg-utils`.
+<p align="center">
+  <img src="website/assets/client-chat.webp" width="800" alt="Accordance text chat">
+</p>
+
+Accordance gives a group its own chat server: text channels, direct messages,
+file attachments, voice channels and screen sharing. You run the server
+yourself as a Docker container. It serves the web app, and the desktop apps
+connect to the same server.
+
+> **Status:** early pre-release (`v0.1.x`). Expect rough edges, and back up your
+> data before every update.
+
+## Features
+
+- **Text chat:** channels, direct messages, live history, a member list with
+  online status, and attachments with in-app previews.
+- **Voice:** voice channels with mute, deafen, device selection and a noise
+  gate.
+- **Screen sharing:** readable 1080p at 30 fps, with share audio.
+  Hardware-accelerated encoding on Linux (NVENC, VA-API).
+- **Administration:** roles, invites, moderation, custom emojis, storage
+  quotas and nine themes, including one that follows your system.
+- **Private by design:** you host it, connections are encrypted (HTTPS/WSS,
+  DTLS-SRTP), and the server contacts no outside services.
+
+| Voice and sharing | Server settings |
+| --- | --- |
+| <img src="website/assets/client-voice.webp" alt="A voice channel with call controls"> | <img src="website/assets/client-settings.webp" alt="Server settings overview"> |
+
+## Clients
+
+| Client | Status | Get it |
+| --- | --- | --- |
+| **Web app** | Available | Open your server's address in a Chromium-based browser (Chrome, Edge, Brave). Firefox is not supported yet. |
+| **Linux** (x64, ARM64) | Available | `accordance-linux-x64.AppImage` or `accordance-linux-arm64.AppImage` from [Releases](https://github.com/Zazen9/accordance-rs/releases) |
+| **Windows** (x64) | Preview, unsigned | `accordance-windows-x64-setup.exe` from [Releases](https://github.com/Zazen9/accordance-rs/releases) |
+| **macOS** | Planned | — |
+| iOS, Android | Later | — |
+
+The web app comes with every server, so there's nothing to install. The
+desktop apps add native screen capture and hardware video encoding. They also
+keep running in the system tray during a call and store your sign-in in the
+system keychain.
+
+### Linux
+
+```sh
+chmod +x accordance-linux-x64.AppImage
+./accordance-linux-x64.AppImage
+```
+
+<details>
+<summary>Add Accordance to your application menu</summary>
+
+If your desktop doesn't integrate AppImages automatically, move the AppImage
+to where you want to keep it and run this from that folder. It needs
+`desktop-file-utils` and `xdg-utils`.
 
 ```bash
 appimage="$PWD/accordance-linux-x64.AppImage" # Use the arm64 filename on ARM64.
@@ -38,66 +91,74 @@ chmod +x "$appimage"
 )
 ```
 
-Open Accordance from the application menu. The desktop environment decides
-whether to show the icon in the title bar.
+</details>
 
-## Install with Docker Compose
+### Windows
 
-You’ll need Docker with the Compose plugin, a domain that points to your Docker host,
-and access to its firewall or router. The example runs Caddy for HTTPS and WebSockets.
+Run `accordance-windows-x64-setup.exe`. The installer isn't signed yet, so
+Windows SmartScreen will warn you. Choose **More info → Run anyway**.
 
-1. Download or check out the source for the release. From its root, open
-   [docker/compose.yaml](docker/compose.yaml) and [docker/Caddyfile](docker/Caddyfile).
-2. Set the Accordance image tag in Compose to the release version without the leading
-   `v`, or use `zazen9/accordance:latest` for the current tagged release. The
-   example Compose file defaults to `rust-server-dev` for development.
-3. Replace `chat.example.com` in both files with your domain. Open TCP ports
-   `80` and `443` for Caddy and TCP and UDP port `40000` for voice and screen
-   sharing. UDP `443` enables HTTP/3. Keep the internal HTTP port `4991` behind
-   the proxy.
-4. Start the containers:
+## Run a server with Docker
+
+The image [`zazen9/accordance`](https://hub.docker.com/r/zazen9/accordance)
+contains the server and the web app, for amd64 and ARM64.
+
+**You need:** Docker with the Compose plugin, a domain name that points to
+your host, and access to your firewall or router.
+
+The example setup puts [Caddy](https://caddyserver.com) in front of
+Accordance. Caddy gets an HTTPS certificate automatically.
+
+1. Get [`docker/compose.yaml`](docker/compose.yaml) and
+   [`docker/Caddyfile`](docker/Caddyfile) from this repository.
+2. Replace `chat.example.com` with your domain in both files. The image is
+   `zazen9/accordance:latest`. To stay on one version, use a version tag
+   such as `zazen9/accordance:0.1.2`.
+3. Open these ports to the internet:
+
+   | Port | Used for |
+   | --- | --- |
+   | `80`, `443` TCP | HTTPS through Caddy (`443` UDP adds HTTP/3) |
+   | `40000` TCP **and** UDP | Voice and screen sharing |
+
+   Don't publish port `4991`. Only Caddy should reach it.
+4. Start the server and watch its log:
 
    ```sh
    docker compose -f docker/compose.yaml up -d
-   docker compose -f docker/compose.yaml logs accordance
+   docker compose -f docker/compose.yaml logs -f accordance
    ```
 
-5. Open `https://your-domain` and sign in. On an empty volume, Accordance initializes
-   the database and writes a one-time setup message with the server claim token to the
-   container logs. Keep the token private.
-6. Once signed in on the main web page, paste the token into **Claim server** in
-   the left sidebar and submit. The app opens
-   Server Settings for the new owner. The form disappears after the first claim, and
-   the setup token can no longer claim ownership.
+5. Open `https://your-domain` and create an account. On first start, the log
+   prints a one-time **server claim token**. Keep it private. Paste it into
+   **Claim server** in the left sidebar, and that account becomes the owner.
 
-For other reverse proxies and network layouts, see the [reverse proxy guide](docs/REVERSE_PROXY.md).
-For Unraid, see the [container template](templates/accordance.xml).
+Where your data lives:
 
-## Back up, update and restore
+| Volume | Contents |
+| --- | --- |
+| `accordance-data` → `/home/bun/.config/accordance` | Database, `config.ini`, backups, logs |
+| `accordance-storage` → `/storage` | Attachments, avatars, emojis, server logo |
 
-See [Run or update the Docker server](website/docs/clients/docker.md). Back up the data
-and uploads together before every update.
+Set `PUID` and `PGID` to control which user owns the files.
+`ACCORDANCE_WEBRTC_ANNOUNCED_ADDRESS` must be your domain. Without it, calls
+only work on the server's own machine.
 
-## Verify a fresh installation
+**More:**
+- [Back up, update and restore](website/docs/clients/docker.md). Back up
+  both volumes before every update.
+- [nginx and other reverse proxy setups](docs/REVERSE_PROXY.md)
+- [Unraid template](templates/accordance.xml)
+- [Configuration reference](website/docs/setup/config.md)
 
-- Start with empty volumes. Claim the server with the first account, restart the
-  containers, and verify that the same account still has access to server settings.
-- Sign in from the web and desktop apps over HTTPS. Send a message from one app and
-  verify it appears in the other.
-- Join a call from both apps using the server’s public DNS name. Check audio in both
-  directions and confirm that a screen share appears in the receiving app.
-- Change the server name in Settings and check that the server writes it to
-  `config.ini`. Edit the name in `config.ini` and verify the change reaches the apps.
+## Building from source
 
-## Release scope
+Accordance is written in Rust. The client uses [Dioxus](https://dioxuslabs.com)
+and runs in the browser (WASM) and on the desktop ([Blitz](https://github.com/DioxusLabs/blitz)).
+The server uses axum, SQLite and mediasoup. See
+[building the clients](website/docs/clients/building.md). Release builds run
+in GitHub Actions: a `v*` tag publishes the Docker image, the AppImages and
+the Windows installer.
 
-The first Rust release focuses on built-in features. Third-party plugins, server
-metrics, and in-app server update checks are deferred. Update a Docker deployment by
-selecting the new image tag, pulling it, and starting Compose again.
-
-## Project website
-
-The static site and documentation are in [website/](website/). Run **Package
-Website** in GitHub Actions to export a ZIP for your static host. Version tags
-also attach the ZIP to the corresponding GitHub Release. See
-[preview and publishing instructions](website/PLAN.md#preview-and-publish).
+The project website and its documentation are in [`website/`](website/). See
+[preview and publishing](website/PLAN.md#preview-and-publish).
