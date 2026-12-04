@@ -79,6 +79,11 @@ impl Theme {
 
     /// the theme's `--accent` from `assets/main.css`, for drawing that cannot use CSS (the
     /// frame around a screen share); System follows the window's light or dark theme
+    #[cfg(all(
+        feature = "native",
+        not(feature = "desktop"),
+        not(target_arch = "wasm32")
+    ))]
     pub fn accent(self, system_dark: bool) -> [u8; 3] {
         match self {
             Theme::Sapphire => [0xa5, 0xbb, 0xff],
