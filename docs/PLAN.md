@@ -58,6 +58,12 @@ Always current: updated after every completed step, so work can resume from here
 session ends without warning (usage limits, crashes). Each step names what "done" means.
 Mark the step being worked on with **(in progress)**.
 
+- **Linux AppImage release publishing (2026-12-03).** Manual runs from a
+  `v*` tag attach both AppImages and a combined checksum file to that GitHub
+  release after both build jobs pass. Branch runs upload Actions artifacts.
+  Next: run **Linux AppImage** from a version tag containing the updated
+  workflow, then download the three release assets and verify both checksums.
+
 - **Windows x64 release checkpoint (2026-12-03).** Windows uses Blitz
   (the `native` feature) so users can watch shares and choose which one.
   Rust and the MSVC C++ tools are installed on the Windows 11 PC. The first build
@@ -2708,6 +2714,9 @@ let users select supported resolution and frame rate combinations, and show the 
 quality if the stream falls back to 1080p30.
 
 ## Status log
+
+- 2026-12-03: Added GitHub Release uploads for Linux AppImage runs dispatched
+  from a version tag. Live release validation is pending.
 
 - 2026-12-03: First Windows x64 build passed and the Blitz client opened. The prebuilt
   libwebrtc needs the static C++ runtime, set in `.cargo/config.toml`.

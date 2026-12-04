@@ -146,3 +146,40 @@ jobs:
             ${{ runner.temp }}/accordance-appimage/SHA256SUMS
           if-no-files-found: error
           compression-level: 0
+
+  release:
+    name: Attach AppImages to release
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    needs: appimage
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: linux-appimage-release-${{ github.ref }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: accordance-linux-*-appimage
+          path: artifacts
+
+      - name: Verify checksums and upload release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          mkdir dist
+          for arch in x64 arm64; do
+            artifact="artifacts/accordance-linux-${arch}-appimage"
+            image="accordance-linux-${arch}.AppImage"
+            (cd "$artifact" && sha256sum --check SHA256SUMS)
+            cp -- "$artifact/$image" dist/
+            cat "$artifact/SHA256SUMS" >> dist/accordance-linux-SHA256SUMS
+          done
+
+          assets=(dist/accordance-linux-x64.AppImage dist/accordance-linux-arm64.AppImage dist/accordance-linux-SHA256SUMS)
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
+          else
+            gh release create "$RELEASE_TAG" "${assets[@]}" --verify-tag --generate-notes
+          fi

@@ -6,7 +6,11 @@ the web client at `/`. Desktop clients connect to the same server.
 
 ## Linux desktop AppImage
 
-Download the artifact for your architecture from **Linux AppImage** in GitHub Actions.
+Download the AppImage for your architecture from GitHub Releases, or use the
+**Linux AppImage** workflow artifacts for development builds. To publish both
+architectures and their checksums, run **Linux AppImage** in GitHub Actions and
+select a `v*` tag under **Use workflow from**. Use a tag on a commit containing
+the release workflow.
 Make `accordance-linux-x64.AppImage` or `accordance-linux-arm64.AppImage` executable
 and run it.
 
