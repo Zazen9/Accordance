@@ -124,10 +124,16 @@ The order of remaining work after the urgent updater is open.
    with a sound and an Accept/Decline prompt; Accept joins that channel.
    Needs a server event, rate limits and a timeout; respect deafen and do
    not disturb.
-4. **Game status under the name.** Show "Playing <game>" under a member's
-   name in the member list and on voice tiles. Detect running games on the
-   desktop client (opt-in; process names against a game list, or Steam's
-   running app ID), send through presence; clear on exit.
+4. **Activity under the name: game or music.** Show "Playing <game>" or
+   "Listening to <title> · <artist>" under a member's name in Server members
+   and on voice tiles. Desktop only detects (opt-in, separate switches):
+   games from process names against a game list or Steam's running app id;
+   music from the OS media session (Linux MPRIS over D-Bus, Windows
+   GlobalSystemMediaTransportControls), so Spotify, browsers and players
+   work with no outside service. Sent to the server, held in memory, cleared
+   on exit or disconnect. Wire: `users.memberPresence` answers a map of
+   status strings that the TypeScript client reads, so activities need a new
+   route or an optional field, not a changed answer.
 5. **Full profiles with top 5 games.** Profile page with avatar, banner, bio
    and links, plus the five most-played games. Source to decide: playtime
    recorded from game status (no outside service) or the Steam Web API
@@ -160,6 +166,12 @@ The order of remaining work after the urgent updater is open.
     frames at 48 kHz, WebRTC's own 10 ms block). Web: the same crate built to
     a small WASM module run in an AudioWorklet before the noise gate. Not
     speech isolation: other people near the mic still come through.
+11. **Appear offline.** A status choice (Online / Appear offline) by the
+    member's avatar: others see them as Offline and with no activity;
+    they still see themselves, marked "Invisible". Server: a per-account flag
+    (a new migration, so every device agrees) that `member_statuses`
+    honours for everyone but the member. Joining voice, typing and sending
+    messages still show they are there, as in other chat apps.
 
 ## Decisions
 
