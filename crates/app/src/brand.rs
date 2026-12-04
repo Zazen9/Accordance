@@ -280,18 +280,16 @@ pub fn BrandingDialog(
                     }
                 }
                 if branding.logo_url.is_some() || file.read().is_some() {
-                    label { class: "check",
-                        input {
-                            r#type: "checkbox",
-                            checked: remove_logo(),
-                            onchange: move |event| {
-                                remove_logo.set(event.checked());
-                                if event.checked() {
-                                    file.set(None);
-                                }
-                            },
-                        }
-                        "Use the default Accordance emblem"
+                    crate::settings::Switch {
+                        label: "Use the default Accordance emblem",
+                        checked: remove_logo(),
+                        compact: true,
+                        on_change: move |on| {
+                            remove_logo.set(on);
+                            if on {
+                                file.set(None);
+                            }
+                        },
                     }
                 }
                 if let Some(message) = error() {

@@ -279,7 +279,8 @@ pub fn Chat(
                         aria_label: "{composer_label}",
                         placeholder: "{composer_label}",
                         rows: "1",
-                        disabled: sending(),
+                        // not `false`: Blitz treats a "disabled" attribute of any value as disabled
+                        disabled: sending().then_some(true),
                         value: "{draft}",
                         oninput: move |event| draft.set(event.value()),
                     }

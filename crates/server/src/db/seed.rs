@@ -139,7 +139,8 @@ pub async fn run(pool: &SqlitePool) -> Result<(), sqlx::Error> {
         .await?;
     }
 
-    // the system user; its password is not a hash, so it can never sign in
+    // the system user, which only writes the welcome message: no roles, and its password
+    // is not a hash (see `system_user`)
     sqlx::query(
         "INSERT INTO users (identity, name, password, bio, last_login_at, created_at)
          VALUES (?, 'Accordance', 'accordance', 'Hey, I am Accordance!', ?, ?)",
@@ -170,11 +171,6 @@ pub async fn run(pool: &SqlitePool) -> Result<(), sqlx::Error> {
             .await?;
         }
     }
-
-    sqlx::query("INSERT INTO user_roles (user_id, role_id, created_at) VALUES (1, 1, ?)")
-        .bind(first_start)
-        .execute(&mut *tx)
-        .await?;
 
     sqlx::query("INSERT INTO accordance_ownership_claim (id, setup_hash) VALUES (1, ?)")
         .bind(sha256_hex(&original_token))

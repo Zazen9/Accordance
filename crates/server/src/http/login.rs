@@ -254,6 +254,12 @@ async fn sign_in(
         tokio::task::spawn_blocking(move || auth::verify_argon2(&password, &hash))
             .await
             .unwrap_or(false)
+    } else if user.system {
+        // as long as checking a real password, as for an unknown identity
+        let password = password.to_owned();
+        let _ =
+            tokio::task::spawn_blocking(move || auth::verify_argon2(&password, DUMMY_HASH)).await;
+        false
     } else {
         // the legacy unsalted SHA-256 hashes, upgraded to argon2 on a correct password
         let matches = auth::safe_compare(&auth::sha256_hex(password), &user.password);
@@ -277,7 +283,8 @@ async fn sign_in(
         matches
     };
 
-    if !matches {
+    // the system user is refused even if an old database left it a usable password
+    if !matches || user.system {
         tracing::info!("failed login attempt for user {}", user.id);
         if let (Some(ip), Some(settings)) = (ip, state.rate_limits.active()) {
             state.login_limits.failure(ip, settings);

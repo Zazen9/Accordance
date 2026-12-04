@@ -30,6 +30,8 @@ pub struct User {
     pub banned: bool,
     pub token_version: i64,
     pub password_set: bool,
+    /// the built-in Accordance account, which nobody may sign in to
+    pub system: bool,
 }
 
 fn user_from_row(row: &sqlx::sqlite::SqliteRow) -> User {
@@ -40,14 +42,21 @@ fn user_from_row(row: &sqlx::sqlite::SqliteRow) -> User {
         banned: row.get::<i64, _>("banned") != 0,
         token_version: row.get("token_version"),
         password_set: row.get::<i64, _>("password_set") != 0,
+        system: row.get::<i64, _>("system") != 0,
     }
 }
 
-const USER_COLUMNS: &str = "id, name, password, banned, token_version, password_set";
+fn user_columns() -> String {
+    format!(
+        "id, name, password, banned, token_version, password_set, ({}) AS system",
+        crate::db::system_user::IS_SYSTEM
+    )
+}
 
 pub async fn get_user_by_id(pool: &SqlitePool, id: i64) -> Result<Option<User>> {
     let row = sqlx::query(&format!(
-        "SELECT {USER_COLUMNS} FROM users WHERE id = ? LIMIT 1"
+        "SELECT {} FROM users WHERE id = ? LIMIT 1",
+        user_columns()
     ))
     .bind(id)
     .fetch_optional(pool)
@@ -58,7 +67,8 @@ pub async fn get_user_by_id(pool: &SqlitePool, id: i64) -> Result<Option<User>> 
 
 pub async fn get_user_by_identity(pool: &SqlitePool, identity: &str) -> Result<Option<User>> {
     let row = sqlx::query(&format!(
-        "SELECT {USER_COLUMNS} FROM users WHERE identity = ? LIMIT 1"
+        "SELECT {} FROM users WHERE identity = ? LIMIT 1",
+        user_columns()
     ))
     .bind(identity)
     .fetch_optional(pool)
@@ -78,7 +88,7 @@ pub async fn get_user_by_token(state: &AppState, token: &str) -> Result<Option<U
         return Ok(None);
     };
 
-    if user.banned || claims.token_version != user.token_version {
+    if user.system || user.banned || claims.token_version != user.token_version {
         return Ok(None);
     }
 

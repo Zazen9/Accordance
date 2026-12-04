@@ -93,7 +93,7 @@ jobs:
           compression-level: 0
 
   release:
-    name: Publish to release
+    name: Attach to release
     if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
     needs: installer
     runs-on: ubuntu-24.04
@@ -105,7 +105,7 @@ jobs:
           name: accordance-windows-x64-installer
           path: dist
 
-      - name: Publish installer to release
+      - name: Attach installer to release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

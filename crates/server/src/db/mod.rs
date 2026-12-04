@@ -4,6 +4,7 @@
 mod migrate;
 pub mod ownership;
 mod seed;
+pub mod system_user;
 
 use crate::config::{Config, Paths};
 use sqlx::{
@@ -56,6 +57,7 @@ pub async fn open(paths: &Paths, config: &Config) -> Result<SqlitePool, String> 
     ownership::create_table(&pool).await.map_err(error)?;
     seed::run(&pool).await.map_err(error)?;
     ownership::initialize_existing(&pool).await.map_err(error)?;
+    system_user::secure(&pool).await.map_err(error)?;
 
     Ok(pool)
 }
@@ -86,5 +88,6 @@ pub async fn memory() -> SqlitePool {
     ownership::create_table(&pool).await.unwrap();
     seed::run(&pool).await.unwrap();
     ownership::initialize_existing(&pool).await.unwrap();
+    system_user::secure(&pool).await.unwrap();
     pool
 }
