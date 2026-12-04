@@ -39,10 +39,11 @@ Unraid. Steps 2–4 test it and can run at the same time. Keep higher
 resolutions behind the packaged 1080p30 baseline.
 [Release record](PLAN-NOTES.md#release-v012)
 
-1. **Make CI pass on `main`.** Clippy fails with `items after a test module`
-   in `crates/accordance-api/src/http.rs`: `attachment_browser_session` and
-   `attachment_preview` sit below the `tests` module. Then merge `linux`,
-   which also carries the new tag triggers (`5a5c4dc`).
+1. **Merge `linux` into `main` and confirm CI passes.** `linux` fixes the
+   Clippy failures on `main` (`items after a test module` in
+   `crates/accordance-api/src/http.rs`, and `Theme::accent` hidden from the
+   default test build) and carries the new tag triggers (`5a5c4dc`). Local
+   workspace, native and WASM Clippy pass.
 2. **Check the Unraid proxy and media routes.** NGINX is the only route to
    port 4991, port 40000 forwards over TCP and UDP, and attachments refuse
    anonymous requests and legacy signed URLs. Record the image digest.
