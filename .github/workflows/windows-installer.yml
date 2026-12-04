@@ -1,10 +1,18 @@
 name: Windows installer
 
+# - run by hand on a branch: builds and tests the installer only
+# - a pushed v* tag (or a run by hand on one): also attaches it to that tag's release
+
 on:
   workflow_dispatch:
+  push:
+    tags: ["v*"]
 
 permissions:
   contents: read
+
+concurrency:
+  group: windows-installer-${{ github.ref }}
 
 jobs:
   installer:
@@ -73,7 +81,8 @@ jobs:
         working-directory: ${{ runner.temp }}/installer
         run: |
           $file = 'accordance-windows-x64-setup.exe'
-          "$((Get-FileHash $file).Hash.ToLower())  $file" | Out-File SHA256SUMS -Encoding ascii
+          # a plain newline, since sha256sum cannot read Windows line endings
+          "$((Get-FileHash $file).Hash.ToLower())  $file`n" | Out-File "$file.sha256" -Encoding ascii -NoNewline
 
       - name: Upload installer
         uses: actions/upload-artifact@v4
@@ -82,3 +91,37 @@ jobs:
           path: ${{ runner.temp }}/installer/
           if-no-files-found: error
           compression-level: 0
+
+  release:
+    name: Attach to release
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    needs: installer
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: accordance-windows-x64-installer
+          path: dist
+
+      - name: Attach installer to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          UNSIGNED_NOTE: The Windows installer is not signed, so Windows may show a warning.
+        run: |
+          (cd dist && sha256sum --check accordance-windows-x64-setup.exe.sha256)
+          files=(dist/accordance-windows-x64-setup.exe dist/accordance-windows-x64-setup.exe.sha256)
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "${files[@]}" --clobber
+            # the website workflow usually creates the release first, without this note
+            body=$(gh release view "$RELEASE_TAG" --json body --jq .body)
+            if [[ "$body" != *"$UNSIGNED_NOTE"* ]]; then
+              { echo "$UNSIGNED_NOTE"; echo; echo "$body"; } > notes.md
+              gh release edit "$RELEASE_TAG" --notes-file notes.md
+            fi
+          else
+            gh release create "$RELEASE_TAG" "${files[@]}" --verify-tag --draft --generate-notes --notes "$UNSIGNED_NOTE"
+          fi

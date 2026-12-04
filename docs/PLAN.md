@@ -13,7 +13,7 @@ Accordance targets:
 |----------|--------|-------|
 | Web (browser) | ✅ Done | Dioxus web target, works in any modern browser |
 | Linux desktop | ✅ Done | AppImage package available |
-| Windows desktop | ⏳ In progress | Uses Blitz. Builds and opens on x64. Steps in `docs/WINDOWS.md`. |
+| Windows desktop | ⏳ In progress | Uses Blitz. Unsigned x64 installer builds. Testing open. Steps in `docs/WINDOWS.md`. |
 | macOS desktop | ✅ Target | Same architecture as Linux, not yet built |
 | Docker server | ✅ Done | Rust server ready for deployment |
 | iOS/iPad | ❌ Deferred | Requires native iOS development |
@@ -58,29 +58,44 @@ Always current: updated after every completed step, so work can resume from here
 session ends without warning (usage limits, crashes). Each step names what "done" means.
 Mark the step being worked on with **(in progress)**.
 
-- **Windows x64 release checkpoint (2026-12-03).** Windows uses Blitz
-  (the `native` feature) so users can watch shares and choose which one.
-  Rust and the MSVC C++ tools are installed on the Windows 11 PC. The first build
-  passed with Python 3.12 and `crt-static` (`.cargo/config.toml`), using
-  `cargo build --locked --target x86_64-pc-windows-msvc -p app --no-default-features --features native`
-  The app opened, the user confirmed the window, and its log shows a connected voice call.
-  Windows sharing and its picker are written and build; no real share is tested. The user
-  traced the reported audio delay to the speaking light, now fixed. The Share
-  button and the bars on voice backgrounds (Windows and Linux) are fixed in code, untested
-  in the app; rebuild Linux. The tray icon, app icon, installer script and Windows GitHub jobs are
-  written. The tray passed a scripted test, and the installer passed silent install, reinstall
-  and uninstall on the development PC. The jobs have not run. Next: run the jobs, test a share, then sign-in,
-  chat and two-way sound, step 3 onward in
-  [WINDOWS.md](WINDOWS.md). See also
-- **Windows x64 release checkpoint (2026-12-03).** The Windows capture scaffold
-  is present, but the client capability flag and native send path currently
-  enable screen capture only on Linux with VA-API. The Windows callback reads
-  frame dimensions without submitting pixels to libwebrtc. Next: run
-  `cargo build --locked --target x86_64-pc-windows-msvc -p app` on a native
-  Windows x64 runner from the shared `main` and `dev` baseline at `7c2805c`.
-  Record the first build or link failure, or launch the resulting client and
-  connect to the Rust Docker server. See
-  [Windows x64 release checks](#windows-x64-release-checks).
+- **Checkboxes, invite menus and the Accordance account (2026-12-03, in progress).** Not
+  committed. Every checkbox is now the Audio page's `Switch`. The invite form uses
+  `SettingPicker`. The built-in Accordance account (user 1) has no roles and cannot sign in;
+  existing databases are fixed at the next start. Windows Blitz Clippy and its 23 tests
+  passed. Not yet seen in the running app or on Linux.
+  All 43 server tests passed on Windows in a temporary copy (Linux-only disk check stubbed,
+  LF migrations, short paths). Next: check the switches and invite menus in a new AppImage
+  (it needs the build failure below fixed). The four
+  other settings menus (add a role member, storage choices, channel type, add a channel
+  permission) also use `SettingPicker` now; not yet seen in the app.
+
+- **Native message box (2026-12-03, in progress).** Not committed. Clicking the box did not
+  focus it: `disabled: false` becomes a `disabled="false"` attribute, and Blitz treats any
+  `disabled` attribute as disabled. A headless click-and-type test showed the fault and the
+  fix (`then_some(true)`). Also fixed: display name and setup token. Next: type and send a
+  message in a rebuilt native app.
+
+- **Linux AppImage build failure (2026-12-03).** The AppImage workflow failed at
+  **Build AppImage** on x64 and ARM64 for tag `v0.1.0` (`52d78fc`). It last passed at
+  `18f5ec7`. Cause: moving the tray code to `src/tray/` broke the 32x32 icon path in
+  `tray/linux.rs`. Fixed in the working tree, not yet built on Linux. Linux CI passed on
+  `main` because it does not build the `native` and `vaapi` features. Next: rerun the
+  workflow, then check the tray and voice backgrounds on Linux.
+
+- **Windows x64 release checkpoint (2026-12-03).** Windows uses Blitz (`native`). Pull
+  request 1 merged `dev` into `main` (`3fcca2f`), and CI passed there, including the
+  Windows client job. The Windows installer workflow passed for tag `v0.1.0` and
+  uploaded an unsigned installer. The workflow now also runs on `v*` tags and attaches the
+  installer and checksum to the tag's release (a draft if it has to create one). Not yet
+  run on GitHub: check it on the next tag. `v0.1.0` itself predates the change.
+  - Built, not confirmed by a viewer: sharing a screen or window, and the Share button.
+  - Built, not confirmed in the app: the fix for bars on voice backgrounds.
+  - Passed scripts on the development PC: tray close, Show and Quit; silent install,
+    reinstall and uninstall.
+  - Next: test a real share, then watching and choosing shares, sign-in, chat, two-way
+    sound and a call through closing the window. Then a clean PC and code signing.
+  - Steps: [WINDOWS.md](WINDOWS.md) and
+    [Windows x64 release checks](#windows-x64-release-checks).
 
 - **Linux close to tray (2026-12-03).** With a registered tray host, the window
   close button keeps the app and live subscriptions running. The tray exposes
@@ -2525,30 +2540,21 @@ The step list is in [WINDOWS.md](WINDOWS.md).
 1. **Build and launch the desktop client.** Use Blitz (`--no-default-features
    --features native`) and the MSVC x64 target on Windows. The WebView2
    build cannot show shares in the app. Leave out the Linux-only `vaapi`
-   feature. Once the Windows build
-   works, add the Windows job for the confirmed entry point and keep the Linux
-   and wasm jobs. Record the runner, Windows version and toolchain.
+   feature. The build and launch work, and the
+   CI job passes on `windows-2022`.
 2. **Test accounts and two-way voice on Windows.** Connect to the HTTPS Rust
    server and verify sign-in, saved-server credentials through Windows
    Credential Manager, file picking, and chat. Test microphone permission
    denied and granted, default and selected devices, mute/deafen, and repeat
    join/leave with a second client. Test watching a remote 1080p30 share.
    With two people sharing, the user chooses which share to watch.
-3. **Complete outgoing screen share before enabling the Windows control.**
-   `crates/voice-engine/src/screen/windows.rs` opens the generic desktop
-   capturer and counts frames. The user chooses Screen or Window, then picks a
-   source from a list. Use those capture types, because libwebrtc enables Windows
-   Graphics Capture for them and not for `Generic`. Verify source selection, cancellation and the
-   actual capture backend on Windows. The callback must feed pixels into
-   the native video source, respecting stride and the target size, with
-   bounded buffering. Integrate it with the screen-send branch in
-   `native.rs` and platform capability flags in `lib.rs`. Validate 1080p30
-   with a real desktop source and browser receiver, including start/stop,
-   permission refusal and source closure. Record codec, capture/display
-   frame rates, dropped frames, added latency, CPU and memory. Keep share
-   audio availability tied to a working platform implementation.
-4. **Tray icon.** Closing the window keeps the app and any call running. The
-   tray menu has Show and Quit. The current tray code is Linux only.
+3. **Validate outgoing screen share.** Capture, the Screen or Window picker and frame
+   delivery are written (`crates/voice-engine/src/screen/windows.rs`). Test 1080p30 with a
+   browser receiver, including source selection, cancellation, start/stop and source
+   closure. Record codec, capture/display frame rates, dropped frames, added latency, CPU
+   and memory. Keep share audio availability tied to a working platform implementation.
+4. **Tray icon.** Built. Confirm that a call continues after the window closes, and that
+   a direct message shows an alert.
 5. **Package and validate.** Produce an unsigned installer on GitHub Actions
    for local validation. On a clean Windows install, launch from the Start menu, and verify upgrade and uninstall.
    Add release signing via Actions secrets when available and exercise the
@@ -2709,6 +2715,18 @@ quality if the stream falls back to 1080p30.
 
 ## Status log
 
+- 2026-12-03: Moved the last four settings menus to `SettingPicker`; Blitz has no `select`.
+- 2026-12-03: Fixed text fields that ignored clicks in the native app (chat, display name,
+  setup token). Not yet seen in the app.
+- 2026-12-03: Fixed the tray icon path that broke the Linux AppImage build. Not yet rebuilt.
+- 2026-12-03: Replaced the remaining checkboxes with switches and the invite form's lists with
+  menus. Removed the built-in Accordance account's owner role and blocked its sign-in.
+- 2026-12-03: The Windows installer workflow now attaches its files to version-tag releases,
+  with a note that the installer is unsigned. Not yet run on GitHub.
+- 2026-12-03: Merged `dev` into `main` (`3fcca2f`) and tagged `v0.1.0` at `52d78fc`. CI passed
+  on `main`. The Windows installer and server image workflows passed for the tag. The first
+  server image run was cancelled; a rerun by hand passed. The AppImage workflow failed on
+  both architectures. Removed outdated Windows notes left by the merge.
 - 2026-12-03: First Windows x64 build passed and the Blitz client opened. The prebuilt
   libwebrtc needs the static C++ runtime, set in `.cargo/config.toml`.
 - 2026-12-03: Built the unsigned Windows installer with NSIS 3.13; silent tests passed.

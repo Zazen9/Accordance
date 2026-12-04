@@ -188,7 +188,7 @@ pub fn start() {
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let icon = image::load_from_memory_with_format(
-        include_bytes!("../assets/icons/32x32.png"),
+        include_bytes!("../../assets/icons/32x32.png"),
         image::ImageFormat::Png,
     )?
     .into_rgba8();

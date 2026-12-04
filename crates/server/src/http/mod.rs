@@ -3,7 +3,7 @@
 //! plugin routes follow in later phases.
 
 mod interface;
-mod login;
+pub(crate) mod login;
 
 use crate::{rate_limits::HttpLimit, settings, state::AppState, trpc};
 use axum::{
