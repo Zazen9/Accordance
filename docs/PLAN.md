@@ -36,6 +36,9 @@ needed. Normal build, release, and recovery should work from the Rust checkout.
    `accordance-linux-SHA256SUMS` from the matching release and run
    `sha256sum -c accordance-linux-SHA256SUMS`. If a bundle fails, start with
    its **Direct Cargo build diagnostics**. Record the tag and artifact hashes.
+   The failed `v0.1.0` run used `52d78fc6`, which predates the upload job and
+   the Linux tray icon path fix. Dispatch from a new tag containing both
+   changes.
 
 2. **Check server recovery before changing the deployment.** Rehearse fresh
    install, restart, upgrade and rollback on disposable Docker volumes. Restore
@@ -244,6 +247,11 @@ tile mounted. Use comparable runs before accepting performance claims.
   Keep explicit release tags and documented backups for operator upgrades.
 
 ## Status log
+
+- 2026-12-03: Both architectures failed on the `v0.1.0` Linux AppImage
+  run (47242428408). The downloaded x64 log identifies a compile-time path
+  error for the embedded Linux tray icon. Corrected the path to the tracked
+  asset. Tagged x64 and ARM64 builds and startup checks remain pending.
 
 - 2026-12-03: Consolidated the plan around release validation, retaining
   detailed earlier evidence in Git. The next action is a tagged Linux build
