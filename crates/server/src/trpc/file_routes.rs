@@ -3,14 +3,14 @@
 use super::{
     Session, TrpcError,
     error::invariant,
-    procedures::{MessageForWrite, assert_can_modify, remove_message},
+    procedures::{MessageForWrite, assert_can_modify, publish_message_deleted},
     validation::{self, Issues},
 };
 use crate::{files, permissions, publishers, sanitize, settings};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::Row;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 type Result<T> = std::result::Result<T, TrpcError>;
 
@@ -31,7 +31,7 @@ pub async fn delete(session: &Session, input: FileIdInput) -> Result<()> {
     let state = session.state();
     // `getMessageByFileId`
     let row = sqlx::query(
-        "SELECT m.id, m.user_id, m.channel_id, m.parent_message_id, m.editable, m.pinned, m.content
+        "SELECT m.id, m.user_id, m.channel_id, m.parent_message_id, m.editable, m.pinned
          FROM message_files mf INNER JOIN messages m ON m.id = mf.message_id
          WHERE mf.file_id = ?",
     )
@@ -49,22 +49,43 @@ pub async fn delete(session: &Session, input: FileIdInput) -> Result<()> {
         editable: row.get::<Option<i64>, _>("editable").unwrap_or(0) != 0,
         pinned: row.get::<Option<i64>, _>("pinned").unwrap_or(0) != 0,
     };
-    let content: Option<String> = row.get("content");
-
     permissions::assert_channel_access(state, message.channel_id, session.user.id).await?;
     assert_can_modify(session, &message, "delete this file").await?;
 
-    files::remove_file(state, input.file_id).await?;
-    publishers::publish_message(state, message.id, message.channel_id, false).await?;
+    let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await?;
+    let detached = sqlx::query("DELETE FROM message_files WHERE message_id = ? AND file_id = ?")
+        .bind(message.id)
+        .bind(input.file_id)
+        .execute(&mut *tx)
+        .await?;
+    if detached.rows_affected() == 0 {
+        return Err(TrpcError::new("NOT_FOUND", "File not found"));
+    }
+    files::retire_attachment(&mut tx, input.file_id).await?;
 
     let remaining: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM message_files WHERE message_id = ?")
             .bind(message.id)
-            .fetch_one(&state.pool)
+            .fetch_one(&mut *tx)
             .await?;
-
-    if sanitize::is_empty_message(content.as_deref().unwrap_or("")) && remaining == 0 {
-        remove_message(state, &message).await?;
+    let content: Option<String> = sqlx::query_scalar("SELECT content FROM messages WHERE id = ?")
+        .bind(message.id)
+        .fetch_one(&mut *tx)
+        .await?;
+    let remove_message =
+        remaining == 0 && sanitize::is_empty_message(content.as_deref().unwrap_or(""));
+    if remove_message {
+        sqlx::query("DELETE FROM messages WHERE id = ?")
+            .bind(message.id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    state.account_file_cleanup.notify_one();
+    if remove_message {
+        publish_message_deleted(state, &message).await?;
+    } else {
+        publishers::publish_message(state, message.id, message.channel_id, false).await?;
     }
     Ok(())
 }
@@ -214,91 +235,46 @@ fn parse_refresh_input(input: Option<Value>) -> Result<Vec<SignedFile>> {
     Ok(parsed)
 }
 
-/// `files.refreshTokens`: fresh links for files the caller was already given a valid
-/// link to. Message attachments are checked against the channels the caller can see
-/// now, so losing a channel stops its files from refreshing
+/// `files.refreshTokens`: refresh an existing signature for a profile or emoji asset.
 pub async fn refresh_tokens(session: &Session, input: Option<Value>) -> Result<Value> {
     let files = parse_refresh_input(input)?;
     let state = session.state();
     let settings = settings::get(state).await?;
-
     let now = crate::db::now_millis();
     let expires_at = settings::file_expiry(&settings, now);
     let signed: Vec<_> = files
         .into_iter()
         .filter(|file| file.expires_at > now - REFRESH_GRACE_MS)
         .filter_map(|file| {
-            [true, false].into_iter().find_map(|attachment| {
-                let expected =
-                    settings::file_token(&state.secret, file.id, file.expires_at, attachment);
-                crate::auth::safe_compare(&expected, &file.token).then_some((file.id, attachment))
-            })
+            let expected = settings::file_token(&state.secret, file.id, file.expires_at);
+            crate::auth::safe_compare(&expected, &file.token).then_some(file.id)
         })
         .collect();
     if signed.is_empty() {
         return Ok(json!([]));
     }
 
-    let unique: HashSet<_> = signed.iter().map(|(id, _)| *id).collect();
+    let unique: HashSet<_> = signed.iter().copied().collect();
     let sql = format!(
-        "SELECT f.id, m.channel_id FROM files f
-         LEFT JOIN message_files mf ON mf.file_id = f.id
-         LEFT JOIN messages m ON m.id = mf.message_id
-         WHERE f.id IN ({})",
+        "SELECT id FROM files f WHERE f.id IN ({})
+         AND NOT EXISTS (SELECT 1 FROM message_files mf WHERE mf.file_id = f.id)",
         vec!["?"; unique.len()].join(", ")
     );
-    let mut query = sqlx::query(&sql);
+    let mut query = sqlx::query_scalar(&sql);
     for id in unique {
         query = query.bind(id);
     }
-
-    let mut channels_by_file: HashMap<i64, Vec<i64>> = HashMap::new();
-    for row in query.fetch_all(&state.pool).await? {
-        let channels = channels_by_file.entry(row.get("id")).or_default();
-        channels.extend(row.get::<Option<i64>, _>("channel_id"));
-    }
-
-    let mut channel_access = HashMap::new();
-    let mut refreshed = Vec::new();
-    for (id, attachment) in signed {
-        let Some(channels) = channels_by_file.get(&id) else {
-            continue;
-        };
-        let is_attachment = !channels.is_empty();
-        if attachment != is_attachment {
-            continue;
-        }
-
-        let mut allowed = !attachment;
-        for &channel_id in channels {
-            let can_view = match channel_access.get(&channel_id) {
-                Some(&can_view) => can_view,
-                None => {
-                    let can_view = match permissions::assert_channel_access(
-                        state,
-                        channel_id,
-                        session.user.id,
-                    )
-                    .await
-                    {
-                        Ok(()) => true,
-                        Err(error) if matches!(error.code, "FORBIDDEN" | "NOT_FOUND") => false,
-                        Err(error) => return Err(error),
-                    };
-                    channel_access.insert(channel_id, can_view);
-                    can_view
-                }
-            };
-            allowed |= can_view;
-        }
-        if allowed {
-            refreshed.push(json!({
+    let assets: HashSet<i64> = query.fetch_all(&state.pool).await?.into_iter().collect();
+    let refreshed: Vec<_> = signed
+        .into_iter()
+        .filter(|id| assets.contains(id))
+        .map(|id| {
+            json!({
                 "id": id,
-                "token": settings::file_token(&state.secret, id, expires_at, attachment),
+                "token": settings::file_token(&state.secret, id, expires_at),
                 "expiresAt": expires_at,
-            }));
-        }
-    }
-
-    Ok(Value::Array(refreshed))
+            })
+        })
+        .collect();
+    Ok(json!(refreshed))
 }

@@ -880,11 +880,15 @@ input[type="password"] {
 .timeline {
   display: flex;
   flex-direction: column;
-  gap: 22px;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   padding: 24px 22px;
+}
+
+/* Blitz includes Dioxus's comment placeholders in flex gaps. Space visible siblings. */
+.timeline > * + * {
+  margin-top: 22px;
 }
 
 .timeline > button {
@@ -2174,4 +2178,27 @@ input[type="password"] {
 button.primary,
 .card button[type="submit"] {
   background-image: var(--accent-sheen);
+}
+
+.message-attachment {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.attachment-preview-frame {
+  flex-basis: 100%;
+  min-width: 0;
+}
+
+/* natural size, scaled down only; inline because Blitz stretches block-level
+   and flex-item images to the container width */
+.attachment-preview {
+  display: inline-block;
+  vertical-align: top;
+  width: auto;
+  height: auto;
+  max-width: min(100%, 36rem);
+  max-height: 24rem;
 }

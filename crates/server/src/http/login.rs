@@ -91,7 +91,7 @@ fn invalid(field: &'static str, message: &str) -> Response {
 }
 
 #[derive(Clone, Copy)]
-pub struct LoginIp(IpAddr);
+pub struct LoginIp(pub(super) IpAddr);
 
 pub async fn limit(State(state): State<AppState>, mut request: Request, next: Next) -> Response {
     use crate::login_limits::Rejection;
@@ -150,6 +150,7 @@ pub async fn login(
         body.invite.as_deref(),
         body.display_name.as_deref(),
         ip.map(|Extension(ip)| ip.0),
+        true,
     )
     .await
     {
@@ -162,13 +163,14 @@ pub async fn login(
     }
 }
 
-async fn sign_in(
+pub(super) async fn sign_in(
     state: &AppState,
     identity: &str,
     password: &str,
     invite: Option<&str>,
     display_name: Option<&str>,
     ip: Option<IpAddr>,
+    allow_registration: bool,
 ) -> Result<Result<String, Response>, String> {
     let error = |error: sqlx::Error| error.to_string();
 
@@ -193,7 +195,7 @@ async fn sign_in(
                 != 0;
         let invite = check_invite(state, invite).await.map_err(error)?;
 
-        if !allow_new_users && invite.is_err() {
+        if !allow_registration || (!allow_new_users && invite.is_err()) {
             // as long as checking a real password, so the answer does not reveal that
             // the identity is unknown
             let password = password.to_owned();

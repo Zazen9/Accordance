@@ -62,7 +62,7 @@ pub async fn search_messages(session: &Session, input: SearchMessagesInput) -> R
         .filter(|channel| channel["isDm"] == Value::Bool(false))
         .filter_map(|channel| channel["id"].as_i64())
         .collect();
-    Ok(messages::search(state, &settings, &channels, &term).await?)
+    Ok(messages::search(state, &channels, &term).await?)
 }
 
 #[derive(Deserialize)]
@@ -1011,21 +1011,33 @@ pub(super) async fn remove_message(
     state: &crate::state::AppState,
     message: &MessageForWrite,
 ) -> Result<()> {
+    let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await?;
     let file_ids: Vec<i64> =
         sqlx::query_scalar("SELECT file_id FROM message_files WHERE message_id = ?")
             .bind(message.id)
-            .fetch_all(&state.pool)
+            .fetch_all(&mut *tx)
             .await?;
 
-    sqlx::query("DELETE FROM messages WHERE id = ?")
+    let removed = sqlx::query("DELETE FROM messages WHERE id = ?")
         .bind(message.id)
-        .execute(&state.pool)
+        .execute(&mut *tx)
         .await?;
 
     for file_id in file_ids {
-        files::remove_file(state, file_id).await?;
+        files::retire_attachment(&mut tx, file_id).await?;
     }
+    tx.commit().await?;
+    state.account_file_cleanup.notify_one();
+    if removed.rows_affected() == 0 {
+        return Ok(());
+    }
+    publish_message_deleted(state, message).await
+}
 
+pub(super) async fn publish_message_deleted(
+    state: &crate::state::AppState,
+    message: &MessageForWrite,
+) -> Result<()> {
     let audience =
         permissions::affected_online_user_ids(state, message.channel_id, "VIEW_CHANNEL").await?;
     state.pubsub.publish_for(

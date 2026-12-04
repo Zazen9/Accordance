@@ -3,8 +3,8 @@
 use super::{Session, TrpcError, error::invariant, validation};
 use crate::{
     auth,
-    db::now_millis,
-    permissions, publishers,
+    db::account_deletion,
+    files, permissions,
     queries::{DELETED_USER_IDENTITY_AND_NAME, OWNER_ROLE_ID},
     state::events,
 };
@@ -46,18 +46,16 @@ pub async fn delete(session: &Session, input: Option<Value>, own: bool) -> Resul
             ))),
         }
     }
-    let wipe = match object.get("wipe") {
-        None => false,
-        Some(Value::Bool(value)) => *value,
-        Some(value) => {
-            issues.check(Err(validation::invalid_type(
-                "boolean",
-                Some(value),
-                json!(["wipe"]),
-            )));
-            false
-        }
-    };
+    // Accept the old request shape. Every account removal now purges its data.
+    if let Some(value) = object.get("wipe")
+        && !value.is_boolean()
+    {
+        issues.check(Err(validation::invalid_type(
+            "boolean",
+            Some(value),
+            json!(["wipe"]),
+        )));
+    }
     issues.finish()?;
 
     let state = &session.state;
@@ -154,52 +152,9 @@ pub async fn delete(session: &Session, input: Option<Value>, own: bool) -> Resul
         )?;
     }
 
-    let placeholder: Option<i64> = sqlx::query_scalar("SELECT id FROM users WHERE identity = ?")
-        .bind(DELETED_USER_IDENTITY_AND_NAME)
-        .fetch_optional(&mut *tx)
-        .await?;
-    let deleted_user_id = if let Some(id) = placeholder {
-        id
-    } else {
-        let now = now_millis();
-        sqlx::query_scalar(
-            "INSERT INTO users (identity, name, password, created_at, last_login_at)
-             VALUES (?, ?, ?, ?, ?) RETURNING id",
-        )
-        .bind(DELETED_USER_IDENTITY_AND_NAME)
-        .bind(DELETED_USER_IDENTITY_AND_NAME)
-        .bind(uuid::Uuid::now_v7().to_string())
-        .bind(now)
-        .bind(now)
-        .fetch_one(&mut *tx)
-        .await?
-    };
-
-    if !wipe {
-        sqlx::query(
-            "DELETE FROM message_reactions AS original WHERE user_id = ? AND EXISTS (
-                SELECT 1 FROM message_reactions AS placeholder
-                WHERE placeholder.user_id = ? AND placeholder.message_id = original.message_id
-                  AND placeholder.emoji = original.emoji
-            )",
-        )
-        .bind(user_id)
-        .bind(deleted_user_id)
-        .execute(&mut *tx)
-        .await?;
-        for table in ["messages", "emojis", "message_reactions", "files"] {
-            sqlx::query(&format!("UPDATE {table} SET user_id = ? WHERE user_id = ?"))
-                .bind(deleted_user_id)
-                .bind(user_id)
-                .execute(&mut *tx)
-                .await?;
-        }
-    }
-    sqlx::query("DELETE FROM users WHERE id = ?")
-        .bind(user_id)
-        .execute(&mut *tx)
-        .await?;
+    account_deletion::purge(&mut tx, user_id, false).await?;
     tx.commit().await?;
+    state.account_file_cleanup.notify_one();
 
     const REASON: &str = "Your account has been deleted";
     if own {
@@ -209,24 +164,11 @@ pub async fn delete(session: &Session, input: Option<Value>, own: bool) -> Resul
     } else {
         state.presence.disconnect_user(user_id, 4000, REASON);
     }
-    if placeholder.is_none() {
-        publishers::publish_user(state, deleted_user_id, events::USER_CREATE).await?;
-    }
     state.pubsub.publish(
         events::USER_DELETE,
-        json!({
-            "isWipe": wipe,
-            "userId": user_id,
-            "deletedUserId": deleted_user_id,
-        }),
+        json!({ "isWipe": true, "userId": user_id }),
     );
-    // the user row is gone, so this write fails on its foreign key as the reference's
-    // does; kept for parity
-    state.activity.log(
-        "USER_DELETED",
-        Some(user_id),
-        json!({ "reason": "Your account has been deleted", "deletedBy": session.user.id }),
-    );
+    files::remove_user_temporary_files(state, user_id).await;
     Ok(())
 }
 

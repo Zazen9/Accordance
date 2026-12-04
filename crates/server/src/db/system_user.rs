@@ -42,40 +42,11 @@ pub async fn secure(pool: &SqlitePool) -> Result<(), sqlx::Error> {
 mod tests {
     use crate::{
         auth,
-        config::{Config, Paths, ServerConfig, WebRtcConfig},
         http::login,
         queries,
-        state::AppState,
+        state::{AppState, test_state as state},
     };
     use axum::{body::Bytes, extract::State};
-
-    async fn state() -> AppState {
-        let pool = super::super::memory().await;
-        let dir = std::env::temp_dir().join(format!("accordance-test-{}", uuid::Uuid::now_v7()));
-        let port = std::net::UdpSocket::bind("0.0.0.0:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
-        let config = Config {
-            server: ServerConfig {
-                host: String::new(),
-                port: 0,
-                backup_database: false,
-                trusted_proxies: Vec::new(),
-                rate_limiters_enabled: false,
-                allow_insecure_http: false,
-            },
-            web_rtc: WebRtcConfig {
-                port,
-                max_bitrate: 1_000_000,
-                announced_address: "127.0.0.1".into(),
-                internal_announced_address: None,
-            },
-        };
-        let paths = Paths::with_storage(dir.clone(), dir);
-        AppState::new(pool, config, paths).await.unwrap()
-    }
 
     async fn login_status(state: &AppState, identity: &str, password: &str) -> u16 {
         let body = serde_json::json!({ "identity": identity, "password": password });

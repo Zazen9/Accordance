@@ -23,6 +23,7 @@ pub struct Inner {
     pub config: Config,
     pub paths: Paths,
     pub temp_files: TempFiles,
+    pub account_file_cleanup: tokio::sync::Notify,
     /// `settings.secret_token`: signs sign-in tokens and file links; never changes
     pub secret: String,
     pub presence: Presence,
@@ -89,12 +90,44 @@ impl AppState {
             config,
             paths,
             temp_files: TempFiles::default(),
+            account_file_cleanup: tokio::sync::Notify::new(),
             secret: secret.ok_or("secret token not found in the server settings")?,
             presence: Presence::default(),
             pubsub,
             voice,
         })))
     }
+}
+
+#[cfg(test)]
+pub(crate) async fn test_state() -> AppState {
+    use crate::config::{ServerConfig, WebRtcConfig};
+
+    let pool = crate::db::memory().await;
+    let dir = std::env::temp_dir().join(format!("accordance-test-{}", uuid::Uuid::now_v7()));
+    let port = std::net::UdpSocket::bind("0.0.0.0:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let config = Config {
+        server: ServerConfig {
+            host: String::new(),
+            port: 0,
+            backup_database: false,
+            trusted_proxies: Vec::new(),
+            rate_limiters_enabled: false,
+            allow_insecure_http: false,
+        },
+        web_rtc: WebRtcConfig {
+            port,
+            max_bitrate: 1_000_000,
+            announced_address: "127.0.0.1".into(),
+            internal_announced_address: None,
+        },
+    };
+    let paths = Paths::with_storage(dir.clone(), dir);
+    AppState::new(pool, config, paths).await.unwrap()
 }
 
 /// signed-in WebSocket connections per user (`userSockets` in `utils/wss.ts`); a user is

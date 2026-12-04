@@ -68,6 +68,15 @@ pub struct PublicUser {
     pub banner: Option<MessageFile>,
 }
 
+pub const DELETED_USER_NAME: &str = "__deleted_user__";
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserDeleted {
+    pub user_id: i64,
+    pub is_wipe: bool,
+}
+
 /// a server role and its global permissions (`Permission` names such as
 /// `MANAGE_SETTINGS`)
 #[derive(Debug, Clone, Deserialize)]
@@ -227,12 +236,21 @@ pub struct Message {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MessageFile {
+    pub id: Option<i64>,
     pub name: String,
     pub original_name: String,
+    pub mime_type: Option<String>,
     #[serde(rename = "_accessToken")]
     pub access_token: Option<String>,
     #[serde(rename = "_accessTokenExpiresAt")]
     pub access_token_expires_at: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageDeleted {
+    pub message_id: i64,
+    pub channel_id: i64,
 }
 
 #[derive(Debug, Deserialize)]

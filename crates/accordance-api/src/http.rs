@@ -279,3 +279,85 @@ mod tests {
         ));
     }
 }
+
+#[cfg(target_arch = "wasm32")]
+pub async fn attachment_browser_session(url: &str, token: Option<&str>) -> Result<(), LoginError> {
+    use gloo_net::http::Request;
+    let request = match token {
+        Some(token) => Request::post(url).header("Authorization", &format!("Bearer {token}")),
+        None => Request::delete(url),
+    };
+    let response = request
+        .redirect(web_sys::RequestRedirect::Error)
+        .send()
+        .await
+        .map_err(|error| LoginError::Network(error.to_string()))?;
+    if response.ok() {
+        Ok(())
+    } else {
+        Err(LoginError::Unexpected {
+            status: response.status(),
+        })
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn attachment_preview(url: &str, token: &str) -> Result<String, LoginError> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+
+    const LIMIT: usize = 10 * 1024 * 1024;
+    let network = |error: reqwest::Error| LoginError::Network(error.without_url().to_string());
+    let mut response = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .map_err(network)?
+        .get(url)
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(network)?;
+    if !response.status().is_success() {
+        return Err(LoginError::Unexpected {
+            status: response.status().as_u16(),
+        });
+    }
+    let mime = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|mime| mime.to_str().ok())
+        .unwrap_or_default();
+    let mime = match mime {
+        "image/png" => "image/png",
+        "image/jpeg" => "image/jpeg",
+        "image/gif" => "image/gif",
+        "image/webp" => "image/webp",
+        "image/avif" => "image/avif",
+        "video/mp4" => "video/mp4",
+        "video/webm" => "video/webm",
+        _ => {
+            return Err(LoginError::Rejected(
+                "This attachment format cannot be previewed.".into(),
+            ));
+        }
+    };
+    let too_large = || {
+        LoginError::Rejected(
+            "This attachment is too large to preview. Open it in your browser.".into(),
+        )
+    };
+    if response
+        .content_length()
+        .is_some_and(|size| size > LIMIT as u64)
+    {
+        return Err(too_large());
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(network)? {
+        if chunk.len() > LIMIT - bytes.len() {
+            return Err(too_large());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
+}

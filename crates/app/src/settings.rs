@@ -1477,6 +1477,7 @@ fn ModerationPage(connection: Connection) -> Element {
         Some(Err(message)) => return rsx! { p { class: "error", role: "alert", "{message}" } },
         Some(Ok(list)) => list,
     };
+    list.retain(|member| member.name != accordance_api::types::DELETED_USER_NAME);
     list.sort_by_key(|member| member.name.to_lowercase());
     let role_names: BTreeMap<i64, (String, String)> = connection
         .server
@@ -1568,7 +1569,6 @@ fn MemberDetail(
         }
     });
     let mut reason = use_signal(String::new);
-    let mut wipe = use_signal(|| false);
     let mut confirm_delete = use_signal(|| false);
     let mut busy = use_signal(|| false);
     let mut status = use_signal(|| None::<Result<&'static str, String>>);
@@ -1582,7 +1582,6 @@ fn MemberDetail(
         move |action: &'static str| {
             let session = session.clone();
             let text = reason.read().trim().to_owned();
-            let wipe = wipe();
             busy.set(true);
             status.set(None);
             spawn(async move {
@@ -1597,7 +1596,7 @@ fn MemberDetail(
                         "Banned.",
                     ),
                     "unban" => (session.unban_member(user_id).await, "Unbanned."),
-                    _ => (session.delete_member(user_id, wipe).await, "Removed."),
+                    _ => (session.delete_member(user_id).await, "Removed."),
                 };
                 busy.set(false);
                 match result {
@@ -1715,13 +1714,7 @@ fn MemberDetail(
             }
             section { class: "settings-card invite-form",
                 h3 { "Remove account" }
-                p { class: "secondary", "Deletes the account. Their messages stay under a \"Deleted user\" name unless you delete them too." }
-                Switch {
-                    label: "Also delete their messages, files and reactions",
-                    checked: wipe(),
-                    compact: true,
-                    on_change: move |on| wipe.set(on),
-                }
+                p { class: "secondary", "Permanently deletes this account, its messages, files, reactions and direct conversations." }
                 div { class: "settings-actions role-danger",
                     button {
                         class: if confirm_delete() { "danger-button" } else { "quiet" },

@@ -2,7 +2,10 @@
 //! and rollup are deferred (see `docs/PLAN.md`, S4.D).
 
 use crate::{db::now_millis, files, state::AppState};
-use std::time::Duration;
+use std::{
+    path::{Component, Path},
+    time::Duration,
+};
 
 /// `ORPHAN_GRACE_MS`: a file this new may still be on its way into a message
 const ORPHAN_GRACE_MS: i64 = 15 * 60 * 1000;
@@ -20,9 +23,57 @@ pub fn start(state: AppState) {
             }
             let now = now_millis();
             let next = (now / CLEANUP_EVERY_MS + 1) * CLEANUP_EVERY_MS;
-            tokio::time::sleep(Duration::from_millis((next - now) as u64)).await;
+            loop {
+                if let Err(error) = cleanup_account_files(&state.pool, &state.paths.public).await {
+                    tracing::error!("account file cleanup: {error}");
+                }
+                let delay = Duration::from_millis(next.saturating_sub(now_millis()).max(0) as u64);
+                tokio::select! {
+                    biased;
+                    _ = tokio::time::sleep(delay) => break,
+                    _ = state.account_file_cleanup.notified() => {}
+                }
+            }
         }
     });
+}
+
+/// Keep failed removals queued for retry. Names remain reserved until the disk copy is gone.
+pub(crate) async fn cleanup_account_files(
+    pool: &sqlx::SqlitePool,
+    public: &Path,
+) -> Result<(), sqlx::Error> {
+    let mut after = String::new();
+    loop {
+        let names: Vec<String> = sqlx::query_scalar(
+            "SELECT name FROM account_file_deletions WHERE name > ? ORDER BY name LIMIT ?",
+        )
+        .bind(&after)
+        .bind(ORPHAN_BATCH_SIZE)
+        .fetch_all(pool)
+        .await?;
+        if names.is_empty() {
+            return Ok(());
+        }
+        for name in names {
+            after = name;
+            if !matches!(Path::new(&after).components().next(), Some(Component::Normal(part)) if part == after.as_str())
+            {
+                tracing::error!("invalid stored name in account file cleanup");
+                continue;
+            }
+            if let Err(error) = tokio::fs::remove_file(public.join(&after)).await
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::error!("could not remove an account file: {error}");
+                continue;
+            }
+            sqlx::query("DELETE FROM account_file_deletions WHERE name = ?")
+                .bind(&after)
+                .execute(pool)
+                .await?;
+        }
+    }
 }
 
 /// `cleanupFiles`: files no message, avatar, banner, emoji, reaction or logo uses

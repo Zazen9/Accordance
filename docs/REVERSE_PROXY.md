@@ -89,6 +89,11 @@ If nginx runs on another machine, add its address to `trustedProxies[]`.
 - The proxy sends `X-Forwarded-For` and `X-Forwarded-Proto`.
 - WebSocket upgrade is allowed on `/`, with a long read timeout.
 - The upload size limit is at least the server's largest upload.
+- Forward `/public/` and `/attachment-session` to the Accordance server,
+  including `Cookie`, `Authorization`, `Set-Cookie`, and `Range`. Keep
+  attachment responses out of proxy and CDN caches and purge older cached
+  responses on upgrade. Production browser sign-in should set a `Secure`
+  attachment cookie over HTTPS.
 - Port 40000 (UDP and TCP) is published directly, and `webRtc.announcedAddress` (or
   `ACCORDANCE_WEBRTC_ANNOUNCED_ADDRESS`) is set to the server's DNS name. It is the only
   source of the media address: the server looks nothing up, and without it calls

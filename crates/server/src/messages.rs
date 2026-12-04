@@ -19,11 +19,7 @@ fn placeholders(count: usize) -> String {
     vec!["?"; count].join(", ")
 }
 
-async fn attached_files(
-    state: &AppState,
-    settings: &Map<String, Value>,
-    ids: &[i64],
-) -> Result<HashMap<i64, Vec<Value>>> {
+async fn attached_files(state: &AppState, ids: &[i64]) -> Result<HashMap<i64, Vec<Value>>> {
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
@@ -41,11 +37,7 @@ async fn attached_files(
         files
             .entry(row.get("message_id_"))
             .or_default()
-            .push(settings::sign_message_file(
-                state,
-                settings,
-                Value::Object(schema::row("files", &row)),
-            ));
+            .push(Value::Object(schema::row("files", &row)));
     }
     Ok(files)
 }
@@ -70,12 +62,7 @@ fn search_glob(term: &str) -> String {
 }
 
 /// The reference searches a bounded set of recent HTML matches, then checks their plain text.
-pub async fn search(
-    state: &AppState,
-    settings: &Map<String, Value>,
-    channels: &[i64],
-    term: &str,
-) -> Result<Value> {
+pub async fn search(state: &AppState, channels: &[i64], term: &str) -> Result<Value> {
     const RESULT_LIMIT: usize = 25;
     const CANDIDATE_LIMIT: usize = 100;
     if channels.is_empty() {
@@ -129,7 +116,7 @@ pub async fn search(
         .take(RESULT_LIMIT)
         .collect();
     let ids: Vec<_> = messages.iter().map(|(id, _)| *id).collect();
-    let mut attached = attached_files(state, settings, &ids).await?;
+    let mut attached = attached_files(state, &ids).await?;
     for (id, message) in &mut messages {
         message.insert(
             "files".into(),
@@ -139,15 +126,17 @@ pub async fn search(
     }
     let files: Vec<_> = file_rows
         .iter()
-        .map(|row| json!({
-            "file": settings::sign_message_file(state, settings, Value::Object(schema::row("files", row))),
-            "messageId": row.get::<i64, _>("message_id_"),
-            "channelId": row.get::<i64, _>("channel_id_"),
-            "messageContent": row.get::<Option<String>, _>("message_content_"),
-            "messageCreatedAt": row.get::<i64, _>("message_created_at_"),
-            "channelName": row.get::<String, _>("channel_name_"),
-            "channelIsDm": false,
-        }))
+        .map(|row| {
+            json!({
+                "file": Value::Object(schema::row("files", row)),
+                "messageId": row.get::<i64, _>("message_id_"),
+                "channelId": row.get::<i64, _>("channel_id_"),
+                "messageContent": row.get::<Option<String>, _>("message_content_"),
+                "messageCreatedAt": row.get::<i64, _>("message_created_at_"),
+                "channelName": row.get::<String, _>("channel_name_"),
+                "channelIsDm": false,
+            })
+        })
         .collect();
     let truncated =
         candidate_limit_reached || files.len() == RESULT_LIMIT || messages.len() == RESULT_LIMIT;
@@ -307,7 +296,7 @@ pub async fn join_relations(
     for id in &ids {
         reactions_query = reactions_query.bind(id);
     }
-    let mut files = attached_files(state, &settings, &ids).await?;
+    let mut files = attached_files(state, &ids).await?;
 
     let mut reactions: HashMap<i64, Vec<Value>> = HashMap::new();
 

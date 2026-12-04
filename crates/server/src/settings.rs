@@ -57,14 +57,10 @@ pub fn public(state: &AppState, settings: &Map<String, Value>) -> Value {
 /// asset (avatar, banner, logo, emoji) when signed links cover assets
 pub fn sign_asset(state: &AppState, settings: &Map<String, Value>, file: Value) -> Value {
     if field(settings, "storageSignedUrlsIncludeAssets").as_bool() == Some(true) {
-        sign_file(state, settings, file, false)
+        sign_file(state, settings, file)
     } else {
         file
     }
-}
-
-pub fn sign_message_file(state: &AppState, settings: &Map<String, Value>, file: Value) -> Value {
-    sign_file(state, settings, file, true)
 }
 
 pub fn file_expiry(settings: &Map<String, Value>, now: i64) -> i64 {
@@ -76,12 +72,7 @@ pub fn file_expiry(settings: &Map<String, Value>, now: i64) -> i64 {
     now + ttl * 1000
 }
 
-fn sign_file(
-    state: &AppState,
-    settings: &Map<String, Value>,
-    file: Value,
-    attachment: bool,
-) -> Value {
+fn sign_file(state: &AppState, settings: &Map<String, Value>, file: Value) -> Value {
     let Value::Object(mut file) = file else {
         return file;
     };
@@ -91,7 +82,7 @@ fn sign_file(
 
         file.insert(
             "_accessToken".into(),
-            Value::from(file_token(&state.secret, id, expires_at, attachment)),
+            Value::from(file_token(&state.secret, id, expires_at)),
         );
         file.insert("_accessTokenExpiresAt".into(), Value::from(expires_at));
     }
@@ -99,15 +90,11 @@ fn sign_file(
     Value::Object(file)
 }
 
-/// HMAC-SHA256 over the file ID and expiry. Attachments use a distinct scope
-/// so signatures issued for profile or emoji assets cannot unlock them.
-pub fn file_token(secret: &str, file_id: i64, expires_at: i64, attachment: bool) -> String {
+/// HMAC-SHA256 signature for public profile or emoji assets.
+pub fn file_token(secret: &str, file_id: i64, expires_at: i64) -> String {
     use hmac::{Hmac, Mac};
 
     let mut mac = Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).expect("any key length");
-    if attachment {
-        mac.update(b"message-attachment:");
-    }
     mac.update(format!("{file_id}:{expires_at}").as_bytes());
     hex::encode(mac.finalize().into_bytes())
 }

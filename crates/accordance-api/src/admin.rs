@@ -446,13 +446,12 @@ impl Session {
         Ok(())
     }
 
-    /// `users.delete`: the account goes; `wipe` also deletes what they wrote, otherwise it
-    /// stays under a "Deleted user" placeholder
-    pub async fn delete_member(&self, user_id: i64, wipe: bool) -> Result<(), Error> {
+    /// Permanently remove an account and its data. Older servers also honor `wipe: true`.
+    pub async fn delete_member(&self, user_id: i64) -> Result<(), Error> {
         self.client
             .mutation::<Value>(
                 "users.delete",
-                Some(json!({ "userId": user_id, "wipe": wipe })),
+                Some(json!({ "userId": user_id, "wipe": true })),
             )
             .await?;
         Ok(())

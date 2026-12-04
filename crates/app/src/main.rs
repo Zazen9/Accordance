@@ -405,7 +405,12 @@ fn App() -> Element {
         notice.set(None);
         resume.set(None);
         startup.set(Startup::Done);
-        remembering.set(Some(spawn(login::remember(current.session.clone()))));
+        let session = current.session.clone();
+        remembering.set(Some(spawn(async move {
+            #[cfg(target_arch = "wasm32")]
+            let _ = session.attachment_browser_session(true).await;
+            login::remember(session).await;
+        })));
         let address = current.session.server().as_str().to_owned();
         let known = servers
             .peek()
@@ -565,6 +570,12 @@ fn App() -> Element {
     };
 
     let on_sign_out = move |()| {
+        #[cfg(target_arch = "wasm32")]
+        if let Some(current) = connection.peek().clone() {
+            spawn(async move {
+                let _ = current.session.attachment_browser_session(false).await;
+            });
+        }
         let address = connection
             .peek()
             .as_ref()

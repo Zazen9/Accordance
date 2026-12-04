@@ -49,6 +49,7 @@ use tokio::{sync::mpsc, task::AbortHandle};
 
 const KEEP_ALIVE_PING: Duration = Duration::from_secs(30);
 const KEEP_ALIVE_PONG_WAIT: Duration = Duration::from_secs(10);
+const SIGN_IN_DEADLINE: Duration = Duration::from_secs(60);
 /// how long a refused client gets to read why
 const REFUSAL_WAIT: Duration = Duration::from_secs(2);
 
@@ -157,21 +158,27 @@ pub async fn serve(
     };
 
     // the context, from the first frame when params are expected
-    let token = if expects_params {
-        match next_text(&mut stream).await {
-            Some(text) => read_token(&text),
-            None => {
+    let user = if expects_params {
+        let sign_in_attempt = async {
+            let text = next_text(&mut stream).await?;
+            Some(match read_token(&text) {
+                Ok(token) => sign_in(&state, &token).await,
+                Err(error) => Err(error),
+            })
+        };
+        match tokio::time::timeout(SIGN_IN_DEADLINE, sign_in_attempt).await {
+            Ok(Some(result)) => result,
+            Ok(None) => {
                 writer.abort();
                 return;
             }
+            Err(_) => Err(
+                TrpcError::new("TIMEOUT", "Login timed out. Please refresh.")
+                    .because("startup", "login_timeout"),
+            ),
         }
     } else {
         Err(missing_token())
-    };
-
-    let user = match token {
-        Ok(token) => sign_in(&state, &token).await,
-        Err(error) => Err(error),
     };
 
     let user = match user {
@@ -179,7 +186,13 @@ pub async fn serve(
         Err(error) => {
             tracing::info!(cause = ?error.cause, "connection refused");
             reject(&outgoing, error);
-            let _ = writer.await;
+            if tokio::time::timeout(REFUSAL_WAIT, &mut writer)
+                .await
+                .is_err()
+            {
+                writer.abort();
+                return;
+            }
             // closing with the client's first requests still unread would reset the
             // connection, and the client could lose the answer
             let _ = tokio::time::timeout(REFUSAL_WAIT, async {
