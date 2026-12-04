@@ -45,6 +45,11 @@ the web half: `nnnoiseless` as a separate WASM module (no wasm-bindgen) in
 an AudioWorklet before `noise_gate.js`, which needs a build step for that
 module. [Record](PLAN-NOTES.md#rnnoise-noise-cancellation)
 
+**Built on branch `commander`, uncommitted and not merged:** the voice Commander
+(Requested features 6), in the worktree `../accordance-commander`. Merge it
+after the uncommitted work on `dev`; its migration is 0046, after `dev`'s
+0045, so the migration count tests move to 47. [Record](PLAN-NOTES.md#commander)
+
 **Waiting on the user:** a Windows log for the microphone that went fuzzy
 and cut out (CLEANUP, High; the command is there).
 
@@ -145,14 +150,16 @@ The order of remaining work after the urgent updater is open.
    and links, plus the five most-played games. Source to decide: playtime
    recorded from game status (no outside service) or the Steam Web API
    (outside service, API key, member opt-in; see Open questions).
-6. **Commander (voice).** A moderator or owner marks one voice-channel member
-   as "Commander" (replaces the earlier "priority speaker" idea). While the
-   Commander talks, every other member's playback is ducked client-side so
-   orders are heard over the group; volume returns when they stop. Needs a
-   permission, a per-room server field and event (one Commander per room,
-   cleared on leave or channel change), a badge on the tile and roster, and a
-   duck in the receive path (bounded, no media-path change). Open: duck depth
-   and release time, and whether the Commander can also be self-picked.
+6. **Commander (voice). Built, untested live** (branch `commander`). A
+   member with the new `SET_COMMANDER` permission (owners; migration 0046
+   grants it to roles that can Move members) clicks the crown at the top
+   left of a voice tile. One Commander per room, set and cleared under the
+   room lock; clicking the Commander's crown clears it, another's switches
+   it; leaving clears it. Everyone sees the Commander's crown in gold; only
+   those who may pick see the outlined ones. While the Commander speaks,
+   each other client plays every other voice at 30 % (about -10 dB), back to
+   normal after the speaking hold (about 240 ms). Decided: picked by
+   moderators only, not self-picked. [Record](PLAN-NOTES.md#commander)
 7. **Per-member volume (built, untested live).** Right-click a member in
    the voice roster or on a voice tile: a step slider, 0–200 % on desktop
    (libwebrtc playout gain through a `vendor/webrtc-sys` patch) and 0–100 %
@@ -295,7 +302,8 @@ From the 2026-12-02 review; an answer becomes a decision.
   every 5 min for an hour. Escape now closes Settings and the newest open
   dialog (window-wide, since Blitz only focuses text fields). Neither run in a
   release yet. [Record](PLAN-NOTES.md#updates-and-about)
-- 2026-12-04: Planned, at the user's request: a voice "Commander" (item 6 in
-  Requested features) that a moderator or owner selects and who ducks the
-  rest of the room while talking. Nothing built.
+- 2026-12-04: Built the voice Commander (Requested features 6) on branch
+  `commander`, in a separate worktree because Codex was editing `dev`'s
+  working tree. Server, desktop and web checks pass; not tried in a call.
+  [Record](PLAN-NOTES.md#commander)
 Older: [PLAN-NOTES](PLAN-NOTES.md#earlier-status).

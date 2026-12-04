@@ -47,6 +47,8 @@ pub struct Participant {
     pub state: VoiceUserState,
     pub speaking: bool,
     pub own: bool,
+    /// the channel's Commander: the others duck under their voice
+    pub commander: bool,
     /// the member's profile photo and background, as links
     pub avatar_url: Option<String>,
     pub banner_url: Option<String>,
@@ -64,6 +66,7 @@ pub fn participants(
     users: &BTreeMap<i64, VoiceUserState>,
     speaking: &HashSet<i64>,
     own_id: i64,
+    commander: Option<i64>,
     profile_of: impl Fn(i64) -> Profile,
 ) -> Vec<Participant> {
     let mut list: Vec<Participant> = users
@@ -76,6 +79,7 @@ pub fn participants(
                 state,
                 speaking: speaking.contains(&user_id) && !state.mic_muted,
                 own: user_id == own_id,
+                commander: commander == Some(user_id),
                 avatar_url: profile.avatar_url,
                 banner_url: profile.banner_url,
             }
@@ -108,8 +112,29 @@ fn stage_columns(participants: usize, shares: usize) -> usize {
     wanted.clamp(1, MAX_STAGE_COLUMNS)
 }
 
+/// whose voice this client ducks the others under now: the channel's Commander while
+/// they speak, unmuted, and are not this client's own user (their own voice is not
+/// played back to them, so ducking would only quiet the replies)
+pub fn ducked_for(
+    commander: Option<i64>,
+    own_id: i64,
+    speaking: &HashSet<i64>,
+    users: &BTreeMap<i64, VoiceUserState>,
+) -> Option<i64> {
+    let commander = commander.filter(|&id| id != own_id)?;
+    let unmuted = users.get(&commander).is_some_and(|state| !state.mic_muted);
+
+    (unmuted && speaking.contains(&commander)).then_some(commander)
+}
+
 #[component]
-pub fn VoiceGrid(participants: Vec<Participant>) -> Element {
+pub fn VoiceGrid(
+    participants: Vec<Participant>,
+    /// this client may pick the Commander (`SET_COMMANDER`): every tile gets a crown
+    can_command: bool,
+    /// the wanted Commander after a crown click; `None` clears the role
+    on_commander: EventHandler<Option<i64>>,
+) -> Element {
     if participants.is_empty() {
         return rsx! {
             p { class: "secondary", "Waiting for the server to list participants…" }
@@ -133,7 +158,7 @@ pub fn VoiceGrid(participants: Vec<Participant>) -> Element {
                 ScreenShareTile { key: "share-{participant.user_id}", participant }
             }
             for participant in participants {
-                VoiceUserCard { key: "{participant.user_id}", participant }
+                VoiceUserCard { key: "{participant.user_id}", participant, can_command, on_commander }
             }
         }
     }
@@ -180,14 +205,65 @@ pub fn Avatar(user_id: i64, name: String, url: Option<String>, size: &'static st
     }
 }
 
+/// the crown in a tile's top left corner. Everyone sees the Commander's in gold; only a
+/// member who may pick the Commander sees the outlined crowns of the others, as buttons:
+/// the Commander's clears the role, another's moves it there
 #[component]
-fn VoiceUserCard(participant: Participant) -> Element {
+fn CommanderCrown(
+    user_id: i64,
+    name: String,
+    commander: bool,
+    can_command: bool,
+    on_commander: EventHandler<Option<i64>>,
+) -> Element {
+    let class = if commander {
+        "crown commander"
+    } else {
+        "crown"
+    };
+
+    if !can_command {
+        return rsx! {
+            if commander {
+                span { class, title: "Commander", Svg { icon: Icon::Crown, size: 18 } }
+            }
+        };
+    }
+
+    let label = if commander {
+        format!("Stop {name} being Commander")
+    } else {
+        format!("Make {name} Commander")
+    };
+
+    rsx! {
+        button {
+            class,
+            title: "{label}",
+            aria_label: "{label}",
+            aria_pressed: commander,
+            onclick: move |event: MouseEvent| {
+                event.stop_propagation();
+                on_commander.call(if commander { None } else { Some(user_id) });
+            },
+            Svg { icon: Icon::Crown, size: 18 }
+        }
+    }
+}
+
+#[component]
+fn VoiceUserCard(
+    participant: Participant,
+    can_command: bool,
+    on_commander: EventHandler<Option<i64>>,
+) -> Element {
     let Participant {
         user_id,
         name,
         state,
         speaking,
         own,
+        commander,
         avatar_url,
         banner_url,
     } = participant;
@@ -225,6 +301,7 @@ fn VoiceUserCard(participant: Participant) -> Element {
                     event.prevent_default();
                 }
             },
+            CommanderCrown { user_id, name: name.clone(), commander, can_command, on_commander }
             Avatar { user_id, name: name.clone(), url: avatar_url, size: "large" }
             span { class: "tile-name",
                 span { class: "tile-name-text", title: "{name}", "{name}" }
@@ -418,6 +495,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn others_duck_only_while_the_commander_speaks() {
+        let muted = VoiceUserState {
+            mic_muted: true,
+            ..VoiceUserState::default()
+        };
+        let users = BTreeMap::from([
+            (1, VoiceUserState::default()),
+            (2, VoiceUserState::default()),
+        ]);
+        let talking = HashSet::from([2]);
+
+        assert_eq!(ducked_for(Some(2), 1, &talking, &users), Some(2));
+        // quiet, no Commander, or the Commander is this client
+        assert_eq!(ducked_for(Some(2), 1, &HashSet::new(), &users), None);
+        assert_eq!(ducked_for(None, 1, &talking, &users), None);
+        assert_eq!(ducked_for(Some(2), 2, &talking, &users), None);
+        // a muted Commander's level is not their voice
+        let users = BTreeMap::from([(1, VoiceUserState::default()), (2, muted)]);
+        assert_eq!(ducked_for(Some(2), 1, &talking, &users), None);
+    }
+
+    #[test]
     fn stage_columns_fit_the_tiles() {
         assert_eq!(stage_columns(1, 0), 1);
         assert_eq!(stage_columns(3, 0), 3);
@@ -454,12 +553,13 @@ mod tests {
             avatar_url: None,
             banner_url: None,
         };
-        let list = participants(&users, &speaking, 3, names);
+        let list = participants(&users, &speaking, 3, Some(1), names);
         let order: Vec<i64> = list.iter().map(|p| p.user_id).collect();
 
         assert_eq!(order, [3, 2, 1]);
         assert!(!list[1].speaking, "a muted user's dot stays out");
         assert!(list[2].speaking);
+        assert!(list[2].commander && !list[0].commander && !list[1].commander);
     }
 }
 

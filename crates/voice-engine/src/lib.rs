@@ -45,6 +45,10 @@ pub const MAX_MEMBER_VOLUME: f32 = 2.0;
 #[cfg(target_arch = "wasm32")]
 pub const MAX_MEMBER_VOLUME: f32 = 1.0;
 
+/// the gain on every other voice while the channel's Commander speaks (about -10 dB):
+/// low enough that orders carry, high enough that replies are still heard
+pub const COMMANDER_DUCK: f32 = 0.3;
+
 /// a saved member volume within what this platform plays: 0 to [`MAX_MEMBER_VOLUME`]
 pub fn member_volume(volume: f32) -> f32 {
     if volume.is_finite() {

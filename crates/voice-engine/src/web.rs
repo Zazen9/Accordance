@@ -308,6 +308,8 @@ struct Inner {
     muted_shares: RefCell<HashSet<i64>>,
     /// members' voice volumes, 0 to 1 here; absent is 1
     member_volumes: RefCell<HashMap<i64, f32>>,
+    /// the speaking Commander, whose voice every other one ducks under
+    ducked_for: Cell<Option<i64>>,
     /// the speakers' `deviceId`, for `setSinkId`
     output_device: Option<String>,
 }
@@ -316,7 +318,12 @@ impl Inner {
     /// the element volume of a member's voice
     fn member_volume(&self, user_id: i64) -> f64 {
         let volume = self.member_volumes.borrow().get(&user_id).copied();
-        f64::from(volume.map_or(1.0, crate::member_volume))
+        let volume = volume.map_or(1.0, crate::member_volume);
+
+        f64::from(match self.ducked_for.get() {
+            Some(commander) if commander != user_id => volume * crate::COMMANDER_DUCK,
+            _ => volume,
+        })
     }
 
     /// whether a received audio stream should be heard
@@ -474,6 +481,7 @@ impl Voice {
             sound_muted: Cell::new(options.sound_muted),
             muted_shares: RefCell::new(HashSet::new()),
             member_volumes: RefCell::new(options.member_volumes.clone()),
+            ducked_for: Cell::new(None),
             screens: RefCell::new(HashMap::new()),
             output_device: options.output_device.clone(),
         });
@@ -783,6 +791,24 @@ impl Voice {
             .and_then(|consumer| consumer.audio.as_ref())
         {
             audio.element.set_volume(self.inner.member_volume(user_id));
+        }
+    }
+
+    /// while `commander` speaks, every other voice plays at [`crate::COMMANDER_DUCK`] of
+    /// its volume; `None` restores them. For this client only
+    pub async fn set_ducked_for(&self, commander: Option<i64>) {
+        if self.inner.ducked_for.replace(commander) == commander {
+            return;
+        }
+
+        let receiving = self.inner.receiving.lock().await;
+
+        for (&(user_id, kind), consumer) in &receiving.consumers {
+            if kind == StreamKind::Audio
+                && let Some(audio) = consumer.audio.as_ref()
+            {
+                audio.element.set_volume(self.inner.member_volume(user_id));
+            }
         }
     }
 

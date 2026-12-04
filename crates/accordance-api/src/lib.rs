@@ -639,6 +639,25 @@ impl Session {
         self.client.subscribe("voice.onUpdateState", NO_INPUT)
     }
 
+    /// makes `user_id` the Commander of the call in `channel_id`, replacing any other, or
+    /// clears the role with `None` (`SET_COMMANDER`)
+    pub async fn set_voice_commander(
+        &self,
+        channel_id: i64,
+        user_id: Option<i64>,
+    ) -> Result<(), Error> {
+        self.mutation_without_output(
+            "voice.setCommander",
+            Some(json!({ "channelId": channel_id, "userId": user_id })),
+        )
+        .await
+    }
+
+    /// [`types::VoiceCommander`] for every voice channel the user can see
+    pub fn on_voice_commander(&self) -> Result<Subscription, Error> {
+        self.client.subscribe("voice.onCommanderUpdate", NO_INPUT)
+    }
+
     async fn mutation_without_output(
         &self,
         path: &str,

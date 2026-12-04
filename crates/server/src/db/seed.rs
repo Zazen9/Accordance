@@ -24,6 +24,7 @@ pub const ALL_PERMISSIONS: &[&str] = &[
     "MANAGE_SETTINGS",
     "MANAGE_USERS",
     "MOVE_MEMBERS",
+    "SET_COMMANDER",
     "MANAGE_MESSAGES",
     "MANAGE_STORAGE",
     "MANAGE_INVITES",

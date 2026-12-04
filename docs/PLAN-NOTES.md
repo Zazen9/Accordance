@@ -489,6 +489,37 @@ Desktop built 2026-12-04 on `dev`; web not started.
   and Windows; whether APM ever processes at another rate on real devices
   (then RNNoise silently does nothing); CPU on the capture thread.
 
+## Commander
+
+Built 2026-12-04 on branch `commander` (from `0f53565`), at the user's
+request: a crown at the top left of each voice tile.
+
+- **Server:** `voice.setCommander { channelId, userId | null }` takes the
+  wanted end state, not a toggle, so a repeated or crossed click cannot flip
+  it back. It needs `SET_COMMANDER` and access to the channel, and the
+  target must be in the call. `Room::commander` changes under the room's
+  lock, so there is never more than one. Leaving clears it. The
+  `voiceCommanderUpdate` event goes to the room and the channel's viewers
+  (`voice.onCommanderUpdate`); the voice map carries `commanderId` only when
+  one is set, so the TypeScript client's answer is unchanged otherwise.
+- **Permission:** `SET_COMMANDER` ("Pick the Commander", in Roles). New
+  servers' owner role is seeded with it; migration
+  `0046_grant_set_commander` grants it to every role holding `MOVE_MEMBERS`.
+- **Client:** the crown is a button for those who may pick (outlined,
+  `--secondary` with a drop shadow; gold for the Commander) and a plain
+  gold mark on the Commander's tile for everyone else. The voice roster
+  shows a small gold crown too. The duck is decided in the speaking loop
+  (`voice::ducked_for`): the Commander is lit, unmuted and not this client.
+  `Voice::set_ducked_for` scales every other voice by `COMMANDER_DUCK`
+  (0.3) on top of its member volume: playout gain on the desktop, element
+  volume on the web. Only changes reach the tracks.
+- **Checks:** `cargo test` for server (53, three new on the room), app
+  native (32, the duck decision and the commander flag), accordance-api and
+  voice-engine; workspace Clippy with all targets; web Clippy for the app and
+  engine; `cargo fmt`. Not run: a live call (crown visibility per role,
+  switching, clearing on leave, the duck heard on desktop and web), Windows
+  and the TypeScript client against the new voice-map field.
+
 ## Earlier status
 
 Rotated-out status entries. Older history:

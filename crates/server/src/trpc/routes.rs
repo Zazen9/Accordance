@@ -429,6 +429,7 @@ pub async fn call(
             | ("mutation", "voice.setConsumerQuality")
             | ("mutation", "voice.sendReaction")
             | ("mutation", "voice.moveUser")
+            | ("mutation", "voice.setCommander")
             | ("mutation", "users.update")
             | ("mutation", "users.updatePassword")
             | ("mutation", "users.changeAvatar")
@@ -605,6 +606,7 @@ pub async fn call(
         }
         "voice.sendReaction" => nothing(super::voice::send_reaction(session, parse(input)?).await),
         "voice.moveUser" => nothing(super::voice::move_user(session, parse(input)?).await),
+        "voice.setCommander" => nothing(super::voice::set_commander(session, parse(input)?).await),
         "users.update" => nothing(super::profile::update(session, parse(input)?).await),
         "users.updatePassword" => {
             nothing(super::profile::update_password(session, parse(input)?).await)
@@ -704,6 +706,7 @@ fn subscription_topic(path: &str) -> Option<(&'static str, bool)> {
         "voice.onMoved" => (USER_VOICE_MOVED, true),
         "voice.onReaction" => (USER_VOICE_REACTION, true),
         "voice.onChannelStateUpdate" => (VOICE_CHANNEL_STATE_UPDATE, true),
+        "voice.onCommanderUpdate" => (VOICE_COMMANDER_UPDATE, true),
         "voice.onAddExternalStream" => (VOICE_ADD_EXTERNAL_STREAM, true),
         "voice.onUpdateExternalStream" => (VOICE_UPDATE_EXTERNAL_STREAM, true),
         "voice.onRemoveExternalStream" => (VOICE_REMOVE_EXTERNAL_STREAM, true),
