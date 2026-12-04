@@ -589,7 +589,7 @@ input[type="password"] {
 
 .workspace {
   display: grid;
-  grid-template-columns: 200px minmax(0, 1fr) minmax(170px, 220px);
+  grid-template-columns: 250px minmax(0, 1fr) minmax(170px, 220px);
   /* an explicit row: Blitz sizes an implicit `auto` row to its content instead of
      stretching it to the grid's height, which left the sidebar and main pane short */
   grid-template-rows: minmax(0, 1fr);
@@ -661,7 +661,7 @@ button.members-toggle {
 
 @media (max-width: 960px) {
   .workspace {
-    grid-template-columns: 200px minmax(0, 1fr);
+    grid-template-columns: 250px minmax(0, 1fr);
   }
 
   button.members-toggle {
