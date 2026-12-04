@@ -834,7 +834,7 @@ async fn handshake(session: &Session) -> Result<Value> {
     Ok(json!({
         "handshakeHash": hash,
         "hasPassword": ask,
-        "serverVersion": env!("CARGO_PKG_VERSION"),
+        "serverVersion": env!("ACCORDANCE_SERVER_VERSION"),
     }))
 }
 

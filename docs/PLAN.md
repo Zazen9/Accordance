@@ -35,10 +35,13 @@ without the TypeScript project.
 can run in parallel. Higher resolutions wait for the packaged 1080p30
 baseline. [Release record](PLAN-NOTES.md#release-v012)
 
-**Urgent (requested 2026-12-04, not started): updates and an About page.**
-Done when a released client shows its version, finds a newer release, tells
-the user and installs it from inside the app. See
-[Updates and About](#updates-and-about-urgent).
+**Urgent (requested 2026-12-04; built on `windows`, not pushed): updates and
+an About page.** Done when a released client shows its version, finds a newer
+release, tells the user and installs it from inside the app. Built: version
+stamping from the tag, About page, checker, in-app notice, download, checksum
+and install. Next: tag a pre-release from this branch, install the older one,
+then update from it on Windows and as an AppImage. Open: a tray notice, the
+web reload. See [Updates and About](#updates-and-about-urgent).
 
 1. **Merge `linux` into `main`; confirm CI passes.** `linux` fixes `main`'s
    Clippy failures (`items after a test module` in
@@ -96,6 +99,11 @@ setting to turn it off.
   checksum comes from the same release; signing (open) closes that gap.
 - **Server version:** the About page also tells the admin when the server is
   older than the client expects; the server is updated by its Docker image.
+
+Built so far: `crates/app/src/update.rs` and `version.rs`; the About page and
+update settings in Settings → About; installer `/RELAUNCH`. Release workflows
+pass the tag as `ACCORDANCE_VERSION`; other builds say "Development build" and
+never check. [Record](PLAN-NOTES.md#updates-and-about)
 
 ## Requested features (2026-12-04)
 
@@ -210,6 +218,11 @@ From the 2026-12-02 review; an answer becomes a decision.
 
 ## Status log
 
+- 2026-12-04: Built the updater and About page (`windows`, not pushed): tag
+  versions for client and server, GitHub check every 6 h, notice with Update
+  now, Later and Skip, SHA-256-checked install for the Windows installer and
+  AppImage. A live test reads `v0.1.4`'s files. An end-to-end update is pending.
+  [Record](PLAN-NOTES.md#updates-and-about)
 - 2026-12-04: Planned, at the user's request: urgent in-app updates with an
   About page; share bitrate from size and fps; notification sound; ring to
   join; game status; full profiles with top 5 games.
@@ -224,8 +237,6 @@ From the 2026-12-02 review; an answer becomes a decision.
 - 2026-12-04: Doc sweep: checks only in `CHECKLIST.md`, defects only in
   `CLEANUP.md`; added `tools/docs/check_links.py`. Later condensed all
   directive docs for context size.
-- 2026-12-04: `v*` tags start Docker, AppImage and Windows workflows. Website
-  packaging is manual but attaches its ZIP when run on a tag.
 - 2026-12-04: Member roster moved to a right sidebar with authenticated
   presence (5-min idle, per-session input). Builds and server presence test
   pass; packaged two-account check open.

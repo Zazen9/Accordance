@@ -91,6 +91,22 @@ then Firefox. Repeat the smoke test on ARM64 when hardware is available.
 - [ ] Install, upgrade and uninstall on a clean Windows 11 PC.
 - [ ] Release signing, then the Windows download on the website and README.
 
+## Updates
+
+Install the previous tagged release, then publish a newer pre-release.
+
+- [ ] Settings → About shows the tag's version, "Release build" and the
+  commit; the server line shows the server's tag version.
+- [ ] Within a minute of launch the notice offers the newer version; Later
+  hides it until the next launch; Skip this version hides it for good.
+- [ ] Windows: Update now downloads, quits, installs silently and restarts on
+  the new version; settings and sign-in are kept.
+- [ ] AppImage: Update now replaces the file in place and restarts on the
+  new version.
+- [ ] During a call, Update now asks before leaving it.
+- [ ] Turning off "Check automatically" stops the checks (no request to
+  api.github.com after a restart).
+
 ## After the first release
 
 Camera, richer chat, Spotify, macOS, and mobile are in the plan's

@@ -12,6 +12,8 @@ FROM --platform=$BUILDPLATFORM rust:1.100-trixie AS web
 
 ARG DX_VERSION=0.7.10
 ARG BUILDARCH
+# the release tag, which the web app and the server report as their version
+ARG ACCORDANCE_VERSION=
 RUN set -eu; \
     case "$BUILDARCH" in \
         amd64) dx_arch=x86_64; dx_sha256=4363e4ed2a3f1eb7f4d38d2d59aed59ce43271c44c16b425e92c89a64761fbe7 ;; \
@@ -41,6 +43,7 @@ RUN --mount=type=cache,id=accordance-web-registry-${BUILDARCH},target=/usr/local
 FROM rust:1.100-bookworm AS build
 
 ARG TARGETARCH
+ARG ACCORDANCE_VERSION=
 
 # mediasoup-sys installs its build tools (invoke, meson, ninja) with pip, which wants a
 # Python of its own, and formats the code it generates with rustfmt

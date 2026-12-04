@@ -79,9 +79,12 @@ jobs:
           tar -xzf "$archive" -C "$cli_dir" dx
           echo "$cli_dir" >> "$GITHUB_PATH"
 
+      # a tag's build reports that version and looks for updates
       - name: Build AppImage
         env:
           RUNTIME_SHA256: ${{ matrix.runtime_sha256 }}
+          ACCORDANCE_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+          ACCORDANCE_COMMIT: ${{ github.sha }}
         working-directory: crates/app
         run: |
           runtime="${RUNNER_TEMP}/appimage-runtime-${TARGET_ARCH}"

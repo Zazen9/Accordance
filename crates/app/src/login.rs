@@ -145,6 +145,7 @@ pub async fn join(session: Session) -> Result<Connection, JoinError> {
     Ok(Connection {
         session,
         server: Rc::new(joined),
+        server_version: handshake.server_version.into(),
     })
 }
 

@@ -30,6 +30,7 @@ pub enum SettingsPage {
     Profile,
     Appearance,
     Audio,
+    About,
     Overview,
     Channels,
     Roles,
@@ -45,6 +46,7 @@ impl SettingsPage {
             SettingsPage::Profile => "Profile",
             SettingsPage::Appearance => "Appearance",
             SettingsPage::Audio => "Audio",
+            SettingsPage::About => "About",
             SettingsPage::Overview => "Overview",
             SettingsPage::Channels => "Channels",
             SettingsPage::Roles => "Roles",
@@ -60,6 +62,7 @@ impl SettingsPage {
             SettingsPage::Profile => Icon::Users,
             SettingsPage::Appearance => Icon::Palette,
             SettingsPage::Audio => Icon::Mic,
+            SettingsPage::About => Icon::Overview,
             SettingsPage::Overview => Icon::Overview,
             SettingsPage::Channels => Icon::Hash,
             SettingsPage::Roles => Icon::Shield,
@@ -73,7 +76,10 @@ impl SettingsPage {
     /// the permission the page needs
     fn permission(self) -> Option<&'static str> {
         match self {
-            SettingsPage::Profile | SettingsPage::Appearance | SettingsPage::Audio => None,
+            SettingsPage::Profile
+            | SettingsPage::Appearance
+            | SettingsPage::Audio
+            | SettingsPage::About => None,
             SettingsPage::Overview => Some("MANAGE_SETTINGS"),
             SettingsPage::Channels => Some("MANAGE_CHANNELS"),
             SettingsPage::Roles => Some("MANAGE_ROLES"),
@@ -167,6 +173,13 @@ pub fn SettingsView(
                     Svg { icon: Icon::Mic }
                     span { "Audio" }
                 }
+                button {
+                    class: if page == SettingsPage::About { "row selected" } else { "row" },
+                    aria_current: if page == SettingsPage::About { "page" } else { "false" },
+                    onclick: move |_| on_page.call(SettingsPage::About),
+                    Svg { icon: Icon::Overview }
+                    span { "About" }
+                }
                 if !pages.is_empty() {
                     h3 { "Server" }
                 }
@@ -188,6 +201,7 @@ pub fn SettingsView(
                     },
                     SettingsPage::Appearance => rsx! { crate::appearance::AppearancePage {} },
                     SettingsPage::Audio => rsx! { AudioPage { voice } },
+                    SettingsPage::About => rsx! { AboutPage { connection: connection.clone() } },
                     SettingsPage::Overview => rsx! {
                         OverviewPage { connection: connection.clone(), branding, on_edit_branding }
                     },
@@ -212,6 +226,179 @@ pub fn SettingsView(
                     },
                     SettingsPage::Storage => rsx! {
                         StoragePage { connection: connection.clone() }
+                    },
+                }
+            }
+        }
+    }
+}
+
+/// the app's and the server's versions, and on the desktop the update settings
+#[component]
+fn AboutPage(connection: Connection) -> Element {
+    use crate::version::{COMMIT, VERSION, build_description};
+
+    let platform = if cfg!(target_arch = "wasm32") {
+        "Browser".to_owned()
+    } else {
+        format!("{} {}", std::env::consts::OS, std::env::consts::ARCH)
+    };
+    let server = connection.session.server().as_str().to_owned();
+
+    rsx! {
+        section { class: "appearance-settings", aria_label: "About",
+            h2 { "About" }
+            div { class: "settings-card",
+                ul { class: "settings-list",
+                    li { class: "list-row",
+                        span { class: "list-main", "Accordance" }
+                        strong { "{VERSION}" }
+                    }
+                    li { class: "list-row",
+                        span { class: "list-main", "Build" }
+                        span { class: "secondary",
+                            "{build_description()}"
+                            if !COMMIT.is_empty() { " ({COMMIT})" }
+                        }
+                    }
+                    li { class: "list-row",
+                        span { class: "list-main", "Platform" }
+                        span { class: "secondary", "{platform}" }
+                    }
+                    li { class: "list-row",
+                        span { class: "list-main", "Server" }
+                        span { class: "secondary", "{server}, version {connection.server_version}" }
+                    }
+                }
+            }
+            if !cfg!(target_arch = "wasm32") {
+                UpdateSettings {}
+            }
+            if cfg!(windows) {
+                p { class: "secondary",
+                    "Screen sharing uses FFmpeg (LGPL 2.1 or later), whose licence is in the app's folder."
+                }
+            }
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn UpdateSettings() -> Element {
+    rsx! {}
+}
+
+/// checking for updates, installing one, and the two update settings
+#[cfg(not(target_arch = "wasm32"))]
+#[component]
+fn UpdateSettings() -> Element {
+    use crate::update::{Install, Status, Updates, check_now, install, install_kind, open_page};
+    use crate::version::{RELEASE, RELEASES_URL};
+
+    let mut preferences = use_context::<Signal<crate::prefs::Preferences>>();
+    let Updates(status) = use_context::<Updates>();
+    let settings = preferences.read().updates.clone();
+    let include_prereleases = settings.include_prereleases;
+    let busy = matches!(
+        status(),
+        Status::Checking | Status::Downloading { .. } | Status::Installing(_)
+    );
+    let how = match install_kind() {
+        Install::WindowsInstaller => "Updates install here and restart Accordance.",
+        Install::AppImage(_) => "Updates replace this AppImage and restart it.",
+        Install::Manual => {
+            "This copy was not installed by an installer or AppImage: download updates yourself."
+        }
+    };
+    let message = match status() {
+        Status::Idle => String::new(),
+        Status::Checking => "Checking…".into(),
+        Status::UpToDate => "Accordance is up to date.".into(),
+        Status::Available(release) => format!("Accordance {} is available.", release.version),
+        Status::Downloading {
+            release,
+            done,
+            total,
+        } => format!(
+            "Downloading Accordance {}: {}%",
+            release.version,
+            done * 100 / total.max(1)
+        ),
+        Status::Installing(release) => format!("Starting Accordance {}…", release.version),
+        Status::CheckFailed(error) => format!("Could not check for updates: {error}"),
+        Status::InstallFailed(release, error) => {
+            format!("Could not install Accordance {}: {error}", release.version)
+        }
+    };
+    let available = match status() {
+        Status::Available(release) | Status::InstallFailed(release, _) => Some(release),
+        _ => None,
+    };
+
+    rsx! {
+        div { class: "settings-card",
+            h3 { class: "card-title", "Updates" }
+            p { class: "secondary card-body",
+                "{how}"
+                if !RELEASE { " Development builds only check when you ask." }
+            }
+            if !message.is_empty() {
+                p { class: "card-body", role: "status", aria_live: "polite", "{message}" }
+            }
+            div { class: "card-body settings-actions",
+                button {
+                    disabled: busy,
+                    onclick: move |_| {
+                        spawn(check_now(status, include_prereleases));
+                    },
+                    "Check for updates"
+                }
+                if let Some(release) = available {
+                    if release.installable() {
+                        button {
+                            class: "primary",
+                            disabled: busy,
+                            onclick: {
+                                let release = release.clone();
+                                move |_| { spawn(install(release.clone(), status)); }
+                            },
+                            "Update to {release.version}"
+                        }
+                    }
+                    button {
+                        onclick: {
+                            let page = release.page.clone();
+                            move |_| open_page(&page)
+                        },
+                        "Release notes"
+                    }
+                } else {
+                    button {
+                        onclick: move |_| open_page(RELEASES_URL),
+                        "All releases"
+                    }
+                }
+            }
+            div { class: "switch-list",
+                Switch {
+                    label: "Check automatically",
+                    help: "Asks GitHub for new releases when Accordance starts and every six hours.",
+                    checked: settings.check_automatically,
+                    on_change: move |checked| {
+                        let mut current = preferences.write();
+                        current.updates.check_automatically = checked;
+                        current.save();
+                    },
+                }
+                Switch {
+                    label: "Include pre-releases",
+                    help: "Offers test versions before they are marked stable.",
+                    checked: include_prereleases,
+                    on_change: move |checked| {
+                        let mut current = preferences.write();
+                        current.updates.include_prereleases = checked;
+                        current.save();
                     },
                 }
             }

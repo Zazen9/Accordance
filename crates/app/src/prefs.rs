@@ -17,6 +17,29 @@ pub struct Preferences {
     pub theme: Theme,
     pub chat_font: ChatFont,
     pub chat_text_size: ChatTextSize,
+    pub updates: UpdatePreferences,
+}
+
+/// how the desktop app looks for new releases (`update.rs`)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct UpdatePreferences {
+    /// look at launch and every few hours
+    pub check_automatically: bool,
+    /// offer pre-releases too; every release so far is one
+    pub include_prereleases: bool,
+    /// a version the user chose to skip; its notice stays hidden
+    pub skipped_version: Option<String>,
+}
+
+impl Default for UpdatePreferences {
+    fn default() -> Self {
+        Self {
+            check_automatically: true,
+            include_prereleases: true,
+            skipped_version: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

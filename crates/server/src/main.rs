@@ -80,7 +80,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     tracing::info!(
         "Accordance server v{} on http://{address}/ (data in {}, files in {})",
-        env!("CARGO_PKG_VERSION"),
+        env!("ACCORDANCE_SERVER_VERSION"),
         paths.data.display(),
         paths.storage.display()
     );

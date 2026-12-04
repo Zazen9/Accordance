@@ -165,7 +165,7 @@ async fn preflight(request: axum::extract::Request, next: axum::middleware::Next
 /// the default `allowedOrigins = *`
 async fn common_headers(mut response: Response) -> Response {
     let headers = response.headers_mut();
-    let version = HeaderValue::from_static(env!("CARGO_PKG_VERSION"));
+    let version = HeaderValue::from_static(env!("ACCORDANCE_SERVER_VERSION"));
 
     headers.insert("access-control-allow-origin", HeaderValue::from_static("*"));
     headers.insert(

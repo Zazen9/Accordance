@@ -955,15 +955,11 @@ pub fn ServerView(
         .read()
         .values()
         .filter(|dm| {
-            members
-                .read()
-                .get(&dm.user_id)
-                .is_some_and(|member| {
-                    member.name != DELETED_USER_NAME && !member.is_system_account()
-                })
-                && dm
-                    .closed_at
-                    .is_none_or(|closed_at| dm.last_message_at > closed_at)
+            members.read().get(&dm.user_id).is_some_and(|member| {
+                member.name != DELETED_USER_NAME && !member.is_system_account()
+            }) && dm
+                .closed_at
+                .is_none_or(|closed_at| dm.last_message_at > closed_at)
         })
         .cloned()
         .collect::<Vec<_>>();
@@ -1191,6 +1187,9 @@ pub fn ServerView(
                 }
             }
             main { class: "main",
+                if cfg!(not(target_arch = "wasm32")) {
+                    UpdateNoticeHere { in_call: voice.read().is_some() }
+                }
                 if let Some(message) = error() {
                     div { class: "banner error", role: "alert",
                         span { "{message}" }
@@ -2035,5 +2034,18 @@ fn ClaimServer(
                 "Claim server"
             }
         }
+    }
+}
+
+/// the update notice on the desktop (`update.rs`); nothing on the web, which the server
+/// updates
+#[component]
+fn UpdateNoticeHere(in_call: bool) -> Element {
+    #[cfg(not(target_arch = "wasm32"))]
+    return rsx! { crate::update::UpdateNotice { in_call } };
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = in_call;
+        rsx! {}
     }
 }

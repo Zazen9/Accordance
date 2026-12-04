@@ -51,18 +51,27 @@ jobs:
         with:
           shared-key: windows-x64-installer
 
-      # no RUSTFLAGS here: it would replace crt-static in .cargo/config.toml
+      # no RUSTFLAGS here: it would replace crt-static in .cargo/config.toml.
+      # A tag's build reports that version and looks for updates
       - name: Build
         env:
           PYTHON3: ${{ steps.python.outputs.python-path }}
+          ACCORDANCE_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+          ACCORDANCE_COMMIT: ${{ github.sha }}
         run: cargo build --locked --release --target $env:TARGET -p app --no-default-features --features native,nvenc
 
       - name: Build installer
         run: |
           $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
           if (-not (Test-Path $nsis)) { choco install nsis --yes --no-progress }
-          $metadata = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
-          $version = ($metadata.packages | Where-Object name -eq 'app').version
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $version = $env:GITHUB_REF_NAME -replace '^v', ''
+          } else {
+            $metadata = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+            $version = ($metadata.packages | Where-Object name -eq 'app').version
+          }
+          # NSIS wants plain numbers: drop a pre-release suffix
+          $version = ($version -split '[-+]')[0]
           $out = "$env:RUNNER_TEMP\installer"
           New-Item -ItemType Directory -Force $out | Out-Null
           & $nsis /WX "/DVERSION=$version" "/DEXE=$PWD\target\$env:TARGET\release\accordance.exe" "/DFFMPEG=$env:FFMPEG_DIR" "/DOUT=$out\accordance-windows-x64-setup.exe" packaging\windows\accordance.nsi
