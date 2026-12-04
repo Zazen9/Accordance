@@ -191,6 +191,12 @@ pub async fn get_channel(session: &Session, input: ChannelId) -> Result<Value> {
         .fetch_optional(&session.state().pool)
         .await?
         .ok_or_else(|| TrpcError::new("NOT_FOUND", "Channel not found"))?;
+    invariant(
+        crate::queries::can_view_channel(&session.state().pool, session.user.id, input.channel_id)
+            .await?,
+        "FORBIDDEN",
+        "Channel access required.",
+    )?;
     Ok(Value::Object(schema::row("channels", &row)))
 }
 
@@ -219,6 +225,11 @@ pub async fn update_channel(session: &Session, input: UpdateChannel) -> Result<(
         input.name.is_some() || input.topic.is_some() || input.private.is_some(),
         "BAD_REQUEST",
         "Nothing to update.",
+    )?;
+    invariant(
+        crate::queries::can_view_channel(&mut *tx, session.user.id, input.channel_id).await?,
+        "FORBIDDEN",
+        "Channel access required.",
     )?;
     // `zUpdateChannel.parse(input)`: only the fields that were sent
     let logged = details([
@@ -281,12 +292,6 @@ pub async fn update_channel(session: &Session, input: UpdateChannel) -> Result<(
     Ok(())
 }
 
-async fn all_users(state: &crate::state::AppState) -> std::result::Result<Vec<i64>, sqlx::Error> {
-    sqlx::query_scalar("SELECT id FROM users")
-        .fetch_all(&state.pool)
-        .await
-}
-
 pub async fn delete_channel(session: &Session, input: ChannelId) -> Result<()> {
     authorize(session, MANAGE_CHANNELS).await?;
     let state = session.state();
@@ -301,6 +306,12 @@ pub async fn delete_channel(session: &Session, input: ChannelId) -> Result<()> {
         "FORBIDDEN",
         "Cannot delete DM channels",
     )?;
+    invariant(
+        crate::queries::can_view_channel(&mut *tx, session.user.id, input.channel_id).await?,
+        "FORBIDDEN",
+        "Channel access required.",
+    )?;
+    let targets = crate::queries::channel_viewer_ids(&mut tx, input.channel_id).await?;
     let name: String = channel.get("name");
     sqlx::query("DELETE FROM channels WHERE id = ?")
         .bind(input.channel_id)
@@ -309,7 +320,7 @@ pub async fn delete_channel(session: &Session, input: ChannelId) -> Result<()> {
     tx.commit().await?;
     super::voice::destroy_room(state, input.channel_id).await;
     state.pubsub.publish_for(
-        all_users(state).await?,
+        targets,
         events::CHANNEL_DELETE,
         Value::from(input.channel_id),
     );
@@ -329,6 +340,15 @@ pub async fn delete_category(session: &Session, input: CategoryId) -> Result<()>
         .bind(input.category_id)
         .fetch_all(&mut *tx)
         .await?;
+    let mut audiences = std::collections::HashMap::new();
+    for id in &channels {
+        invariant(
+            crate::queries::can_view_channel(&mut *tx, session.user.id, *id).await?,
+            "FORBIDDEN",
+            "Channel access required for every channel in the category.",
+        )?;
+        audiences.insert(*id, crate::queries::channel_viewer_ids(&mut tx, *id).await?);
+    }
     let deleted: Option<String> =
         sqlx::query_scalar("DELETE FROM categories WHERE id = ? RETURNING name")
             .bind(input.category_id)
@@ -341,12 +361,13 @@ pub async fn delete_category(session: &Session, input: CategoryId) -> Result<()>
         json!({ "categoryId": input.category_id, "categoryName": name, "channelIds": channels });
     tx.commit().await?;
     if !channels.is_empty() {
-        let targets = all_users(state).await?;
         for id in channels {
             super::voice::destroy_room(state, id).await;
-            state
-                .pubsub
-                .publish_for(targets.clone(), events::CHANNEL_DELETE, Value::from(id));
+            if let Some(targets) = audiences.remove(&id) {
+                state
+                    .pubsub
+                    .publish_for(targets, events::CHANNEL_DELETE, Value::from(id));
+            }
         }
     }
     state
@@ -463,6 +484,11 @@ pub async fn reorder_channels(session: &Session, input: ReorderChannels) -> Resu
         )?;
         let moved_at = now_millis();
         for row in rows {
+            invariant(
+                crate::queries::can_view_channel(&mut *tx, session.user.id, row.get("id")).await?,
+                "FORBIDDEN",
+                "Channel access required.",
+            )?;
             if row.get::<Option<i64>, _>("category_id") != Some(input.category_id) {
                 sqlx::query("UPDATE channels SET category_id = ?, updated_at = ? WHERE id = ?")
                     .bind(input.category_id)

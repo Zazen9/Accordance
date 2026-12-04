@@ -958,7 +958,9 @@ pub fn ServerView(
             members
                 .read()
                 .get(&dm.user_id)
-                .is_some_and(|member| member.name != DELETED_USER_NAME)
+                .is_some_and(|member| {
+                    member.name != DELETED_USER_NAME && !member.is_system_account()
+                })
                 && dm
                     .closed_at
                     .is_none_or(|closed_at| dm.last_message_at > closed_at)
@@ -1001,21 +1003,6 @@ pub fn ServerView(
                                 onclick: move |_| dialog.set(Some(Dialog::Profile)),
                                 "Signed in as {name_of(own_id)}"
                             }
-                        }
-                        button {
-                            class: if matches!(view(), View::Settings(_)) { "icon-button selected" } else { "icon-button" },
-                            aria_label: "Settings",
-                            title: "Settings",
-                            aria_pressed: matches!(view(), View::Settings(_)),
-                            onclick: move |_| view.set(View::Settings(crate::settings::SettingsPage::Appearance)),
-                            Svg { icon: Icon::Gear }
-                        }
-                        button {
-                            class: "icon-button",
-                            aria_label: "Sign out",
-                            title: "Sign out",
-                            onclick: move |_| on_sign_out.call(()),
-                            Svg { icon: Icon::SignOut }
                         }
                     }
                     if server_menu() {
@@ -1073,11 +1060,27 @@ pub fn ServerView(
                         section {
                             h3 { "Direct messages" }
                             for dm in dm_list {
-                                button {
-                                    key: "{dm.channel_id}",
-                                    class: if view() == View::DirectMessage(dm.channel_id, dm.user_id) { "row selected" } else { "row" },
-                                    onclick: move |_| view.set(View::DirectMessage(dm.channel_id, dm.user_id)),
-                                    {member_name(dm.user_id)}
+                                {
+                                    let name = member_name(dm.user_id);
+                                    let avatar_url = members
+                                        .read()
+                                        .get(&dm.user_id)
+                                        .and_then(|member| member.avatar.as_ref())
+                                        .map(|file| connection.session.message_file_url(file));
+                                    rsx! {
+                                        button {
+                                            key: "{dm.channel_id}",
+                                            class: if view() == View::DirectMessage(dm.channel_id, dm.user_id) { "row selected" } else { "row" },
+                                            onclick: move |_| view.set(View::DirectMessage(dm.channel_id, dm.user_id)),
+                                            crate::voice::Avatar {
+                                                user_id: dm.user_id,
+                                                name: name.clone(),
+                                                url: avatar_url,
+                                                size: "tiny",
+                                            }
+                                            span { class: "member-name", title: "{name}", "{name}" }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1388,6 +1391,12 @@ pub fn ServerView(
                 activity: member_activity.clone(),
                 expanded: show_members(),
                 opening_dm: opening_dm(),
+                settings_open: matches!(view(), View::Settings(_)),
+                on_settings: move |_| {
+                    show_members.set(false);
+                    view.set(View::Settings(crate::settings::SettingsPage::Appearance));
+                },
+                on_sign_out,
                 on_close: move |_| show_members.set(false),
                 on_dm: move |user_id| {
                     show_members.set(false);
@@ -1493,6 +1502,9 @@ fn MemberSidebar(
     activity: Rc<Cell<bool>>,
     expanded: bool,
     opening_dm: bool,
+    settings_open: bool,
+    on_settings: EventHandler<()>,
+    on_sign_out: EventHandler<()>,
     on_close: EventHandler<()>,
     on_dm: EventHandler<i64>,
 ) -> Element {
@@ -1534,7 +1546,7 @@ fn MemberSidebar(
     let mut roster = members
         .read()
         .values()
-        .filter(|member| member.name != DELETED_USER_NAME)
+        .filter(|member| member.name != DELETED_USER_NAME && !member.is_system_account())
         .map(|member| (member.name.to_lowercase(), member.id, member.name.clone()))
         .collect::<Vec<_>>();
     roster.sort_unstable();
@@ -1544,6 +1556,23 @@ fn MemberSidebar(
             id: "server-members",
             class: if expanded { "members-sidebar expanded" } else { "members-sidebar" },
             aria_label: "Server members",
+            div { class: "members-actions",
+                button {
+                    class: if settings_open { "icon-button selected" } else { "icon-button" },
+                    aria_label: "Settings",
+                    title: "Settings",
+                    aria_pressed: settings_open,
+                    onclick: move |_| on_settings.call(()),
+                    Svg { icon: Icon::Gear }
+                }
+                button {
+                    class: "icon-button",
+                    aria_label: "Sign out",
+                    title: "Sign out",
+                    onclick: move |_| on_sign_out.call(()),
+                    Svg { icon: Icon::SignOut }
+                }
+            }
             header { class: "members-header",
                 h3 { "Server members" }
                 button {

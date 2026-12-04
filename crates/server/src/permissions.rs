@@ -296,6 +296,13 @@ pub async fn affected_user_ids(
     .await?;
 
     users.extend(by_role.into_iter().filter(|id| !denied.contains(id)));
+    if permission != "VIEW_CHANNEL" {
+        let viewers: HashSet<i64> = Box::pin(affected_user_ids(pool, channel_id, "VIEW_CHANNEL"))
+            .await?
+            .into_iter()
+            .collect();
+        users.retain(|id| viewers.contains(id));
+    }
     users.extend(
         sqlx::query_scalar::<_, i64>("SELECT user_id FROM user_roles WHERE role_id = ?")
             .bind(OWNER_ROLE_ID)

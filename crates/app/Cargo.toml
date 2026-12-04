@@ -19,11 +19,14 @@ serde.workspace = true
 serde_json.workspace = true
 voice-engine.workspace = true
 
+[build-dependencies]
+base64 = "0.22.1"
+
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 blitz-screen = { path = "../blitz-screen", optional = true }
-# the system file dialog for the Blitz build, whose file inputs never reach the app;
+# The desktop file dialogs, including uploads on Blitz.
 # the same version and portal-only features blitz-shell already uses
-rfd = { version = "=0.17.2", default-features = false, features = ["xdg-portal"], optional = true }
+rfd = { version = "=0.17.2", default-features = false, features = ["xdg-portal"] }
 # patched in vendor/blitz-shell: window events for remembering the window's size
 blitz-shell = { version = "=0.2.3", default-features = false, optional = true }
 dioxus-native = { version = "0.7.10", optional = true }
@@ -52,7 +55,7 @@ keyring = { version = "=3.6.3", default-features = false, features = ["apple-nat
 gloo-timers.workspace = true
 js-sys.workspace = true
 wasm-bindgen.workspace = true
-web-sys = { workspace = true, features = ["HtmlVideoElement", "Location", "Storage", "Window"] }
+web-sys = { workspace = true, features = ["Document", "HtmlAnchorElement", "HtmlVideoElement", "Location", "Storage", "Url", "Window"] }
 
 [features]
 # `dx serve --platform web|desktop` picks one; plain cargo builds the desktop app
@@ -61,7 +64,7 @@ web = ["dioxus/web"]
 desktop = ["dioxus/desktop"]
 # spike (2026-11-30): the desktop app on Dioxus's native renderer (Blitz) instead of the
 # webview; `cargo run -p app --no-default-features --features native`
-native = ["dioxus/native", "dep:blitz-screen", "dep:dioxus-native", "dep:rfd", "dep:blitz-shell", "dep:image", "dep:zbus", "dep:windows-sys"]
+native = ["dioxus/native", "dep:blitz-screen", "dep:dioxus-native", "dep:blitz-shell", "dep:image", "dep:zbus", "dep:windows-sys"]
 # screen sharing from the Linux desktop: portal capture and FFmpeg's VA-API H264 encoder
 # (needs FFmpeg's development files to build); the web build shares without it
 vaapi = ["voice-engine/vaapi"]

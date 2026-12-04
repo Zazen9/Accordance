@@ -127,88 +127,61 @@ fn placeholders(count: usize) -> String {
 /// user's own `VIEW_CHANNEL` override, else any of their roles', allows it. The owner
 /// sees every channel but other people's DMs.
 pub async fn get_channels_for_user(pool: &SqlitePool, user_id: i64) -> Result<Vec<Value>> {
-    let role_ids = get_user_role_ids(pool, user_id).await?;
-    let dm_ids: HashSet<i64> = get_dm_channel_ids_for_user(pool, user_id)
-        .await?
-        .into_iter()
-        .collect();
-    let channels = sqlx::query("SELECT * FROM channels")
-        .fetch_all(pool)
-        .await?;
-
-    if role_ids.contains(&OWNER_ROLE_ID) {
-        return Ok(channels
-            .iter()
-            .filter(|row| {
-                row.get::<i64, _>("is_dm_channel") == 0 || dm_ids.contains(&row.get("id"))
-            })
-            .map(|row| Value::Object(schema::row("channels", row)))
-            .collect());
-    }
-
-    let (user_map, role_map) = view_permissions(pool, user_id, &role_ids).await?;
-
-    Ok(channels
-        .iter()
-        .filter(|row| {
-            let id: i64 = row.get("id");
-
-            if row.get::<i64, _>("private") == 0 || dm_ids.contains(&id) {
-                return true;
-            }
-
-            user_map
-                .get(&id)
-                .copied()
-                .unwrap_or_else(|| role_map.get(&id).copied().unwrap_or(false))
-        })
-        .map(|row| Value::Object(schema::row("channels", row)))
-        .collect())
-}
-
-/// `getPermissions` for `VIEW_CHANNEL` over every channel: the user's overrides, and the
-/// roles' grants OR-ed together
-async fn view_permissions(
-    pool: &SqlitePool,
-    user_id: i64,
-    role_ids: &[i64],
-) -> Result<(HashMap<i64, bool>, HashMap<i64, bool>)> {
-    let user_rows = sqlx::query(
-        "SELECT channel_id, allow FROM channel_user_permissions
-         WHERE user_id = ? AND permission = 'VIEW_CHANNEL'",
-    )
+    Ok(sqlx::query(&format!(
+        "SELECT c.* FROM channels c WHERE {CHANNEL_VISIBLE}"
+    ))
     .bind(user_id)
     .fetch_all(pool)
-    .await?;
+    .await?
+    .iter()
+    .map(|row| Value::Object(schema::row("channels", row)))
+    .collect())
+}
 
-    let user_map = user_rows
-        .iter()
-        .map(|row| (row.get("channel_id"), row.get::<i64, _>("allow") != 0))
-        .collect();
+/// Correlated channel visibility used for bulk reads and transactional admin checks.
+/// The channel row is aliased as c and ?1 is the viewer.
+const CHANNEL_VISIBLE: &str = "CASE WHEN c.is_dm_channel <> 0 THEN EXISTS (
+    SELECT 1 FROM settings WHERE direct_messages_enabled = 1
+) AND EXISTS (
+    SELECT 1 FROM direct_messages dm WHERE dm.channel_id = c.id
+    AND ?1 IN (dm.user_one_id, dm.user_two_id)
+) ELSE c.private = 0 OR EXISTS (
+    SELECT 1 FROM user_roles ur WHERE ur.user_id = ?1 AND ur.role_id = 1
+) OR COALESCE((
+    SELECT cup.allow FROM channel_user_permissions cup
+    WHERE cup.channel_id = c.id AND cup.user_id = ?1 AND cup.permission = 'VIEW_CHANNEL'
+), EXISTS (
+    SELECT 1 FROM user_roles ur JOIN channel_role_permissions crp ON crp.role_id = ur.role_id
+    WHERE ur.user_id = ?1 AND crp.channel_id = c.id AND crp.permission = 'VIEW_CHANNEL'
+    AND crp.allow = 1
+)) END";
 
-    let mut role_map = HashMap::new();
+pub async fn can_view_channel<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    user_id: i64,
+    channel_id: i64,
+) -> Result<bool> {
+    sqlx::query_scalar(&format!(
+        "SELECT EXISTS (SELECT 1 FROM channels c WHERE c.id = ?2 AND ({CHANNEL_VISIBLE}))"
+    ))
+    .bind(user_id)
+    .bind(channel_id)
+    .fetch_one(executor)
+    .await
+}
 
-    if !role_ids.is_empty() {
-        let sql = format!(
-            "SELECT channel_id, allow FROM channel_role_permissions
-             WHERE role_id IN ({}) AND permission = 'VIEW_CHANNEL'",
-            placeholders(role_ids.len())
-        );
-        let mut query = sqlx::query(&sql);
-
-        for id in role_ids {
-            query = query.bind(id);
-        }
-
-        for row in query.fetch_all(pool).await? {
-            let entry = role_map
-                .entry(row.get::<i64, _>("channel_id"))
-                .or_insert(false);
-            *entry = *entry || row.get::<i64, _>("allow") != 0;
-        }
-    }
-
-    Ok((user_map, role_map))
+/// Viewers at the point a channel is deleted, before foreign-key cascades remove access data.
+pub async fn channel_viewer_ids(
+    tx: &mut sqlx::SqliteTransaction<'_>,
+    channel_id: i64,
+) -> Result<Vec<i64>> {
+    let visibility = CHANNEL_VISIBLE.replace("?1", "viewer.id");
+    sqlx::query_scalar(&format!(
+        "SELECT viewer.id FROM users viewer CROSS JOIN channels c WHERE c.id = ? AND ({visibility})"
+    ))
+    .bind(channel_id)
+    .fetch_all(&mut **tx)
+    .await
 }
 
 /// `getAllChannelUserPermissions`: every channel's resolved channel permissions for the
@@ -219,9 +192,12 @@ pub async fn get_all_channel_user_permissions(pool: &SqlitePool, user_id: i64) -
         .await?
         .into_iter()
         .collect();
-    let channels = sqlx::query("SELECT id, is_dm_channel FROM channels")
-        .fetch_all(pool)
-        .await?;
+    let channels = sqlx::query(&format!(
+        "SELECT c.id, c.is_dm_channel FROM channels c WHERE {CHANNEL_VISIBLE}"
+    ))
+    .bind(user_id)
+    .fetch_all(pool)
+    .await?;
 
     let mut user_map: HashMap<(i64, String), bool> = HashMap::new();
 
@@ -290,31 +266,19 @@ pub async fn get_all_channel_user_permissions(pool: &SqlitePool, user_id: i64) -
 /// `getChannelsReadStatesForUser`: unread top-level messages from others per channel that
 /// has any message, leaving out DMs the user is not part of
 pub async fn get_channels_read_states_for_user(pool: &SqlitePool, user_id: i64) -> Result<Value> {
-    let dm_ids = get_dm_channel_ids_for_user(pool, user_id).await?;
-    let dm_filter = if dm_ids.is_empty() {
-        "c.is_dm_channel = 0".to_owned()
-    } else {
-        format!(
-            "(c.is_dm_channel = 0 OR c.id IN ({}))",
-            placeholders(dm_ids.len())
-        )
-    };
     let sql = format!(
         "SELECT c.id AS channel_id, COUNT(m.id) AS unread_count
          FROM channels c
-         LEFT JOIN channel_read_states rs ON rs.channel_id = c.id AND rs.user_id = ?
+         LEFT JOIN channel_read_states rs ON rs.channel_id = c.id AND rs.user_id = ?1
          LEFT JOIN messages m ON m.channel_id = c.id
-             AND (m.user_id IS NULL OR m.user_id <> ?)
+             AND (m.user_id IS NULL OR m.user_id <> ?1)
              AND m.parent_message_id IS NULL
              AND (rs.last_read_message_id IS NULL OR m.id > rs.last_read_message_id)
-         WHERE EXISTS (SELECT 1 FROM messages mm WHERE mm.channel_id = c.id) AND {dm_filter}
+         WHERE EXISTS (SELECT 1 FROM messages mm WHERE mm.channel_id = c.id)
+           AND ({CHANNEL_VISIBLE})
          GROUP BY c.id"
     );
-    let mut query = sqlx::query(&sql).bind(user_id).bind(user_id);
-
-    for id in &dm_ids {
-        query = query.bind(id);
-    }
+    let query = sqlx::query(&sql).bind(user_id);
 
     let mut map = Map::new();
 
@@ -335,11 +299,13 @@ pub async fn get_public_users(
     settings: &Map<String, Value>,
 ) -> Result<Vec<Map<String, Value>>> {
     let sql = format!(
-        "SELECT u.id, u.name, u.profile_color, u.bio, u.banned, u.avatar_id, u.banner_id,
-                u.created_at, u.identity, {}, {}
-         FROM users u
-         LEFT JOIN files a ON a.id = u.avatar_id
-         LEFT JOIN files b ON b.id = u.banner_id",
+        "SELECT users.id, users.name, users.profile_color, users.bio, users.banned,
+                users.avatar_id, users.banner_id, users.created_at, users.identity,
+                ({}) AS is_system, {}, {}
+         FROM users
+         LEFT JOIN files a ON a.id = users.avatar_id
+         LEFT JOIN files b ON b.id = users.banner_id",
+        crate::db::system_user::IS_SYSTEM,
         schema::select_list("files", "a", "avatar_"),
         schema::select_list("files", "b", "banner_")
     );
@@ -398,6 +364,9 @@ pub async fn get_public_users(
                 "roleIds".into(),
                 json!(roles_by_user.get(&id).cloned().unwrap_or_default()),
             );
+            if row.get::<i64, _>("is_system") != 0 {
+                user.insert("isSystem".into(), Value::Bool(true));
+            }
             user
         })
         .collect())
@@ -483,6 +452,7 @@ fn admin_user(
 /// Administrative user details, with a separate permission for sensitive fields.
 pub async fn get_user_info(
     state: &AppState,
+    viewer: i64,
     user_id: f64,
     can_see_sensitive_data: bool,
 ) -> Result<Option<Value>> {
@@ -545,22 +515,33 @@ pub async fn get_user_info(
     let has_more = shared_users.len() > 5;
     shared_users.truncate(5);
 
-    let file_rows = sqlx::query("SELECT * FROM files WHERE user_id = ? ORDER BY created_at DESC")
-        .bind(user_id)
-        .fetch_all(pool)
-        .await?;
-    let used_storage: i64 = file_rows.iter().map(|row| row.get::<i64, _>("size")).sum();
-    let files = file_rows
-        .iter()
-        // Moderation can inspect file metadata. Download links are issued through
-        // conversation access checks, including for attachments in DMs.
-        .map(|row| Value::Object(schema::row("files", row)))
-        .collect::<Vec<_>>();
-    let messages = sqlx::query(
-        "SELECT m.* FROM messages m WHERE m.user_id = ?
-         AND NOT EXISTS (SELECT 1 FROM direct_messages dm WHERE dm.channel_id = m.channel_id)
-         ORDER BY m.created_at DESC",
-    )
+    let used_storage: i64 =
+        sqlx::query_scalar("SELECT COALESCE(SUM(size), 0) FROM files WHERE user_id = ?")
+            .bind(user_id)
+            .fetch_one(pool)
+            .await?;
+    let files = sqlx::query(&format!(
+        "SELECT f.* FROM files f WHERE f.user_id = ?2 AND EXISTS (
+             SELECT 1 FROM message_files mf
+             JOIN messages m ON m.id = mf.message_id
+             JOIN channels c ON c.id = m.channel_id
+             WHERE mf.file_id = f.id AND ({CHANNEL_VISIBLE})
+         )
+         ORDER BY f.created_at DESC LIMIT 100",
+    ))
+    .bind(viewer)
+    .bind(user_id)
+    .fetch_all(pool)
+    .await?
+    .iter()
+    .map(|row| Value::Object(schema::row("files", row)))
+    .collect::<Vec<_>>();
+    let messages = sqlx::query(&format!(
+        "SELECT m.* FROM messages m JOIN channels c ON c.id = m.channel_id
+         WHERE m.user_id = ?2 AND c.is_dm_channel = 0 AND ({CHANNEL_VISIBLE})
+         ORDER BY m.created_at DESC LIMIT 100",
+    ))
+    .bind(viewer)
     .bind(user_id)
     .fetch_all(pool)
     .await?
@@ -722,12 +703,22 @@ pub async fn get_direct_message_conversations(
     pool: &SqlitePool,
     user_id: i64,
 ) -> Result<Vec<Value>> {
-    let rows =
-        sqlx::query("SELECT * FROM direct_messages WHERE user_one_id = ? OR user_two_id = ?")
-            .bind(user_id)
-            .bind(user_id)
-            .fetch_all(pool)
-            .await?;
+    let sql = format!(
+        "SELECT dm.* FROM direct_messages dm
+         WHERE (dm.user_one_id = ? OR dm.user_two_id = ?)
+           AND NOT EXISTS (
+               SELECT 1 FROM users
+               WHERE users.id = CASE WHEN dm.user_one_id = ? THEN dm.user_two_id ELSE dm.user_one_id END
+                 AND ({})
+           )",
+        crate::db::system_user::IS_SYSTEM
+    );
+    let rows = sqlx::query(&sql)
+        .bind(user_id)
+        .bind(user_id)
+        .bind(user_id)
+        .fetch_all(pool)
+        .await?;
 
     if rows.is_empty() {
         return Ok(Vec::new());
@@ -830,4 +821,71 @@ pub async fn get_capability_access_rules(pool: &SqlitePool) -> Result<Vec<Value>
             json!({ "pluginId": key.0, "type": key.1, "name": key.2, "roleIds": role_ids })
         })
         .collect())
+}
+
+#[cfg(test)]
+mod visibility_tests {
+    #[tokio::test]
+    async fn hidden_channels_and_nonparticipant_dms_are_absent_from_bulk_reads() {
+        let state = crate::state::test_state().await;
+        let pool = &state.pool;
+        sqlx::raw_sql(
+            "UPDATE settings SET direct_messages_enabled = 1;
+             INSERT INTO users (id, identity, name, password, created_at, last_login_at)
+             VALUES (10, 'viewer', 'Viewer', 'unused', 0, 0),
+                    (11, 'sender', 'Sender', 'unused', 0, 0),
+                    (12, 'recipient', 'Recipient', 'unused', 0, 0);
+             INSERT INTO channels (id, type, name, private, position, created_at, is_dm_channel)
+             VALUES (90, 'TEXT', 'Private', 1, 0, 0, 0),
+                    (91, 'TEXT', 'DM', 0, 0, 0, 1);
+             INSERT INTO direct_messages (channel_id, user_one_id, user_two_id, created_at)
+             VALUES (91, 11, 12, 0);
+             INSERT INTO messages (id, channel_id, content, user_id, created_at)
+             VALUES (90, 90, 'private', 11, 0), (91, 91, 'dm', 11, 0);
+             INSERT INTO files (id, name, original_name, md5, user_id, size, mime_type, extension, created_at)
+             VALUES (90, 'private.txt', 'private.txt', 'private', 11, 1, 'text/plain', 'txt', 0),
+                    (91, 'dm.txt', 'dm.txt', 'dm', 11, 1, 'text/plain', 'txt', 0);
+             INSERT INTO message_files (message_id, file_id, created_at) VALUES (90, 90, 0), (91, 91, 0);",
+        )
+        .execute(pool)
+        .await
+        .unwrap();
+        let permissions = super::get_all_channel_user_permissions(pool, 10)
+            .await
+            .unwrap();
+        let read_states = super::get_channels_read_states_for_user(pool, 10)
+            .await
+            .unwrap();
+        assert!(permissions.get("90").is_none() && permissions.get("91").is_none());
+        assert!(read_states.get("90").is_none() && read_states.get("91").is_none());
+        assert!(super::can_view_channel(pool, 11, 91).await.unwrap());
+        let info = super::get_user_info(&state, 10, 11.0, false)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(info["messages"], serde_json::json!([]));
+        assert_eq!(info["files"], serde_json::json!([]));
+        sqlx::query(
+            "INSERT INTO channel_user_permissions (channel_id, user_id, permission, allow, created_at)
+             VALUES (90, 10, 'VIEW_CHANNEL', 1, 0)",
+        )
+        .execute(pool)
+        .await
+        .unwrap();
+        let permissions = super::get_all_channel_user_permissions(pool, 10)
+            .await
+            .unwrap();
+        let read_states = super::get_channels_read_states_for_user(pool, 10)
+            .await
+            .unwrap();
+        assert_eq!(permissions["90"]["permissions"]["VIEW_CHANNEL"], true);
+        assert_eq!(read_states["90"], 1);
+        let info = super::get_user_info(&state, 10, 11.0, false)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(info["messages"].as_array().unwrap().len(), 1);
+        assert_eq!(info["files"].as_array().unwrap().len(), 1);
+        assert_eq!(info["files"][0]["id"], 90);
+    }
 }

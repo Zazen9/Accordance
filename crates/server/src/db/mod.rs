@@ -57,8 +57,9 @@ pub async fn open(paths: &Paths, config: &Config) -> Result<SqlitePool, String> 
 
     ownership::create_table(&pool).await.map_err(error)?;
     seed::run(&pool).await.map_err(error)?;
-    ownership::initialize_existing(&pool).await.map_err(error)?;
     system_user::secure(&pool).await.map_err(error)?;
+    ownership::initialize_existing(&pool).await.map_err(error)?;
+    ownership::enforce(&pool).await.map_err(error)?;
     account_deletion::initialize(&pool).await.map_err(error)?;
 
     Ok(pool)
@@ -89,8 +90,9 @@ pub async fn memory() -> SqlitePool {
 
     ownership::create_table(&pool).await.unwrap();
     seed::run(&pool).await.unwrap();
-    ownership::initialize_existing(&pool).await.unwrap();
     system_user::secure(&pool).await.unwrap();
+    ownership::initialize_existing(&pool).await.unwrap();
+    ownership::enforce(&pool).await.unwrap();
     account_deletion::initialize(&pool).await.unwrap();
     pool
 }

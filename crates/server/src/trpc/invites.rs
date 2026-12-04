@@ -105,7 +105,11 @@ pub async fn add(session: &Session, input: Option<Value>) -> Result<Value> {
         }
         .ok_or_else(|| TrpcError::new("NOT_FOUND", "Role not found"))?;
         let id = id as i64;
-        roles::assert_can_modify_owner_role(state, actor, id, "assign").await?;
+        invariant(
+            id != crate::queries::OWNER_ROLE_ID,
+            "FORBIDDEN",
+            "Invites cannot grant ownership.",
+        )?;
         invariant(
             roles::has_all(state, actor, &roles::role_permissions(&role)).await?,
             "FORBIDDEN",

@@ -427,8 +427,37 @@ impl Session {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
+    pub async fn download_attachment(
+        &self,
+        file: &MessageFile,
+        path: std::path::PathBuf,
+        progress: impl FnMut(u64, Option<u64>),
+    ) -> Result<(), LoginError> {
+        http::download_attachment(&self.attachment_url(file), &self.token(), path, progress).await
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub async fn download_attachment(
+        &self,
+        file: &MessageFile,
+    ) -> Result<web_sys::Blob, LoginError> {
+        http::download_attachment(&self.attachment_url(file), &self.token()).await
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     pub async fn attachment_preview(&self, file: &MessageFile) -> Result<String, LoginError> {
-        http::attachment_preview(&self.attachment_url(file), &self.token()).await
+        http::attachment_preview(&self.attachment_url(file), &self.token(), 10 * 1024 * 1024).await
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn attachment_thumbnail(&self, file: &MessageFile) -> Result<String, LoginError> {
+        // Bound automatic requests and the data URL retained for each thumbnail.
+        static THUMBNAILS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+        let _permit = THUMBNAILS
+            .acquire()
+            .await
+            .expect("thumbnail semaphore stays open");
+        http::attachment_preview(&self.attachment_url(file), &self.token(), 512 * 1024).await
     }
 
     #[cfg(target_arch = "wasm32")]

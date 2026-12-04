@@ -15,6 +15,77 @@ pub struct Preferences {
     pub microphone: voice_engine::MicrophoneSettings,
     pub screen: ScreenShareSettings,
     pub theme: Theme,
+    pub chat_font: ChatFont,
+    pub chat_text_size: ChatTextSize,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ChatFont {
+    #[default]
+    System,
+    Inter,
+    AtkinsonHyperlegibleNext,
+    SourceSans3,
+}
+
+impl ChatFont {
+    pub const ALL: [Self; 4] = [
+        Self::System,
+        Self::Inter,
+        Self::AtkinsonHyperlegibleNext,
+        Self::SourceSans3,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::System => "System default",
+            Self::Inter => "Inter",
+            Self::AtkinsonHyperlegibleNext => "Atkinson Hyperlegible Next",
+            Self::SourceSans3 => "Source Sans 3",
+        }
+    }
+
+    fn css(self) -> &'static str {
+        match self {
+            Self::System => "system-ui, sans-serif",
+            Self::Inter => "Inter, system-ui, sans-serif",
+            Self::AtkinsonHyperlegibleNext => "'Atkinson Hyperlegible Next', system-ui, sans-serif",
+            Self::SourceSans3 => "'Source Sans 3', system-ui, sans-serif",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ChatTextSize {
+    Small,
+    #[default]
+    Default,
+    Large,
+    ExtraLarge,
+}
+
+impl ChatTextSize {
+    pub const ALL: [Self; 4] = [Self::Small, Self::Default, Self::Large, Self::ExtraLarge];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Small => "Small",
+            Self::Default => "Default",
+            Self::Large => "Large",
+            Self::ExtraLarge => "Extra large",
+        }
+    }
+
+    fn css(self) -> &'static str {
+        match self {
+            Self::Small => "0.933rem",
+            Self::Default => "1rem",
+            Self::Large => "1.133rem",
+            Self::ExtraLarge => "1.267rem",
+        }
+    }
 }
 
 /// the appearance choices from `docs/design/archsage-sapphire.png`, and the gradient themes
@@ -138,6 +209,14 @@ impl ScreenShareSettings {
 }
 
 impl Preferences {
+    pub fn chat_style(&self) -> String {
+        format!(
+            "--chat-font: {}; --chat-size: {};",
+            self.chat_font.css(),
+            self.chat_text_size.css(),
+        )
+    }
+
     fn from_json(text: &str) -> Self {
         serde_json::from_str(text).unwrap_or_default()
     }
@@ -258,6 +337,8 @@ mod tests {
     fn reads_saved_and_partial_and_broken_preferences() {
         let saved = Preferences {
             input_device: Some("USB Mic".into()),
+            chat_font: ChatFont::AtkinsonHyperlegibleNext,
+            chat_text_size: ChatTextSize::Large,
             ..Preferences::default()
         };
         let text = serde_json::to_string(&saved).unwrap();

@@ -1,10 +1,12 @@
-//! Puts the app icon and version into the Windows program, using the Windows SDK's `rc.exe`.
+//! Bundles chat fonts and embeds Windows icon and version resources.
 
-use std::{env, fs, path::PathBuf, process::Command};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use std::{env, fmt::Write, fs, path::PathBuf, process::Command};
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=assets/icons/accordance.ico");
+    bundle_chat_fonts();
 
     // other systems, and building for Windows from them, go without
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows")
@@ -74,6 +76,43 @@ END
         .expect("run rc.exe");
     assert!(status.success(), "rc.exe failed");
     println!("cargo:rustc-link-arg-bins={}", resource.display());
+}
+
+/// Embed fonts for plain Cargo builds and packaged clients alike.
+fn bundle_chat_fonts() {
+    let mut css = String::new();
+    for (family, file, weights, license) in [
+        ("Inter", "Inter.ttf", "100 900", "inter-OFL.txt"),
+        (
+            "Atkinson Hyperlegible Next",
+            "AtkinsonHyperlegibleNext.ttf",
+            "200 800",
+            "atkinsonhyperlegiblenext-OFL.txt",
+        ),
+        (
+            "Source Sans 3",
+            "SourceSans3.ttf",
+            "200 900",
+            "sourcesans3-OFL.txt",
+        ),
+    ] {
+        let license_path = format!("assets/fonts/{license}");
+        println!("cargo:rerun-if-changed={license_path}");
+        let notice = fs::read_to_string(&license_path)
+            .unwrap_or_else(|error| panic!("{license_path}: {error}"));
+        writeln!(css, "/* {notice} */").expect("embed the font license");
+        let path = format!("assets/fonts/{file}");
+        println!("cargo:rerun-if-changed={path}");
+        let bytes = fs::read(&path).unwrap_or_else(|error| panic!("{path}: {error}"));
+        let data = STANDARD.encode(bytes);
+        writeln!(
+            css,
+            "@font-face {{ font-family: '{family}'; font-weight: {weights}; font-display: swap; src: url(data:font/ttf;base64,{data}) format('truetype'); }}",
+        )
+        .expect("build font stylesheet");
+    }
+    let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
+    fs::write(out.join("chat-fonts.css"), css).expect("write chat font stylesheet");
 }
 
 /// the newest installed SDK's `rc.exe`

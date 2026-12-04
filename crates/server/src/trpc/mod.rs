@@ -73,6 +73,7 @@ pub struct SessionState {
     pub authenticated: bool,
     pub handshake_hash: String,
     pub closed: bool,
+    voice_move_channel: Option<i64>,
 }
 
 impl Session {
@@ -81,9 +82,19 @@ impl Session {
     }
 
     pub fn set_voice_channel(&self, channel_id: Option<i64>) {
+        self.set_voice_membership(channel_id, false);
+    }
+
+    pub fn set_voice_membership(&self, channel_id: Option<i64>, moved: bool) {
+        self.mutable.lock().unwrap().voice_move_channel = channel_id.filter(|_| moved);
         self.state
             .presence
             .mark_voice_session(self.user.id, self.id, channel_id);
+    }
+
+    pub fn has_voice_move_access(&self, channel_id: i64) -> bool {
+        self.mutable.lock().unwrap().voice_move_channel == Some(channel_id)
+            && self.voice_channel() == Some(channel_id)
     }
 
     pub fn state(&self) -> &AppState {

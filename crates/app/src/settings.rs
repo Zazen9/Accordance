@@ -1491,6 +1491,9 @@ fn ModerationPage(connection: Connection) -> Element {
         return rsx! {
             MemberDetail {
                 key: "{member.id}",
+                is_owner: list.iter().any(|user| {
+                    user.id == connection.server.own_user_id && user.role_ids.contains(&OWNER_ROLE_ID)
+                }),
                 connection,
                 member,
                 on_back: move |_| open.set(None),
@@ -1553,6 +1556,7 @@ fn ModerationPage(connection: Connection) -> Element {
 fn MemberDetail(
     connection: Connection,
     member: AdminMember,
+    is_owner: bool,
     on_back: EventHandler<()>,
     on_changed: EventHandler<()>,
     on_deleted: EventHandler<()>,
@@ -1569,12 +1573,14 @@ fn MemberDetail(
         }
     });
     let mut reason = use_signal(String::new);
+    let mut confirm_transfer = use_signal(|| false);
     let mut confirm_delete = use_signal(|| false);
     let mut busy = use_signal(|| false);
     let mut status = use_signal(|| None::<Result<&'static str, String>>);
     let now = crate::now_millis();
     let online = member.session_count > 0;
     let is_self = user_id == connection.server.own_user_id;
+    let member_is_owner = member.role_ids.contains(&OWNER_ROLE_ID);
 
     // runs one moderation call; a success reloads the member list and the sessions
     let act = {
@@ -1596,6 +1602,10 @@ fn MemberDetail(
                         "Banned.",
                     ),
                     "unban" => (session.unban_member(user_id).await, "Unbanned."),
+                    "transfer" => (
+                        session.transfer_ownership(user_id).await,
+                        "Server ownership updated.",
+                    ),
                     _ => (session.delete_member(user_id).await, "Removed."),
                 };
                 busy.set(false);
@@ -1665,7 +1675,29 @@ fn MemberDetail(
                 },
             }
         }
-        if !is_self {
+        if is_owner && !member.banned {
+            section { class: "settings-card invite-form",
+                h3 { "Server ownership" }
+                p { class: "secondary", "This account will become the only server owner. All other accounts will lose owner privileges." }
+                button {
+                    class: if confirm_transfer() { "danger-button" } else { "quiet" },
+                    disabled: busy(),
+                    onclick: {
+                        let mut act = act.clone();
+                        move |_| {
+                            if confirm_transfer() {
+                                confirm_transfer.set(false);
+                                act("transfer");
+                            } else {
+                                confirm_transfer.set(true);
+                            }
+                        }
+                    },
+                    if confirm_transfer() { "Confirm ownership change" } else { "Make sole owner" }
+                }
+            }
+        }
+        if !is_self && !member_is_owner {
             section { class: "settings-card invite-form",
                 h3 { "Actions" }
                 label { class: "field",

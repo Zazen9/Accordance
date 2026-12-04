@@ -29,6 +29,7 @@ pub fn Chat(
     #[props(default)] direct_message: bool,
     #[props(default = true)] allow_attachments: bool,
 ) -> Element {
+    let preferences = use_context::<Signal<crate::prefs::Preferences>>();
     let mut messages = use_signal(BTreeMap::<(i64, i64), Message>::new);
     let mut cursor = use_signal(|| None::<MessageCursor>);
     let history_busy = use_signal(|| true);
@@ -227,7 +228,7 @@ pub fn Chat(
 
     let delete_session = connection.session.clone();
     rsx! {
-        div { class: "chat",
+        div { class: "chat", style: preferences.read().chat_style(),
             section { class: "timeline", aria_label: "Messages",
                 if (cursor().is_some() && messages.read().len() < MAX_MESSAGES) || history_error().is_some() {
                     button {
@@ -282,15 +283,21 @@ pub fn Chat(
                                     div { class: "message-body",
                                         div { class: "message-head",
                                             strong { "{author}" }
-                                            time { "{sent.label(today())}" }
-                                            if can_delete {
-                                                button { class: "quiet", r#type: "button", disabled: deleting(),
-                                                    onclick: move |_| deletion.set(Some(Deletion::Message(message_id))),
-                                                    "Delete message"
+                                            span { class: "message-meta",
+                                                time { "{sent.label(today())}" }
+                                                if can_delete {
+                                                    span { class: "meta-dot", aria_hidden: "true", "·" }
+                                                    button { class: "meta-link", r#type: "button", disabled: deleting(),
+                                                        onclick: move |_| deletion.set(Some(Deletion::Message(message_id))),
+                                                        "Delete message"
+                                                    }
                                                 }
                                             }
                                         }
-                                        p { "{plain_text(&message.content)}" }
+                                        p { class: "chat-message-text", "{plain_text(&message.content)}" }
+                                        for preview in message.metadata.as_array().into_iter().flatten().take(4) {
+                                            {link_preview(&connection, preview)}
+                                        }
                                         for attachment in &message.files {
                                             AttachmentCard {
                                                 key: "{attachment.name}",
@@ -501,34 +508,121 @@ fn AttachmentCard(
     );
     let can_preview = image || (video && cfg!(any(target_arch = "wasm32", feature = "desktop")));
 
+    let delete_id = file.id.filter(|_| can_delete);
+    let toggle = {
+        let name = file.name.clone();
+        move |_| selected_preview.set((!expanded).then(|| name.clone()))
+    };
+    let preview_label = if expanded {
+        "Close preview"
+    } else {
+        "Preview attachment"
+    };
+
     rsx! {
         div { class: "message-attachment",
-            a {
-                class: "file-card",
-                href: "{url}", target: "_blank", rel: "noopener noreferrer",
-                Svg { icon: Icon::Paperclip, size: 22 }
-                span { "{file.original_name}" }
-            }
-            if can_preview {
-                button {
-                    class: "quiet", r#type: "button",
-                    aria_expanded: expanded,
-                    onclick: {
-                        let name = file.name.clone();
-                        move |_| selected_preview.set((!expanded).then(|| name.clone()))
-                    },
-                    if expanded { "Close preview" } else { "Preview" }
+            div { class: "attachment-row",
+                div { class: "attachment-file",
+                    a {
+                        class: "file-card",
+                        href: "{url}", target: "_blank", rel: "noopener noreferrer",
+                        Svg { icon: Icon::Paperclip, size: 22 }
+                        span { "{file.original_name}" }
+                    }
+                    DownloadAttachment { connection: connection.clone(), file: file.clone() }
                 }
-            }
-            if let Some(id) = file.id.filter(|_| can_delete) {
-                button { class: "quiet", r#type: "button", onclick: move |_| on_delete.call(id),
-                    "Delete attachment"
+                span { class: "attachment-actions",
+                    if can_preview {
+                        button {
+                            class: if expanded { "icon-button attachment-action selected" } else { "icon-button attachment-action" },
+                            r#type: "button",
+                            aria_expanded: expanded,
+                            aria_label: preview_label,
+                            title: preview_label,
+                            onclick: toggle.clone(),
+                            Svg { icon: Icon::Eye }
+                        }
+                    }
+                    if let Some(id) = delete_id {
+                        button {
+                            class: "icon-button attachment-action danger", r#type: "button",
+                            aria_label: "Delete attachment", title: "Delete attachment",
+                            onclick: move |_| on_delete.call(id),
+                            Svg { icon: Icon::Trash }
+                        }
+                    }
                 }
             }
             if expanded {
-                // the frame takes the full row so the media keeps its own size
                 div { class: "attachment-preview-frame",
-                    AttachmentPreview { key: "{file.name}", connection, file, video }
+                    AttachmentPreview { key: "full-{file.name}", connection, file, video, compact: false }
+                }
+            } else if image {
+                button {
+                    class: "compact-preview attachment-thumbnail", r#type: "button",
+                    aria_label: "Expand image preview", title: "Expand image preview", aria_expanded: false,
+                    onclick: toggle,
+                    AttachmentPreview { key: "compact-{file.name}", connection, file, video: false, compact: true }
+                }
+            }
+
+        }
+    }
+}
+
+fn link_preview(connection: &Connection, preview: &serde_json::Value) -> Element {
+    let Some(url) = preview["url"]
+        .as_str()
+        .filter(|url| url.starts_with("https://") || url.starts_with("http://"))
+    else {
+        return rsx! {};
+    };
+    let media_type = preview["mediaType"].as_str().unwrap_or_default();
+    let direct_image = matches!(media_type, "image" | "photo");
+    let video = media_type == "video"
+        || media_type.starts_with("video.")
+        || preview["videos"]
+            .as_array()
+            .is_some_and(|videos| !videos.is_empty());
+    let artwork = preview["images"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|url| url.as_str());
+    // Automatic media requests go through the configured server's signed media proxy.
+    let thumbnail = artwork
+        .chain(direct_image.then(|| preview["proxyUrl"].as_str()).flatten())
+        .find(|url| url.starts_with("/media-proxy?"))
+        .map(|path| connection.session.server().http(path));
+    let title = preview["title"]
+        .as_str()
+        .filter(|text| !text.is_empty())
+        .unwrap_or(url);
+    let subtitle = preview["siteName"].as_str().filter(|text| !text.is_empty());
+    let description = preview["description"]
+        .as_str()
+        .filter(|text| !text.is_empty());
+
+    rsx! {
+        a { class: "compact-preview link-preview", href: "{url}", target: "_blank",
+            rel: "noopener noreferrer", title: "{title}",
+            div { class: "link-preview-art",
+                if let Some(thumbnail) = thumbnail.as_deref() {
+                    img { src: "{thumbnail}", alt: "", loading: "lazy", decoding: "async" }
+                }
+                if video || thumbnail.is_none() {
+                    span { class: "link-preview-symbol", aria_hidden: "true",
+                        Svg { icon: if video { Icon::Play } else if direct_image { Icon::Picture } else { Icon::Link } }
+                    }
+                }
+            }
+            div { class: "link-preview-copy",
+                if let Some(site) = subtitle {
+                    span { class: "link-preview-site", "{site}" }
+                }
+                strong { "{title}" }
+                if let Some(description) = description {
+                    span { class: "link-preview-description", "{description}" }
                 }
             }
         }
@@ -536,8 +630,145 @@ fn AttachmentCard(
 }
 
 #[component]
-fn AttachmentPreview(connection: Connection, file: MessageFile, video: bool) -> Element {
+fn DownloadAttachment(connection: Connection, file: MessageFile) -> Element {
+    let mut task = use_signal(|| None::<dioxus::core::Task>);
+    let mut progress = use_signal(|| None::<u64>);
+    let mut problem = use_signal(|| None::<String>);
+    let busy = task().is_some();
+    let label = if busy {
+        "Cancel download"
+    } else {
+        "Download attachment"
+    };
+
+    rsx! {
+        button {
+            class: "icon-button attachment-action", r#type: "button",
+            aria_label: label, title: label,
+            onclick: move |_| {
+                if let Some(active) = task.take() {
+                    active.cancel();
+                    progress.set(None);
+                    return;
+                }
+                let session = connection.session.clone();
+                let file = file.clone();
+                problem.set(None);
+                task.set(Some(spawn(async move {
+                    let mut report = move |received: u64, total: Option<u64>| {
+                        let percent = total.filter(|size| *size > 0)
+                            .map(|size| received.saturating_mul(100).saturating_div(size).min(100));
+                        if *progress.peek() != percent {
+                            progress.set(percent);
+                        }
+                    };
+                    let result = save_attachment(session, file, &mut report).await;
+                    task.set(None);
+                    progress.set(None);
+                    if let Err(error) = result {
+                        problem.set(Some(error));
+                    }
+                })));
+            },
+            Svg { icon: if busy { Icon::Close } else { Icon::Download } }
+        }
+        if busy {
+            if let Some(percent) = progress() {
+                span {
+                    class: "attachment-status", role: "progressbar",
+                    aria_label: "Download progress", aria_valuenow: percent, "{percent}%"
+                }
+            } else {
+                span { class: "attachment-status", role: "status", "Preparing download…" }
+            }
+        }
+        if let Some(error) = problem() {
+            span { class: "attachment-status error", role: "alert", "{error}" }
+        }
+    }
+}
+
+fn attachment_save_name(original: &str) -> String {
+    let name = original.rsplit(['/', '\\']).next().unwrap_or_default();
+    let name: String = name.chars().filter(|ch| !ch.is_control()).collect();
+    if name.trim().is_empty() || name == "." || name == ".." {
+        "attachment".into()
+    } else {
+        name
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn save_attachment(
+    session: accordance_api::Session,
+    file: MessageFile,
+    report: impl FnMut(u64, Option<u64>),
+) -> Result<(), String> {
+    let Some(destination) = rfd::AsyncFileDialog::new()
+        .set_title("Save attachment")
+        .set_file_name(attachment_save_name(&file.original_name))
+        .save_file()
+        .await
+    else {
+        return Ok(());
+    };
+    session
+        .download_attachment(&file, destination.path().to_owned(), report)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn save_attachment(
+    session: accordance_api::Session,
+    file: MessageFile,
+    _report: impl FnMut(u64, Option<u64>),
+) -> Result<(), String> {
+    use wasm_bindgen::JsCast;
+
+    let failure = |_| "Could not start the browser download.".to_owned();
+    let blob = session
+        .download_attachment(&file)
+        .await
+        .map_err(|error| error.to_string())?;
+    let document = web_sys::window()
+        .and_then(|window| window.document())
+        .ok_or_else(|| "No browser document is available.".to_owned())?;
+    let body = document
+        .body()
+        .ok_or_else(|| "No browser document is available.".to_owned())?;
+    let anchor = document
+        .create_element("a")
+        .map_err(failure)?
+        .unchecked_into::<web_sys::HtmlAnchorElement>();
+    let url = web_sys::Url::create_object_url_with_blob(&blob).map_err(failure)?;
+    if let Err(error) = body.append_child(&anchor) {
+        let _ = web_sys::Url::revoke_object_url(&url);
+        return Err(failure(error));
+    }
+    anchor.set_href(&url);
+    anchor.set_download(&attachment_save_name(&file.original_name));
+    anchor.click();
+    anchor.remove();
+    gloo_timers::callback::Timeout::new(10_000, move || {
+        let _ = web_sys::Url::revoke_object_url(&url);
+    })
+    .forget();
+    Ok(())
+}
+
+#[component]
+fn AttachmentPreview(
+    connection: Connection,
+    file: MessageFile,
+    video: bool,
+    compact: bool,
+) -> Element {
     let alt = file.original_name.clone();
+    #[cfg(target_arch = "wasm32")]
+    if compact {
+        return rsx! { BrowserAttachmentThumbnail { connection, file } };
+    }
     let preview = use_resource(move || {
         let session = connection.session.clone();
         let file = file.clone();
@@ -548,10 +779,20 @@ fn AttachmentPreview(connection: Connection, file: MessageFile, video: bool) -> 
                 .await
                 .map(|_| session.attachment_url(&file));
             #[cfg(not(target_arch = "wasm32"))]
-            let result = session.attachment_preview(&file).await;
+            let result = if compact {
+                session.attachment_thumbnail(&file).await
+            } else {
+                session.attachment_preview(&file).await
+            };
             result.map_err(|error| error.to_string())
         }
     });
+    if compact {
+        return match preview.read().as_ref() {
+            Some(Ok(src)) => rsx! { img { class: "compact-preview-image", src: "{src}", alt } },
+            _ => rsx! { Svg { icon: Icon::Picture, size: 24 } },
+        };
+    }
     match preview.read().as_ref() {
         Some(Ok(src)) if video => rsx! {
             video { class: "attachment-preview", src: "{src}", controls: true, playsinline: true,
@@ -563,5 +804,42 @@ fn AttachmentPreview(connection: Connection, file: MessageFile, video: bool) -> 
         },
         Some(Err(error)) => rsx! { p { class: "error", role: "alert", "{error}" } },
         None => rsx! { p { role: "status", "Loading preview…" } },
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn BrowserAttachmentThumbnail(connection: Connection, file: MessageFile) -> Element {
+    let url = connection.session.attachment_url(&file);
+    let mut retry = use_signal(|| false);
+    let mut unavailable = use_signal(|| false);
+    let source = if retry() {
+        format!("{url}?thumbnail=1")
+    } else {
+        url
+    };
+
+    if unavailable() {
+        return rsx! { Svg { icon: Icon::Picture, size: 24 } };
+    }
+    rsx! {
+        img {
+            class: "compact-preview-image", src: source, alt: "{file.original_name}",
+            loading: "lazy", decoding: "async",
+            onerror: move |_| {
+                if retry() {
+                    unavailable.set(true);
+                } else {
+                    let session = connection.session.clone();
+                    spawn(async move {
+                        if session.attachment_browser_session(true).await.is_ok() {
+                            retry.set(true);
+                        } else {
+                            unavailable.set(true);
+                        }
+                    });
+                }
+            }
+        }
     }
 }

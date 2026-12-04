@@ -1,0 +1,5 @@
+- **Block owner privilege escalation.** Reject the owner role as a default or fallback, and prevent admins from assigning default roles with permissions they lack.
+- **Enforce private-channel and DM access.** Apply channel and participant authorization to queries, admin routes, and event delivery so restricted data stays private.
+- **Revoke voice access immediately.** Stop affected audio and remove listeners when permissions change, while keeping leave and stop-sharing available.
+- **Validate trusted proxy headers.** Accept forwarding data only from configured proxies and reject malformed chains before applying transport security and rate limits.
+- **Bound upload storage and make cleanup race-safe.** Cap temporary uploads, expire abandoned files, and protect files that gain a reference during cleanup.
