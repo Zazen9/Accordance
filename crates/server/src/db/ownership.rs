@@ -18,7 +18,7 @@ pub async fn create_table(pool: &SqlitePool) -> Result<(), sqlx::Error> {
 }
 
 pub async fn initialize_existing(pool: &SqlitePool) -> Result<(), sqlx::Error> {
-    // The reference grants its built-in system user (ID 1) the owner role.
+    // Older databases grant the built-in system user (ID 1) the owner role.
     sqlx::query(
         "INSERT OR IGNORE INTO accordance_ownership_claim (id, setup_hash)
          SELECT 1, CASE WHEN EXISTS (

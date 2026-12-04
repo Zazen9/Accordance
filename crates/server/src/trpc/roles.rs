@@ -13,7 +13,7 @@ use super::{
     validation::{enum_error, positive_id, regex_error, size_error, string_length},
 };
 use crate::{
-    db::{ALL_PERMISSIONS, now_millis},
+    db::{ALL_PERMISSIONS, now_millis, system_user},
     permissions, publishers,
     queries::{self, OWNER_ROLE_ID},
     state::{AppState, events},
@@ -92,13 +92,13 @@ pub(super) async fn assert_can_modify_owner_role(
     )
 }
 
-/// `assertCanActOnUser`: only owners act on an owner
+/// `assertCanActOnUser`: only owners act on an owner, or on the system user
 pub(super) async fn assert_can_act_on_user(
     state: &AppState,
     actor: i64,
     target: i64,
 ) -> Result<()> {
-    if !is_owner(state, target).await? {
+    if !is_owner(state, target).await? && !system_user::is(&state.pool, target).await? {
         return Ok(());
     }
 
@@ -477,6 +477,11 @@ async fn check_assignment(
     let role = get_role(state, input.role_id).await?;
 
     if action == "assign" {
+        invariant(
+            !system_user::is(&state.pool, input.user_id).await?,
+            "FORBIDDEN",
+            "The Accordance account cannot be given a role.",
+        )?;
         let exists: Option<i64> = sqlx::query_scalar("SELECT id FROM users WHERE id = ? LIMIT 1")
             .bind(input.user_id)
             .fetch_optional(&state.pool)

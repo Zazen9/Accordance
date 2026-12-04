@@ -54,6 +54,8 @@ verification remain open.
   for systems without compatible hardware encoding. The local AppImage builds
   with portal capture and bundles libx264. Live portal playback with VA-API
   disabled remains open.
+- [ ] Fix the Linux AppImage build, which failed for tag `v0.1.0` on x64 and ARM64. The
+  cause is unknown.
 - [ ] Smoke-test the Docker image with the web bundle and AppImage on a test server.
   Start, view, stop and restart shares across web and Linux desktop. Aim for readable
   1920×1080 at 60 fps with a true 1080p60 source, and verify the readable 1080p30
@@ -114,22 +116,26 @@ verification remain open.
 
 ## 6. Windows x64 release follow-up
 
-**Status:** The Windows capture scaffold counts frames. Submitting pixels to
-libwebrtc and enabling Windows screen send remain open. The first native build
-and launch are unverified. Windows uses Blitz. Work through the
-[Windows steps](docs/WINDOWS.md). See the [Windows release checks](docs/PLAN.md#windows-x64-release-checks)
-for toolchain prerequisites and validation details.
+**Status:** The app runs on Windows 11. GitHub builds an unsigned installer, and Windows
+checks pass on `main`. Sharing and the tray are built, but still need testing by people.
+Work through the [Windows steps](docs/WINDOWS.md).
 
-- [ ] Build with `cargo build --locked --target x86_64-pc-windows-msvc -p app --no-default-features --features native`
-  on Windows x64, launch the client, and add native CI once the build works.
+- [x] Build and launch the client on Windows x64, and add native CI.
+- [x] Build the Screen or Window picker, capture and frame delivery.
+- [ ] Confirm real shares with a browser viewer: readable 1080p30, a screen and a window,
+  cancel, stop and restart.
 - [ ] Verify sign-in, chat, two-way voice, repeated join/leave, and viewing a
   remote 1080p30 share against the Rust Docker server. With two people sharing,
   choose which share to watch.
-- [ ] Let the user choose Screen or Window, then complete capture and native frame
-  delivery. Validate readable
-  1080p30 sending, source selection, cancellation, and stop/restart.
-- [ ] Add the Windows tray icon: close to tray, Show and Quit.
-- [ ] Validate the installer on a clean Windows machine and configure release signing.
+- [x] Make the speaking light keep up with the microphone (confirmed by the user).
+- [ ] Confirm that voice background images have no black bars.
+- [x] Add the Windows tray icon: close to tray, Show and Quit (scripted test).
+- [ ] Confirm that a call continues after closing the window, and the message alert.
+- [x] Build an unsigned installer, locally and on GitHub.
+- [x] Silent install, reinstall and uninstall on the development PC.
+- [ ] Validate the installer on a clean Windows machine, including an upgrade.
+- [ ] Configure release signing.
+- [ ] Add the Windows download to the website and README.
 
 ## After the MVP
 
@@ -139,7 +145,7 @@ for toolchain prerequisites and validation details.
 - Reactions, threads, pins, search, and broader account and moderation settings.
 - System audio with shares, additional capture modes beyond the existing picker,
   quality switching, and advanced call controls.
-- Windows and macOS implementation and release validation, the Rust backend rewrite
+- macOS implementation and release validation, the Rust backend rewrite
   with Docker distribution, and plugins.
 
 ## Mobile Platforms (After Desktop MVP)
