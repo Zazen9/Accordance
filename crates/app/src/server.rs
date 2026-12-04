@@ -336,7 +336,9 @@ pub fn ServerView(
             let session = session.clone();
             let notification_scope = notification_scope.clone();
             async move {
-                let Ok(messages) = session.on_new_message() else { return };
+                let Ok(messages) = session.on_new_message() else {
+                    return;
+                };
                 let mut events = messages.map(|value| (false, value)).boxed_local();
                 if dms_enabled && let Ok(updates) = session.on_direct_message() {
                     events = futures::stream::select(events, updates.map(|value| (true, value)))
@@ -348,7 +350,9 @@ pub fn ServerView(
                 while let Some((is_update, result)) = events.next().await {
                     let Ok(value) = result else { continue };
                     if is_update {
-                        let Ok(mut dm) = serde_json::from_value::<DirectMessage>(value) else { continue };
+                        let Ok(mut dm) = serde_json::from_value::<DirectMessage>(value) else {
+                            continue;
+                        };
                         if let Some(received_at) = pending.remove(&dm.channel_id) {
                             dm.last_message_at = dm.last_message_at.max(received_at);
                             alerts.direct_message(preferences, &notification_scope, dm.user_id);
@@ -360,7 +364,9 @@ pub fn ServerView(
                         continue;
                     }
 
-                    let Ok(message) = serde_json::from_value::<Message>(value) else { continue };
+                    let Ok(message) = serde_json::from_value::<Message>(value) else {
+                        continue;
+                    };
                     if message.parent_message_id.is_some() {
                         continue;
                     }
@@ -1004,7 +1010,7 @@ pub fn ServerView(
         .cloned()
         .collect::<Vec<_>>();
     dm_list.sort_by_key(|dm| std::cmp::Reverse((dm.last_message_at, dm.channel_id)));
-    let focused_chat = window_focused().then(|| active_chat()).flatten();
+    let focused_chat = window_focused().then(&*active_chat).flatten();
     let unread_count = |id| {
         if focused_chat == Some(id) {
             0
@@ -1013,7 +1019,10 @@ pub fn ServerView(
         }
     };
     let is_muted = |conversation| {
-        preferences.read().notifications.is_muted(&notification_scope, conversation)
+        preferences
+            .read()
+            .notifications
+            .is_muted(&notification_scope, conversation)
     };
 
     rsx! {
@@ -1742,14 +1751,11 @@ fn EditDisplayName(
 /// a dialog over the workspace; Escape or the close button dismisses it
 #[component]
 pub(crate) fn Modal(title: &'static str, on_close: EventHandler<()>, children: Element) -> Element {
+    crate::escape::use_escape(on_close);
+
     rsx! {
         div {
             class: "backdrop",
-            onkeydown: move |event| {
-                if event.key() == Key::Escape {
-                    on_close.call(());
-                }
-            },
             div { class: "dialog", role: "dialog", aria_modal: "true", aria_label: title,
                 div { class: "dialog-header",
                     h2 { "{title}" }

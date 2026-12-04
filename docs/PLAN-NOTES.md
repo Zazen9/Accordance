@@ -430,12 +430,26 @@ AppImage-to-AppImage run with that fix and the Windows update remain open.
   builds with `/WX`. The server's change could not be compiled on Windows
   (mediasoup's worker does not build there); Linux CI checks it.
 
+- **Unready releases:** `v0.1.6` was public at 19:00:52 UTC; its AppImages
+  arrived 19:10:04 and the Windows installer 19:18:20 (`gh api
+  .../releases/tags/v0.1.6`). A Windows client that checked in between kept
+  a release without its installer for 6 h, so the notice showed "Download";
+  About's manual check fetched it again and offered the install. Automatic
+  checks now skip a release lacking this copy's files and retry every 5 min,
+  showing it anyway after 12 tries; the manual check shows it and says the
+  files are still uploading. Publishing the release only after every job
+  attaches its files would also close the gap.
+
 ## Earlier status
 
 Rotated-out status entries. Older history:
 `git show 01886e4ada6c0caffbaddb49b29a810df523a666:docs/PLAN.md`; 2026-12-02
 review in [archive](archive/2026-12-02-suggestions.md).
 
+- 2026-12-04: Released `v0.1.2` (`cb9d296`) as pre-release: x64/ARM64
+  AppImages, Windows installer, website ZIP; checksums verify. Docker runs on
+  Unraid; recovery rehearsed. `main` CI fails Clippy (fixed on `linux`).
+  [Record](PLAN-NOTES.md#release-v012)
 - 2026-12-04: Doc sweep: checks only in `CHECKLIST.md`, defects only in
   `CLEANUP.md`; added `tools/docs/check_links.py`. Later condensed all
   directive docs for context size.

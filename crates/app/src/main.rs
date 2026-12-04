@@ -16,6 +16,7 @@ mod appearance;
 mod blitz_screen_stage;
 mod brand;
 mod chat;
+mod escape;
 mod file_picker;
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
 mod fullscreen;
@@ -218,9 +219,11 @@ fn main() {
             match event {
                 WindowEvent::KeyboardInput { event, .. }
                     if event.state == ElementState::Pressed
+                        && !event.repeat
                         && event.logical_key == Key::Named(NamedKey::Escape) =>
                 {
                     fullscreen::escape_pressed();
+                    escape::pressed();
                 }
                 WindowEvent::Resized(size) => {
                     fullscreen::remember(window);
@@ -286,6 +289,8 @@ fn main() {
 
 #[component]
 fn App() -> Element {
+    escape::use_dispatch();
+
     #[cfg(all(
         feature = "desktop",
         not(feature = "native"),

@@ -300,7 +300,8 @@ impl Session {
     }
 
     pub fn on_read_state_updated(&self) -> Result<Subscription, Error> {
-        self.client.subscribe("channels.onReadStateUpdate", NO_INPUT)
+        self.client
+            .subscribe("channels.onReadStateUpdate", NO_INPUT)
     }
 
     pub async fn mark_channel_read(&self, channel_id: i64) -> Result<(), Error> {

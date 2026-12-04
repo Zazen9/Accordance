@@ -42,7 +42,9 @@ stamping from the tag, About page, checker, in-app notice, download, checksum
 and install. The AppImage replacement and relaunch worked on Omarchy, with
 a Wayland shutdown crash from the outgoing build. Confirm a clean handoff
 from a tagged build containing the Wayland fix and test the Windows update.
-Open: a tray notice and web reload. See [Updates and About](#updates-and-about-urgent).
+A notice that offered "Download" on Windows (release checked before its
+installer was attached) is fixed, unreleased. Open: a tray notice and web
+reload. See [Updates and About](#updates-and-about-urgent).
 
 1. **Merge `linux` into `main`; confirm CI passes.** `linux` fixes `main`'s
    Clippy failures (`items after a test module` in
@@ -195,7 +197,8 @@ The order of remaining work after the urgent updater is open.
   existing delete confirmation. [Handover](PLAN-NOTES.md#inline-message-editing)
 - **Settings:** personal Profile, Appearance (nine themes incl. System),
   Audio. Server pages (Overview, Channels, Roles, Invites, Moderation, Emojis,
-  Storage) filtered by permission.
+  Storage) filtered by permission. Escape closes Settings, or first any dialog
+  opened over it (`crates/app/src/escape.rs`).
 - **Saved servers:** desktop keeps one active connection, stores sign-ins in
   the OS credential store, asks before switching mid-call. Web needs a
   cross-origin policy first.
@@ -230,6 +233,12 @@ From the 2026-12-02 review; an answer becomes a decision.
 
 ## Status log
 
+- 2026-12-04: Fixed the Windows update notice offering "Download" instead of
+  "Update now": it checked in the 17 minutes before the installer reached
+  `v0.1.6`. Automatic checks now wait for this platform's files, retrying
+  every 5 min for an hour. Escape now closes Settings and the newest open
+  dialog (window-wide, since Blitz only focuses text fields). Neither run in a
+  release yet. [Record](PLAN-NOTES.md#updates-and-about)
 - 2026-12-04: Planned, at the user's request: a voice "Commander" (item 6 in
   Requested features) that a moderator or owner selects and who ducks the
   rest of the room while talking. Nothing built.
@@ -249,8 +258,4 @@ From the 2026-12-02 review; an answer becomes a decision.
 - 2026-12-04: Text chat supports message reactions and server emoji selection.
   Emoji settings support multi-image uploads and an OpenMoji starter pack.
   [Record](PLAN-NOTES.md#message-reactions-and-emoji-uploads)
-- 2026-12-04: Released `v0.1.2` (`cb9d296`) as pre-release: x64/ARM64
-  AppImages, Windows installer, website ZIP; checksums verify. Docker runs on
-  Unraid; recovery rehearsed. `main` CI fails Clippy (fixed on `linux`).
-  [Record](PLAN-NOTES.md#release-v012)
 Older: [PLAN-NOTES](PLAN-NOTES.md#earlier-status).

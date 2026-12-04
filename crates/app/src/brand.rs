@@ -154,6 +154,7 @@ pub fn BrandingDialog(
     on_close: EventHandler<()>,
     on_saved: EventHandler<()>,
 ) -> Element {
+    crate::escape::use_escape(on_close);
     let original_name = branding.name.clone();
     let mut name = use_signal(|| branding.name.clone());
     let mut file = use_signal(|| None::<PickedFile>);
@@ -224,11 +225,6 @@ pub fn BrandingDialog(
     rsx! {
         div {
             class: "backdrop",
-            onkeydown: move |event| {
-                if event.key() == Key::Escape {
-                    on_close.call(());
-                }
-            },
             div { class: "dialog", role: "dialog", aria_modal: "true", aria_label: "Server branding",
                 div { class: "dialog-header",
                     h2 { "Server branding" }

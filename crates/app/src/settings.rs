@@ -134,6 +134,7 @@ pub fn SettingsView(
     on_edit_profile: EventHandler<()>,
     on_close: EventHandler<()>,
 ) -> Element {
+    crate::escape::use_escape(on_close);
     let pages = available_pages(&connection);
     // personal pages need no permission
     let page = if pages.contains(&page) || page.permission().is_none() {
@@ -252,7 +253,11 @@ fn NotificationsPage() -> Element {
     let mut preferences = use_context::<Signal<Preferences>>();
     let current = preferences.read().notifications.cooldown_minutes;
     let choices = NotificationPreferences::COOLDOWN_CHOICES.map(|minutes| {
-        let label = if minutes == 0 { "Off".to_owned() } else { format!("{minutes} minutes") };
+        let label = if minutes == 0 {
+            "Off".to_owned()
+        } else {
+            format!("{minutes} minutes")
+        };
         (minutes.to_string(), label)
     });
     rsx! {
@@ -359,6 +364,10 @@ fn UpdateSettings() -> Element {
         Status::Idle => String::new(),
         Status::Checking => "Checking…".into(),
         Status::UpToDate => "Accordance is up to date.".into(),
+        Status::Available(release) if release.awaiting_files() => format!(
+            "Accordance {} is out, but its files for this computer are still uploading: check again in a few minutes.",
+            release.version
+        ),
         Status::Available(release) => format!("Accordance {} is available.", release.version),
         Status::Downloading {
             release,

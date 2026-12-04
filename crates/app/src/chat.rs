@@ -659,7 +659,10 @@ pub fn Chat(
 
 #[component]
 fn CopyMessage(text: String) -> Element {
-    #[cfg(all(feature = "native", any(target_os = "linux", target_os = "macos", windows)))]
+    #[cfg(all(
+        feature = "native",
+        any(target_os = "linux", target_os = "macos", windows)
+    ))]
     {
         let mut result = use_signal(|| None::<bool>);
         rsx! {
@@ -677,7 +680,10 @@ fn CopyMessage(text: String) -> Element {
             }
         }
     }
-    #[cfg(not(all(feature = "native", any(target_os = "linux", target_os = "macos", windows))))]
+    #[cfg(not(all(
+        feature = "native",
+        any(target_os = "linux", target_os = "macos", windows)
+    )))]
     {
         let _ = text;
         rsx! {}
@@ -810,7 +816,10 @@ fn insert_message(history: &mut BTreeMap<(i64, i64), Message>, message: Message)
 }
 
 fn message_html(text: &str) -> String {
-    format!("<p>{}</p>", html_escape::encode_text(text).replace('\n', "<br>"))
+    format!(
+        "<p>{}</p>",
+        html_escape::encode_text(text).replace('\n', "<br>")
+    )
 }
 
 // Render server HTML as escaped Dioxus text during the first compatibility slice.

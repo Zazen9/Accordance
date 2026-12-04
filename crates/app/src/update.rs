@@ -28,6 +28,10 @@ const USER_AGENT: &str = "Accordance-updater";
 const INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 /// before the first automatic check, so it does not compete with signing in
 const FIRST_CHECK_AFTER: Duration = Duration::from_secs(15);
+/// between checks while a new release's files for this platform are still uploading
+const UNREADY_RETRY: Duration = Duration::from_secs(5 * 60);
+/// how many of those checks before the notice offers the release page instead
+const UNREADY_RETRIES: u32 = 12;
 
 /// a file attached to a release
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -161,6 +165,12 @@ impl Release {
         self.assets.iter().find(|asset| asset.name == name)
     }
 
+    /// whether this copy could install itself but the release lacks its files: the
+    /// release workflows attach them minutes after the release is published
+    pub fn awaiting_files(&self) -> bool {
+        RELEASE && wanted_files(&install_kind()).is_some() && !self.installable()
+    }
+
     /// whether this copy can install it itself
     pub fn installable(&self) -> bool {
         RELEASE
@@ -218,23 +228,40 @@ pub async fn latest(include_prereleases: bool) -> Result<Option<Release>, String
 }
 
 /// checks once and records the answer, unless an install is under way
-pub async fn check_now(mut status: Signal<Status>, include_prereleases: bool) {
-    if matches!(
-        *status.peek(),
-        Status::Downloading { .. } | Status::Installing(_)
-    ) {
-        return;
+pub async fn check_now(status: Signal<Status>, include_prereleases: bool) {
+    check(status, include_prereleases, true).await;
+}
+
+/// checks once and records the answer. With `show_unready` off, a release whose files
+/// for this copy are not attached yet is not recorded, and this returns `true` so the
+/// caller can check again soon.
+async fn check(mut status: Signal<Status>, include_prereleases: bool, show_unready: bool) -> bool {
+    let busy = |status: &Signal<Status>| {
+        matches!(
+            *status.peek(),
+            Status::Downloading { .. } | Status::Installing(_)
+        )
+    };
+
+    if busy(&status) {
+        return false;
     }
 
+    let before = status.peek().clone();
     status.set(Status::Checking);
 
     let answer = latest(include_prereleases).await;
 
-    if matches!(
-        *status.peek(),
-        Status::Downloading { .. } | Status::Installing(_)
-    ) {
-        return;
+    if busy(&status) {
+        return false;
+    }
+
+    if !show_unready
+        && let Ok(Some(release)) = &answer
+        && release.awaiting_files()
+    {
+        status.set(before);
+        return true;
     }
 
     status.set(match answer {
@@ -245,9 +272,13 @@ pub async fn check_now(mut status: Signal<Status>, include_prereleases: bool) {
             Status::CheckFailed(error)
         }
     });
+
+    false
 }
 
-/// the automatic checks: soon after launch, then every few hours, while the setting is on
+/// the automatic checks: soon after launch, then every few hours, while the setting is on.
+/// A release found before its files for this copy are attached is checked again every few
+/// minutes, so the notice offers "Update now" rather than the release page.
 pub async fn run_checks(preferences: Signal<crate::prefs::Preferences>, status: Signal<Status>) {
     if !RELEASE {
         return;
@@ -255,14 +286,24 @@ pub async fn run_checks(preferences: Signal<crate::prefs::Preferences>, status: 
 
     crate::sleep(FIRST_CHECK_AFTER).await;
 
+    let mut unready_checks = 0;
+
     loop {
         let settings = preferences.peek().updates.clone();
+        let mut unready = false;
 
         if settings.check_automatically {
-            check_now(status, settings.include_prereleases).await;
+            let show_unready = unready_checks >= UNREADY_RETRIES;
+            unready = check(status, settings.include_prereleases, show_unready).await;
         }
 
-        crate::sleep(INTERVAL).await;
+        if unready {
+            unready_checks += 1;
+            crate::sleep(UNREADY_RETRY).await;
+        } else {
+            unready_checks = 0;
+            crate::sleep(INTERVAL).await;
+        }
     }
 }
 

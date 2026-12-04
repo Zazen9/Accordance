@@ -60,7 +60,7 @@ keyring = { version = "=3.6.3", default-features = false, features = ["apple-nat
 gloo-timers.workspace = true
 js-sys.workspace = true
 wasm-bindgen.workspace = true
-web-sys = { workspace = true, features = ["Document", "HtmlAnchorElement", "HtmlVideoElement", "Location", "Storage", "Url", "Window"] }
+web-sys = { workspace = true, features = ["Document", "EventTarget", "HtmlAnchorElement", "HtmlVideoElement", "KeyboardEvent", "Location", "Storage", "Url", "Window"] }
 
 [features]
 # `dx serve --platform web|desktop` picks one; plain cargo builds the desktop app
