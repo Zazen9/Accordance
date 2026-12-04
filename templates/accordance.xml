@@ -6,13 +6,13 @@
   <Network>bridge</Network>
   <Shell>sh</Shell>
   <Privileged>false</Privileged>
-  <Project>https://github.com/Zazen9/accordance-rs</Project>
-  <Support>https://github.com/Zazen9/accordance-rs/issues</Support>
+  <Project>https://github.com/Zazen9/Accordance</Project>
+  <Support>https://github.com/Zazen9/Accordance/issues</Support>
   <Overview>Accordance is a self-hosted communication server with voice, screen sharing, text channels, and direct messages. On first start, open the container logs privately and use the secret token to claim ownership. Members on the internet must connect over HTTPS through a reverse proxy that supports WebSockets (plain HTTP is accepted only from your own network). Set the server's DNS name below and allow direct access to both WebRTC ports for voice. Server settings can be edited in the admin panel or in config.ini in the appdata folder.</Overview>
   <Category>Network:Messenger Network:Voip</Category>
   <WebUI>http://[IP]:[PORT:4991]/</WebUI>
-  <Icon>https://raw.githubusercontent.com/Zazen9/accordance-rs/main/crates/app/assets/icons/256x256.png</Icon>
-  <TemplateURL>https://raw.githubusercontent.com/Zazen9/accordance-rs/main/templates/accordance.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/Zazen9/Accordance/main/crates/app/assets/icons/256x256.png</Icon>
+  <TemplateURL>https://raw.githubusercontent.com/Zazen9/Accordance/main/templates/accordance.xml</TemplateURL>
   <License>MIT</License>
   <Config Name="Web UI" Target="4991" Default="4991" Mode="tcp" Description="HTTP port for the web client and API. Put it behind your reverse proxy; do not expose it to the internet directly." Type="Port" Display="always" Required="true" Mask="false">4991</Config>
   <Config Name="WebRTC TCP" Target="40000" Default="40000" Mode="tcp" Description="TCP media port for voice and screen sharing. Keep the host and container media ports the same." Type="Port" Display="always" Required="true" Mask="false">40000</Config>

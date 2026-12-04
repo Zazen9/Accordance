@@ -38,6 +38,22 @@ mod web;
 #[cfg(target_arch = "wasm32")]
 pub use web::{Voice, audio_devices, microphone_controls};
 
+/// the loudest a member's voice can be set, as a gain (1 unchanged). libwebrtc's playout
+/// gain goes to 10; a browser's audio element stops at 1, so the web can only turn down
+#[cfg(not(target_arch = "wasm32"))]
+pub const MAX_MEMBER_VOLUME: f32 = 2.0;
+#[cfg(target_arch = "wasm32")]
+pub const MAX_MEMBER_VOLUME: f32 = 1.0;
+
+/// a saved member volume within what this platform plays: 0 to [`MAX_MEMBER_VOLUME`]
+pub fn member_volume(volume: f32) -> f32 {
+    if volume.is_finite() {
+        volume.clamp(0.0, MAX_MEMBER_VOLUME)
+    } else {
+        1.0
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub fn microphone_controls() -> MicrophoneSettings {
     MicrophoneSettings {
@@ -133,6 +149,8 @@ pub struct MicrophoneSettings {
     pub noise_gate: bool,
     pub gate_threshold_dbfs: i32,
     pub echo_cancellation: bool,
+    /// "Noise cancellation" in Settings (the saved name predates it): WebRTC's or the
+    /// browser's noise suppression, and on the desktop RNNoise, which follows live
     pub voice_isolation: bool,
 }
 
@@ -177,6 +195,9 @@ pub struct VoiceOptions {
     pub input_device: Option<String>,
     /// the [`AudioDevice::id`] to play on instead of the system default
     pub output_device: Option<String>,
+    /// members' voices played louder or quieter than sent, by user id (1 unchanged), as
+    /// after [`Voice::set_member_volume`]
+    pub member_volumes: std::collections::HashMap<i64, f32>,
 }
 
 impl Default for VoiceOptions {
@@ -192,6 +213,7 @@ impl Default for VoiceOptions {
             own_user_id: None,
             input_device: None,
             output_device: None,
+            member_volumes: std::collections::HashMap::new(),
         }
     }
 }

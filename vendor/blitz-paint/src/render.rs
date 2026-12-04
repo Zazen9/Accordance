@@ -254,6 +254,24 @@ impl BlitzDomPainter<'_> {
             cx.draw_marker(scene, content_position);
             cx.draw_children(scene);
         });
+
+        // accordance-rs patch: paint the composer scrollbar above the scrolled text.
+        if let Some((left, top, height)) = node.growing_editor_scrollbar() {
+            let thumb = Rect::new(
+                box_position.x + left,
+                box_position.y + top,
+                box_position.x + left + 3.0,
+                box_position.y + top + height,
+            )
+            .to_rounded_rect(1.5);
+            scene.fill(
+                Fill::NonZero,
+                Affine::scale(self.scale),
+                styles.clone_color().as_srgb_color().with_alpha(0.5),
+                None,
+                &thumb,
+            );
+        }
     }
 
     fn render_node(&self, scene: &mut impl PaintScene, node_id: usize, location: Point) {

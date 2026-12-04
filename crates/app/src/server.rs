@@ -5,6 +5,7 @@
 use crate::{
     Connection,
     icons::{Icon, Svg},
+    notifications::{self, ChatIndicator, Conversation, MuteChat},
     prefs::ScreenShareSettings,
     sleep,
 };
@@ -49,6 +50,15 @@ enum View {
     DirectMessage(i64, i64),
     Voice,
     Settings(crate::settings::SettingsPage),
+}
+
+impl View {
+    fn chat_id(self) -> Option<i64> {
+        match self {
+            Self::Text(id) | Self::DirectMessage(id, _) => Some(id),
+            Self::Voice | Self::Settings(_) => None,
+        }
+    }
 }
 
 /// an open dialog
@@ -143,6 +153,13 @@ pub fn ServerView(
         text.first().map(|channel| channel.id)
     };
     let mut view = use_signal(move || first_text.map_or(View::Voice, View::Text));
+    let active_chat = use_memo(move || view().chat_id());
+    let (mut unread, window_focused) = notifications::use_unread_counts(
+        connection.session.clone(),
+        &connection.server.read_states,
+        active_chat,
+    );
+    let notification_scope = notifications::scope(&connection);
     let mut show_members = use_signal(|| false);
     let member_activity = use_hook(|| Rc::new(Cell::new(false)));
     let mut members = use_signal(|| {
@@ -190,6 +207,7 @@ pub fn ServerView(
     let mut share_busy = use_signal(|| false);
     let mut voice_chat_open = use_signal(|| false);
     let mut branding_open = use_signal(|| false);
+    let mut volume_menu = use_context_provider(|| crate::voice::VolumeMenu(Signal::new(None))).0;
     let branding = crate::brand::use_branding(
         connection.session.clone(),
         connection.server.server_name.clone(),
@@ -273,6 +291,7 @@ pub fn ServerView(
                     if what == "Delete" {
                         if let Some(id) = value.as_i64() {
                             channels.write().remove(&id);
+                            unread.write().remove(&id);
                         }
                     } else if let Ok(channel) = serde_json::from_value::<Channel>(value) {
                         channels.write().insert(channel.id, channel);
@@ -313,42 +332,70 @@ pub fn ServerView(
     });
     use_future({
         let session = session.clone();
+        let notification_scope = notification_scope.clone();
         move || {
             let session = session.clone();
+            let notification_scope = notification_scope.clone();
             async move {
-                if !dms_enabled {
-                    return;
-                }
-                let (Ok(updates), Ok(messages)) =
-                    (session.on_direct_message(), session.on_new_message())
-                else {
+                let Ok(messages) = session.on_new_message() else {
                     return;
                 };
-                let updates = updates.map(|value| (true, value));
-                let messages = messages.map(|value| (false, value));
-                let mut events = futures::stream::select(updates, messages);
-                while let Some((is_update, Ok(value))) = events.next().await {
+                let mut events = messages.map(|value| (false, value)).boxed_local();
+                if dms_enabled && let Ok(updates) = session.on_direct_message() {
+                    events = futures::stream::select(events, updates.map(|value| (true, value)))
+                        .boxed_local();
+                }
+                let mut alerts = notifications::DesktopAlerts::default();
+                // Separate subscriptions can deliver the first DM before its conversation.
+                let mut pending = BTreeMap::<i64, i64>::new();
+                while let Some((is_update, result)) = events.next().await {
+                    let Ok(value) = result else { continue };
                     if is_update {
-                        if let Ok(conversation) = serde_json::from_value::<DirectMessage>(value) {
-                            conversations
-                                .write()
-                                .insert(conversation.channel_id, conversation);
+                        let Ok(mut dm) = serde_json::from_value::<DirectMessage>(value) else {
+                            continue;
+                        };
+                        if let Some(received_at) = pending.remove(&dm.channel_id) {
+                            dm.last_message_at = dm.last_message_at.max(received_at);
+                            alerts.direct_message(preferences, &notification_scope, dm.user_id);
                         }
-                    } else if let Ok(message) = serde_json::from_value::<Message>(value) {
-                        let advances = conversations
-                            .peek()
-                            .get(&message.channel_id)
-                            .is_some_and(|dm| message.created_at > dm.last_message_at);
-                        #[cfg(all(feature = "native", any(target_os = "linux", windows)))]
-                        if advances && message.user_id != own_id {
-                            crate::tray::notify_direct_message();
+                        if let Some(previous) = conversations.peek().get(&dm.channel_id) {
+                            dm.last_message_at = dm.last_message_at.max(previous.last_message_at);
                         }
-                        if advances
-                            && let Some(conversation) =
-                                conversations.write().get_mut(&message.channel_id)
-                        {
-                            conversation.last_message_at = message.created_at;
+                        conversations.write().insert(dm.channel_id, dm);
+                        continue;
+                    }
+
+                    let Ok(message) = serde_json::from_value::<Message>(value) else {
+                        continue;
+                    };
+                    if message.parent_message_id.is_some() {
+                        continue;
+                    }
+                    let id = message.channel_id;
+                    let incoming = message.user_id != own_id;
+                    let dm_user = conversations.peek().get(&id).map(|dm| dm.user_id);
+                    let channel_is_dm = channels.peek().get(&id).map(|channel| channel.is_dm);
+                    if incoming && (dms_enabled || channel_is_dm != Some(true)) {
+                        let mut counts = unread.write();
+                        let count = counts.entry(id).or_default();
+                        *count = count.saturating_add(1);
+                    }
+                    if !dms_enabled {
+                        continue;
+                    }
+                    if let Some(user_id) = dm_user {
+                        if let Some(dm) = conversations.write().get_mut(&id) {
+                            dm.last_message_at = dm.last_message_at.max(message.created_at);
                         }
+                        if incoming {
+                            alerts.direct_message(preferences, &notification_scope, user_id);
+                        }
+                    } else if incoming && channel_is_dm != Some(false) {
+                        if pending.len() >= 32 && !pending.contains_key(&id) {
+                            pending.pop_first();
+                        }
+                        let latest = pending.entry(id).or_default();
+                        *latest = (*latest).max(message.created_at);
                     }
                 }
             }
@@ -606,10 +653,12 @@ pub fn ServerView(
 
     let session = connection.session.clone();
     let leave_for_join = leave.clone();
+    let scope_for_join = notification_scope.clone();
 
     let join = move |channel_id: i64, state: JoinState| {
         let session = session.clone();
         let leave = leave_for_join.clone();
+        let scope = scope_for_join.clone();
 
         async move {
             if *busy.peek() || *current_channel.peek() == Some(channel_id) {
@@ -640,6 +689,7 @@ pub fn ServerView(
                 own_user_id: Some(own_id),
                 input_device: preferences.peek().input_device.clone(),
                 output_device: preferences.peek().output_device.clone(),
+                member_volumes: preferences.peek().member_gains(&scope),
             };
 
             // a dropped connection or transport can recover on its own; a refusal or a
@@ -791,7 +841,7 @@ pub fn ServerView(
                 height: settings.height,
                 fps: settings.fps,
                 codec: Some(SCREEN_SHARE_CODEC.into()),
-                max_bitrate_bps: Some(u64::from(settings.bitrate_kbps) * 1000),
+                max_bitrate_bps: Some(u64::from(settings.effective_bitrate_kbps()) * 1000),
                 encoder: VideoEncoder::Auto,
                 device: source,
             };
@@ -964,6 +1014,20 @@ pub fn ServerView(
         .cloned()
         .collect::<Vec<_>>();
     dm_list.sort_by_key(|dm| std::cmp::Reverse((dm.last_message_at, dm.channel_id)));
+    let focused_chat = window_focused().then(&*active_chat).flatten();
+    let unread_count = |id| {
+        if focused_chat == Some(id) {
+            0
+        } else {
+            unread.read().get(&id).copied().unwrap_or_default()
+        }
+    };
+    let is_muted = |conversation| {
+        preferences
+            .read()
+            .notifications
+            .is_muted(&notification_scope, conversation)
+    };
 
     rsx! {
         div { class: "workspace",
@@ -1047,7 +1111,11 @@ pub fn ServerView(
                                     aria_current: if view() == View::Text(channel.id) { "page" } else { "false" },
                                     onclick: move |_| view.set(View::Text(channel.id)),
                                     Svg { icon: Icon::Hash }
-                                    span { "{channel.name}" }
+                                    span { class: "member-name", "{channel.name}" }
+                                    ChatIndicator {
+                                        count: unread_count(channel.id),
+                                        muted: is_muted(Conversation::Channel(channel.id)),
+                                    }
                                 }
                             }
                         }
@@ -1075,6 +1143,10 @@ pub fn ServerView(
                                                 size: "tiny",
                                             }
                                             span { class: "member-name", title: "{name}", "{name}" }
+                                            ChatIndicator {
+                                                count: unread_count(dm.channel_id),
+                                                muted: is_muted(Conversation::DirectMessage(dm.user_id)),
+                                            }
                                         }
                                     }
                                 }
@@ -1110,6 +1182,16 @@ pub fn ServerView(
                                         li {
                                             key: "{user_id}",
                                             class: if speaking.read().contains(&user_id) && !state.mic_muted { "member speaking" } else { "member" },
+                                            onmousedown: move |event| {
+                                                if user_id != own_id {
+                                                    crate::voice::open_volume_menu(&event, user_id, &name_of(user_id));
+                                                }
+                                            },
+                                            oncontextmenu: move |event| {
+                                                if user_id != own_id {
+                                                    event.prevent_default();
+                                                }
+                                            },
                                             crate::voice::Avatar {
                                                 user_id,
                                                 name: name_of(user_id),
@@ -1210,6 +1292,7 @@ pub fn ServerView(
                             categories,
                             page,
                             voice,
+                            devices,
                             on_page: move |page| view.set(View::Settings(page)),
                             branding: branding.read().clone(),
                             on_edit_branding: move |_| branding_open.set(true),
@@ -1229,6 +1312,7 @@ pub fn ServerView(
                             header { class: "toolbar",
                                 Svg { icon: Icon::Hash, size: 22 }
                                 h1 { "{channel_name(channel_id)}" }
+                                MuteChat { scope: notification_scope.clone(), conversation: Conversation::Channel(channel_id) }
                             }
                             crate::chat::Chat {
                                 connection: connection.clone(),
@@ -1242,6 +1326,7 @@ pub fn ServerView(
                         div { key: "dm-{channel_id}", class: "pane",
                             header { class: "toolbar",
                                 h1 { {member_name(user_id)} }
+                                MuteChat { scope: notification_scope.clone(), conversation: Conversation::DirectMessage(user_id) }
                             }
                             crate::chat::Chat {
                                 connection: connection.clone(),
@@ -1401,6 +1486,15 @@ pub fn ServerView(
                     show_members.set(false);
                     open_dm(user_id);
                 },
+            }
+            if let Some(target) = volume_menu() {
+                crate::voice::MemberVolumeMenu {
+                    key: "{target.user_id}",
+                    target,
+                    scope: notification_scope.clone(),
+                    voice,
+                    on_close: move |_| volume_menu.set(None),
+                }
             }
             if branding_open() {
                 crate::brand::BrandingDialog {
@@ -1681,14 +1775,11 @@ fn EditDisplayName(
 /// a dialog over the workspace; Escape or the close button dismisses it
 #[component]
 pub(crate) fn Modal(title: &'static str, on_close: EventHandler<()>, children: Element) -> Element {
+    crate::escape::use_escape(on_close);
+
     rsx! {
         div {
             class: "backdrop",
-            onkeydown: move |event| {
-                if event.key() == Key::Escape {
-                    on_close.call(());
-                }
-            },
             div { class: "dialog", role: "dialog", aria_modal: "true", aria_label: title,
                 div { class: "dialog-header",
                     h2 { "{title}" }
@@ -1717,6 +1808,18 @@ fn ShareDialog(
     let mut chosen = use_signal(|| settings);
     let source = use_signal(|| None::<String>);
     let mut choose_first = use_signal(|| false);
+    let share = chosen();
+    let auto_bitrate_mbps = f64::from(share.automatic_bitrate_kbps()) / 1000.0;
+    let mut bitrate_choices = vec![(
+        "auto".to_owned(),
+        format!("Auto · up to {auto_bitrate_mbps} Mb/s"),
+    )];
+    bitrate_choices.extend(ScreenShareSettings::BITRATES_KBPS.map(|kbps| {
+        (
+            kbps.to_string(),
+            format!("Up to {} Mb/s", f64::from(kbps) / 1000.0),
+        )
+    }));
     let picker_note = if cfg!(target_arch = "wasm32") {
         "Your browser asks which screen, window or tab to share next."
     } else {
@@ -1751,13 +1854,16 @@ fn ShareDialog(
                 },
             }
             SettingPicker {
-                label: "Quality",
-                current: chosen().bitrate_kbps.to_string(),
-                choices: ScreenShareSettings::BITRATES_KBPS.into_iter()
-                    .map(|kbps| (kbps.to_string(), format!("Up to {} Mb/s", f64::from(kbps) / 1000.0))).collect::<Vec<_>>(),
+                label: "Bitrate",
+                current: if share.automatic_bitrate { "auto".to_owned() } else { share.bitrate_kbps.to_string() },
+                choices: bitrate_choices,
                 on_change: move |value: String| {
-                    if let Ok(kbps) = value.parse() {
-                        chosen.write().bitrate_kbps = kbps;
+                    if value == "auto" {
+                        chosen.write().automatic_bitrate = true;
+                    } else if let Ok(kbps) = value.parse() {
+                        let mut settings = chosen.write();
+                        settings.bitrate_kbps = kbps;
+                        settings.automatic_bitrate = false;
                     }
                 },
             }
@@ -1883,7 +1989,7 @@ fn SharePicker(mut source: Signal<Option<String>>) -> Element {
 /// a choice of microphone or speakers, with the system default first. `None` while the
 /// list is loading or could not be read, which leaves the default
 #[component]
-fn DevicePicker(
+pub(crate) fn DevicePicker(
     label: &'static str,
     devices: Option<Vec<AudioDevice>>,
     selected: Option<String>,
@@ -2025,6 +2131,7 @@ fn ClaimServer(
                     autocomplete: "off",
                     disabled: pending().then_some(true),
                     oninput: move |event| token.set(event.value()),
+                    onkeydown: crate::login::block_password_copy,
                 }
             }
             if let Some(message) = error() {

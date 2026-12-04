@@ -299,6 +299,19 @@ impl Session {
         self.client.subscribe("dms.onConversationUpdate", NO_INPUT)
     }
 
+    pub fn on_read_state_updated(&self) -> Result<Subscription, Error> {
+        self.client
+            .subscribe("channels.onReadStateUpdate", NO_INPUT)
+    }
+
+    pub async fn mark_channel_read(&self, channel_id: i64) -> Result<(), Error> {
+        self.mutation_without_output(
+            "channels.markAsRead",
+            Some(json!({ "channelId": channel_id })),
+        )
+        .await
+    }
+
     pub async fn member_presence(
         &self,
         had_input: bool,
@@ -420,6 +433,14 @@ impl Session {
 
     pub async fn reaction_emojis(&self) -> Result<Vec<EmojiDetails>, Error> {
         self.client.query("emojis.getForReactions", NO_INPUT).await
+    }
+
+    pub async fn edit_message(&self, message_id: i64, content: &str) -> Result<(), Error> {
+        self.mutation_without_output(
+            "messages.edit",
+            Some(json!({ "messageId": message_id, "content": content })),
+        )
+        .await
     }
 
     pub async fn delete_message(&self, id: i64) -> Result<(), Error> {

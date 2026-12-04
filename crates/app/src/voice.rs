@@ -208,7 +208,23 @@ fn VoiceUserCard(participant: Participant) -> Element {
     };
 
     rsx! {
-        li { class, style, aria_label: if speaking { "{name}, speaking" } else { "{name}" },
+        li {
+            class,
+            style,
+            aria_label: if speaking { "{name}, speaking" } else { "{name}" },
+            onmousedown: {
+                let name = name.clone();
+                move |event: MouseEvent| {
+                    if !own {
+                        open_volume_menu(&event, user_id, &name);
+                    }
+                }
+            },
+            oncontextmenu: move |event| {
+                if !own {
+                    event.prevent_default();
+                }
+            },
             Avatar { user_id, name: name.clone(), url: avatar_url, size: "large" }
             span { class: "tile-name",
                 span { class: "tile-name-text", title: "{name}", "{name}" }
@@ -242,6 +258,155 @@ fn VoiceUserCard(participant: Participant) -> Element {
                         Svg { icon: Icon::Camera, size: 14 }
                         "Camera"
                     }
+                }
+            }
+        }
+    }
+}
+
+/// whose volume menu is open, and where the right click was
+#[derive(Clone, Debug, PartialEq)]
+pub struct VolumeTarget {
+    pub user_id: i64,
+    pub name: String,
+    pub x: f64,
+    pub y: f64,
+}
+
+/// the open member volume menu, provided by the server view
+#[derive(Clone, Copy)]
+pub struct VolumeMenu(pub Signal<Option<VolumeTarget>>);
+
+/// opens `user_id`'s volume menu on a right click (`onmousedown`). Blitz sends no
+/// `contextmenu` event, so the secondary button is read from the press itself
+pub fn open_volume_menu(event: &MouseEvent, user_id: i64, name: &str) {
+    use dioxus::html::input_data::MouseButton;
+
+    if event.trigger_button() != Some(MouseButton::Secondary) {
+        return;
+    }
+    let Some(VolumeMenu(mut menu)) = try_consume_context::<VolumeMenu>() else {
+        return;
+    };
+    let point = event.client_coordinates();
+
+    menu.set(Some(VolumeTarget {
+        user_id,
+        name: name.to_owned(),
+        x: point.x,
+        y: point.y,
+    }));
+}
+
+/// the right-click menu with a member's voice volume: a step slider from silent to the
+/// platform's most (200 % on the desktop, 100 % in a browser), saved on this device for
+/// this server and applied at once when in voice
+#[component]
+pub fn MemberVolumeMenu(
+    target: VolumeTarget,
+    scope: String,
+    voice: Signal<Option<std::rc::Rc<voice_engine::Voice>>>,
+    on_close: EventHandler<()>,
+) -> Element {
+    use dioxus::html::input_data::MouseButton;
+
+    const STEP: u16 = 10;
+    crate::escape::use_escape(on_close);
+    let mut preferences = use_context::<Signal<crate::prefs::Preferences>>();
+    let max = crate::prefs::max_member_volume();
+    let user_id = target.user_id;
+    let percent = preferences.read().member_volume(&scope, user_id);
+    let selected = (percent + STEP / 2) / STEP * STEP;
+
+    let set_volume = use_callback({
+        let scope = scope.clone();
+        move |percent: u16| {
+            let percent = percent.min(max);
+            if preferences.peek().member_volume(&scope, user_id) == percent {
+                return;
+            }
+            let mut current = preferences.write();
+            current.set_member_volume(&scope, user_id, percent);
+            current.save();
+            drop(current);
+
+            if let Some(joined) = voice.peek().clone() {
+                spawn(async move {
+                    joined
+                        .set_member_volume(user_id, f32::from(percent) / 100.0)
+                        .await;
+                });
+            }
+        }
+    });
+
+    let name = target.name.clone();
+    // the menu opens at the click, nudged left and up near the window's far edges
+    let style = format!(
+        "left: max(8px, min({}px, calc(100vw - 268px))); top: max(8px, min({}px, calc(100vh - 150px)));",
+        target.x, target.y
+    );
+
+    rsx! {
+        div {
+            class: "menu-backdrop",
+            onmousedown: move |_| on_close.call(()),
+            oncontextmenu: move |event| event.prevent_default(),
+        }
+        div {
+            class: "context-menu",
+            role: "dialog",
+            aria_label: "Volume for {name}",
+            style,
+            oncontextmenu: move |event| event.prevent_default(),
+            div { class: "gate-labels",
+                strong { class: "context-menu-title", title: "{name}", "{name}" }
+                span { "{percent}%" }
+            }
+            div {
+                class: "gate-slider",
+                role: "slider",
+                tabindex: "0",
+                aria_label: "Volume for {name}",
+                aria_valuemin: "0",
+                aria_valuemax: "{max}",
+                aria_valuenow: "{percent}",
+                aria_valuetext: "{percent} percent",
+                onkeydown: move |event| {
+                    let value = match event.key() {
+                        Key::ArrowLeft | Key::ArrowDown => percent.saturating_sub(STEP),
+                        Key::ArrowRight | Key::ArrowUp => percent + STEP,
+                        Key::Home => 0,
+                        Key::End => max,
+                        _ => return,
+                    };
+                    event.prevent_default();
+                    set_volume.call(value);
+                },
+                for step in (0..=max).step_by(usize::from(STEP)) {
+                    span {
+                        key: "{step}",
+                        class: if step == selected { "gate-step selected" } else { "gate-step" },
+                        "data-level": step > 0 && step <= percent,
+                        onclick: move |_| set_volume.call(step),
+                        onmousemove: move |event| {
+                            if event.held_buttons().contains(MouseButton::Primary) {
+                                set_volume.call(step);
+                            }
+                        },
+                    }
+                }
+            }
+            div { class: "gate-labels secondary",
+                span { "0%" }
+                span { "{max}%" }
+            }
+            div { class: "settings-actions",
+                button {
+                    class: "quiet",
+                    disabled: percent == 100,
+                    onclick: move |_| set_volume.call(100),
+                    "Reset to 100%"
                 }
             }
         }

@@ -44,6 +44,6 @@ The command checks that the backup can be read before it deletes anything. After
 
 ## Unraid
 
-On Unraid, use the [Accordance template](https://github.com/Zazen9/accordance-rs/blob/main/templates/accordance.xml). Keep the same appdata and storage mappings when replacing the container.
+On Unraid, use the [Accordance template](https://github.com/Zazen9/Accordance/blob/main/templates/accordance.xml). Keep the same appdata and storage mappings when replacing the container.
 
 To back up on Unraid, stop the container and copy both the Appdata and Storage folders. To restore, stop it and put both copies back.

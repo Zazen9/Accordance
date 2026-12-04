@@ -24,6 +24,8 @@ tracing = "0.1"
 
 # native only
 libwebrtc = "0.4.2"
+# RNNoise microphone noise cancellation, without its command-line tool's dependencies
+nnnoiseless = { version = "0.5.2", default-features = false }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 # system certificates first (self-hosted authorities, as reqwest's HTTPS uses), with
 # the bundled Mozilla list for systems whose store is empty
@@ -42,6 +44,8 @@ web-sys = "0.3"
 # PATCHED.md). Remove when upstream does
 [patch.crates-io]
 blitz-paint = { path = "vendor/blitz-paint" }
+# Size the chat textarea from its wrapped native editor layout.
+blitz-dom = { path = "vendor/blitz-dom" }
 # vendor/blitz-shell lets the app see window events (remembering size and maximized)
 blitz-shell = { path = "vendor/blitz-shell" }
 # Expose WebRTC microphone processing on the existing native audio device path.

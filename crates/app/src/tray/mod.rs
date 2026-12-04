@@ -17,15 +17,7 @@ pub use platform::{minimize_on_close, start};
 
 /// whether the tray shows the icon; without it a hidden window could not come back
 static REGISTERED: AtomicBool = AtomicBool::new(false);
-static FOCUSED: AtomicBool = AtomicBool::new(true);
-
-pub fn set_focused(focused: bool) {
-    FOCUSED.store(focused, Ordering::Relaxed);
-}
-
-fn is_focused() -> bool {
-    FOCUSED.load(Ordering::Relaxed)
-}
+use crate::notifications::{is_focused, set_focused};
 
 pub fn notify_direct_message() {
     if !is_focused() {

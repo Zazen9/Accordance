@@ -30,6 +30,7 @@ pub enum SettingsPage {
     Profile,
     Appearance,
     Audio,
+    Notifications,
     About,
     Overview,
     Channels,
@@ -46,6 +47,7 @@ impl SettingsPage {
             SettingsPage::Profile => "Profile",
             SettingsPage::Appearance => "Appearance",
             SettingsPage::Audio => "Audio",
+            SettingsPage::Notifications => "Notifications",
             SettingsPage::About => "About",
             SettingsPage::Overview => "Overview",
             SettingsPage::Channels => "Channels",
@@ -62,6 +64,7 @@ impl SettingsPage {
             SettingsPage::Profile => Icon::Users,
             SettingsPage::Appearance => Icon::Palette,
             SettingsPage::Audio => Icon::Mic,
+            SettingsPage::Notifications => Icon::Bell,
             SettingsPage::About => Icon::Overview,
             SettingsPage::Overview => Icon::Overview,
             SettingsPage::Channels => Icon::Hash,
@@ -79,6 +82,7 @@ impl SettingsPage {
             SettingsPage::Profile
             | SettingsPage::Appearance
             | SettingsPage::Audio
+            | SettingsPage::Notifications
             | SettingsPage::About => None,
             SettingsPage::Overview => Some("MANAGE_SETTINGS"),
             SettingsPage::Channels => Some("MANAGE_CHANNELS"),
@@ -124,12 +128,15 @@ pub fn SettingsView(
     categories: Categories,
     page: SettingsPage,
     voice: Signal<Option<Rc<voice_engine::Voice>>>,
+    /// the microphones and speakers, as the voice controls list them
+    devices: Resource<voice_engine::Result<voice_engine::AudioDevices>>,
     on_page: EventHandler<SettingsPage>,
     branding: Branding,
     on_edit_branding: EventHandler<()>,
     on_edit_profile: EventHandler<()>,
     on_close: EventHandler<()>,
 ) -> Element {
+    crate::escape::use_escape(on_close);
     let pages = available_pages(&connection);
     // personal pages need no permission
     let page = if pages.contains(&page) || page.permission().is_none() {
@@ -174,6 +181,13 @@ pub fn SettingsView(
                     span { "Audio" }
                 }
                 button {
+                    class: if page == SettingsPage::Notifications { "row selected" } else { "row" },
+                    aria_current: if page == SettingsPage::Notifications { "page" } else { "false" },
+                    onclick: move |_| on_page.call(SettingsPage::Notifications),
+                    Svg { icon: Icon::Bell }
+                    span { "Notifications" }
+                }
+                button {
                     class: if page == SettingsPage::About { "row selected" } else { "row" },
                     aria_current: if page == SettingsPage::About { "page" } else { "false" },
                     onclick: move |_| on_page.call(SettingsPage::About),
@@ -200,7 +214,8 @@ pub fn SettingsView(
                         ProfilePage { connection: connection.clone(), members, on_edit_profile }
                     },
                     SettingsPage::Appearance => rsx! { crate::appearance::AppearancePage {} },
-                    SettingsPage::Audio => rsx! { AudioPage { voice } },
+                    SettingsPage::Audio => rsx! { AudioPage { voice, devices } },
+                    SettingsPage::Notifications => rsx! { NotificationsPage {} },
                     SettingsPage::About => rsx! { AboutPage { connection: connection.clone() } },
                     SettingsPage::Overview => rsx! {
                         OverviewPage { connection: connection.clone(), branding, on_edit_branding }
@@ -229,6 +244,42 @@ pub fn SettingsView(
                     },
                 }
             }
+        }
+    }
+}
+
+#[component]
+fn NotificationsPage() -> Element {
+    use crate::{notifications::NotificationPreferences, prefs::Preferences};
+
+    let mut preferences = use_context::<Signal<Preferences>>();
+    let current = preferences.read().notifications.cooldown_minutes;
+    let choices = NotificationPreferences::COOLDOWN_CHOICES.map(|minutes| {
+        let label = if minutes == 0 {
+            "Off".to_owned()
+        } else {
+            format!("{minutes} minutes")
+        };
+        (minutes.to_string(), label)
+    });
+    rsx! {
+        header { class: "settings-header", h2 { "Notifications" } }
+        section { class: "settings-card",
+            if cfg!(all(feature = "native", any(target_os = "linux", windows))) {
+                SettingPicker {
+                    label: "Notification cooldown",
+                    current: current.to_string(),
+                    choices: choices.to_vec(),
+                    on_change: move |value: String| {
+                        if let Ok(minutes) = value.parse() {
+                            preferences.write().notifications.cooldown_minutes = minutes;
+                            preferences().save();
+                        }
+                    },
+                }
+                p { class: "secondary", "Minimum time between desktop alerts. Unread counts still update as messages arrive." }
+            }
+            p { class: "secondary", "Use the bell in a chat header to mute or unmute that conversation." }
         }
     }
 }
@@ -315,6 +366,10 @@ fn UpdateSettings() -> Element {
         Status::Idle => String::new(),
         Status::Checking => "Checking…".into(),
         Status::UpToDate => "Accordance is up to date.".into(),
+        Status::Available(release) if release.awaiting_files() => format!(
+            "Accordance {} is out, but its files for this computer are still uploading: check again in a few minutes.",
+            release.version
+        ),
         Status::Available(release) => format!("Accordance {} is available.", release.version),
         Status::Downloading {
             release,
@@ -407,14 +462,23 @@ fn UpdateSettings() -> Element {
 }
 
 #[component]
-fn AudioPage(voice: Signal<Option<Rc<voice_engine::Voice>>>) -> Element {
+fn AudioPage(
+    voice: Signal<Option<Rc<voice_engine::Voice>>>,
+    devices: Resource<voice_engine::Result<voice_engine::AudioDevices>>,
+) -> Element {
     let mut preferences = use_context::<Signal<crate::prefs::Preferences>>();
+    let found = devices
+        .read()
+        .as_ref()
+        .and_then(|found| found.as_ref().ok())
+        .cloned();
+    let joined = voice.read().is_some();
     let microphone = preferences.read().microphone;
     let supported = voice_engine::microphone_controls();
     let isolation_help = if cfg!(target_arch = "wasm32") {
         "Uses your browser’s voice isolation or background-noise suppression."
     } else {
-        "Uses WebRTC noise suppression to reduce background sounds."
+        "Removes background noise such as keyboards, fans and traffic (RNNoise). Voices near your microphone still come through."
     };
 
     rsx! {
@@ -423,7 +487,40 @@ fn AudioPage(voice: Signal<Option<Rc<voice_engine::Voice>>>) -> Element {
             if cfg!(target_arch = "wasm32") {
                 p { class: "secondary", "Saved in this browser. Echo cancellation and voice isolation apply the next time you join voice." }
             } else {
-                p { class: "secondary", "Saved on this device. Echo cancellation and voice isolation apply the next time you join voice." }
+                p { class: "secondary", "Saved on this device. Echo cancellation applies the next time you join voice; the others at once." }
+            }
+            div { class: "settings-card",
+                h3 { class: "card-title", "Devices" }
+                p { class: "secondary card-body",
+                    if joined { "Changes apply the next time you join voice." } else { "Used when you join a voice channel." }
+                }
+                div { class: "card-body",
+                    crate::server::DevicePicker {
+                        label: "Microphone",
+                        devices: found.as_ref().map(|found| found.inputs.clone()),
+                        selected: preferences.read().input_device.clone(),
+                        disabled: false,
+                        on_change: move |id| {
+                            let mut current = preferences.write();
+                            current.input_device = id;
+                            current.save();
+                        },
+                    }
+                    crate::server::DevicePicker {
+                        label: "Speakers",
+                        devices: found.as_ref().map(|found| found.outputs.clone()),
+                        selected: preferences.read().output_device.clone(),
+                        disabled: false,
+                        on_change: move |id| {
+                            let mut current = preferences.write();
+                            current.output_device = id;
+                            current.save();
+                        },
+                    }
+                }
+                div { class: "card-body settings-actions",
+                    button { class: "quiet", onclick: move |_| devices.restart(), "Refresh devices" }
+                }
             }
             div { class: "settings-card switch-list",
                 Switch {
@@ -457,7 +554,7 @@ fn AudioPage(voice: Signal<Option<Rc<voice_engine::Voice>>>) -> Element {
                     },
                 }
                 Switch {
-                    label: "Voice isolation",
+                    label: "Noise cancellation",
                     help: isolation_help,
                     checked: microphone.voice_isolation,
                     supported: supported.voice_isolation,
@@ -465,6 +562,13 @@ fn AudioPage(voice: Signal<Option<Rc<voice_engine::Voice>>>) -> Element {
                         let mut current = preferences.write();
                         current.microphone.voice_isolation = checked;
                         current.save();
+                        let settings = current.microphone;
+                        drop(current);
+                        // RNNoise follows at once on the desktop; the browser's own
+                        // suppression waits for the next join
+                        if let Some(voice) = voice.peek().as_ref() {
+                            voice.set_microphone_gate(settings);
+                        }
                     },
                 }
             }

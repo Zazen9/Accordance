@@ -79,6 +79,17 @@ void AudioTrack::remove_sink(
   sinks_.erase(std::remove(sinks_.begin(), sinks_.end(), sink), sinks_.end());
 }
 
+void AudioTrack::set_volume(double volume) const {
+  webrtc::scoped_refptr<webrtc::AudioSourceInterface> source(
+      track()->GetSource());
+  if (!source) {
+    return;
+  }
+  volume = std::clamp(volume, 0.0, 10.0);
+  rtc_runtime_->signaling_thread()->PostTask(
+      [source = std::move(source), volume] { source->SetVolume(volume); });
+}
+
 NativeAudioSink::NativeAudioSink(rust::Box<AudioSinkWrapper> observer,
                                  int sample_rate,
                                  int num_channels)

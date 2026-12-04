@@ -149,6 +149,7 @@ only work on the server's own machine.
   both volumes before every update.
 - [nginx and other reverse proxy setups](docs/REVERSE_PROXY.md)
 - [Unraid template](templates/accordance.xml)
+- [TrueNAS SCALE Custom App](docs/TRUENAS.md)
 - [Configuration reference](website/docs/setup/config.md)
 
 ## Building from source

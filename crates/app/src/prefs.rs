@@ -5,6 +5,7 @@
 //! defaults, and a failed save only logs, so preferences can never stop the app.
 
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -18,6 +19,10 @@ pub struct Preferences {
     pub chat_font: ChatFont,
     pub chat_text_size: ChatTextSize,
     pub updates: UpdatePreferences,
+    pub notifications: crate::notifications::NotificationPreferences,
+    /// members' voice volumes in percent (100 unchanged; absent is 100), by
+    /// `notifications::scope` (server and own account) and member user id
+    pub member_volumes: BTreeMap<String, BTreeMap<i64, u16>>,
 }
 
 /// how the desktop app looks for new releases (`update.rs`)
@@ -196,14 +201,15 @@ impl Theme {
     }
 }
 
-/// what a screen share asks for; the defaults are the React client's (1080p, 30 fps,
-/// `DEFAULT_BITRATE` 6000 kb/s)
+/// Screen share settings, defaulting to 1080p30 and automatic bitrate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ScreenShareSettings {
     /// 720, 1080 or 1440 lines, 16:9
     pub height: u32,
     pub fps: u32,
+    pub automatic_bitrate: bool,
+    /// The last manual bitrate, kept when switching back to Auto.
     pub bitrate_kbps: u32,
     /// share the computer's sound too
     pub audio: bool,
@@ -214,6 +220,7 @@ impl Default for ScreenShareSettings {
         Self {
             height: 1080,
             fps: 30,
+            automatic_bitrate: true,
             bitrate_kbps: 6000,
             audio: false,
         }
@@ -225,6 +232,22 @@ impl ScreenShareSettings {
     pub const FRAME_RATES: [u32; 2] = [30, 60];
     pub const BITRATES_KBPS: [u32; 4] = [2500, 6000, 10000, 16000];
 
+    pub fn automatic_bitrate_kbps(&self) -> u32 {
+        // The resolutions are all 16:9, so pixel throughput scales with height² × fps.
+        // Keep the established 6 Mb/s ceiling at 1080p30 and round to 0.5 Mb/s.
+        let height_scale = f64::from(self.height) / 1080.0;
+        let rate = 6000.0 * height_scale.powi(2) * (f64::from(self.fps) / 30.0);
+        ((rate / 500.0).round() * 500.0).clamp(2500.0, 16000.0) as u32
+    }
+
+    pub fn effective_bitrate_kbps(&self) -> u32 {
+        if self.automatic_bitrate {
+            self.automatic_bitrate_kbps()
+        } else {
+            self.bitrate_kbps
+        }
+    }
+
     /// the 16:9 width for the chosen height
     pub fn width(&self) -> u32 {
         self.height * 16 / 9
@@ -232,6 +255,46 @@ impl ScreenShareSettings {
 }
 
 impl Preferences {
+    /// a member's voice volume in percent, within what this platform plays
+    pub fn member_volume(&self, scope: &str, user_id: i64) -> u16 {
+        let percent = self
+            .member_volumes
+            .get(scope)
+            .and_then(|volumes| volumes.get(&user_id))
+            .copied()
+            .unwrap_or(100);
+        percent.min(max_member_volume())
+    }
+
+    /// keeps a member's voice volume; 100 forgets it
+    pub fn set_member_volume(&mut self, scope: &str, user_id: i64, percent: u16) {
+        let percent = percent.min(max_member_volume());
+
+        if percent == 100 {
+            if let Some(volumes) = self.member_volumes.get_mut(scope) {
+                volumes.remove(&user_id);
+                if volumes.is_empty() {
+                    self.member_volumes.remove(scope);
+                }
+            }
+        } else {
+            self.member_volumes
+                .entry(scope.to_owned())
+                .or_default()
+                .insert(user_id, percent);
+        }
+    }
+
+    /// the volumes for joining voice, as the engine's gains
+    pub fn member_gains(&self, scope: &str) -> HashMap<i64, f32> {
+        self.member_volumes
+            .get(scope)
+            .into_iter()
+            .flatten()
+            .map(|(&user_id, &percent)| (user_id, f32::from(percent) / 100.0))
+            .collect()
+    }
+
     pub fn chat_style(&self) -> String {
         format!(
             "--chat-font: {}; --chat-size: {};",
@@ -314,9 +377,37 @@ mod store {
     }
 }
 
+/// the loudest member volume this platform plays, in percent
+pub fn max_member_volume() -> u16 {
+    (voice_engine::MAX_MEMBER_VOLUME * 100.0).round() as u16
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn share_bitrate_defaults_to_auto_and_preserves_the_manual_value() {
+        for (height, fps, expected) in [
+            (720, 30, 2500),
+            (720, 60, 5500),
+            (1080, 30, 6000),
+            (1080, 60, 12000),
+            (1440, 30, 10500),
+            (1440, 60, 16000),
+        ] {
+            let settings = ScreenShareSettings {
+                height,
+                fps,
+                ..Default::default()
+            };
+            assert_eq!(settings.effective_bitrate_kbps(), expected);
+        }
+        let mut settings = Preferences::from_json(r#"{"screen":{"bitrateKbps":10000}}"#).screen;
+        assert_eq!(settings.effective_bitrate_kbps(), 6000);
+        settings.automatic_bitrate = false;
+        assert_eq!(settings.effective_bitrate_kbps(), 10000);
+    }
 
     /// the `--accent` of the `nth` rule whose selector list contains `selector`
     fn css_accent(selector: &str, nth: usize) -> [u8; 3] {
@@ -354,6 +445,29 @@ mod tests {
                 assert_eq!(theme.accent(false), theme.accent(true), "{theme:?}");
             }
         }
+    }
+
+    #[test]
+    fn member_volumes_are_kept_per_server_and_100_is_forgotten() {
+        let mut preferences = Preferences::default();
+        let max = max_member_volume();
+
+        preferences.set_member_volume("a/1", 7, 50);
+        preferences.set_member_volume("a/1", 8, 1000);
+        assert_eq!(preferences.member_volume("a/1", 7), 50);
+        assert_eq!(preferences.member_volume("a/1", 8), max);
+        assert_eq!(preferences.member_volume("b/1", 7), 100);
+        assert_eq!(preferences.member_gains("a/1").get(&7), Some(&0.5));
+
+        preferences.set_member_volume("a/1", 7, 100);
+        preferences.set_member_volume("a/1", 8, 100);
+        assert!(preferences.member_volumes.is_empty());
+
+        // saved volumes read back through JSON, whose map keys are strings
+        preferences.set_member_volume("a/1", 7, 0);
+        let text = serde_json::to_string(&preferences).unwrap();
+        let read: Preferences = serde_json::from_str(&text).unwrap();
+        assert_eq!(read.member_volume("a/1", 7), 0);
     }
 
     #[test]

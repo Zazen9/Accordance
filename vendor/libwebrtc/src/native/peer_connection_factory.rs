@@ -104,14 +104,25 @@ impl PeerConnectionFactory {
         Self { sys_handle }
     }
 
-    pub fn with_microphone(echo_cancellation: bool, noise_suppression: bool, gate_power: f32) -> Self {
+    pub fn with_microphone(
+        echo_cancellation: bool,
+        noise_suppression: bool,
+        gate_power: f32,
+        denoiser: impl FnMut(usize, &mut [f32]) + Send + 'static,
+    ) -> Self {
         ensure_log_sink();
         let sys_handle = sys_pcf::ffi::create_peer_connection_factory_with_microphone(
             echo_cancellation,
             noise_suppression,
             gate_power,
+            Box::new(sys_pcf::MicrophoneDenoiser::new(denoiser)),
         );
         Self { sys_handle }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn set_microphone_denoise(&self, enabled: bool) {
+        self.sys_handle.set_microphone_denoise(enabled);
     }
 
     #[cfg(not(target_arch = "wasm32"))]

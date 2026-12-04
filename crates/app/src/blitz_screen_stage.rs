@@ -232,6 +232,9 @@ fn ScreenPicture(
     let mut last_click = use_signal(|| None::<Instant>);
     let surface = use_context::<ScreenSurface>();
     let mut redraw = use_signal(|| 0u64);
+    // the received frame's width and height: the canvas takes its shape, so a share
+    // is not drawn inside a wider box with black either side
+    let mut shape = use_signal(|| None::<(u32, u32)>);
     let mut presenter = use_signal(|| user_id);
     use_effect(use_reactive!(|user_id| presenter.set(user_id)));
 
@@ -279,6 +282,13 @@ fn ScreenPicture(
                         _ => false,
                     };
                     if !same {
+                        let size = current
+                            .as_ref()
+                            .filter(|frame| frame.width > 0 && frame.height > 0)
+                            .map(|frame| (frame.width, frame.height));
+                        if size.is_some() && *shape.peek() != size {
+                            shape.set(size);
+                        }
                         *frame.borrow_mut() = current;
                         previous = identity;
                         redraw += 1;
@@ -289,9 +299,25 @@ fn ScreenPicture(
         }
     });
 
+    // as tall as the layout allows, and as wide as the frame's shape makes that, up to
+    // the pane's width (then narrower than tall, with bars above and below instead)
+    let height = if full {
+        "calc(100vh - 40px)"
+    } else {
+        "min(56vw, 48vh)"
+    };
+    let width = match shape() {
+        Some((width, height_px)) => {
+            format!("min(100%, calc({height} * {width} / {height_px}))")
+        }
+        None => "100%".to_owned(),
+    };
+    let style = format!("width: {width}; height: {height};");
+
     rsx! {
         canvas {
             class: "blitz-screen",
+            style,
             "src": "{surface.source}",
             "data-frame": "{redraw}",
             // a new frame colour or shape repaints the canvas

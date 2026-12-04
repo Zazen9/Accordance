@@ -31,38 +31,48 @@ without the TypeScript project.
 
 ## Immediate next steps
 
-`v0.1.2` (`cb9d296`) is a published pre-release running on Unraid. Steps 2–4
-can run in parallel. Higher resolutions wait for the packaged 1080p30
-baseline. [Release record](PLAN-NOTES.md#release-v012)
+**Handover (2026-12-04, end of session).** Work is on `dev`, 8 commits ahead
+of `origin/dev`, **not pushed**; nothing since `v0.1.6` is released.
+`v0.1.6` (`c8e418d`) is the latest pre-release; `main` CI is green, `linux`
+is merged and Windows NVENC ships in the installer. None of the items below
+has been heard or seen in a running client: every one needs a live check.
 
-**Urgent (requested 2026-12-04; built on `windows`, not pushed): updates and
-an About page.** Done when a released client shows its version, finds a newer
-release, tells the user and installs it from inside the app. Built: version
-stamping from the tag, About page, checker, in-app notice, download, checksum
-and install. Next: tag a pre-release from this branch, install the older one,
-then update from it on Windows and as an AppImage. Open: a tray notice, the
-web reload. See [Updates and About](#updates-and-about-urgent).
+**In progress: RNNoise noise cancellation** (Requested features 10). Desktop
+built and committed; web not started. Next: run the desktop build on a real
+microphone (typing, fan, speech) and add a debug line showing whether
+RNNoise runs, since a capture rate other than 48 kHz skips it silently. Then
+the web half: `nnnoiseless` as a separate WASM module (no wasm-bindgen) in
+an AudioWorklet before `noise_gate.js`, which needs a build step for that
+module. [Record](PLAN-NOTES.md#rnnoise-noise-cancellation)
 
-1. **Merge `linux` into `main`; confirm CI passes.** `linux` fixes `main`'s
-   Clippy failures (`items after a test module` in
-   `crates/accordance-api/src/http.rs`; `Theme::accent` hidden from test
-   builds) and adds tag triggers (`5a5c4dc`). Local workspace, native and
-   WASM Clippy pass.
-2. **Unraid proxy and media routes:** NGINX is the only route to 4991, 40000
-   forwards TCP+UDP, attachments refuse anonymous and legacy signed URLs.
-   Record the image digest. [Checks](../CHECKLIST.md#server-and-docker)
-3. **Linux and web clients vs Unraid** (disposable accounts): x64 AppImage on
-   native Wayland + browser, then a client outside the LAN, then Firefox.
-   [Checks](../CHECKLIST.md#web-and-linux-clients)
-4. **Windows from the `v0.1.2` installer:** sign-in, chat, two-way voice,
-   watching shares, sending screen and window to a browser.
-   [Checks](../CHECKLIST.md#windows-x64)
-5. **Windows NVENC (in progress, on `windows`, not pushed):**
-   built and synthetic-tested on the RTX 3070 Ti laptop; CI and installer
-   jobs now fetch FFmpeg. Next: a real share to a browser with
-   `ACCORDANCE_DEBUG_ENCODE=1` (expect `h264_nvenc, CUDA scaling`), then CI on
-   the branch, then the fallback on a PC without NVIDIA.
+**Waiting on the user:** a Windows log for the microphone that went fuzzy
+and cut out (CLEANUP, High; the command is there).
+
+**Built this session, unchecked live:** the update notice waits for the
+platform's files ([Updates](PLAN-NOTES.md#updates-and-about)); Escape closes
+Settings and dialogs; device pickers in Settings → Audio; per-member volume
+by right-click ([Record](PLAN-NOTES.md#per-member-volume)); screen shares
+sized to the frame (no side bars); left sidebar 250 px.
+
+**Next, in order:**
+
+1. Push `dev`, let CI build Windows (first Windows build of both
+   `vendor/webrtc-sys` patches), and tag a pre-release for live checks:
+   AppImage-to-AppImage update with the Wayland fix, the Windows update.
+2. RNNoise web half (above), then the playback compressor (item 8).
+3. CLEANUP's High items, backups first (data loss on upgrade).
+4. Appear offline (item 11), then music, then game activity (item 4).
+5. Live checks: Unraid routes, Linux/web/Windows clients, the packaged
+   1080p30 baseline. [Server](../CHECKLIST.md#server-and-docker),
+   [clients](../CHECKLIST.md#web-and-linux-clients),
+   [Windows](../CHECKLIST.md#windows-x64)
+6. Windows NVENC on a real share (`ACCORDANCE_DEBUG_ENCODE=1`, expect
+   `h264_nvenc, CUDA scaling`) and the fallback without NVIDIA.
    [Record](PLAN-NOTES.md#windows-nvenc)
+
+**Urgent updater status:** released in `v0.1.5`. Open: a clean
+AppImage handoff from a build with the Wayland fix, the Windows update, a
+tray notice and web reload. See [Updates and About](#updates-and-about-urgent).
 
 Close CLEANUP's High items before promoting out of pre-release.
 
@@ -107,29 +117,67 @@ never check. [Record](PLAN-NOTES.md#updates-and-about)
 
 ## Requested features (2026-12-04)
 
-Not started; order after the urgent updater is open.
+The order of remaining work after the urgent updater is open.
 
-1. **Screen-share bitrate from size and frame rate.** Today the bitrate is a
-   fixed choice (2500, 6000, 10000 or 16000 kb/s; 6000 default) whatever the
-   resolution and fps. Precompute the default from pixels per second (e.g.
-   1080p30 vs 1440p60 vs 4K30), measured for readable text and fast motion
-   with `motion_latency` and real shares; keep a manual override. The encoder
-   still follows congestion below it.
-2. **Notifications and sound.** Confirm desktop notifications arrive for DMs
-   and mentions on Linux and Windows (and in the browser), and add a
-   notification sound with on/off and a choice of sound in Settings.
+1. **Screen-share bitrate from size and frame rate.** Auto scales the
+   ceiling from the existing 6 Mb/s at 1080p30. Manual overrides retain the
+   existing presets. Calibrate for readable text and fast motion with
+   `motion_latency` and real shares. [Record](PLAN-NOTES.md#automatic-screen-share-bitrate)
+2. **Notifications and sound.** Text channels and DMs have unread badges and
+   per-chat mutes. Native Linux and Windows DM alerts have a notification
+   cooldown setting. Confirm live alerts, add mention and browser alerts, and
+   add a sound toggle and picker. [Record](PLAN-NOTES.md#chat-unread-counts-and-notification-cooldown)
 3. **Ring to join.** From a voice channel, ring a member: their clients ring
    with a sound and an Accept/Decline prompt; Accept joins that channel.
    Needs a server event, rate limits and a timeout; respect deafen and do
    not disturb.
-4. **Game status under the name.** Show "Playing <game>" under a member's
-   name in the member list and on voice tiles. Detect running games on the
-   desktop client (opt-in; process names against a game list, or Steam's
-   running app ID), send through presence; clear on exit.
+4. **Activity under the name: game or music.** Show "Playing <game>" or
+   "Listening to <title> · <artist>" under a member's name in Server members
+   and on voice tiles. Desktop only detects (opt-in, separate switches):
+   games from process names against a game list or Steam's running app id;
+   music from the OS media session (Linux MPRIS over D-Bus, Windows
+   GlobalSystemMediaTransportControls), so Spotify, browsers and players
+   work with no outside service. Sent to the server, held in memory, cleared
+   on exit or disconnect. Wire: `users.memberPresence` answers a map of
+   status strings that the TypeScript client reads, so activities need a new
+   route or an optional field, not a changed answer.
 5. **Full profiles with top 5 games.** Profile page with avatar, banner, bio
    and links, plus the five most-played games. Source to decide: playtime
    recorded from game status (no outside service) or the Steam Web API
    (outside service, API key, member opt-in; see Open questions).
+6. **Commander (voice).** A moderator or owner marks one voice-channel member
+   as "Commander" (replaces the earlier "priority speaker" idea). While the
+   Commander talks, every other member's playback is ducked client-side so
+   orders are heard over the group; volume returns when they stop. Needs a
+   permission, a per-room server field and event (one Commander per room,
+   cleared on leave or channel change), a badge on the tile and roster, and a
+   duck in the receive path (bounded, no media-path change). Open: duck depth
+   and release time, and whether the Commander can also be self-picked.
+7. **Per-member volume (built, untested live).** Right-click a member in
+   the voice roster or on a voice tile: a step slider, 0–200 % on desktop
+   (libwebrtc playout gain through a `vendor/webrtc-sys` patch) and 0–100 %
+   on the web (audio element volume; boosting would need a Web Audio path),
+   saved per server on this device. Voices only, not share audio.
+   [Record](PLAN-NOTES.md#per-member-volume)
+8. **Compressor, on playback** (decided 2026-12-04). Evens out loud and
+   quiet members and limits the per-member boost so 200 % does not clip;
+   one switch in Audio. Not on the microphone.
+9. **GIF picker.** Let users search a GIF provider such as GIPHY from the chat
+   composer and send a selected GIF inline in a text channel or DM.
+10. **Noise cancellation (RNNoise), desktop and web together** (decided
+    2026-12-04). **Desktop built, untested live:** `nnnoiseless` runs in
+    WebRTC's capture processor before the noise gate, switched live by the
+    renamed "Noise cancellation" switch (which also keeps WebRTC's
+    suppression, from the next join). **Web next:** the same crate as a small
+    WASM module in an AudioWorklet before the gate. Not speech isolation:
+    voices near the mic still come through.
+    [Record](PLAN-NOTES.md#rnnoise-noise-cancellation)
+11. **Appear offline.** A status choice (Online / Appear offline) by the
+    member's avatar: others see them as Offline and with no activity;
+    they still see themselves, marked "Invisible". Server: a per-account flag
+    (a new migration, so every device agrees) that `member_statuses`
+    honours for everyone but the member. Joining voice, typing and sending
+    messages still show they are there, as in other chat apps.
 
 ## Decisions
 
@@ -179,11 +227,15 @@ Not started; order after the urgent updater is open.
 ## Built client features
 
 - **Chat:** channels, DMs, live history, attachments (preview, delete), local
-  timestamps, day separators, member sidebar with presence. Plain-text
-  composer.
+  timestamps, day separators, member sidebar with presence. The plain-text
+  composer wraps and grows to three lines. Authors can edit their own
+  messages in place with pencil and save icons. The trash icon opens the
+  existing delete confirmation. [Handover](PLAN-NOTES.md#inline-message-editing)
 - **Settings:** personal Profile, Appearance (nine themes incl. System),
   Audio. Server pages (Overview, Channels, Roles, Invites, Moderation, Emojis,
-  Storage) filtered by permission.
+  Storage) filtered by permission. Escape closes Settings, or first any dialog
+  opened over it (`crates/app/src/escape.rs`). Audio also picks the
+  microphone and speakers, from the list the voice controls load.
 - **Saved servers:** desktop keeps one active connection, stores sign-ins in
   the OS credential store, asks before switching mid-call. Web needs a
   cross-origin policy first.
@@ -194,10 +246,10 @@ Not started; order after the urgent updater is open.
 ## Deferred product work
 
 - **Client parity:** server already supports edits, pins, threads,
-  search, mentions, typing, unreads; client lacks them, plus link previews and
+  search, mentions, typing; client lacks them, plus link previews and
   workspace shortcuts to Appearance, audio devices and share quality. Also:
-  priority speaker (one moderator-assigned member per room, others ducked),
-  webcam, Spotify server music, profile links (Steam first).
+  webcam, Spotify server music, profile links (Steam first). (The priority
+  speaker is now the Commander in Requested features.)
 - **Link safety:** leaving prompt with disguised-link warnings and per-user
   trusted domains, server allow/block list, optional local threat feeds.
 - **Server extensions:** build features in the server first; WASM plugin host
@@ -218,30 +270,32 @@ From the 2026-12-02 review; an answer becomes a decision.
 
 ## Status log
 
-- 2026-12-04: Built the updater and About page (`windows`, not pushed): tag
-  versions for client and server, GitHub check every 6 h, notice with Update
-  now, Later and Skip, SHA-256-checked install for the Windows installer and
-  AppImage. A live test reads `v0.1.4`'s files. An end-to-end update is pending.
-  [Record](PLAN-NOTES.md#updates-and-about)
-- 2026-12-04: Planned, at the user's request: urgent in-app updates with an
-  About page; share bitrate from size and fps; notification sound; ring to
-  join; game status; full profiles with top 5 games.
-- 2026-12-04: Windows screen shares encode with NVENC through FFmpeg (`nvenc`
-  feature): synthetic 1080p30 median link delay 33 ms, as on Linux. Installer
-  ships FFmpeg's DLLs (15.9 → 63.6 MB). Real share pending.
-  [Record](PLAN-NOTES.md#windows-nvenc)
-- 2026-12-04: Text chat supports message reactions and server emoji selection.
-  Emoji settings support multi-image uploads and an OpenMoji starter pack.
-  [Record](PLAN-NOTES.md#message-reactions-and-emoji-uploads)
-- 2026-12-04: Released `v0.1.2` (`cb9d296`) as pre-release: x64/ARM64
-  AppImages, Windows installer, website ZIP; checksums verify. Docker runs on
-  Unraid; recovery rehearsed. `main` CI fails Clippy (fixed on `linux`).
-  [Record](PLAN-NOTES.md#release-v012)
-- 2026-12-04: Doc sweep: checks only in `CHECKLIST.md`, defects only in
-  `CLEANUP.md`; added `tools/docs/check_links.py`. Later condensed all
-  directive docs for context size.
-- 2026-12-04: Member roster moved to a right sidebar with authenticated
-  presence (5-min idle, per-session input). Builds and server presence test
-  pass; packaged two-account check open.
-
+- 2026-12-04: Built RNNoise noise cancellation on the desktop (renamed
+  switch, applies live): removes low rumble almost entirely in a synthetic
+  test, keeps about 60 % of plain white noise. Not heard on a real
+  microphone yet; web half next. Compressor decided: on playback.
+  [Record](PLAN-NOTES.md#rnnoise-noise-cancellation)
+- 2026-12-04: Screen shares no longer sit in a wider black box: the Blitz
+  canvas takes the frame's shape, and the web `<video>` sizes itself (the
+  sender never padded). Unchecked live. Voice isolation is wired through on
+  both clients but is WebRTC's stationary noise suppression (fans, hiss),
+  not speech isolation; it also applies only from the next join. An ML
+  denoiser is Requested features item 10, waiting for a decision.
+- 2026-12-04: Built per-member volume: right-click a member in voice for a
+  0–200 % slider (0–100 % on the web), saved per server. Needs a live check
+  that the gain is heard, especially above 100 %.
+  [Record](PLAN-NOTES.md#per-member-volume)
+- 2026-12-04: Settings → Audio picks the microphone and speakers. Planned,
+  at the user's request: per-member volume and a compressor (Requested
+  features 7–8). A Windows mic that went fuzzy and cut out is in CLEANUP,
+  waiting for a log.
+- 2026-12-04: Fixed the Windows update notice offering "Download" instead of
+  "Update now": it checked in the 17 minutes before the installer reached
+  `v0.1.6`. Automatic checks now wait for this platform's files, retrying
+  every 5 min for an hour. Escape now closes Settings and the newest open
+  dialog (window-wide, since Blitz only focuses text fields). Neither run in a
+  release yet. [Record](PLAN-NOTES.md#updates-and-about)
+- 2026-12-04: Planned, at the user's request: a voice "Commander" (item 6 in
+  Requested features) that a moderator or owner selects and who ducks the
+  rest of the room while talking. Nothing built.
 Older: [PLAN-NOTES](PLAN-NOTES.md#earlier-status).

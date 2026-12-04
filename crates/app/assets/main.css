@@ -589,7 +589,7 @@ input[type="password"] {
 
 .workspace {
   display: grid;
-  grid-template-columns: 200px minmax(0, 1fr) minmax(170px, 220px);
+  grid-template-columns: 250px minmax(0, 1fr) minmax(170px, 220px);
   /* an explicit row: Blitz sizes an implicit `auto` row to its content instead of
      stretching it to the grid's height, which left the sidebar and main pane short */
   grid-template-rows: minmax(0, 1fr);
@@ -661,7 +661,7 @@ button.members-toggle {
 
 @media (max-width: 960px) {
   .workspace {
-    grid-template-columns: 200px minmax(0, 1fr);
+    grid-template-columns: 250px minmax(0, 1fr);
   }
 
   button.members-toggle {
@@ -839,6 +839,32 @@ button.members-toggle {
   margin-right: auto;
 }
 
+.chat-unread,
+.chat-muted {
+  flex: none;
+  margin-left: auto;
+}
+
+.chat-unread {
+  min-width: 20px;
+  padding: 2px 5px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--canvas);
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+.chat-muted {
+  display: flex;
+  color: var(--secondary);
+}
+
+.toolbar .chat-mute {
+  margin-left: auto;
+}
+
 .dock {
   display: flex;
   flex-direction: column;
@@ -1009,12 +1035,11 @@ button.members-toggle {
 .message-meta {
   display: inline-flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   gap: 0 6px;
 }
 
-.message-head time,
-.meta-dot {
+.message-head time {
   color: var(--secondary);
   font-size: 0.8rem;
 }
@@ -1037,10 +1062,13 @@ button.meta-link:hover:not(:disabled) {
   text-decoration: underline;
 }
 
-.message-meta .reaction-add {
+.message-meta .message-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 28px;
   height: 28px;
-  align-self: center;
+  padding: 0;
 }
 
 .message-reactions {
@@ -1159,16 +1187,62 @@ button.meta-link:hover:not(:disabled) {
   min-width: 0;
 }
 
-.composer textarea {
-  width: 100%;
-  min-height: 38px;
-  max-height: 160px;
-  resize: vertical;
-  background: transparent;
-  border: 0;
-  padding: 8px 4px;
+.composer-editor {
+  position: relative;
+  min-width: 0;
 }
 
+.composer-editor textarea,
+.composer-sizer {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-height: calc(4.125em + 16px);
+  line-height: 1.375;
+  padding: 8px 8px 8px 4px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.composer-editor textarea {
+  display: block;
+  resize: none;
+  background: transparent;
+  border: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.composer-sizer {
+  visibility: hidden;
+  overflow: hidden;
+  scrollbar-gutter: stable;
+}
+
+.composer-sizer + textarea {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  scrollbar-gutter: stable;
+}
+
+.composer > button,
+.composer > .attach {
+  flex-shrink: 0;
+}
+
+.message-edit {
+  align-self: stretch;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.message-edit:focus-within {
+  border-color: var(--accent);
+}
+
+.message-edit textarea:focus-visible,
 .composer textarea:focus-visible {
   outline: none;
 }
@@ -1508,6 +1582,34 @@ button.meta-link:hover:not(:disabled) {
   z-index: 10;
 }
 
+/* a right-click menu: a clear layer catches the click outside it */
+.menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 11;
+}
+
+.context-menu {
+  position: fixed;
+  z-index: 12;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 260px;
+  padding: 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px #0006;
+}
+
+.context-menu-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .dialog {
   display: flex;
   flex-direction: column;
@@ -1652,15 +1754,20 @@ button.meta-link:hover:not(:disabled) {
   color: var(--secondary);
 }
 
+/* sized by the video's own shape, so a narrow share is not boxed in black */
 .screen-share video {
   display: block;
-  width: 100%;
+  width: auto;
+  max-width: 100%;
   max-height: 60vh;
+  margin: 0 auto;
   background: #000;
 }
 
 .screen-share .blitz-screen {
   display: block;
+  margin: 0 auto;
+  /* the width and height are set inline from the frame's shape */
   width: 100%;
   /* Blitz gives a canvas with only an aspect ratio zero height in this layout. */
   height: min(56vw, 48vh);
@@ -2308,7 +2415,8 @@ button.primary,
 
 /* Keep chat typography independent of controls and server settings. */
 .chat-message-text,
-.composer textarea,
+.composer-editor textarea,
+.composer-sizer,
 .chat-font-preview {
   font-family: var(--chat-font, system-ui, sans-serif);
   font-size: var(--chat-size, 1rem);

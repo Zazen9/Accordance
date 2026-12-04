@@ -3,6 +3,115 @@
 Evidence cited by [PLAN.md](PLAN.md). Finished records are condensed; full
 text is in git history.
 
+## Inline message editing
+
+2026-12-04. Authors can open the pencil beside the reaction button on an
+editable message. The floppy-disk icon saves and the X or Escape cancels.
+Failed saves keep the draft. The trash icon retains the existing message
+delete permissions and confirmation. Attachments stay in place while the
+text is edited.
+
+The client sends `messages.edit` with `messageId` and escaped HTML `content`
+using the same plain-text encoding as the composer. Editing rich content
+through this client saves the visible text in that format. The existing
+`messages.onUpdate` subscription applies the server's update.
+
+- `cargo test --locked --offline -p accordance-api --lib types::chat_tests`
+  passed against the reference chat fixture, including the `editable` flag.
+- `cargo check --locked --offline -p app --no-default-features --features "native vaapi"`
+  and `cargo check --locked --offline -p app --target wasm32-unknown-unknown --no-default-features --features web`
+  passed.
+- `cargo test --locked --offline -p blitz-dom -p app --no-default-features --features app/native --lib growing_textarea_wraps_caps_and_resets`
+  passed with native autofocus enabled.
+- Live handover check is still open. In an author and a second viewer session,
+  save a multiline edit, verify both timelines update and an existing
+  attachment remains, then verify cancel and confirmed delete. Check the
+  native editor's focus and the absence of an edit button for the viewer.
+  Windows and macOS builds were not run.
+
+## Chat composer wrapping
+
+2026-12-04. The composer wraps at the available width between its controls.
+The native Blitz textarea measures the wrapped editor layout. The browser
+uses a hidden sizing element with the same text metrics. Both cap the
+visible field at three lines.
+
+- `cargo test --locked --offline -p blitz-dom --lib` passed all seven tests,
+  including wrapping a long word, the height cap, wheel scrolling, thumb
+  dragging, and resetting the field.
+- `cargo check --locked --offline -p app --no-default-features --features "native vaapi"`
+  and `cargo check --locked --offline -p app --target wasm32-unknown-unknown --no-default-features --features web`
+  passed.
+- A headless Chromium layout check using the app CSS passed for one, two,
+  and three lines, a trailing newline, a long word at reduced width, and
+  resetting the field. Live chat in the native window and Windows/macOS
+  builds were not checked.
+
+## TrueNAS SCALE Custom App
+
+2026-12-04. `docker compose -f docker/truenas.yaml config --format json`
+validated the app definition, including loopback-only HTTP, direct TCP and UDP
+media, and two pre-existing host datasets. The Docker daemon socket denied
+access on the development machine. Live installation and upgrade on TrueNAS
+were not checked.
+
+## Unraid template URLs
+
+2026-12-04. `curl -sSL` returned HTTP 404 for the icon and XML at the old
+`Zazen9/accordance-rs` URLs and HTTP 200 at `Zazen9/Accordance`. The icon's
+response was `image/png`. Updated the Unraid template and parsed it with
+Python's XML parser. Updated the website's template links and refreshed the
+offline docs bundle with `tools/website/package.py --refresh-docs`, which
+validated 11 guides. Reloading an existing Unraid installation was not tested.
+
+## Linux clipboard
+
+2026-12-04. Blitz uses arboard's Wayland data-control backend when available
+and retains its X11 fallback. It keeps the clipboard owner alive while the
+app runs. Native chat has a Copy text action. The sign-in password and setup
+token still accept paste, with copy and cut blocked in the app.
+
+- `cargo check --locked --offline -p app --no-default-features --features "native vaapi"` passed.
+- `cargo check --locked --offline -p app --target wasm32-unknown-unknown --no-default-features --features web` passed.
+- Text round-tripped between processes on an isolated Hyprland Wayland
+  socket and on Xvfb with both Wayland variables unset. The locally repacked
+  x64 AppImage also started and quit through the tray with status 0.
+
+The clipboard test verified the backend directly. It did not verify the
+entire chat keyboard interaction on a live server.
+
+## Chat unread counts and notification cooldown
+
+2026-12-04. The client initializes unread counts from the join response and
+increments on new top-level messages from other users. A focused text chat
+or DM hides its badge and acknowledges unread messages through the existing
+server API. Absolute read-state events reflect reads from other sessions.
+Per-device mutes are scoped to the server and account. They hide the badge
+and suppress DM alerts while preserving unread counts. Notification cooldown
+limits background desktop DM banners across chats, with Off or 2–5 minutes.
+Suppressed banners do not replay. Sidebar counts stay current.
+
+- `cargo test --locked --offline -p accordance-api reads_unread_counts_from_join`
+  passed the join payload check, including responses without read states.
+- `cargo test --locked --offline -p app --no-default-features --features native notifications::tests`
+  passed the mute and cooldown tests with the local libxdo link path.
+- `cargo check --locked --offline -p app --target wasm32-unknown-unknown --no-default-features --features web` passed.
+
+Live multi-client read and notification delivery checks were not run.
+
+## Automatic screen-share bitrate
+
+2026-12-04. The share dialog defaults to Auto. It scales the existing
+1080p30 ceiling of 6 Mb/s by pixel throughput, rounds to 0.5 Mb/s and clamps
+to the existing 2.5–16 Mb/s range. The selected ceiling uses the existing
+browser and native signaling paths. Older preferences start in Auto and
+retain their stored manual bitrate. Real-share readability and motion
+calibration remain open.
+
+- `cargo test --locked --offline -p app --no-default-features --features native prefs::tests::share_bitrate_defaults_to_auto_and_preserves_the_manual_value`
+  passed with the local libxdo link path.
+- `cargo check --locked --offline -p app --target wasm32-unknown-unknown --no-default-features --features web` passed.
+
 ## Wayland tray quit
 
 2026-12-04. Three x64 AppImage core dumps on Omarchy showed Mesa EGL calling
@@ -46,6 +155,9 @@ The default Member role keeps its existing permissions.
 
 Packaged-client interaction, a live upload and a multi-client reaction session
 were not checked.
+
+A headless Chromium fixture confirmed that the reaction icon, timestamp and
+message actions share a vertical center. Packaged Blitz alignment was not checked.
 
 ## Storage filesystem metrics
 
@@ -287,7 +399,13 @@ BtbN FFmpeg `n9.1-7-gb19b76de55-20261203` LGPL shared.
 
 ## Updates and About
 
-Built 2026-12-04 on `windows`; not yet released or tried end to end.
+Built 2026-12-04 on `windows` and released in `v0.1.5`. The user confirmed
+that an AppImage update replaced the file and opened the new version on
+Omarchy. The Downloads AppImage's mtime and `coredumpctl info 78547` put the
+replacement and a Mesa EGL → Wayland SIGSEGV from the outgoing process in
+the same second. The updater uses the tray Quit handler, and neither
+`v0.1.4` nor `v0.1.5` contains the Wayland display-lifetime fix. A tagged
+AppImage-to-AppImage run with that fix and the Windows update remain open.
 
 - **Version:** `ACCORDANCE_VERSION` (the tag) sets the client's version
   (`crates/app/build.rs`), the Windows file version, the installer version
@@ -312,12 +430,97 @@ Built 2026-12-04 on `windows`; not yet released or tried end to end.
   builds with `/WX`. The server's change could not be compiled on Windows
   (mediasoup's worker does not build there); Linux CI checks it.
 
+- **Unready releases:** `v0.1.6` was public at 19:00:52 UTC; its AppImages
+  arrived 19:10:04 and the Windows installer 19:18:20 (`gh api
+  .../releases/tags/v0.1.6`). A Windows client that checked in between kept
+  a release without its installer for 6 h, so the notice showed "Download";
+  About's manual check fetched it again and offered the install. Automatic
+  checks now skip a release lacking this copy's files and retry every 5 min,
+  showing it anyway after 12 tries; the manual check shows it and says the
+  files are still uploading. Publishing the release only after every job
+  attaches its files would also close the gap.
+
+## Per-member volume
+
+Built 2026-12-04 on `dev`. Right-click (Blitz has no `contextmenu`, so
+`onmousedown` with the secondary button) a member in the sidebar's voice
+roster or on a voice tile, not yourself: a 260 px menu with a 10 % step
+slider (the noise gate's), the percentage and "Reset to 100%". Escape or a
+click outside closes it.
+
+- **Desktop:** `vendor/webrtc-sys` gains `AudioTrack::set_volume`, which
+  posts `AudioSourceInterface::SetVolume` (0–10) to the signaling thread,
+  where the receiver applies it as the stream's playout gain (and keeps it
+  across deafen). `libwebrtc` exposes it as `RtcAudioTrack::set_volume`.
+  Capped at 200 % (`voice_engine::MAX_MEMBER_VOLUME`); gain past 1 can clip.
+- **Web:** `HTMLAudioElement.volume`, so 0–100 %. Boosting needs the
+  element muted and the track routed through a `GainNode`, which moves
+  output-device choice to `AudioContext.setSinkId` (not in Firefox).
+- **Saved:** `Preferences::member_volumes`, percent by
+  `notifications::scope` and user id; 100 is dropped. Passed in
+  `VoiceOptions::member_volumes` at join, `Voice::set_member_volume` live.
+- **Checks:** `member_volumes_are_kept_per_server_and_100_is_forgotten`;
+  native, web and workspace Clippy; the app's tests link the patched
+  bridge. Not run: hearing the change at 0, 50 and 200 % in a call, on
+  Linux and Windows; the menu's placement near window edges in Blitz.
+
+## RNNoise noise cancellation
+
+Desktop built 2026-12-04 on `dev`; web not started.
+
+- **Where:** WebRTC allows one capture post-processor, already the noise
+  gate (`vendor/webrtc-sys/src/peer_connection_factory.cpp`). It now calls a
+  Rust `MicrophoneDenoiser` first, through a cxx `extern "Rust"` type, when
+  `MicrophoneGateState::denoise` is set (`set_microphone_denoise`, live).
+  Only 48 kHz blocks of 480 samples (RNNoise's frame, WebRTC's 10 ms) are
+  cleaned; any other rate passes through. Up to two channels, each with its
+  own state. The level meter and gate see the cleaned signal.
+- **Rust:** `voice_engine::native::denoiser` holds two `DenoiseState`s and
+  one input buffer, made before the call: no allocation on the audio
+  thread. Samples stay on the 16-bit PCM scale both sides use.
+- **Dependency:** `nnnoiseless` 0.5.2 (BSD-3, pure Rust), default features
+  off; adds `rustfft`, `realfft`, `easyfft` and their helpers to the lock.
+- **Measured** (synthetic, 300 blocks, energy kept after 1 s): low-passed
+  noise near -22 dBFS 0 %; white noise -20 dBFS about 60 %, -40 dBFS about
+  75 % (its energy reaches past RNNoise's 20 kHz top band); a 100 Hz tone
+  falls from 94 % to 42 % over 6 s. Test:
+  `the_denoiser_removes_steady_noise_and_ignores_odd_blocks`.
+- **Not run:** a real microphone with keyboard, fan and speech, on Linux
+  and Windows; whether APM ever processes at another rate on real devices
+  (then RNNoise silently does nothing); CPU on the capture thread.
+
 ## Earlier status
 
 Rotated-out status entries. Older history:
 `git show 01886e4ada6c0caffbaddb49b29a810df523a666:docs/PLAN.md`; 2026-12-02
 review in [archive](archive/2026-12-02-suggestions.md).
 
+- 2026-12-04: Released the updater and About page in `v0.1.5`: tag
+  versions for client and server, GitHub check every 6 h, notice with Update
+  now, Later and Skip, SHA-256-checked install for the Windows installer and
+  AppImage. Replaced and relaunched the AppImage on Omarchy. Clean shutdown
+  of the outgoing AppImage and the Windows update are pending.
+  [Record](PLAN-NOTES.md#updates-and-about)
+- 2026-12-04: Planned, at the user's request: urgent in-app updates with an
+  About page; share bitrate from size and fps; notification sound; ring to
+  join; game status; full profiles with top 5 games.
+- 2026-12-04: Windows screen shares encode with NVENC through FFmpeg (`nvenc`
+  feature): synthetic 1080p30 median link delay 33 ms, as on Linux. Installer
+  ships FFmpeg's DLLs (15.9 → 63.6 MB). Real share pending.
+  [Record](PLAN-NOTES.md#windows-nvenc)
+- 2026-12-04: Text chat supports message reactions and server emoji selection.
+  Emoji settings support multi-image uploads and an OpenMoji starter pack.
+  [Record](PLAN-NOTES.md#message-reactions-and-emoji-uploads)
+- 2026-12-04: Released `v0.1.2` (`cb9d296`) as pre-release: x64/ARM64
+  AppImages, Windows installer, website ZIP; checksums verify. Docker runs on
+  Unraid; recovery rehearsed. `main` CI fails Clippy (fixed on `linux`).
+  [Record](PLAN-NOTES.md#release-v012)
+- 2026-12-04: Doc sweep: checks only in `CHECKLIST.md`, defects only in
+  `CLEANUP.md`; added `tools/docs/check_links.py`. Later condensed all
+  directive docs for context size.
+- 2026-12-04: Member roster moved to a right sidebar with authenticated
+  presence (5-min idle, per-session input). Builds and server presence test
+  pass; packaged two-account check open.
 - 2026-12-04: `v*` tags start Docker, AppImage and Windows workflows. Website
   packaging is manual but attaches its ZIP when run on a tag.
 - 2026-12-04: Linux encoder follows GPU vendor (display GPU first, libx264

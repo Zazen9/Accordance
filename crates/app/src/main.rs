@@ -16,12 +16,14 @@ mod appearance;
 mod blitz_screen_stage;
 mod brand;
 mod chat;
+mod escape;
 mod file_picker;
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
 mod fullscreen;
 mod icons;
 mod local_time;
 mod login;
+mod notifications;
 mod prefs;
 mod saved_sign_in;
 mod server;
@@ -217,9 +219,11 @@ fn main() {
             match event {
                 WindowEvent::KeyboardInput { event, .. }
                     if event.state == ElementState::Pressed
+                        && !event.repeat
                         && event.logical_key == Key::Named(NamedKey::Escape) =>
                 {
                     fullscreen::escape_pressed();
+                    escape::pressed();
                 }
                 WindowEvent::Resized(size) => {
                     fullscreen::remember(window);
@@ -258,8 +262,7 @@ fn main() {
                     #[cfg(any(target_os = "linux", windows))]
                     return tray::minimize_on_close(window);
                 }
-                #[cfg(any(target_os = "linux", windows))]
-                WindowEvent::Focused(focused) => tray::set_focused(*focused),
+                WindowEvent::Focused(focused) => notifications::set_focused(*focused),
                 _ => {}
             }
             false
@@ -286,6 +289,8 @@ fn main() {
 
 #[component]
 fn App() -> Element {
+    escape::use_dispatch();
+
     #[cfg(all(
         feature = "desktop",
         not(feature = "native"),
@@ -811,6 +816,7 @@ fn use_remembered_window() {
                     None,
                 );
             }
+            WindowEvent::Focused(focused) => notifications::set_focused(*focused),
             WindowEvent::CloseRequested => {
                 window_state::on_close((logical.width, logical.height), window.is_maximized());
             }

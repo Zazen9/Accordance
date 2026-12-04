@@ -70,6 +70,27 @@ const MIC_LEVEL_INTERVAL: Duration = Duration::from_millis(100);
 /// stops working after a session in it ends (its device list reads -1 and recording can
 /// never be initialised again), so a second join in the same factory sends no microphone
 /// audio (`examples/mic_sequence.rs`). A fresh factory per join gets a fresh module
+/// RNNoise for the microphone, run by WebRTC's capture thread on each 10 ms block (480
+/// samples at 48 kHz, which is RNNoise's frame) of up to two channels. Its states and
+/// buffer are made here, so the audio thread never allocates
+fn denoiser() -> impl FnMut(usize, &mut [f32]) + Send + 'static {
+    use nnnoiseless::DenoiseState;
+
+    let mut states = [DenoiseState::new(), DenoiseState::new()];
+    let mut input = [0.0f32; DenoiseState::FRAME_SIZE];
+
+    move |channel, samples| {
+        if samples.len() != DenoiseState::FRAME_SIZE {
+            return;
+        }
+        let Some(state) = states.get_mut(channel) else {
+            return;
+        };
+        input.copy_from_slice(samples);
+        state.process_frame(samples, &input);
+    }
+}
+
 /// the microphones and speakers WebRTC's audio device module sees, from a factory of its
 /// own (as the capability probes are), on a blocking thread since opening the module talks
 /// to the sound server. An id is the device's GUID, or its name where Linux has only
@@ -418,6 +439,8 @@ struct Inner {
     sound_muted: AtomicBool,
     /// whose screen share audio is not played
     muted_shares: Mutex<HashSet<i64>>,
+    /// members' voice gains, 1 unchanged; absent is 1
+    member_volumes: Mutex<HashMap<i64, f32>>,
     /// the only screen share heard; `None` hears them all
     watched_share: Mutex<Option<i64>>,
     /// last, so the PeerConnections and tracks above are dropped before it
@@ -425,6 +448,16 @@ struct Inner {
 }
 
 impl Inner {
+    /// the playout gain of a member's voice
+    fn member_volume(&self, user_id: i64) -> f32 {
+        self.member_volumes
+            .lock()
+            .unwrap()
+            .get(&user_id)
+            .copied()
+            .map_or(1.0, crate::member_volume)
+    }
+
     /// whether a received audio stream should be heard
     fn plays(&self, (user_id, kind): StreamKey) -> bool {
         if self.sound_muted.load(Ordering::Relaxed) {
@@ -469,9 +502,12 @@ impl Voice {
                 microphone.echo_cancellation,
                 microphone.voice_isolation,
                 microphone.gate_power(),
+                denoiser(),
             ),
             AudioInput::Tone { .. } => PeerConnectionFactory::default(),
         });
+
+        factory.set_microphone_denoise(microphone.voice_isolation);
 
         // the platform audio device module gives the microphone and speakers; with playout
         // off it falls back to a synthetic device that still decodes for the sinks, which
@@ -575,6 +611,7 @@ impl Voice {
             gate_power: Mutex::new(options.microphone.gate_power()),
             sound_muted: AtomicBool::new(options.sound_muted),
             muted_shares: Mutex::new(HashSet::new()),
+            member_volumes: Mutex::new(options.member_volumes.clone()),
             watched_share: Mutex::new(None),
             factory: Arc::clone(factory),
         });
@@ -849,11 +886,16 @@ impl Voice {
         }
     }
 
+    /// applies the microphone settings that change live: the noise gate and RNNoise
+    /// noise cancellation (echo cancellation and WebRTC's suppression wait for a rejoin)
     pub fn set_microphone_gate(&self, settings: crate::MicrophoneSettings) {
         *self.inner.gate_power.lock().unwrap() = settings.gate_power();
         self.inner
             .factory
             .set_microphone_gate(settings.gate_power());
+        self.inner
+            .factory
+            .set_microphone_denoise(settings.voice_isolation);
     }
 
     /// the latest level (0 to 1) of what this client sends; 0 while muted. The microphone
@@ -1014,6 +1056,27 @@ impl Voice {
         self.inner.session.update_voice_state(update).await?;
 
         Ok(())
+    }
+
+    /// plays `user_id`'s voice at `volume` (1 unchanged, 0 silent, up to
+    /// [`crate::MAX_MEMBER_VOLUME`]), for this client only, from now and in later streams
+    pub async fn set_member_volume(&self, user_id: i64, volume: f32) {
+        let volume = crate::member_volume(volume);
+        self.inner
+            .member_volumes
+            .lock()
+            .unwrap()
+            .insert(user_id, volume);
+
+        let receiving = self.inner.receiving.lock().await;
+
+        if let Some(audio) = receiving
+            .consumers
+            .get(&(user_id, StreamKind::Audio))
+            .and_then(|consumer| consumer.audio.as_ref())
+        {
+            audio.set_volume(f64::from(volume));
+        }
     }
 
     /// leaves the channel: tells the server, then stops all media
@@ -1940,6 +2003,9 @@ async fn consume(inner: &Arc<Inner>, remote_id: i64, kind: StreamKind) -> Result
     let (meter, audio) = match track {
         MediaStreamTrack::Audio(track) => {
             track.set_enabled(inner.plays((remote_id, kind)));
+            if kind == StreamKind::Audio {
+                track.set_volume(f64::from(inner.member_volume(remote_id)));
+            }
             // only voices light up the speaking indicators
             let meter = if kind == StreamKind::Audio {
                 tokio::spawn(measure(track.clone(), remote_id, Arc::clone(&inner.levels)))
@@ -2126,7 +2192,49 @@ async fn measure_mic(inner: Arc<Inner>) {
 
 #[cfg(test)]
 mod tests {
-    use super::direct_level;
+    use super::{denoiser, direct_level};
+
+    #[test]
+    fn the_denoiser_removes_steady_noise_and_ignores_odd_blocks() {
+        let mut denoise = denoiser();
+        // rumble like a fan or traffic, about -22 dBFS: white noise from a fixed linear
+        // congruential generator, low-passed. RNNoise keeps over half of plain white
+        // noise, whose energy reaches past its 20 kHz top band (PLAN-NOTES)
+        let mut seed: u32 = 1;
+        let mut last = 0.0f32;
+        let mut noise = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let white = (f32::from((seed >> 16) as u16) / 65_535.0 - 0.5) * 6_000.0;
+            last = 0.98 * last + 0.16 * white;
+            last
+        };
+        let energy = |samples: &[f32]| samples.iter().map(|sample| sample * sample).sum::<f32>();
+
+        let (mut before, mut after) = (0.0, 0.0);
+        for block in 0..200 {
+            let mut samples: Vec<f32> = (0..480).map(|_| noise()).collect();
+            let sent = energy(&samples);
+            denoise(0, &mut samples);
+            // after a second, once RNNoise has learned the noise
+            if block >= 100 {
+                before += sent;
+                after += energy(&samples);
+            }
+        }
+        assert!(
+            after < before / 10.0,
+            "kept {:.1} % of the noise",
+            after / before * 100.0
+        );
+
+        // a block of the wrong size, or a third channel, passes through untouched
+        let mut short = vec![1_000.0; 160];
+        denoise(0, &mut short);
+        assert!(short.iter().all(|&sample| sample == 1_000.0));
+        let mut third = vec![1_000.0; 480];
+        denoise(2, &mut third);
+        assert!(third.iter().all(|&sample| sample == 1_000.0));
+    }
 
     #[test]
     fn the_direct_level_follows_the_noise_gate() {

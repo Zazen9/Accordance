@@ -1,0 +1,29 @@
+# TrueNAS SCALE: Apps → Discover Apps → ⋮ → Install via YAML.
+# Follow docs/TRUENAS.md before installing.
+services:
+  accordance:
+    image: zazen9/accordance:latest
+    restart: unless-stopped
+    environment:
+      PUID: "568"
+      PGID: "568"
+      ACCORDANCE_STORAGE_PATH: /storage
+      ACCORDANCE_WEBRTC_ANNOUNCED_ADDRESS: chat.example.com
+      # If LAN clients need a separate address to reach the NAS:
+      # ACCORDANCE_WEBRTC_INTERNAL_ANNOUNCED_ADDRESS: 192.168.1.10
+    volumes:
+      - type: bind
+        source: /mnt/tank/accordance/appdata
+        target: /home/bun/.config/accordance
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /mnt/tank/accordance/storage
+        target: /storage
+        bind:
+          create_host_path: false
+    ports:
+      # HTTP upstream for a reverse proxy that can reach the NAS loopback.
+      - "127.0.0.1:4991:4991/tcp"
+      - "40000:40000/tcp"
+      - "40000:40000/udp"
