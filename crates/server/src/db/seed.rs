@@ -83,7 +83,7 @@ pub async fn run(pool: &SqlitePool) -> Result<(), sqlx::Error> {
             storage_media_proxy_timeout_seconds, storage_media_proxy_cache_seconds,
             storage_media_proxy_max_redirects
         ) VALUES (?, ?, '', 0, ?, ?, 1, 1, 1, ?, ?, ?, ?, 10, 1, 0, 'prevent', 0, 1, 1, 1, 0, 1,
-                  0, 3600, 0, 80, 1, ?, 10, 86400, 3)",
+                  1, 3600, 0, 80, 1, ?, 10, 86400, 3)",
     )
     .bind("Accordance")
     .bind("This is the default Accordance server description. Change me in the server settings!")

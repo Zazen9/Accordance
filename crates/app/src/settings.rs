@@ -2185,20 +2185,13 @@ const STORAGE_FIELDS: &[(&str, &str, &str, &str, StorageKind)] = &[
     ),
     (
         "File links",
-        "storageSignedUrlsEnabled",
-        "Expiring file links",
-        "File links stop working after a while, so shared links do not last forever.",
-        StorageKind::Toggle,
-    ),
-    (
-        "File links",
         "storageSignedUrlsTtlSeconds",
         "Link lifetime",
-        "In minutes.",
+        "Attachment links always expire. Set their lifetime in minutes.",
         StorageKind::Whole {
             scale: 60,
-            min: 0,
-            max: 525_600,
+            min: 1,
+            max: 1440,
             suffix: "min",
         },
     ),
@@ -2206,7 +2199,7 @@ const STORAGE_FIELDS: &[(&str, &str, &str, &str, StorageKind)] = &[
         "File links",
         "storageSignedUrlsIncludeAssets",
         "Expire avatars and emojis too",
-        "Also sign avatars, banners, emojis and the server emblem.",
+        "Also sign avatars, banners and emojis.",
         StorageKind::Toggle,
     ),
     (

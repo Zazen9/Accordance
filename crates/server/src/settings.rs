@@ -14,6 +14,8 @@ pub async fn get(state: &AppState) -> Result<Map<String, Value>, sqlx::Error> {
     let mut settings = schema::row("settings", &row);
 
     settings.insert("logo".into(), schema::joined("files", &row, "logo_"));
+    // Keep the legacy field for clients while applying the same policy to old databases.
+    settings.insert("storageSignedUrlsEnabled".into(), Value::Bool(true));
     Ok(settings)
 }
 
@@ -55,28 +57,41 @@ pub fn public(state: &AppState, settings: &Map<String, Value>) -> Value {
 /// asset (avatar, banner, logo, emoji) when signed links cover assets
 pub fn sign_asset(state: &AppState, settings: &Map<String, Value>, file: Value) -> Value {
     if field(settings, "storageSignedUrlsIncludeAssets").as_bool() == Some(true) {
-        sign_message_file(state, settings, file)
+        sign_file(state, settings, file, false)
     } else {
         file
     }
 }
 
 pub fn sign_message_file(state: &AppState, settings: &Map<String, Value>, file: Value) -> Value {
+    sign_file(state, settings, file, true)
+}
+
+pub fn file_expiry(settings: &Map<String, Value>, now: i64) -> i64 {
+    let ttl = field(settings, "storageSignedUrlsTtlSeconds")
+        .as_i64()
+        .filter(|ttl| *ttl > 0)
+        .unwrap_or(3600)
+        .min(86_400);
+    now + ttl * 1000
+}
+
+fn sign_file(
+    state: &AppState,
+    settings: &Map<String, Value>,
+    file: Value,
+    attachment: bool,
+) -> Value {
     let Value::Object(mut file) = file else {
         return file;
     };
 
-    let enabled = field(settings, "storageSignedUrlsEnabled").as_bool() == Some(true);
-
-    if enabled && let Some(id) = file.get("id").and_then(Value::as_i64) {
-        let ttl = field(settings, "storageSignedUrlsTtlSeconds")
-            .as_i64()
-            .unwrap_or(3600);
-        let expires_at = crate::db::now_millis() + ttl * 1000;
+    if let Some(id) = file.get("id").and_then(Value::as_i64) {
+        let expires_at = file_expiry(settings, crate::db::now_millis());
 
         file.insert(
             "_accessToken".into(),
-            Value::from(file_token(&state.secret, id, expires_at)),
+            Value::from(file_token(&state.secret, id, expires_at, attachment)),
         );
         file.insert("_accessTokenExpiresAt".into(), Value::from(expires_at));
     }
@@ -84,11 +99,15 @@ pub fn sign_message_file(state: &AppState, settings: &Map<String, Value>, file: 
     Value::Object(file)
 }
 
-/// `generateFileToken`: HMAC-SHA256 of `"<fileId>:<expiresAt>"` with the server secret
-pub fn file_token(secret: &str, file_id: i64, expires_at: i64) -> String {
+/// HMAC-SHA256 over the file ID and expiry. Attachments use a distinct scope
+/// so signatures issued for profile or emoji assets cannot unlock them.
+pub fn file_token(secret: &str, file_id: i64, expires_at: i64, attachment: bool) -> String {
     use hmac::{Hmac, Mac};
 
     let mut mac = Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).expect("any key length");
+    if attachment {
+        mac.update(b"message-attachment:");
+    }
     mac.update(format!("{file_id}:{expires_at}").as_bytes());
     hex::encode(mac.finalize().into_bytes())
 }

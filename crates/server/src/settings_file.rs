@@ -110,18 +110,13 @@ const ENTRIES: &[(&str, &str, &str)] = &[
     ),
     (
         "storage",
-        "storageSignedUrlsEnabled",
-        "Give file links an expiring signature.",
-    ),
-    (
-        "storage",
         "storageSignedUrlsTtlSeconds",
         "How long a signed file link works, in seconds.",
     ),
     (
         "storage",
         "storageSignedUrlsIncludeAssets",
-        "Also sign avatars, banners, emojis and the logo.",
+        "Also sign avatars, banners and emojis.",
     ),
     (
         "storage",
