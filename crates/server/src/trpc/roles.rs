@@ -92,20 +92,12 @@ pub(super) async fn assert_can_modify_owner_role(
     )
 }
 
-/// `assertCanActOnUser`: only owners act on an owner, or on the system user
-pub(super) async fn assert_can_act_on_user(
-    state: &AppState,
-    actor: i64,
-    target: i64,
-) -> Result<()> {
-    if !is_owner(state, target).await? && !system_user::is(&state.pool, target).await? {
-        return Ok(());
-    }
-
+/// Protect owner and system accounts from member administration.
+pub(super) async fn assert_can_act_on_user(state: &AppState, target: i64) -> Result<()> {
     invariant(
-        is_owner(state, actor).await?,
+        !is_owner(state, target).await? && !system_user::is(&state.pool, target).await?,
         "FORBIDDEN",
-        "Only users with the owner role can act on the server owner.",
+        "The server owner and Accordance account cannot be moderated.",
     )
 }
 
@@ -363,7 +355,7 @@ pub async fn delete(session: &Session, input: RoleIdInput) -> Result<()> {
         sqlx::query_scalar("SELECT id FROM roles WHERE is_default = 1 LIMIT 1")
             .fetch_optional(&state.pool)
             .await?;
-    let Some(default) = default else {
+    let Some(default) = default.filter(|id| *id != OWNER_ROLE_ID) else {
         return Err(TrpcError::new("NOT_FOUND", "Default role not found"));
     };
 
@@ -410,27 +402,48 @@ pub async fn set_default(session: &Session, input: RoleIdInput) -> Result<()> {
     let state = session.state();
     permissions::needs_permission(&state.pool, session.user.id, "MANAGE_ROLES").await?;
 
-    let default: Option<i64> =
-        sqlx::query_scalar("SELECT id FROM roles WHERE is_default = 1 LIMIT 1")
-            .fetch_optional(&state.pool)
+    invariant(
+        input.role_id != OWNER_ROLE_ID,
+        "FORBIDDEN",
+        "Owner cannot be the default role",
+    )?;
+    let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await?;
+    let default: Option<(i64, String)> =
+        sqlx::query_as("SELECT id, name FROM roles WHERE is_default = 1 LIMIT 1")
+            .fetch_optional(&mut *tx)
             .await?;
-    let Some(default) = default else {
+    let Some((default, old_name)) = default else {
         return Err(TrpcError::new("NOT_FOUND", "Default role not found"));
     };
-
     if input.role_id == default {
         return Ok(());
     }
-
-    let Some(new_role) = get_role(state, input.role_id).await? else {
-        return Err(TrpcError::new("NOT_FOUND", "Role not found"));
-    };
-    let old_name: Option<String> = sqlx::query_scalar("SELECT name FROM roles WHERE id = ?")
-        .bind(default)
-        .fetch_optional(&state.pool)
-        .await?;
-
-    let mut tx = state.pool.begin().await?;
+    let new_name: String = sqlx::query_scalar("SELECT name FROM roles WHERE id = ?")
+        .bind(input.role_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| TrpcError::new("NOT_FOUND", "Role not found"))?;
+    let allowed: bool = sqlx::query_scalar(
+        "WITH actor_permissions AS (
+            SELECT rp.permission FROM user_roles ur
+            JOIN role_permissions rp ON rp.role_id = ur.role_id WHERE ur.user_id = ?1
+         )
+         SELECT EXISTS (SELECT 1 FROM user_roles WHERE user_id = ?1 AND role_id = 1)
+             OR (EXISTS (SELECT 1 FROM actor_permissions WHERE permission = 'MANAGE_ROLES')
+                 AND NOT EXISTS (
+                     SELECT permission FROM role_permissions WHERE role_id = ?2
+                     EXCEPT SELECT permission FROM actor_permissions
+                 ))",
+    )
+    .bind(session.user.id)
+    .bind(input.role_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    invariant(
+        allowed,
+        "FORBIDDEN",
+        "You cannot select a default role with permissions you do not have.",
+    )?;
     sqlx::query("UPDATE roles SET is_default = 0 WHERE id = ?")
         .bind(default)
         .execute(&mut *tx)
@@ -449,7 +462,7 @@ pub async fn set_default(session: &Session, input: RoleIdInput) -> Result<()> {
         json!({
             "newRoleId": input.role_id,
             "oldRoleId": default,
-            "newRoleName": new_role.get("name"),
+            "newRoleName": new_name,
             "oldRoleName": old_name,
         }),
     );
@@ -493,13 +506,17 @@ async fn check_assignment(
         return Err(TrpcError::new("NOT_FOUND", "Role not found"));
     };
 
-    assert_can_modify_owner_role(state, actor, input.role_id, action).await?;
+    invariant(
+        input.role_id != OWNER_ROLE_ID,
+        "FORBIDDEN",
+        "Use ownership transfer to change the server owner.",
+    )?;
     invariant(
         has_all(state, actor, &role_permissions(&role)).await?,
         "FORBIDDEN",
         &format!("You cannot {verb} a role with permissions that you do not have."),
     )?;
-    assert_can_act_on_user(state, actor, input.user_id).await
+    assert_can_act_on_user(state, input.user_id).await
 }
 
 async fn holds_role(
@@ -541,12 +558,22 @@ pub async fn assign(session: &Session, input: AssignInput) -> Result<()> {
 
     let before = visible_channel_ids(state, input.user_id).await?;
 
-    sqlx::query("INSERT INTO user_roles (user_id, role_id, created_at) VALUES (?, ?, ?)")
-        .bind(input.user_id)
-        .bind(input.role_id)
-        .bind(now_millis())
-        .execute(&state.pool)
-        .await?;
+    let changed = sqlx::query(
+        "INSERT INTO user_roles (user_id, role_id, created_at)
+         SELECT ?1, ?2, ?3 WHERE NOT EXISTS (
+             SELECT 1 FROM user_roles WHERE user_id = ?1 AND role_id = 1
+         )",
+    )
+    .bind(input.user_id)
+    .bind(input.role_id)
+    .bind(now_millis())
+    .execute(&state.pool)
+    .await?;
+    invariant(
+        changed.rows_affected() != 0,
+        "FORBIDDEN",
+        "Cannot manage the server owner.",
+    )?;
 
     publishers::publish_user(state, input.user_id, events::USER_UPDATE).await?;
     publishers::publish_channel_list_change(state, input.user_id, before).await?;
@@ -566,14 +593,83 @@ pub async fn remove(session: &Session, input: AssignInput) -> Result<()> {
 
     let before = visible_channel_ids(state, input.user_id).await?;
 
-    sqlx::query("DELETE FROM user_roles WHERE user_id = ? AND role_id = ?")
-        .bind(input.user_id)
-        .bind(input.role_id)
-        .execute(&state.pool)
-        .await?;
+    let changed = sqlx::query(
+        "DELETE FROM user_roles WHERE user_id = ?1 AND role_id = ?2 AND NOT EXISTS (
+             SELECT 1 FROM user_roles WHERE user_id = ?1 AND role_id = 1
+         )",
+    )
+    .bind(input.user_id)
+    .bind(input.role_id)
+    .execute(&state.pool)
+    .await?;
+    invariant(
+        changed.rows_affected() != 0,
+        "FORBIDDEN",
+        "Cannot manage the server owner.",
+    )?;
 
     publishers::publish_user(state, input.user_id, events::USER_UPDATE).await?;
     publishers::publish_channel_list_change(state, input.user_id, before).await?;
+    super::voice::stop_revoked_streams(state).await?;
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TransferInput {
+    user_id: i64,
+}
+
+pub async fn transfer_ownership(session: &Session, input: TransferInput) -> Result<()> {
+    use crate::db::ownership::{self, Transfer};
+
+    positive_id("userId", input.user_id)?;
+    let state = session.state();
+    let actor = session.user.id;
+    invariant(
+        is_owner(state, actor).await?,
+        "FORBIDDEN",
+        "Only the owner can transfer ownership.",
+    )?;
+    let mut users: Vec<i64> =
+        sqlx::query_scalar("SELECT user_id FROM user_roles WHERE role_id = ?")
+            .bind(OWNER_ROLE_ID)
+            .fetch_all(&state.pool)
+            .await?;
+    if !users.contains(&input.user_id) {
+        users.push(input.user_id);
+    }
+    let mut channels_before = std::collections::HashMap::new();
+    for user in users {
+        channels_before.insert(user, visible_channel_ids(state, user).await?);
+    }
+    let (outcome, mut previous) = ownership::transfer(&state.pool, actor, input.user_id).await?;
+    match outcome {
+        Transfer::Forbidden => {
+            return Err(TrpcError::new(
+                "FORBIDDEN",
+                "Only the owner can transfer ownership.",
+            ));
+        }
+        Transfer::InvalidTarget => {
+            return Err(TrpcError::new("BAD_REQUEST", "Choose an eligible member."));
+        }
+        Transfer::Done => {}
+    }
+    if !previous.contains(&input.user_id) {
+        previous.push(input.user_id);
+    }
+    state.activity.log(
+        "TRANSFERRED_OWNERSHIP",
+        Some(actor),
+        json!({ "userId": input.user_id }),
+    );
+    for user in previous {
+        publishers::publish_user(state, user, events::USER_UPDATE).await?;
+        if let Some(before) = channels_before.remove(&user) {
+            publishers::publish_channel_list_change(state, user, before).await?;
+        }
+    }
     super::voice::stop_revoked_streams(state).await?;
     Ok(())
 }

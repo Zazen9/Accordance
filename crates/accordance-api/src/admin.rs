@@ -457,6 +457,16 @@ impl Session {
         Ok(())
     }
 
+    pub async fn transfer_ownership(&self, user_id: i64) -> Result<(), Error> {
+        self.client
+            .mutation::<Value>(
+                "users.transferOwnership",
+                Some(json!({ "userId": user_id })),
+            )
+            .await?;
+        Ok(())
+    }
+
     pub async fn roles(&self) -> Result<Vec<RoleDetails>, Error> {
         self.client.query("roles.getAll", NO_INPUT).await
     }

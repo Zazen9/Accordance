@@ -398,7 +398,7 @@ async fn create_user(
         sqlx::query_scalar("SELECT id FROM roles WHERE is_default = 1 LIMIT 1")
             .fetch_optional(&state.pool)
             .await?;
-    let Some(default_role) = default_role else {
+    let Some(default_role) = default_role.filter(|id| *id != crate::queries::OWNER_ROLE_ID) else {
         return Err(sqlx::Error::RowNotFound);
     };
     let mut tx = state.pool.begin().await?;
@@ -434,6 +434,7 @@ async fn create_user(
     let mut roles = vec![default_role];
     if let Some(role) = invite_role
         && role != default_role
+        && role != crate::queries::OWNER_ROLE_ID
     {
         roles.push(role);
     }

@@ -992,8 +992,7 @@ button.members-toggle {
   gap: 0 10px;
 }
 
-.message-meta,
-.attachment-actions {
+.message-meta {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -1443,57 +1442,6 @@ button.meta-link:hover:not(:disabled) {
 
 .preview-header .icon {
   color: var(--secondary);
-}
-
-.preview-body {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding: 14px 12px;
-}
-
-.preview-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.preview-dot {
-  flex: none;
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-}
-
-.preview-dot.accent {
-  background: var(--accent);
-}
-
-.preview-dot.presence {
-  background: var(--presence);
-}
-
-.preview-lines {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  flex: 1;
-}
-
-.preview-lines .line {
-  display: block;
-  height: 5px;
-  border-radius: 3px;
-  background: var(--secondary);
-  opacity: 0.6;
-}
-
-.preview-lines .line.short {
-  width: 45%;
-}
-
-.preview-lines .line.mid {
-  width: 75%;
 }
 
 /* dialogs */
@@ -2283,6 +2231,8 @@ button.primary,
 
 .message-attachment {
   display: flex;
+  min-width: 0;
+  max-width: 100%;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
@@ -2302,4 +2252,151 @@ button.primary,
   height: auto;
   max-width: min(100%, 36rem);
   max-height: 24rem;
+}
+
+/* Keep chat typography independent of controls and server settings. */
+.chat-message-text,
+.composer textarea,
+.chat-font-preview {
+  font-family: var(--chat-font, system-ui, sans-serif);
+  font-size: var(--chat-size, 1rem);
+}
+
+.chat-appearance {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+}
+
+.chat-font-preview {
+  padding: 12px 16px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.attachment-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+}
+
+button.attachment-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 5px;
+}
+
+.attachment-status {
+  padding-inline: 4px;
+  font-size: 0.8rem;
+}
+
+.attachment-row,
+.attachment-file {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.attachment-row {
+  flex-basis: 100%;
+  gap: 2px;
+}
+
+.attachment-file .file-card {
+  margin-top: 0;
+  min-width: 0;
+  flex-shrink: 1;
+}
+
+.compact-preview {
+  box-sizing: border-box;
+  width: 270px;
+  max-width: 100%;
+  height: 82px;
+  overflow: hidden;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.compact-preview-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+button.attachment-thumbnail {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  color: var(--secondary);
+}
+
+.link-preview {
+  display: flex;
+  align-items: stretch;
+  text-decoration: none;
+}
+
+.link-preview:hover,
+.attachment-thumbnail:hover {
+  border-color: var(--accent);
+}
+
+.link-preview-art {
+  flex: none;
+  width: 80px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--canvas);
+}
+
+.link-preview-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.link-preview-symbol {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  color: var(--secondary);
+  background: var(--panel);
+}
+
+.link-preview-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 6px 9px;
+  line-height: 1.25;
+}
+
+.link-preview-copy > * {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.link-preview-site,
+.link-preview-description {
+  color: var(--secondary);
+  font-size: 0.8rem;
 }

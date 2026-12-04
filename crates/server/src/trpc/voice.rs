@@ -209,7 +209,7 @@ pub async fn join(session: &Session, input: JoinInput) -> Result<Value> {
         publish_channel_state(state, &runtime, runtime.user_ids()).await;
     }
 
-    session.set_voice_channel(Some(input.channel_id));
+    session.set_voice_membership(Some(input.channel_id), moved);
 
     publish_presence(
         state,

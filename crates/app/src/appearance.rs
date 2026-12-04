@@ -3,7 +3,7 @@
 
 use crate::{
     icons::{Icon, Svg},
-    prefs::{Preferences, Theme},
+    prefs::{ChatFont, ChatTextSize, Preferences, Theme},
 };
 use dioxus::prelude::*;
 
@@ -45,12 +45,17 @@ fn swatch(theme: Theme) -> &'static str {
 #[component]
 pub fn AppearancePage() -> Element {
     let mut preferences = use_context::<Signal<Preferences>>();
-    let chosen = preferences.read().theme;
+    let current = preferences.read();
+    let chosen = current.theme;
+    let font = current.chat_font;
+    let size = current.chat_text_size;
+    let chat_style = current.chat_style();
+    drop(current);
 
     rsx! {
         section { class: "appearance-settings", aria_label: "Appearance",
             h2 { "Appearance" }
-            p { class: "secondary", "Your theme is saved on this device." }
+            p { class: "secondary", "Appearance settings are saved on this device." }
             div { class: "theme-list", role: "radiogroup", aria_label: "Theme",
                 for theme in Theme::ALL {
                     button {
@@ -92,7 +97,41 @@ pub fn AppearancePage() -> Element {
                     current.theme = Theme::default();
                     current.save();
                 },
-                "Reset appearance"
+                "Reset theme"
+            }
+            div { class: "chat-appearance",
+                label { class: "field",
+                    "Chat font"
+                    select {
+                        value: font.name(),
+                        onchange: move |event| {
+                            if let Some(font) = ChatFont::ALL.into_iter().find(|font| font.name() == event.value()) {
+                                let mut current = preferences.write();
+                                current.chat_font = font;
+                                current.save();
+                            }
+                        },
+                        for choice in ChatFont::ALL {
+                            option { value: choice.name(), selected: font == choice, "{choice.name()}" }
+                        }
+                    }
+                }
+                label { class: "field",
+                    "Chat text size"
+                    select {
+                        value: size.name(),
+                        onchange: move |event| {
+                            if let Some(size) = ChatTextSize::ALL.into_iter().find(|size| size.name() == event.value()) {
+                                let mut current = preferences.write();
+                                current.chat_text_size = size;
+                                current.save();
+                            }
+                        },
+                        for choice in ChatTextSize::ALL {
+                            option { value: choice.name(), selected: size == choice, "{choice.name()}" }
+                        }
+                    }
+                }
             }
             div { class: "live-preview",
                 h3 { "Live preview" }
@@ -101,21 +140,8 @@ pub fn AppearancePage() -> Element {
                         Svg { icon: Icon::Hash, size: 16 }
                         "build-log"
                     }
-                    div { class: "preview-body", aria_hidden: "true",
-                        div { class: "preview-row",
-                            span { class: "preview-dot accent" }
-                            span { class: "preview-lines",
-                                span { class: "line short" }
-                                span { class: "line" }
-                            }
-                        }
-                        div { class: "preview-row",
-                            span { class: "preview-dot presence" }
-                            span { class: "preview-lines",
-                                span { class: "line short" }
-                                span { class: "line mid" }
-                            }
-                        }
+                    p { class: "chat-font-preview", style: chat_style,
+                        "I’ll post the latest build in channel #1. Let me know how it looks."
                     }
                 }
             }

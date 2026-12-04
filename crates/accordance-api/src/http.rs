@@ -266,14 +266,22 @@ pub async fn attachment_browser_session(url: &str, token: Option<&str>) -> Resul
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub async fn attachment_preview(url: &str, token: &str) -> Result<String, LoginError> {
-    use base64::{Engine, engine::general_purpose::STANDARD};
-
-    const LIMIT: usize = 10 * 1024 * 1024;
+async fn attachment_response(
+    url: &str,
+    token: &str,
+    preview: bool,
+) -> Result<reqwest::Response, LoginError> {
     let network = |error: reqwest::Error| LoginError::Network(error.without_url().to_string());
-    let mut response = reqwest::Client::builder()
+    let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(std::time::Duration::from_secs(30))
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .read_timeout(std::time::Duration::from_secs(30));
+    let client = if preview {
+        client.timeout(std::time::Duration::from_secs(30))
+    } else {
+        client
+    };
+    let response = client
         .build()
         .map_err(network)?
         .get(url)
@@ -286,6 +294,98 @@ pub async fn attachment_preview(url: &str, token: &str) -> Result<String, LoginE
             status: response.status().as_u16(),
         });
     }
+    Ok(response)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn download_attachment(
+    url: &str,
+    token: &str,
+    path: std::path::PathBuf,
+    mut progress: impl FnMut(u64, Option<u64>),
+) -> Result<(), LoginError> {
+    use tokio::io::AsyncWriteExt;
+
+    let mut response = attachment_response(url, token, false).await?;
+    let total = response.content_length();
+    let directory = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."))
+        .to_owned();
+    let io_error =
+        |error: std::io::Error| LoginError::Rejected(format!("Could not save attachment: {error}"));
+    let join_error = |error: tokio::task::JoinError| LoginError::Rejected(error.to_string());
+    let temp = tokio::task::spawn_blocking(move || tempfile::NamedTempFile::new_in(directory))
+        .await
+        .map_err(join_error)?
+        .map_err(io_error)?;
+    let (file, temp_path) = temp.into_parts();
+    let mut file = tokio::fs::File::from_std(file);
+    let mut received = 0_u64;
+    progress(0, total);
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|error| LoginError::Network(error.without_url().to_string()))?
+    {
+        file.write_all(&chunk).await.map_err(io_error)?;
+        received += chunk.len() as u64;
+        progress(received, total);
+    }
+    file.flush().await.map_err(io_error)?;
+    drop(file);
+    tokio::task::spawn_blocking(move || temp_path.persist(path))
+        .await
+        .map_err(join_error)?
+        .map_err(|error| io_error(error.error))
+}
+
+#[cfg(target_arch = "wasm32")]
+pub async fn download_attachment(url: &str, token: &str) -> Result<web_sys::Blob, LoginError> {
+    struct AbortOnDrop(web_sys::AbortController);
+    impl Drop for AbortOnDrop {
+        fn drop(&mut self) {
+            self.0.abort();
+        }
+    }
+
+    let abort = AbortOnDrop(
+        web_sys::AbortController::new()
+            .map_err(|_| LoginError::Rejected("Could not start download.".into()))?,
+    );
+    let response = gloo_net::http::Request::get(url)
+        .abort_signal(Some(&abort.0.signal()))
+        .header("Authorization", &format!("Bearer {token}"))
+        .redirect(web_sys::RequestRedirect::Error)
+        .send()
+        .await
+        .map_err(|error| LoginError::Network(error.to_string()))?;
+    if !response.ok() {
+        return Err(LoginError::Unexpected {
+            status: response.status(),
+        });
+    }
+    let response = web_sys::Response::from(response);
+    let blob = response
+        .blob()
+        .map_err(|_| LoginError::Rejected("Could not read attachment.".into()))?;
+    wasm_bindgen_futures::JsFuture::from(blob)
+        .await
+        .map(web_sys::Blob::from)
+        .map_err(|_| LoginError::Rejected("Could not read attachment.".into()))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn attachment_preview(
+    url: &str,
+    token: &str,
+    limit: usize,
+) -> Result<String, LoginError> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+
+    let network = |error: reqwest::Error| LoginError::Network(error.without_url().to_string());
+    let mut response = attachment_response(url, token, true).await?;
     let mime = response
         .headers()
         .get(reqwest::header::CONTENT_TYPE)
@@ -312,13 +412,13 @@ pub async fn attachment_preview(url: &str, token: &str) -> Result<String, LoginE
     };
     if response
         .content_length()
-        .is_some_and(|size| size > LIMIT as u64)
+        .is_some_and(|size| size > limit as u64)
     {
         return Err(too_large());
     }
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(network)? {
-        if chunk.len() > LIMIT - bytes.len() {
+        if chunk.len() > limit - bytes.len() {
             return Err(too_large());
         }
         bytes.extend_from_slice(&chunk);
@@ -329,6 +429,59 @@ pub async fn attachment_preview(url: &str, token: &str) -> Result<String, LoginE
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn attachment_download_replaces_a_file_only_after_complete_authenticated_transfer() {
+        use std::{
+            io::{BufRead, BufReader, Write},
+            net::TcpListener,
+        };
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let url = format!("http://{}/public/fixture", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            for (length, body) in [(9, "short"), (8, "complete")] {
+                let (mut connection, _) = listener.accept().unwrap();
+                let mut headers = BufReader::new(&connection);
+                let mut authenticated = false;
+                loop {
+                    let mut line = String::new();
+                    let read = headers.read_line(&mut line).unwrap();
+                    if read == 0 || line == "\r\n" {
+                        break;
+                    }
+                    authenticated |= line
+                        .trim()
+                        .eq_ignore_ascii_case("authorization: Bearer fixture");
+                }
+                assert!(authenticated);
+                write!(
+                    connection,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}"
+                )
+                .unwrap();
+            }
+        });
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("attachment.txt");
+        std::fs::write(&target, "original").unwrap();
+        let failed = download_attachment(&url, "fixture", target.clone(), |_, _| {}).await;
+        assert!(failed.is_err());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "original");
+        assert_eq!(directory.path().read_dir().unwrap().count(), 1);
+
+        let mut progress = Vec::new();
+        download_attachment(&url, "fixture", target.clone(), |bytes, total| {
+            progress.push((bytes, total));
+        })
+        .await
+        .unwrap();
+        assert_eq!(progress.first(), Some(&(0, Some(8))));
+        assert_eq!(progress.last(), Some(&(8, Some(8))));
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "complete");
+        server.join().unwrap();
+    }
 
     #[test]
     fn reads_the_token() {

@@ -120,9 +120,11 @@ dependencies = [
  "reqwest 0.13.5",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "trpc-client",
+ "wasm-bindgen-futures",
  "web-sys",
 ]
 
@@ -311,6 +313,7 @@ name = "app"
 version = "0.1.0"
 dependencies = [
  "accordance-api",
+ "base64 0.22.1",
  "blitz-screen",
  "blitz-shell",
  "dioxus",

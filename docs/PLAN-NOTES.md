@@ -3,6 +3,57 @@
 Evidence cited by [PLAN.md](PLAN.md). Finished records are condensed; full
 text is in git history.
 
+## Compact chat previews
+
+2026-12-04. Chat presents image attachments and server-provided link metadata
+in 270 × 82 CSS pixel cards that shrink to fit narrow chat panes. Link artwork
+uses the server's signed proxy. Video links use available artwork and a play
+indicator. Native automatic image previews fetch up to 512 KiB per image with
+four concurrent requests, with manual expansion available for larger images.
+The download control sits directly to the right of the attachment filename.
+
+- `cargo test --locked --offline -p accordance-api` passed 10 tests.
+- `cargo test --locked --offline -p app` passed 23 tests with the temporary
+  signature-verified libxdo used for the desktop link.
+- `cargo check --locked --offline -p app --no-default-features --features "native vaapi"` passed.
+- `cargo check --locked --offline -p app --target wasm32-unknown-unknown --no-default-features --features web` passed.
+- A headless Chromium layout fixture verified card dimensions at 340 px and
+  180 px chat widths and checked download-button adjacency.
+
+Live preview fetching and visual inspection in the packaged clients were not run.
+
+## Attachment downloads and chat typography
+
+2026-12-04. Attachment preview, download, and delete use SVG buttons. Desktop
+downloads stream through the authenticated attachment endpoint and replace the
+destination only on success. Web downloads use the browser's save flow. Chat
+font and size are client preferences. The font files and licenses are bundled.
+
+- `cargo test --locked --offline -p accordance-api` passed 10 tests, including an
+  interrupted transfer that left its existing destination intact.
+- `cargo test --locked --offline -p server` passed 50 tests.
+- `cargo test --locked --offline -p app` passed 23 tests using Arch's signed
+  libxdo in a temporary directory on the linker and runtime library paths.
+- `cargo check --locked --offline -p app --no-default-features --features "native vaapi"` passed.
+- `cargo check --locked --offline -p app --target wasm32-unknown-unknown --no-default-features --features web` passed.
+- Headless Chromium loaded all three fonts from the generated stylesheet offline.
+
+The interactive Save As dialog and Windows and macOS clients were not exercised.
+
+## Ownership and channel access
+
+2026-12-04. Owner claims and transfers enforce a single owner. Existing
+multi-owner servers keep their assignments until an owner chooses the sole
+owner in Moderation. Channel visibility gates admin reads and writes, unread
+counts, attachment metadata and message events. DM access requires membership.
+
+- `cargo test --locked --offline -p server` passed all 50 tests, including legacy
+  owner consolidation and private-channel and DM filtering.
+- `cargo check --locked --offline -p app` passed on Linux.
+- `cargo check --locked --offline -p app --target wasm32-unknown-unknown --no-default-features --features web` passed.
+
+Live UI and voice calls, Windows and macOS were not exercised.
+
 ## Release v0.1.2
 
 2026-12-04. Tag `v0.1.2` on `cb9d296` (PR #9 merge), pre-release. Runs:

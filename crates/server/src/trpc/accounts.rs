@@ -137,18 +137,12 @@ pub async fn delete(session: &Session, input: Option<Value>, own: bool) -> Resul
         if !still_verified {
             return Err(password_error());
         }
-    } else if is_owner || crate::db::system_user::is(&mut *tx, user_id).await? {
-        let actor_is_owner: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM user_roles WHERE user_id = ? AND role_id = ?)",
-        )
-        .bind(actor)
-        .bind(OWNER_ROLE_ID)
-        .fetch_one(&mut *tx)
-        .await?;
+    } else {
+        ensure_self_removable(is_owner)?;
         invariant(
-            actor_is_owner,
+            !crate::db::system_user::is(&mut *tx, user_id).await?,
             "FORBIDDEN",
-            "Only users with the owner role can act on the server owner.",
+            "The Accordance account cannot be deleted.",
         )?;
     }
 

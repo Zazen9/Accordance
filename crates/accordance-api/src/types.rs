@@ -255,6 +255,8 @@ pub struct Message {
     pub created_at: i64,
     pub parent_message_id: Option<i64>,
     pub files: Vec<MessageFile>,
+    #[serde(default)]
+    pub metadata: serde_json::Value,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]

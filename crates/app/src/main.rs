@@ -40,6 +40,7 @@ use std::{rc::Rc, time::Duration};
 /// embedded rather than an `asset!`, which only resolves when `dx` bundles the app; a
 /// plain `cargo run` desktop build then showed no styles at all
 const STYLE: &str = include_str!("../assets/main.css");
+const CHAT_FONTS: &str = include_str!(concat!(env!("OUT_DIR"), "/chat-fonts.css"));
 
 /// the flat emblem in the Archsage Sapphire colours, for the browser tab (a favicon
 /// cannot follow the page's theme); see `icons::BrandMark`
@@ -714,6 +715,7 @@ fn App() -> Element {
     rsx! {
         document::Title { "Accordance" }
         document::Style { {STYLE} }
+        document::Style { {CHAT_FONTS} }
         document::Link { rel: "icon", r#type: "image/svg+xml", href: FAVICON }
         div {
             class: if share_fullscreen() { "themed share-fullscreen" } else { "themed" },

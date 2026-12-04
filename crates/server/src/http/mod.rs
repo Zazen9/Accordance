@@ -174,7 +174,7 @@ async fn common_headers(mut response: Response) -> Response {
     );
     headers.insert(
         "access-control-allow-headers",
-        HeaderValue::from_static("*"),
+        HeaderValue::from_static("*, Authorization"),
     );
     headers.insert(
         "x-content-type-options",

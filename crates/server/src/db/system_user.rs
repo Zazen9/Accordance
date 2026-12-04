@@ -157,6 +157,11 @@ mod tests {
     async fn an_existing_database_is_secured_once_and_people_keep_their_roles() {
         let state = state().await;
         let pool = &state.pool;
+        // Recreate legacy data from before the single-owner constraint.
+        sqlx::query("DROP TRIGGER accordance_single_owner")
+            .execute(pool)
+            .await
+            .unwrap();
         make_old(&state, &auth::sha256_hex("password123")).await;
         sqlx::query(
             "INSERT INTO users (identity, name, password, created_at, last_login_at)
@@ -226,12 +231,20 @@ mod tests {
 
         let settings = crate::settings::get(&state).await.unwrap();
         let users = queries::get_public_users(&state, &settings).await.unwrap();
-        let system = users.iter().find(|u| u.get("id").and_then(|v| v.as_i64()) == Some(1)).unwrap();
-        let human = users.iter().find(|u| u.get("id").and_then(|v| v.as_i64()) == Some(2)).unwrap();
+        let system = users
+            .iter()
+            .find(|u| u.get("id").and_then(|v| v.as_i64()) == Some(1))
+            .unwrap();
+        let human = users
+            .iter()
+            .find(|u| u.get("id").and_then(|v| v.as_i64()) == Some(2))
+            .unwrap();
         assert_eq!(system.get("isSystem").and_then(|v| v.as_bool()), Some(true));
         assert!(human.get("isSystem").is_none());
 
-        let dms = queries::get_direct_message_conversations(pool, 2).await.unwrap();
+        let dms = queries::get_direct_message_conversations(pool, 2)
+            .await
+            .unwrap();
         assert!(dms.is_empty());
     }
 }

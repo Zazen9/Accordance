@@ -73,7 +73,7 @@ async fn get_user_info(session: &Session, input: Option<Value>) -> Result<Value>
     permissions::needs_permission(pool, session.user.id, "MANAGE_USERS").await?;
     let sensitive =
         permissions::user_can(pool, session.user.id, "VIEW_USER_SENSITIVE_DATA").await?;
-    queries::get_user_info(&session.state, id, sensitive)
+    queries::get_user_info(&session.state, session.user.id, id, sensitive)
         .await?
         .ok_or_else(|| TrpcError::new("NOT_FOUND", "User not found"))
 }
@@ -152,7 +152,7 @@ async fn disconnect_session(session: &Session, input: Option<Value>, admin: bool
         .session_connection(user_id, session_id)
         .ok_or_else(not_found)?;
     if admin {
-        super::roles::assert_can_act_on_user(state, session.user.id, user_id).await?;
+        super::roles::assert_can_act_on_user(state, user_id).await?;
     } else {
         invariant(
             connection != session.id,
@@ -236,7 +236,7 @@ async fn moderate_user(session: &Session, action: &str, input: Option<Value>) ->
             },
         ));
     };
-    super::roles::assert_can_act_on_user(state, session.user.id, user_id).await?;
+    super::roles::assert_can_act_on_user(state, user_id).await?;
 
     if kicking {
         invariant(
@@ -245,7 +245,9 @@ async fn moderate_user(session: &Session, action: &str, input: Option<Value>) ->
             "User is not connected",
         )?;
         let version: i64 = sqlx::query_scalar(
-            "UPDATE users SET token_version = token_version + 1 WHERE id = ? RETURNING token_version",
+            "UPDATE users SET token_version = token_version + 1 WHERE id = ?
+             AND NOT EXISTS (SELECT 1 FROM user_roles WHERE user_id = users.id AND role_id = 1)
+             RETURNING token_version",
         )
         .bind(user_id)
         .fetch_optional(pool)
@@ -261,7 +263,9 @@ async fn moderate_user(session: &Session, action: &str, input: Option<Value>) ->
         if banning {
             let version: i64 = sqlx::query_scalar(
                 "UPDATE users SET banned = 1, ban_reason = ?, banned_at = ?,
-                 token_version = token_version + 1 WHERE id = ? RETURNING token_version",
+                 token_version = token_version + 1 WHERE id = ?
+                 AND NOT EXISTS (SELECT 1 FROM user_roles WHERE user_id = users.id AND role_id = 1)
+                 RETURNING token_version",
             )
             .bind(reason)
             .bind(crate::db::now_millis())
@@ -629,6 +633,9 @@ pub async fn call(
         "roles.update" => nothing(super::roles::update(session, parse(input)?).await),
         "roles.delete" => nothing(super::roles::delete(session, parse(input)?).await),
         "roles.setDefault" => nothing(super::roles::set_default(session, parse(input)?).await),
+        "users.transferOwnership" => {
+            nothing(super::roles::transfer_ownership(session, parse(input)?).await)
+        }
         "users.addRole" => nothing(super::roles::assign(session, parse(input)?).await),
         "users.removeRole" => nothing(super::roles::remove(session, parse(input)?).await),
         "dms.close" => nothing(procedures::close_direct_message(session, parse(input)?).await),
@@ -707,8 +714,6 @@ pub fn subscribe(
     path: &str,
     _input: Option<Value>,
 ) -> Result<BoxStream<'static, Value>> {
-    // producer events reach the room the connection is in when it subscribes
-    // (`subscribeForChannel`); outside a room, a subscription that never yields
     let room_topic = match path {
         "voice.onNewProducer" => Some(events::VOICE_NEW_PRODUCER),
         "voice.onProducerClosed" => Some(events::VOICE_PRODUCER_CLOSED),
@@ -718,10 +723,7 @@ pub fn subscribe(
     if let Some(topic) = room_topic {
         authenticated(session)?;
         session.state.presence.touch(session.user.id, session.id);
-        return Ok(match session.voice_channel() {
-            Some(channel) => topic_stream(session, topic, Listener::Room(channel)).boxed(),
-            None => futures::stream::pending().boxed(),
-        });
+        return Ok(topic_stream(session, topic, Listener::Room).boxed());
     }
 
     let Some((topic, own)) = subscription_topic(path) else {
@@ -746,17 +748,18 @@ pub fn subscribe(
 enum Listener {
     All,
     Own(i64),
-    Room(i64),
+    Room,
 }
 
 fn topic_stream(
-    session: &Session,
+    session: &Arc<Session>,
     topic: &'static str,
     listener: Listener,
 ) -> impl Stream<Item = Value> + use<> {
+    let session = session.clone();
     BroadcastStream::new(session.state.pubsub.receiver()).filter_map(move |event| {
         let value = match event {
-            Ok(event) if is_for(&event, topic, listener) => Some(event.payload.clone()),
+            Ok(event) if is_for(&event, topic, listener) => Some(event),
             Ok(_) => None,
             Err(BroadcastStreamRecvError::Lagged(skipped)) => {
                 tracing::warn!("a subscriber to {topic} fell behind by {skipped} events");
@@ -764,7 +767,44 @@ fn topic_stream(
             }
         };
 
-        async move { value }
+        let session = session.clone();
+        async move {
+            let event = value?;
+            let payload = &event.payload;
+            let channel = match topic {
+                events::CHANNEL_CREATE | events::CHANNEL_UPDATE => payload["id"].as_i64(),
+                events::NEW_MESSAGE
+                | events::MESSAGE_UPDATE
+                | events::MESSAGE_DELETE
+                | events::MESSAGE_TYPING
+                | events::THREAD_REPLY_COUNT_UPDATE
+                | events::CHANNEL_READ_STATES_DELTA
+                | events::CHANNEL_READ_STATES_UPDATE
+                | events::THREAD_FOLLOW_UPDATE
+                | events::DM_CONVERSATION_UPDATE => payload["channelId"].as_i64(),
+                events::VOICE_NEW_PRODUCER | events::VOICE_PRODUCER_CLOSED => {
+                    let channel = event.channel?;
+                    if session.voice_channel() != Some(channel) {
+                        return None;
+                    }
+                    if session.has_voice_move_access(channel) {
+                        return Some(payload.clone());
+                    }
+                    Some(channel)
+                }
+                _ => None,
+            };
+            if let Some(channel) = channel
+                && !(topic == events::CHANNEL_CREATE
+                    && session.state.voice.has_move_grant(session.user.id, channel))
+                && permissions::assert_channel_access(&session.state, channel, session.user.id)
+                    .await
+                    .is_err()
+            {
+                return None;
+            }
+            Some(payload.clone())
+        }
     })
 }
 
@@ -779,7 +819,7 @@ fn is_for(event: &Event, topic: &str, listener: Listener) -> bool {
             .targets
             .as_ref()
             .is_some_and(|targets| targets.contains(&user)),
-        Listener::Room(channel) => event.channel == Some(channel),
+        Listener::Room => event.channel.is_some(),
     }
 }
 
