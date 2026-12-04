@@ -18,6 +18,7 @@ pub struct Preferences {
     pub chat_font: ChatFont,
     pub chat_text_size: ChatTextSize,
     pub updates: UpdatePreferences,
+    pub notifications: crate::notifications::NotificationPreferences,
 }
 
 /// how the desktop app looks for new releases (`update.rs`)
@@ -196,14 +197,15 @@ impl Theme {
     }
 }
 
-/// what a screen share asks for; the defaults are the React client's (1080p, 30 fps,
-/// `DEFAULT_BITRATE` 6000 kb/s)
+/// Screen share settings, defaulting to 1080p30 and automatic bitrate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ScreenShareSettings {
     /// 720, 1080 or 1440 lines, 16:9
     pub height: u32,
     pub fps: u32,
+    pub automatic_bitrate: bool,
+    /// The last manual bitrate, kept when switching back to Auto.
     pub bitrate_kbps: u32,
     /// share the computer's sound too
     pub audio: bool,
@@ -214,6 +216,7 @@ impl Default for ScreenShareSettings {
         Self {
             height: 1080,
             fps: 30,
+            automatic_bitrate: true,
             bitrate_kbps: 6000,
             audio: false,
         }
@@ -224,6 +227,22 @@ impl ScreenShareSettings {
     pub const HEIGHTS: [u32; 3] = [720, 1080, 1440];
     pub const FRAME_RATES: [u32; 2] = [30, 60];
     pub const BITRATES_KBPS: [u32; 4] = [2500, 6000, 10000, 16000];
+
+    pub fn automatic_bitrate_kbps(&self) -> u32 {
+        // The resolutions are all 16:9, so pixel throughput scales with height² × fps.
+        // Keep the established 6 Mb/s ceiling at 1080p30 and round to 0.5 Mb/s.
+        let height_scale = f64::from(self.height) / 1080.0;
+        let rate = 6000.0 * height_scale.powi(2) * (f64::from(self.fps) / 30.0);
+        ((rate / 500.0).round() * 500.0).clamp(2500.0, 16000.0) as u32
+    }
+
+    pub fn effective_bitrate_kbps(&self) -> u32 {
+        if self.automatic_bitrate {
+            self.automatic_bitrate_kbps()
+        } else {
+            self.bitrate_kbps
+        }
+    }
 
     /// the 16:9 width for the chosen height
     pub fn width(&self) -> u32 {
@@ -317,6 +336,29 @@ mod store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn share_bitrate_defaults_to_auto_and_preserves_the_manual_value() {
+        for (height, fps, expected) in [
+            (720, 30, 2500),
+            (720, 60, 5500),
+            (1080, 30, 6000),
+            (1080, 60, 12000),
+            (1440, 30, 10500),
+            (1440, 60, 16000),
+        ] {
+            let settings = ScreenShareSettings {
+                height,
+                fps,
+                ..Default::default()
+            };
+            assert_eq!(settings.effective_bitrate_kbps(), expected);
+        }
+        let mut settings = Preferences::from_json(r#"{"screen":{"bitrateKbps":10000}}"#).screen;
+        assert_eq!(settings.effective_bitrate_kbps(), 6000);
+        settings.automatic_bitrate = false;
+        assert_eq!(settings.effective_bitrate_kbps(), 10000);
+    }
 
     /// the `--accent` of the `nth` rule whose selector list contains `selector`
     fn css_accent(selector: &str, nth: usize) -> [u8; 3] {

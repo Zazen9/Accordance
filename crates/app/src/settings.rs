@@ -30,6 +30,7 @@ pub enum SettingsPage {
     Profile,
     Appearance,
     Audio,
+    Notifications,
     About,
     Overview,
     Channels,
@@ -46,6 +47,7 @@ impl SettingsPage {
             SettingsPage::Profile => "Profile",
             SettingsPage::Appearance => "Appearance",
             SettingsPage::Audio => "Audio",
+            SettingsPage::Notifications => "Notifications",
             SettingsPage::About => "About",
             SettingsPage::Overview => "Overview",
             SettingsPage::Channels => "Channels",
@@ -62,6 +64,7 @@ impl SettingsPage {
             SettingsPage::Profile => Icon::Users,
             SettingsPage::Appearance => Icon::Palette,
             SettingsPage::Audio => Icon::Mic,
+            SettingsPage::Notifications => Icon::Bell,
             SettingsPage::About => Icon::Overview,
             SettingsPage::Overview => Icon::Overview,
             SettingsPage::Channels => Icon::Hash,
@@ -79,6 +82,7 @@ impl SettingsPage {
             SettingsPage::Profile
             | SettingsPage::Appearance
             | SettingsPage::Audio
+            | SettingsPage::Notifications
             | SettingsPage::About => None,
             SettingsPage::Overview => Some("MANAGE_SETTINGS"),
             SettingsPage::Channels => Some("MANAGE_CHANNELS"),
@@ -174,6 +178,13 @@ pub fn SettingsView(
                     span { "Audio" }
                 }
                 button {
+                    class: if page == SettingsPage::Notifications { "row selected" } else { "row" },
+                    aria_current: if page == SettingsPage::Notifications { "page" } else { "false" },
+                    onclick: move |_| on_page.call(SettingsPage::Notifications),
+                    Svg { icon: Icon::Bell }
+                    span { "Notifications" }
+                }
+                button {
                     class: if page == SettingsPage::About { "row selected" } else { "row" },
                     aria_current: if page == SettingsPage::About { "page" } else { "false" },
                     onclick: move |_| on_page.call(SettingsPage::About),
@@ -201,6 +212,7 @@ pub fn SettingsView(
                     },
                     SettingsPage::Appearance => rsx! { crate::appearance::AppearancePage {} },
                     SettingsPage::Audio => rsx! { AudioPage { voice } },
+                    SettingsPage::Notifications => rsx! { NotificationsPage {} },
                     SettingsPage::About => rsx! { AboutPage { connection: connection.clone() } },
                     SettingsPage::Overview => rsx! {
                         OverviewPage { connection: connection.clone(), branding, on_edit_branding }
@@ -229,6 +241,38 @@ pub fn SettingsView(
                     },
                 }
             }
+        }
+    }
+}
+
+#[component]
+fn NotificationsPage() -> Element {
+    use crate::{notifications::NotificationPreferences, prefs::Preferences};
+
+    let mut preferences = use_context::<Signal<Preferences>>();
+    let current = preferences.read().notifications.cooldown_minutes;
+    let choices = NotificationPreferences::COOLDOWN_CHOICES.map(|minutes| {
+        let label = if minutes == 0 { "Off".to_owned() } else { format!("{minutes} minutes") };
+        (minutes.to_string(), label)
+    });
+    rsx! {
+        header { class: "settings-header", h2 { "Notifications" } }
+        section { class: "settings-card",
+            if cfg!(all(feature = "native", any(target_os = "linux", windows))) {
+                SettingPicker {
+                    label: "Notification cooldown",
+                    current: current.to_string(),
+                    choices: choices.to_vec(),
+                    on_change: move |value: String| {
+                        if let Ok(minutes) = value.parse() {
+                            preferences.write().notifications.cooldown_minutes = minutes;
+                            preferences().save();
+                        }
+                    },
+                }
+                p { class: "secondary", "Minimum time between desktop alerts. Unread counts still update as messages arrive." }
+            }
+            p { class: "secondary", "Use the bell in a chat header to mute or unmute that conversation." }
         }
     }
 }

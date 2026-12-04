@@ -28,7 +28,7 @@ blitz-screen = { path = "../blitz-screen", optional = true }
 # the same version and portal-only features blitz-shell already uses
 rfd = { version = "=0.17.2", default-features = false, features = ["xdg-portal"] }
 # patched in vendor/blitz-shell: window events for remembering the window's size
-blitz-shell = { version = "=0.2.3", default-features = false, optional = true }
+blitz-shell = { version = "=0.2.3", default-features = false, features = ["clipboard"], optional = true }
 dioxus-native = { version = "0.7.10", optional = true }
 image = { version = "=0.25.6", default-features = false, features = ["png"], optional = true }
 tokio = { workspace = true, features = ["time"] }

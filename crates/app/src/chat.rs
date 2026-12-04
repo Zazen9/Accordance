@@ -287,6 +287,7 @@ pub fn Chat(
                         let can_delete = connection.server.own_user_id == message.user_id
                             || connection.server.can("MANAGE_MESSAGES");
                         let message_id = message.id;
+                        let text = plain_text(&message.content);
                         rsx! {
                             Fragment { key: "{message.id}",
                                 if new_day {
@@ -308,6 +309,9 @@ pub fn Chat(
                                             strong { "{author}" }
                                             span { class: "message-meta",
                                                 time { "{sent.label(today())}" }
+                                                if !text.trim().is_empty() {
+                                                    CopyMessage { text: text.clone() }
+                                                }
                                                 if can_react {
                                                     button {
                                                         class: "icon-button reaction-add", r#type: "button",
@@ -326,7 +330,7 @@ pub fn Chat(
                                                 }
                                             }
                                         }
-                                        p { class: "chat-message-text", "{plain_text(&message.content)}" }
+                                        p { class: "chat-message-text", "{text}" }
                                         for preview in message.metadata.as_array().into_iter().flatten().take(4) {
                                             {link_preview(&connection, preview)}
                                         }
@@ -500,6 +504,33 @@ pub fn Chat(
                 p { class: "error composer-error", role: "alert", "{message}" }
             }
         }
+    }
+}
+
+#[component]
+fn CopyMessage(text: String) -> Element {
+    #[cfg(all(feature = "native", any(target_os = "linux", target_os = "macos", windows)))]
+    {
+        let mut result = use_signal(|| None::<bool>);
+        rsx! {
+            button {
+                class: "meta-link", r#type: "button",
+                title: "Copy message text", aria_label: "Copy message text",
+                onclick: move |_| result.set(Some(blitz_shell::clipboard::set_text(text.clone()).is_ok())),
+                span { aria_live: "polite",
+                    match result() {
+                        Some(true) => "Copied",
+                        Some(false) => "Copy failed",
+                        None => "Copy",
+                    }
+                }
+            }
+        }
+    }
+    #[cfg(not(all(feature = "native", any(target_os = "linux", target_os = "macos", windows))))]
+    {
+        let _ = text;
+        rsx! {}
     }
 }
 

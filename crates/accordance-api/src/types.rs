@@ -174,6 +174,10 @@ pub struct VoiceChannelState {
 #[serde(rename_all = "camelCase")]
 pub struct JoinedServer {
     pub server_name: String,
+    #[serde(default)]
+    pub server_id: Option<String>,
+    #[serde(default)]
+    pub read_states: BTreeMap<i64, u64>,
     pub own_user_id: i64,
     #[serde(default)]
     pub can_claim_ownership: bool,
@@ -463,6 +467,22 @@ mod permission_tests {
         assert!(server(vec![3, 2]).can("MANAGE_SETTINGS"));
         assert!(!server(vec![3]).can("MANAGE_SETTINGS"));
         assert!(!server(vec![]).can("MANAGE_SETTINGS"));
+    }
+
+    #[test]
+    fn reads_unread_counts_from_join() {
+        let joined: JoinedServer = serde_json::from_value(serde_json::json!({
+            "serverName": "S",
+            "serverId": "server-id",
+            "ownUserId": 5,
+            "channels": [],
+            "users": [],
+            "readStates": {"12": 3, "19": 0}
+        }))
+        .unwrap();
+        assert_eq!(joined.server_id.as_deref(), Some("server-id"));
+        assert_eq!(joined.read_states, BTreeMap::from([(12, 3), (19, 0)]));
+        assert!(server(vec![]).read_states.is_empty());
     }
 
     #[test]

@@ -357,7 +357,7 @@ pub fn Login(
 /// these already; Blitz, the native desktop renderer, would put the selected password on
 /// the clipboard. Its key handling runs after the app's and is skipped when the event is
 /// cancelled. Paste stays allowed, for password managers
-fn block_password_copy(event: KeyboardEvent) {
+pub(crate) fn block_password_copy(event: KeyboardEvent) {
     let modifiers = event.modifiers();
     let command = modifiers.ctrl() || modifiers.meta();
     let copies = matches!(

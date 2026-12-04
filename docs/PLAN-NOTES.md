@@ -3,6 +3,71 @@
 Evidence cited by [PLAN.md](PLAN.md). Finished records are condensed; full
 text is in git history.
 
+## TrueNAS SCALE Custom App
+
+2026-12-04. `docker compose -f docker/truenas.yaml config --format json`
+validated the app definition, including loopback-only HTTP, direct TCP and UDP
+media, and two pre-existing host datasets. The Docker daemon socket denied
+access on the development machine. Live installation and upgrade on TrueNAS
+were not checked.
+
+## Unraid template URLs
+
+2026-12-04. `curl -sSL` returned HTTP 404 for the icon and XML at the old
+`Zazen9/accordance-rs` URLs and HTTP 200 at `Zazen9/Accordance`. The icon's
+response was `image/png`. Updated the Unraid template and parsed it with
+Python's XML parser. Updated the website's template links and refreshed the
+offline docs bundle with `tools/website/package.py --refresh-docs`, which
+validated 11 guides. Reloading an existing Unraid installation was not tested.
+
+## Linux clipboard
+
+2026-12-04. Blitz uses arboard's Wayland data-control backend when available
+and retains its X11 fallback. It keeps the clipboard owner alive while the
+app runs. Native chat has a Copy text action. The sign-in password and setup
+token still accept paste, with copy and cut blocked in the app.
+
+- `cargo check --locked --offline -p app --no-default-features --features "native vaapi"` passed.
+- `cargo check --locked --offline -p app --target wasm32-unknown-unknown --no-default-features --features web` passed.
+- Text round-tripped between processes on an isolated Hyprland Wayland
+  socket and on Xvfb with both Wayland variables unset. The locally repacked
+  x64 AppImage also started and quit through the tray with status 0.
+
+The clipboard test verified the backend directly. It did not verify the
+entire chat keyboard interaction on a live server.
+
+## Chat unread counts and notification cooldown
+
+2026-12-04. The client initializes unread counts from the join response and
+increments on new top-level messages from other users. A focused text chat
+or DM hides its badge and acknowledges unread messages through the existing
+server API. Absolute read-state events reflect reads from other sessions.
+Per-device mutes are scoped to the server and account. They hide the badge
+and suppress DM alerts while preserving unread counts. Notification cooldown
+limits background desktop DM banners across chats, with Off or 2–5 minutes.
+Suppressed banners do not replay. Sidebar counts stay current.
+
+- `cargo test --locked --offline -p accordance-api reads_unread_counts_from_join`
+  passed the join payload check, including responses without read states.
+- `cargo test --locked --offline -p app --no-default-features --features native notifications::tests`
+  passed the mute and cooldown tests with the local libxdo link path.
+- `cargo check --locked --offline -p app --target wasm32-unknown-unknown --no-default-features --features web` passed.
+
+Live multi-client read and notification delivery checks were not run.
+
+## Automatic screen-share bitrate
+
+2026-12-04. The share dialog defaults to Auto. It scales the existing
+1080p30 ceiling of 6 Mb/s by pixel throughput, rounds to 0.5 Mb/s and clamps
+to the existing 2.5–16 Mb/s range. The selected ceiling uses the existing
+browser and native signaling paths. Older preferences start in Auto and
+retain their stored manual bitrate. Real-share readability and motion
+calibration remain open.
+
+- `cargo test --locked --offline -p app --no-default-features --features native prefs::tests::share_bitrate_defaults_to_auto_and_preserves_the_manual_value`
+  passed with the local libxdo link path.
+- `cargo check --locked --offline -p app --target wasm32-unknown-unknown --no-default-features --features web` passed.
+
 ## Wayland tray quit
 
 2026-12-04. Three x64 AppImage core dumps on Omarchy showed Mesa EGL calling
@@ -46,6 +111,9 @@ The default Member role keeps its existing permissions.
 
 Packaged-client interaction, a live upload and a multi-client reaction session
 were not checked.
+
+A headless Chromium fixture confirmed that the reaction icon, timestamp and
+message actions share a vertical center. Packaged Blitz alignment was not checked.
 
 ## Storage filesystem metrics
 
@@ -287,7 +355,13 @@ BtbN FFmpeg `n9.1-7-gb19b76de55-20261203` LGPL shared.
 
 ## Updates and About
 
-Built 2026-12-04 on `windows`; not yet released or tried end to end.
+Built 2026-12-04 on `windows` and released in `v0.1.5`. The user confirmed
+that an AppImage update replaced the file and opened the new version on
+Omarchy. The Downloads AppImage's mtime and `coredumpctl info 78547` put the
+replacement and a Mesa EGL → Wayland SIGSEGV from the outgoing process in
+the same second. The updater uses the tray Quit handler, and neither
+`v0.1.4` nor `v0.1.5` contains the Wayland display-lifetime fix. A tagged
+AppImage-to-AppImage run with that fix and the Windows update remain open.
 
 - **Version:** `ACCORDANCE_VERSION` (the tag) sets the client's version
   (`crates/app/build.rs`), the Windows file version, the installer version
@@ -318,6 +392,12 @@ Rotated-out status entries. Older history:
 `git show 01886e4ada6c0caffbaddb49b29a810df523a666:docs/PLAN.md`; 2026-12-02
 review in [archive](archive/2026-12-02-suggestions.md).
 
+- 2026-12-04: Doc sweep: checks only in `CHECKLIST.md`, defects only in
+  `CLEANUP.md`; added `tools/docs/check_links.py`. Later condensed all
+  directive docs for context size.
+- 2026-12-04: Member roster moved to a right sidebar with authenticated
+  presence (5-min idle, per-session input). Builds and server presence test
+  pass; packaged two-account check open.
 - 2026-12-04: `v*` tags start Docker, AppImage and Windows workflows. Website
   packaging is manual but attaches its ZIP when run on a tag.
 - 2026-12-04: Linux encoder follows GPU vendor (display GPU first, libx264

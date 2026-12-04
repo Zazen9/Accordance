@@ -22,6 +22,7 @@ mod fullscreen;
 mod icons;
 mod local_time;
 mod login;
+mod notifications;
 mod prefs;
 mod saved_sign_in;
 mod server;
@@ -258,8 +259,7 @@ fn main() {
                     #[cfg(any(target_os = "linux", windows))]
                     return tray::minimize_on_close(window);
                 }
-                #[cfg(any(target_os = "linux", windows))]
-                WindowEvent::Focused(focused) => tray::set_focused(*focused),
+                WindowEvent::Focused(focused) => notifications::set_focused(*focused),
                 _ => {}
             }
             false
@@ -811,6 +811,7 @@ fn use_remembered_window() {
                     None,
                 );
             }
+            WindowEvent::Focused(focused) => notifications::set_focused(*focused),
             WindowEvent::CloseRequested => {
                 window_state::on_close((logical.width, logical.height), window.is_maximized());
             }

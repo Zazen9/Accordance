@@ -169,6 +169,50 @@ pub fn current_android_app() -> android_activity::AndroidApp {
     ANDROID_APP.get().unwrap().clone()
 }
 
+// accordance-rs patch: on Linux the clipboard owner must stay alive to serve
+// later paste requests. Share a lazy clipboard between shortcuts and app actions.
+#[cfg(all(
+    feature = "clipboard",
+    any(
+        target_os = "windows",
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "dragonfly",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd"
+    )
+))]
+pub mod clipboard {
+    use blitz_traits::shell::ClipboardError;
+    use std::cell::RefCell;
+
+    thread_local! {
+        static CLIPBOARD: RefCell<Option<arboard::Clipboard>> = const { RefCell::new(None) };
+    }
+
+    fn with_clipboard<T>(
+        operation: impl FnOnce(&mut arboard::Clipboard) -> Result<T, arboard::Error>,
+    ) -> Result<T, ClipboardError> {
+        CLIPBOARD.with(|clipboard| {
+            let mut clipboard = clipboard.borrow_mut();
+            if clipboard.is_none() {
+                *clipboard = Some(arboard::Clipboard::new().map_err(|_| ClipboardError)?);
+            }
+            let clipboard = clipboard.as_mut().ok_or(ClipboardError)?;
+            operation(clipboard).map_err(|_| ClipboardError)
+        })
+    }
+
+    pub(crate) fn get_text() -> Result<String, ClipboardError> {
+        with_clipboard(arboard::Clipboard::get_text)
+    }
+
+    pub fn set_text(text: String) -> Result<(), ClipboardError> {
+        with_clipboard(|clipboard| clipboard.set_text(text))
+    }
+}
+
 pub struct BlitzShellProvider {
     window: Arc<Window>,
 }
@@ -202,9 +246,7 @@ impl ShellProvider for BlitzShellProvider {
         )
     ))]
     fn get_clipboard_text(&self) -> Result<String, blitz_traits::shell::ClipboardError> {
-        let mut cb = arboard::Clipboard::new().unwrap();
-        cb.get_text()
-            .map_err(|_| blitz_traits::shell::ClipboardError)
+        clipboard::get_text()
     }
 
     #[cfg(all(
@@ -220,9 +262,7 @@ impl ShellProvider for BlitzShellProvider {
         )
     ))]
     fn set_clipboard_text(&self, text: String) -> Result<(), blitz_traits::shell::ClipboardError> {
-        let mut cb = arboard::Clipboard::new().unwrap();
-        cb.set_text(text.to_owned())
-            .map_err(|_| blitz_traits::shell::ClipboardError)
+        clipboard::set_text(text)
     }
 
     #[cfg(all(

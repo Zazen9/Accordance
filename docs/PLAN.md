@@ -35,13 +35,14 @@ without the TypeScript project.
 can run in parallel. Higher resolutions wait for the packaged 1080p30
 baseline. [Release record](PLAN-NOTES.md#release-v012)
 
-**Urgent (requested 2026-12-04; built on `windows`, not pushed): updates and
+**Urgent (requested 2026-12-04; released in `v0.1.5`): updates and
 an About page.** Done when a released client shows its version, finds a newer
 release, tells the user and installs it from inside the app. Built: version
 stamping from the tag, About page, checker, in-app notice, download, checksum
-and install. Next: tag a pre-release from this branch, install the older one,
-then update from it on Windows and as an AppImage. Open: a tray notice, the
-web reload. See [Updates and About](#updates-and-about-urgent).
+and install. The AppImage replacement and relaunch worked on Omarchy, with
+a Wayland shutdown crash from the outgoing build. Confirm a clean handoff
+from a tagged build containing the Wayland fix and test the Windows update.
+Open: a tray notice and web reload. See [Updates and About](#updates-and-about-urgent).
 
 1. **Merge `linux` into `main`; confirm CI passes.** `linux` fixes `main`'s
    Clippy failures (`items after a test module` in
@@ -107,17 +108,16 @@ never check. [Record](PLAN-NOTES.md#updates-and-about)
 
 ## Requested features (2026-12-04)
 
-Not started; order after the urgent updater is open.
+The order of remaining work after the urgent updater is open.
 
-1. **Screen-share bitrate from size and frame rate.** Today the bitrate is a
-   fixed choice (2500, 6000, 10000 or 16000 kb/s; 6000 default) whatever the
-   resolution and fps. Precompute the default from pixels per second (e.g.
-   1080p30 vs 1440p60 vs 4K30), measured for readable text and fast motion
-   with `motion_latency` and real shares; keep a manual override. The encoder
-   still follows congestion below it.
-2. **Notifications and sound.** Confirm desktop notifications arrive for DMs
-   and mentions on Linux and Windows (and in the browser), and add a
-   notification sound with on/off and a choice of sound in Settings.
+1. **Screen-share bitrate from size and frame rate.** Auto scales the
+   ceiling from the existing 6 Mb/s at 1080p30. Manual overrides retain the
+   existing presets. Calibrate for readable text and fast motion with
+   `motion_latency` and real shares. [Record](PLAN-NOTES.md#automatic-screen-share-bitrate)
+2. **Notifications and sound.** Text channels and DMs have unread badges and
+   per-chat mutes. Native Linux and Windows DM alerts have a notification
+   cooldown setting. Confirm live alerts, add mention and browser alerts, and
+   add a sound toggle and picker. [Record](PLAN-NOTES.md#chat-unread-counts-and-notification-cooldown)
 3. **Ring to join.** From a voice channel, ring a member: their clients ring
    with a sound and an Accept/Decline prompt; Accept joins that channel.
    Needs a server event, rate limits and a timeout; respect deafen and do
@@ -130,6 +130,16 @@ Not started; order after the urgent updater is open.
    and links, plus the five most-played games. Source to decide: playtime
    recorded from game status (no outside service) or the Steam Web API
    (outside service, API key, member opt-in; see Open questions).
+6. **Commander (voice).** A moderator or owner marks one voice-channel member
+   as "Commander" (replaces the earlier "priority speaker" idea). While the
+   Commander talks, every other member's playback is ducked client-side so
+   orders are heard over the group; volume returns when they stop. Needs a
+   permission, a per-room server field and event (one Commander per room,
+   cleared on leave or channel change), a badge on the tile and roster, and a
+   duck in the receive path (bounded, no media-path change). Open: duck depth
+   and release time, and whether the Commander can also be self-picked.
+7. **GIF picker.** Let users search a GIF provider such as GIPHY from the chat
+   composer and send a selected GIF inline in a text channel or DM.
 
 ## Decisions
 
@@ -194,10 +204,10 @@ Not started; order after the urgent updater is open.
 ## Deferred product work
 
 - **Client parity:** server already supports edits, pins, threads,
-  search, mentions, typing, unreads; client lacks them, plus link previews and
+  search, mentions, typing; client lacks them, plus link previews and
   workspace shortcuts to Appearance, audio devices and share quality. Also:
-  priority speaker (one moderator-assigned member per room, others ducked),
-  webcam, Spotify server music, profile links (Steam first).
+  webcam, Spotify server music, profile links (Steam first). (The priority
+  speaker is now the Commander in Requested features.)
 - **Link safety:** leaving prompt with disguised-link warnings and per-user
   trusted domains, server allow/block list, optional local threat feeds.
 - **Server extensions:** build features in the server first; WASM plugin host
@@ -218,10 +228,14 @@ From the 2026-12-02 review; an answer becomes a decision.
 
 ## Status log
 
-- 2026-12-04: Built the updater and About page (`windows`, not pushed): tag
+- 2026-12-04: Planned, at the user's request: a voice "Commander" (item 6 in
+  Requested features) that a moderator or owner selects and who ducks the
+  rest of the room while talking. Nothing built.
+- 2026-12-04: Released the updater and About page in `v0.1.5`: tag
   versions for client and server, GitHub check every 6 h, notice with Update
   now, Later and Skip, SHA-256-checked install for the Windows installer and
-  AppImage. A live test reads `v0.1.4`'s files. An end-to-end update is pending.
+  AppImage. Replaced and relaunched the AppImage on Omarchy. Clean shutdown
+  of the outgoing AppImage and the Windows update are pending.
   [Record](PLAN-NOTES.md#updates-and-about)
 - 2026-12-04: Planned, at the user's request: urgent in-app updates with an
   About page; share bitrate from size and fps; notification sound; ring to
@@ -237,11 +251,4 @@ From the 2026-12-02 review; an answer becomes a decision.
   AppImages, Windows installer, website ZIP; checksums verify. Docker runs on
   Unraid; recovery rehearsed. `main` CI fails Clippy (fixed on `linux`).
   [Record](PLAN-NOTES.md#release-v012)
-- 2026-12-04: Doc sweep: checks only in `CHECKLIST.md`, defects only in
-  `CLEANUP.md`; added `tools/docs/check_links.py`. Later condensed all
-  directive docs for context size.
-- 2026-12-04: Member roster moved to a right sidebar with authenticated
-  presence (5-min idle, per-session input). Builds and server presence test
-  pass; packaged two-account check open.
-
 Older: [PLAN-NOTES](PLAN-NOTES.md#earlier-status).
