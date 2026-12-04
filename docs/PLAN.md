@@ -140,16 +140,24 @@ The order of remaining work after the urgent updater is open.
    cleared on leave or channel change), a badge on the tile and roster, and a
    duck in the receive path (bounded, no media-path change). Open: duck depth
    and release time, and whether the Commander can also be self-picked.
-7. **Per-member volume.** A slider on each member (roster and voice tile),
-   0–200 %, saved per user on this device. Native libwebrtc 0.4.2 exposes
-   no playout volume per track: patch `vendor/webrtc-sys` to call the remote
-   source's `SetVolume` (0–10). Web: a `GainNode` per member (an audio
-   element cannot boost above 100 %). Open: whether it also scales shares.
+7. **Per-member volume (built, untested live).** Right-click a member in
+   the voice roster or on a voice tile: a step slider, 0–200 % on desktop
+   (libwebrtc playout gain through a `vendor/webrtc-sys` patch) and 0–100 %
+   on the web (audio element volume; boosting would need a Web Audio path),
+   saved per server on this device. Voices only, not share audio.
+   [Record](PLAN-NOTES.md#per-member-volume)
 8. **Compressor.** Evens out loud and quiet voices. Open: on the
    microphone before sending (WebRTC's AGC2 and limiter in the audio
    processing module, one switch in Audio) or on playback per member.
 9. **GIF picker.** Let users search a GIF provider such as GIPHY from the chat
    composer and send a selected GIF inline in a text channel or DM.
+10. **Real voice isolation.** The switch drives WebRTC's noise suppression
+    (desktop `AudioOptions::noise_suppression`, browser `noiseSuppression`
+    or `voiceIsolation`), which removes steady noise only. Candidate: RNNoise
+    on the microphone after WebRTC's processing, beside the noise gate
+    (`nnnoiseless`, a pure-Rust BSD port, or the C library in
+    `vendor/webrtc-sys`); the web would need an AudioWorklet. A new
+    dependency: ask first.
 
 ## Decisions
 
@@ -242,6 +250,16 @@ From the 2026-12-02 review; an answer becomes a decision.
 
 ## Status log
 
+- 2026-12-04: Screen shares no longer sit in a wider black box: the Blitz
+  canvas takes the frame's shape, and the web `<video>` sizes itself (the
+  sender never padded). Unchecked live. Voice isolation is wired through on
+  both clients but is WebRTC's stationary noise suppression (fans, hiss),
+  not speech isolation; it also applies only from the next join. An ML
+  denoiser is Requested features item 10, waiting for a decision.
+- 2026-12-04: Built per-member volume: right-click a member in voice for a
+  0–200 % slider (0–100 % on the web), saved per server. Needs a live check
+  that the gain is heard, especially above 100 %.
+  [Record](PLAN-NOTES.md#per-member-volume)
 - 2026-12-04: Settings → Audio picks the microphone and speakers. Planned,
   at the user's request: per-member volume and a compressor (Requested
   features 7–8). A Windows mic that went fuzzy and cut out is in CLEANUP,
@@ -261,11 +279,4 @@ From the 2026-12-02 review; an answer becomes a decision.
   AppImage. Replaced and relaunched the AppImage on Omarchy. Clean shutdown
   of the outgoing AppImage and the Windows update are pending.
   [Record](PLAN-NOTES.md#updates-and-about)
-- 2026-12-04: Planned, at the user's request: urgent in-app updates with an
-  About page; share bitrate from size and fps; notification sound; ring to
-  join; game status; full profiles with top 5 games.
-- 2026-12-04: Windows screen shares encode with NVENC through FFmpeg (`nvenc`
-  feature): synthetic 1080p30 median link delay 33 ms, as on Linux. Installer
-  ships FFmpeg's DLLs (15.9 → 63.6 MB). Real share pending.
-  [Record](PLAN-NOTES.md#windows-nvenc)
 Older: [PLAN-NOTES](PLAN-NOTES.md#earlier-status).

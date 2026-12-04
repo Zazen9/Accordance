@@ -57,6 +57,10 @@ class AudioTrack : public MediaStreamTrack {
   void add_sink(const std::shared_ptr<NativeAudioSink>& sink) const;
   void remove_sink(const std::shared_ptr<NativeAudioSink>& sink) const;
 
+  // Accordance: playout gain of a received track, 0 (silent) to 10, 1 unchanged.
+  // Posted to the signaling thread, where the receiver applies it; returns at once.
+  void set_volume(double volume) const;
+
  private:
   webrtc::AudioTrackInterface* track() const {
     return static_cast<webrtc::AudioTrackInterface*>(track_.get());

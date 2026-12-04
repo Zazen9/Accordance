@@ -5,6 +5,7 @@
 //! defaults, and a failed save only logs, so preferences can never stop the app.
 
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -19,6 +20,9 @@ pub struct Preferences {
     pub chat_text_size: ChatTextSize,
     pub updates: UpdatePreferences,
     pub notifications: crate::notifications::NotificationPreferences,
+    /// members' voice volumes in percent (100 unchanged; absent is 100), by
+    /// `notifications::scope` (server and own account) and member user id
+    pub member_volumes: BTreeMap<String, BTreeMap<i64, u16>>,
 }
 
 /// how the desktop app looks for new releases (`update.rs`)
@@ -251,6 +255,46 @@ impl ScreenShareSettings {
 }
 
 impl Preferences {
+    /// a member's voice volume in percent, within what this platform plays
+    pub fn member_volume(&self, scope: &str, user_id: i64) -> u16 {
+        let percent = self
+            .member_volumes
+            .get(scope)
+            .and_then(|volumes| volumes.get(&user_id))
+            .copied()
+            .unwrap_or(100);
+        percent.min(max_member_volume())
+    }
+
+    /// keeps a member's voice volume; 100 forgets it
+    pub fn set_member_volume(&mut self, scope: &str, user_id: i64, percent: u16) {
+        let percent = percent.min(max_member_volume());
+
+        if percent == 100 {
+            if let Some(volumes) = self.member_volumes.get_mut(scope) {
+                volumes.remove(&user_id);
+                if volumes.is_empty() {
+                    self.member_volumes.remove(scope);
+                }
+            }
+        } else {
+            self.member_volumes
+                .entry(scope.to_owned())
+                .or_default()
+                .insert(user_id, percent);
+        }
+    }
+
+    /// the volumes for joining voice, as the engine's gains
+    pub fn member_gains(&self, scope: &str) -> HashMap<i64, f32> {
+        self.member_volumes
+            .get(scope)
+            .into_iter()
+            .flatten()
+            .map(|(&user_id, &percent)| (user_id, f32::from(percent) / 100.0))
+            .collect()
+    }
+
     pub fn chat_style(&self) -> String {
         format!(
             "--chat-font: {}; --chat-size: {};",
@@ -333,6 +377,11 @@ mod store {
     }
 }
 
+/// the loudest member volume this platform plays, in percent
+pub fn max_member_volume() -> u16 {
+    (voice_engine::MAX_MEMBER_VOLUME * 100.0).round() as u16
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -396,6 +445,29 @@ mod tests {
                 assert_eq!(theme.accent(false), theme.accent(true), "{theme:?}");
             }
         }
+    }
+
+    #[test]
+    fn member_volumes_are_kept_per_server_and_100_is_forgotten() {
+        let mut preferences = Preferences::default();
+        let max = max_member_volume();
+
+        preferences.set_member_volume("a/1", 7, 50);
+        preferences.set_member_volume("a/1", 8, 1000);
+        assert_eq!(preferences.member_volume("a/1", 7), 50);
+        assert_eq!(preferences.member_volume("a/1", 8), max);
+        assert_eq!(preferences.member_volume("b/1", 7), 100);
+        assert_eq!(preferences.member_gains("a/1").get(&7), Some(&0.5));
+
+        preferences.set_member_volume("a/1", 7, 100);
+        preferences.set_member_volume("a/1", 8, 100);
+        assert!(preferences.member_volumes.is_empty());
+
+        // saved volumes read back through JSON, whose map keys are strings
+        preferences.set_member_volume("a/1", 7, 0);
+        let text = serde_json::to_string(&preferences).unwrap();
+        let read: Preferences = serde_json::from_str(&text).unwrap();
+        assert_eq!(read.member_volume("a/1", 7), 0);
     }
 
     #[test]

@@ -306,11 +306,19 @@ struct Inner {
     sound_muted: Cell<bool>,
     /// whose screen share audio is not played
     muted_shares: RefCell<HashSet<i64>>,
+    /// members' voice volumes, 0 to 1 here; absent is 1
+    member_volumes: RefCell<HashMap<i64, f32>>,
     /// the speakers' `deviceId`, for `setSinkId`
     output_device: Option<String>,
 }
 
 impl Inner {
+    /// the element volume of a member's voice
+    fn member_volume(&self, user_id: i64) -> f64 {
+        let volume = self.member_volumes.borrow().get(&user_id).copied();
+        f64::from(volume.map_or(1.0, crate::member_volume))
+    }
+
     /// whether a received audio stream should be heard
     fn plays(&self, user_id: i64, kind: StreamKind) -> bool {
         self.output != AudioOutput::Silent
@@ -465,6 +473,7 @@ impl Voice {
             levels: Rc::new(RefCell::new(HashMap::new())),
             sound_muted: Cell::new(options.sound_muted),
             muted_shares: RefCell::new(HashSet::new()),
+            member_volumes: RefCell::new(options.member_volumes.clone()),
             screens: RefCell::new(HashMap::new()),
             output_device: options.output_device.clone(),
         });
@@ -756,6 +765,25 @@ impl Voice {
     /// whether [`Voice::set_share_muted`] silenced this user's share
     pub fn share_muted(&self, user_id: i64) -> bool {
         self.inner.muted_shares.borrow().contains(&user_id)
+    }
+
+    /// plays `user_id`'s voice at `volume` (1 unchanged, 0 silent; a browser cannot go
+    /// above 1), for this client only, from now and in later streams
+    pub async fn set_member_volume(&self, user_id: i64, volume: f32) {
+        self.inner
+            .member_volumes
+            .borrow_mut()
+            .insert(user_id, crate::member_volume(volume));
+
+        let receiving = self.inner.receiving.lock().await;
+
+        if let Some(audio) = receiving
+            .consumers
+            .get(&(user_id, StreamKind::Audio))
+            .and_then(|consumer| consumer.audio.as_ref())
+        {
+            audio.element.set_volume(self.inner.member_volume(user_id));
+        }
     }
 
     /// plays or silences a remote screen share's sound, for this client only and until
@@ -1487,6 +1515,9 @@ fn play_audio(
 
     element.set_autoplay(true);
     element.set_muted(!inner.plays(remote_id, kind));
+    if kind == StreamKind::Audio {
+        element.set_volume(inner.member_volume(remote_id));
+    }
     element.set_src_object(Some(stream));
 
     // `setSinkId` is missing in some browsers (Firefox before 116, Safari), which keep

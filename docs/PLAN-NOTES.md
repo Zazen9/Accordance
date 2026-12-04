@@ -440,12 +440,43 @@ AppImage-to-AppImage run with that fix and the Windows update remain open.
   files are still uploading. Publishing the release only after every job
   attaches its files would also close the gap.
 
+## Per-member volume
+
+Built 2026-12-04 on `dev`. Right-click (Blitz has no `contextmenu`, so
+`onmousedown` with the secondary button) a member in the sidebar's voice
+roster or on a voice tile, not yourself: a 260 px menu with a 10 % step
+slider (the noise gate's), the percentage and "Reset to 100%". Escape or a
+click outside closes it.
+
+- **Desktop:** `vendor/webrtc-sys` gains `AudioTrack::set_volume`, which
+  posts `AudioSourceInterface::SetVolume` (0–10) to the signaling thread,
+  where the receiver applies it as the stream's playout gain (and keeps it
+  across deafen). `libwebrtc` exposes it as `RtcAudioTrack::set_volume`.
+  Capped at 200 % (`voice_engine::MAX_MEMBER_VOLUME`); gain past 1 can clip.
+- **Web:** `HTMLAudioElement.volume`, so 0–100 %. Boosting needs the
+  element muted and the track routed through a `GainNode`, which moves
+  output-device choice to `AudioContext.setSinkId` (not in Firefox).
+- **Saved:** `Preferences::member_volumes`, percent by
+  `notifications::scope` and user id; 100 is dropped. Passed in
+  `VoiceOptions::member_volumes` at join, `Voice::set_member_volume` live.
+- **Checks:** `member_volumes_are_kept_per_server_and_100_is_forgotten`;
+  native, web and workspace Clippy; the app's tests link the patched
+  bridge. Not run: hearing the change at 0, 50 and 200 % in a call, on
+  Linux and Windows; the menu's placement near window edges in Blitz.
+
 ## Earlier status
 
 Rotated-out status entries. Older history:
 `git show 01886e4ada6c0caffbaddb49b29a810df523a666:docs/PLAN.md`; 2026-12-02
 review in [archive](archive/2026-12-02-suggestions.md).
 
+- 2026-12-04: Planned, at the user's request: urgent in-app updates with an
+  About page; share bitrate from size and fps; notification sound; ring to
+  join; game status; full profiles with top 5 games.
+- 2026-12-04: Windows screen shares encode with NVENC through FFmpeg (`nvenc`
+  feature): synthetic 1080p30 median link delay 33 ms, as on Linux. Installer
+  ships FFmpeg's DLLs (15.9 → 63.6 MB). Real share pending.
+  [Record](PLAN-NOTES.md#windows-nvenc)
 - 2026-12-04: Text chat supports message reactions and server emoji selection.
   Emoji settings support multi-image uploads and an OpenMoji starter pack.
   [Record](PLAN-NOTES.md#message-reactions-and-emoji-uploads)

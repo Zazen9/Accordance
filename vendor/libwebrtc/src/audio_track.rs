@@ -26,6 +26,13 @@ pub struct RtcAudioTrack {
 
 impl RtcAudioTrack {
     media_stream_track!();
+
+    /// Accordance: playout gain of a received track, 0 (silent) to 10, 1 unchanged.
+    /// Remote tracks only; a local track's source ignores it.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn set_volume(&self, volume: f64) {
+        self.handle.set_volume(volume);
+    }
 }
 
 impl Debug for RtcAudioTrack {

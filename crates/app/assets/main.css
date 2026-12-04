@@ -1582,6 +1582,34 @@ button.meta-link:hover:not(:disabled) {
   z-index: 10;
 }
 
+/* a right-click menu: a clear layer catches the click outside it */
+.menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 11;
+}
+
+.context-menu {
+  position: fixed;
+  z-index: 12;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 260px;
+  padding: 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px #0006;
+}
+
+.context-menu-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .dialog {
   display: flex;
   flex-direction: column;
@@ -1726,15 +1754,20 @@ button.meta-link:hover:not(:disabled) {
   color: var(--secondary);
 }
 
+/* sized by the video's own shape, so a narrow share is not boxed in black */
 .screen-share video {
   display: block;
-  width: 100%;
+  width: auto;
+  max-width: 100%;
   max-height: 60vh;
+  margin: 0 auto;
   background: #000;
 }
 
 .screen-share .blitz-screen {
   display: block;
+  margin: 0 auto;
+  /* the width and height are set inline from the frame's shape */
   width: 100%;
   /* Blitz gives a canvas with only an aspect ratio zero height in this layout. */
   height: min(56vw, 48vh);

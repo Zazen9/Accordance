@@ -207,6 +207,7 @@ pub fn ServerView(
     let mut share_busy = use_signal(|| false);
     let mut voice_chat_open = use_signal(|| false);
     let mut branding_open = use_signal(|| false);
+    let mut volume_menu = use_context_provider(|| crate::voice::VolumeMenu(Signal::new(None))).0;
     let branding = crate::brand::use_branding(
         connection.session.clone(),
         connection.server.server_name.clone(),
@@ -652,10 +653,12 @@ pub fn ServerView(
 
     let session = connection.session.clone();
     let leave_for_join = leave.clone();
+    let scope_for_join = notification_scope.clone();
 
     let join = move |channel_id: i64, state: JoinState| {
         let session = session.clone();
         let leave = leave_for_join.clone();
+        let scope = scope_for_join.clone();
 
         async move {
             if *busy.peek() || *current_channel.peek() == Some(channel_id) {
@@ -686,6 +689,7 @@ pub fn ServerView(
                 own_user_id: Some(own_id),
                 input_device: preferences.peek().input_device.clone(),
                 output_device: preferences.peek().output_device.clone(),
+                member_volumes: preferences.peek().member_gains(&scope),
             };
 
             // a dropped connection or transport can recover on its own; a refusal or a
@@ -1178,6 +1182,16 @@ pub fn ServerView(
                                         li {
                                             key: "{user_id}",
                                             class: if speaking.read().contains(&user_id) && !state.mic_muted { "member speaking" } else { "member" },
+                                            onmousedown: move |event| {
+                                                if user_id != own_id {
+                                                    crate::voice::open_volume_menu(&event, user_id, &name_of(user_id));
+                                                }
+                                            },
+                                            oncontextmenu: move |event| {
+                                                if user_id != own_id {
+                                                    event.prevent_default();
+                                                }
+                                            },
                                             crate::voice::Avatar {
                                                 user_id,
                                                 name: name_of(user_id),
@@ -1472,6 +1486,15 @@ pub fn ServerView(
                     show_members.set(false);
                     open_dm(user_id);
                 },
+            }
+            if let Some(target) = volume_menu() {
+                crate::voice::MemberVolumeMenu {
+                    key: "{target.user_id}",
+                    target,
+                    scope: notification_scope.clone(),
+                    voice,
+                    on_close: move |_| volume_menu.set(None),
+                }
             }
             if branding_open() {
                 crate::brand::BrandingDialog {
