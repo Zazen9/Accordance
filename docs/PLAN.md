@@ -48,6 +48,12 @@ needed. Normal build, release, and recovery should work from the Rust checkout.
    currently deployed image tag and digest and the candidate being tested.
    [Docker recovery guide](../website/docs/clients/docker.md) · [Release findings](../CLEANUP.md#release-and-recovery)
 
+   Expiring signatures are mandatory for message attachments, including DMs
+   and existing uploads. Before widening public access, deploy the change on
+   a disposable Unraid instance and verify unsigned and expired downloads
+   are denied through NGINX. Purge any previously cached attachment responses
+   and keep signed query strings out of proxy logs.
+
 3. **Validate the packaged clients against the identified Rust image.** Use
    disposable accounts. Start with Linux x64 on native Wayland and a browser:
    sign in, chat, send an attachment and DM, join and rejoin, then share a real
@@ -247,6 +253,12 @@ tile mounted. Use comparable runs before accepting performance claims.
   Keep explicit release tags and documented backups for operator upgrades.
 
 ## Status log
+
+- 2026-12-03: Made attachment signing mandatory, removed the unsigned option,
+  scoped attachment signatures separately from public assets, and checked
+  conversation access when renewing attachment links. A disposable loopback
+  server rejected unsigned, invalid and expired downloads and denied a DM
+  outsider both attachment lookup and renewal.
 
 - 2026-12-03: Both architectures failed on the `v0.1.0` Linux AppImage
   run (47242428408). The downloaded x64 log identifies a compile-time path

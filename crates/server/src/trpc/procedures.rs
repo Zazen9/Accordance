@@ -576,12 +576,11 @@ const STORAGE_SETTINGS: &[(&str, Rule)] = &[
         "storageOverflowAction",
         Rule::Choice(&["delete", "prevent"]),
     ),
-    ("storageSignedUrlsEnabled", Rule::Bool),
     (
         "storageSignedUrlsTtlSeconds",
         Rule::Number {
-            min: 0.0,
-            max: MAX,
+            min: 1.0,
+            max: 86_400.0,
             int: true,
         },
     ),

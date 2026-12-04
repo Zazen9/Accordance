@@ -546,9 +546,9 @@ pub async fn get_user_info(
     let used_storage: i64 = file_rows.iter().map(|row| row.get::<i64, _>("size")).sum();
     let files = file_rows
         .iter()
-        .map(|row| {
-            settings::sign_message_file(state, &settings, Value::Object(schema::row("files", row)))
-        })
+        // Moderation can inspect file metadata. Download links are issued through
+        // conversation access checks, including for attachments in DMs.
+        .map(|row| Value::Object(schema::row("files", row)))
         .collect::<Vec<_>>();
     let messages = sqlx::query(
         "SELECT m.* FROM messages m WHERE m.user_id = ?

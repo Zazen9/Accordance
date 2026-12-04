@@ -6,11 +6,11 @@ use super::{
     procedures::{MessageForWrite, assert_can_modify, remove_message},
     validation::{self, Issues},
 };
-use crate::{files, permissions, publishers, queries, sanitize, settings};
+use crate::{files, permissions, publishers, sanitize, settings};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::Row;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 type Result<T> = std::result::Result<T, TrpcError>;
 
@@ -222,76 +222,83 @@ pub async fn refresh_tokens(session: &Session, input: Option<Value>) -> Result<V
     let state = session.state();
     let settings = settings::get(state).await?;
 
-    if settings
-        .get("storageSignedUrlsEnabled")
-        .and_then(Value::as_bool)
-        != Some(true)
-    {
-        return Ok(json!([]));
-    }
-
     let now = crate::db::now_millis();
-    let ttl = settings
-        .get("storageSignedUrlsTtlSeconds")
-        .and_then(Value::as_i64)
-        .unwrap_or(3600);
-    let expires_at = now + ttl * 1000;
-
-    // `verifyFileSignature`
-    let signed: Vec<i64> = files
-        .iter()
-        .filter(|file| {
-            file.expires_at > now - REFRESH_GRACE_MS && {
-                let expected = settings::file_token(&state.secret, file.id, file.expires_at);
-                crate::auth::safe_compare(&expected, &file.token)
-            }
+    let expires_at = settings::file_expiry(&settings, now);
+    let signed: Vec<_> = files
+        .into_iter()
+        .filter(|file| file.expires_at > now - REFRESH_GRACE_MS)
+        .filter_map(|file| {
+            [true, false].into_iter().find_map(|attachment| {
+                let expected =
+                    settings::file_token(&state.secret, file.id, file.expires_at, attachment);
+                crate::auth::safe_compare(&expected, &file.token).then_some((file.id, attachment))
+            })
         })
-        .map(|file| file.id)
         .collect();
-
     if signed.is_empty() {
         return Ok(json!([]));
     }
 
-    let unique: Vec<i64> = signed
-        .iter()
-        .copied()
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect();
+    let unique: HashSet<_> = signed.iter().map(|(id, _)| *id).collect();
     let sql = format!(
-        "SELECT mf.file_id, m.channel_id FROM message_files mf
-         INNER JOIN messages m ON m.id = mf.message_id
-         WHERE mf.file_id IN ({})",
+        "SELECT f.id, m.channel_id FROM files f
+         LEFT JOIN message_files mf ON mf.file_id = f.id
+         LEFT JOIN messages m ON m.id = mf.message_id
+         WHERE f.id IN ({})",
         vec!["?"; unique.len()].join(", ")
     );
     let mut query = sqlx::query(&sql);
-    for id in &unique {
+    for id in unique {
         query = query.bind(id);
     }
-    let attachments = query.fetch_all(&state.pool).await?;
-    let visible: HashSet<i64> = queries::get_channels_for_user(&state.pool, session.user.id)
-        .await?
-        .iter()
-        .filter_map(|channel| channel.get("id").and_then(Value::as_i64))
-        .collect();
-    let hidden: HashSet<i64> = attachments
-        .iter()
-        .filter(|row| !visible.contains(&row.get::<i64, _>("channel_id")))
-        .map(|row| row.get::<i64, _>("file_id"))
-        .collect();
 
-    Ok(Value::Array(
-        signed
-            .into_iter()
-            .filter(|id| !hidden.contains(id))
-            .map(|id| {
-                json!({
-                    "id": id,
-                    "token": settings::file_token(&state.secret, id, expires_at),
-                    "expiresAt": expires_at,
-                })
-            })
-            .collect(),
-    ))
+    let mut channels_by_file: HashMap<i64, Vec<i64>> = HashMap::new();
+    for row in query.fetch_all(&state.pool).await? {
+        let channels = channels_by_file.entry(row.get("id")).or_default();
+        channels.extend(row.get::<Option<i64>, _>("channel_id"));
+    }
+
+    let mut channel_access = HashMap::new();
+    let mut refreshed = Vec::new();
+    for (id, attachment) in signed {
+        let Some(channels) = channels_by_file.get(&id) else {
+            continue;
+        };
+        let is_attachment = !channels.is_empty();
+        if attachment != is_attachment {
+            continue;
+        }
+
+        let mut allowed = !attachment;
+        for &channel_id in channels {
+            let can_view = match channel_access.get(&channel_id) {
+                Some(&can_view) => can_view,
+                None => {
+                    let can_view = match permissions::assert_channel_access(
+                        state,
+                        channel_id,
+                        session.user.id,
+                    )
+                    .await
+                    {
+                        Ok(()) => true,
+                        Err(error) if matches!(error.code, "FORBIDDEN" | "NOT_FOUND") => false,
+                        Err(error) => return Err(error),
+                    };
+                    channel_access.insert(channel_id, can_view);
+                    can_view
+                }
+            };
+            allowed |= can_view;
+        }
+        if allowed {
+            refreshed.push(json!({
+                "id": id,
+                "token": settings::file_token(&state.secret, id, expires_at, attachment),
+                "expiresAt": expires_at,
+            }));
+        }
+    }
+
+    Ok(Value::Array(refreshed))
 }

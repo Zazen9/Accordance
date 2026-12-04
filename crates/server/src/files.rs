@@ -695,13 +695,20 @@ pub async fn public(
     Query(query): Query<HashMap<String, String>>,
     request: Request<Body>,
 ) -> Response {
-    match serve_public(&state, &path, &query, request).await {
+    let mut response = match serve_public(&state, &path, &query, request).await {
         Ok(response) => response,
         Err(error) => {
             tracing::error!("public file: {error}");
             json_error(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error")
         }
+    };
+    if response.status().is_client_error() || response.status().is_server_error() {
+        response.headers_mut().insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("private, no-store"),
+        );
     }
+    response
 }
 
 async fn serve_public(
@@ -725,22 +732,20 @@ async fn serve_public(
     };
 
     let id: i64 = file.get("id");
-    let (orphaned, asset): (i64, i64) = sqlx::query_as(
+    let (orphaned, attachment): (bool, bool) = sqlx::query_as(
         "SELECT
             NOT EXISTS (SELECT 1 FROM message_files mf WHERE mf.file_id = ?1)
             AND NOT EXISTS (SELECT 1 FROM users u WHERE u.avatar_id = ?1 OR u.banner_id = ?1)
             AND NOT EXISTS (SELECT 1 FROM emojis e WHERE e.file_id = ?1)
             AND NOT EXISTS (SELECT 1 FROM message_reactions mr WHERE mr.file_id = ?1)
             AND NOT EXISTS (SELECT 1 FROM settings s WHERE s.logo_id = ?1),
-            EXISTS (SELECT 1 FROM users u WHERE u.avatar_id = ?1 OR u.banner_id = ?1)
-            OR EXISTS (SELECT 1 FROM emojis e WHERE e.file_id = ?1)
-            OR EXISTS (SELECT 1 FROM message_reactions mr WHERE mr.file_id = ?1)",
+            EXISTS (SELECT 1 FROM message_files mf WHERE mf.file_id = ?1)",
     )
     .bind(id)
     .fetch_one(&state.pool)
     .await?;
 
-    if orphaned != 0 {
+    if orphaned {
         return Ok(json_error(StatusCode::NOT_FOUND, "File not found"));
     }
 
@@ -748,13 +753,7 @@ async fn serve_public(
     let flag = |key: &str| settings.get(key).and_then(Value::as_bool) == Some(true);
     let logo_id = settings.get("logoId").and_then(Value::as_i64);
 
-    let mut protected = flag("storageSignedUrlsEnabled") && Some(id) != logo_id;
-
-    if protected && !flag("storageSignedUrlsIncludeAssets") {
-        protected = asset == 0;
-    }
-
-    let mut expires_at = None;
+    let protected = attachment || (flag("storageSignedUrlsIncludeAssets") && Some(id) != logo_id);
 
     if protected {
         let (Some(token), Some(expires)) = (query.get("accessToken"), query.get("expires")) else {
@@ -764,24 +763,17 @@ async fn serve_public(
             return Ok(json_error(StatusCode::FORBIDDEN, "Forbidden"));
         };
 
-        let expected = settings::file_token(&state.secret, id, expires);
+        let expected = settings::file_token(&state.secret, id, expires, attachment);
 
-        if now_millis() > expires
-            || !auth::safe_compare(&expected, token)
-            || expected.len() != token.len()
-        {
+        if now_millis() >= expires || !auth::safe_compare(&expected, token) {
             return Ok(json_error(StatusCode::FORBIDDEN, "Forbidden"));
         }
-
-        expires_at = Some(expires);
     }
 
-    let cache_control = match expires_at {
-        None => "public, max-age=3600, must-revalidate".to_owned(),
-        Some(expires) => {
-            let remaining = ((expires - now_millis()) / 1000).max(0);
-            format!("private, max-age={}, must-revalidate", remaining.min(300))
-        }
+    let cache_control = if protected {
+        "private, no-store"
+    } else {
+        "public, max-age=3600, must-revalidate"
     };
 
     let mime: String = file.get("mime_type");
@@ -859,7 +851,16 @@ async fn serve_public(
     }
 
     headers.insert(header::ETAG, value(&etag));
-    headers.insert(header::CACHE_CONTROL, value(&cache_control));
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static(cache_control),
+    );
+    if protected {
+        headers.insert(
+            header::REFERRER_POLICY,
+            HeaderValue::from_static("no-referrer"),
+        );
+    }
     headers.insert(header::VARY, HeaderValue::from_static("Range"));
 
     Ok(response)

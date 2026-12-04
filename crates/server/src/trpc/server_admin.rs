@@ -22,7 +22,7 @@ pub async fn get_settings(session: &Session) -> Result<Value> {
     Ok(Value::Object(settings))
 }
 
-const STORAGE_KEYS: [&str; 19] = [
+const STORAGE_KEYS: [&str; 18] = [
     "storageUploadEnabled",
     "storageFileSharingInDirectMessages",
     "storageQuota",
@@ -32,7 +32,6 @@ const STORAGE_KEYS: [&str; 19] = [
     "storageMaxFilesPerMessage",
     "storageSpaceQuotaByUser",
     "storageOverflowAction",
-    "storageSignedUrlsEnabled",
     "storageSignedUrlsTtlSeconds",
     "storageSignedUrlsIncludeAssets",
     "storageImageOptimizationEnabled",
