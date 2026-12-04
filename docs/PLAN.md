@@ -58,6 +58,11 @@ Always current: updated after every completed step, so work can resume from here
 session ends without warning (usage limits, crashes). Each step names what "done" means.
 Mark the step being worked on with **(in progress)**.
 
+- **Windows installer release publishing (2026-12-03).** A `v*` tag builds the installer,
+  attaches it and its checksum to the tag's release, and publishes that release. Its release
+  script passed with a stand-in for `gh`; not yet run on GitHub. Next: push a version tag
+  and download the installer from Releases.
+
 - **Windows x64 release checkpoint (2026-12-03).** Windows uses Blitz
   (the `native` feature) so users can watch shares and choose which one.
   Rust and the MSVC C++ tools are installed on the Windows 11 PC. The first build
@@ -2709,6 +2714,8 @@ quality if the stream falls back to 1080p30.
 
 ## Status log
 
+- 2026-12-03: The Windows installer workflow publishes version-tag releases. Not yet run on
+  GitHub.
 - 2026-12-03: First Windows x64 build passed and the Blitz client opened. The prebuilt
   libwebrtc needs the static C++ runtime, set in `.cargo/config.toml`.
 - 2026-12-03: Built the unsigned Windows installer with NSIS 3.13; silent tests passed.
