@@ -91,6 +91,21 @@ pub async fn remove_temporary_file(state: &AppState, id: &str) {
     }
 }
 
+pub async fn remove_user_temporary_files(state: &AppState, user_id: i64) {
+    let ids: Vec<_> = state
+        .temp_files
+        .files
+        .lock()
+        .unwrap()
+        .values()
+        .filter(|file| file.user_id == Some(user_id))
+        .map(|file| file.id.clone())
+        .collect();
+    for id in ids {
+        remove_temporary_file(state, &id).await;
+    }
+}
+
 /// `getSafeFileName`
 fn safe_file_name(name: &str) -> String {
     let safe: String = name
@@ -313,7 +328,24 @@ pub async fn upload(State(state): State<AppState>, headers: HeaderMap, body: Bod
             .await;
 
             match temp {
-                Ok(temp) => axum::Json(temp).into_response(),
+                Ok(temp) => {
+                    let active = sqlx::query_scalar::<_, bool>(
+                        "SELECT EXISTS (SELECT 1 FROM users WHERE id = ?)",
+                    )
+                    .bind(user.id)
+                    .fetch_one(&state.pool)
+                    .await;
+                    match active {
+                        Ok(true) => axum::Json(temp).into_response(),
+                        result => {
+                            remove_temporary_file(&state, &temp.id).await;
+                            match result {
+                                Ok(_) => json_error(StatusCode::UNAUTHORIZED, "Unauthorized"),
+                                Err(error) => internal(error),
+                            }
+                        }
+                    }
+                }
                 Err(error) => {
                     tracing::error!("processing an upload: {error}");
                     json_error(StatusCode::INTERNAL_SERVER_ERROR, "File processing failed")
@@ -495,18 +527,26 @@ pub async fn save_file(
 
     let row = sqlx::query(
         "INSERT INTO files (name, extension, md5, size, original_name, user_id, plugin_id, mime_type, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?) RETURNING *",
+         SELECT ?, ?, ?, ?, ?, id, NULL, ?, ? FROM users WHERE id = ? RETURNING *",
     )
     .bind(&name)
     .bind(&temp.extension)
     .bind(&temp.md5)
     .bind(size)
     .bind(&original_name)
-    .bind(user_id)
     .bind(mime_type(&destination))
     .bind(now_millis())
+    .bind(user_id)
     .fetch_one(&state.pool)
-    .await?;
+    .await;
+
+    let row = match row {
+        Ok(row) => row,
+        Err(error) => {
+            let _ = tokio::fs::remove_file(&destination).await;
+            return Err(error.into());
+        }
+    };
 
     Ok(Value::Object(schema::row("files", &row)))
 }
@@ -610,12 +650,15 @@ async fn claim_unique_name(state: &AppState, original_name: &str) -> Result<Stri
     let mut counter = 2;
 
     loop {
-        let taken: Option<i64> = sqlx::query_scalar("SELECT id FROM files WHERE name = ?")
-            .bind(&name)
-            .fetch_optional(&state.pool)
-            .await?;
+        let taken: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM files WHERE name = ?1
+                            UNION ALL SELECT 1 FROM account_file_deletions WHERE name = ?1)",
+        )
+        .bind(&name)
+        .fetch_one(&state.pool)
+        .await?;
 
-        if taken.is_none() {
+        if !taken {
             match tokio::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)

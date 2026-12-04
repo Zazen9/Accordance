@@ -11,8 +11,9 @@ use crate::{
 use accordance_api::{
     CloseInfo,
     types::{
-        Category, Channel, ChannelType, DirectMessage, Message, OWNER_ROLE_ID, PublicUser,
-        StreamKind, UserLeftVoice, UserVoiceState, VoiceStateUpdate, VoiceUserState,
+        Category, Channel, ChannelType, DELETED_USER_NAME, DirectMessage, Message, OWNER_ROLE_ID,
+        PublicUser, StreamKind, UserDeleted, UserLeftVoice, UserVoiceState, VoiceStateUpdate,
+        VoiceUserState,
     },
 };
 use dioxus::prelude::*;
@@ -211,9 +212,37 @@ pub fn ServerView(
                 else {
                     return;
                 };
-                let mut events = futures::stream::select(created, updated);
-                while let Some(Ok(value)) = events.next().await {
-                    if let Ok(member) = serde_json::from_value::<PublicUser>(value) {
+                let mut changes = futures::stream::select(created, updated)
+                    .map(|value| (false, value))
+                    .boxed_local();
+                if let Ok(deleted) = session.on_member_deleted() {
+                    changes = futures::stream::select(changes, deleted.map(|value| (true, value)))
+                        .boxed_local();
+                }
+                let mut removed_members = HashSet::new();
+                while let Some((deleted, result)) = changes.next().await {
+                    let Ok(value) = result else { continue };
+                    if deleted {
+                        let Ok(event) = serde_json::from_value::<UserDeleted>(value) else {
+                            continue;
+                        };
+                        let id = event.user_id;
+                        removed_members.insert(id);
+                        if event.is_wipe {
+                            members.write().remove(&id);
+                            conversations.write().retain(|_, dm| dm.user_id != id);
+                            if matches!(view(), View::DirectMessage(_, peer) if peer == id) {
+                                view.set(first_text.map_or(View::Voice, View::Text));
+                            }
+                        } else if let Some(member) = members.write().get_mut(&id) {
+                            // Older servers can still keep the deleted account's messages.
+                            member.name = DELETED_USER_NAME.into();
+                            member.avatar = None;
+                            member.role_ids.clear();
+                        }
+                    } else if let Ok(member) = serde_json::from_value::<PublicUser>(value)
+                        && !removed_members.contains(&member.id)
+                    {
                         members.write().insert(member.id, member);
                     }
                 }
@@ -909,12 +938,23 @@ pub fn ServerView(
     };
 
     let member_name = |user_id: i64| {
-        members
-            .read()
-            .get(&user_id)
-            .map_or_else(|| format!("User {user_id}"), |member| member.name.clone())
+        members.read().get(&user_id).map_or_else(
+            || format!("User {user_id}"),
+            |member| {
+                if member.name == DELETED_USER_NAME {
+                    "Deleted user".into()
+                } else {
+                    member.name.clone()
+                }
+            },
+        )
     };
-    let mut member_list = members.read().values().cloned().collect::<Vec<_>>();
+    let mut member_list = members
+        .read()
+        .values()
+        .filter(|member| member.name != DELETED_USER_NAME)
+        .cloned()
+        .collect::<Vec<_>>();
     member_list.sort_by(|a, b| {
         a.name
             .to_lowercase()
@@ -925,8 +965,13 @@ pub fn ServerView(
         .read()
         .values()
         .filter(|dm| {
-            dm.closed_at
-                .is_none_or(|closed_at| dm.last_message_at > closed_at)
+            members
+                .read()
+                .get(&dm.user_id)
+                .is_some_and(|member| member.name != DELETED_USER_NAME)
+                && dm
+                    .closed_at
+                    .is_none_or(|closed_at| dm.last_message_at > closed_at)
         })
         .cloned()
         .collect::<Vec<_>>();

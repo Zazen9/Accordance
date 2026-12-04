@@ -307,6 +307,10 @@ impl Session {
         self.client.subscribe("users.onUpdate", NO_INPUT)
     }
 
+    pub fn on_member_deleted(&self) -> Result<Subscription, Error> {
+        self.client.subscribe("users.onDelete", NO_INPUT)
+    }
+
     /// `channels.onCreate` / `onUpdate` (a channel row) and `onDelete` (its id), for the
     /// channels this member can see
     pub fn on_channel_change(&self, what: &str) -> Result<Subscription, Error> {

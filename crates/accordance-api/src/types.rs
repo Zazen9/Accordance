@@ -68,6 +68,15 @@ pub struct PublicUser {
     pub banner: Option<MessageFile>,
 }
 
+pub const DELETED_USER_NAME: &str = "__deleted_user__";
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserDeleted {
+    pub user_id: i64,
+    pub is_wipe: bool,
+}
+
 /// a server role and its global permissions (`Permission` names such as
 /// `MANAGE_SETTINGS`)
 #[derive(Debug, Clone, Deserialize)]

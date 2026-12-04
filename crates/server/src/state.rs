@@ -23,6 +23,7 @@ pub struct Inner {
     pub config: Config,
     pub paths: Paths,
     pub temp_files: TempFiles,
+    pub account_file_cleanup: tokio::sync::Notify,
     /// `settings.secret_token`: signs sign-in tokens and file links; never changes
     pub secret: String,
     pub presence: Presence,
@@ -89,6 +90,7 @@ impl AppState {
             config,
             paths,
             temp_files: TempFiles::default(),
+            account_file_cleanup: tokio::sync::Notify::new(),
             secret: secret.ok_or("secret token not found in the server settings")?,
             presence: Presence::default(),
             pubsub,

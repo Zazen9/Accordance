@@ -880,11 +880,15 @@ input[type="password"] {
 .timeline {
   display: flex;
   flex-direction: column;
-  gap: 22px;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   padding: 24px 22px;
+}
+
+/* Blitz includes Dioxus's comment placeholders in flex gaps. Space visible siblings. */
+.timeline > * + * {
+  margin-top: 22px;
 }
 
 .timeline > button {

@@ -1,6 +1,7 @@
 //! The SQLite database, shared with the reference server: same file, schema, migrations
 //! and pragmas (`db/index.ts`).
 
+pub mod account_deletion;
 mod migrate;
 pub mod ownership;
 mod seed;
@@ -58,6 +59,7 @@ pub async fn open(paths: &Paths, config: &Config) -> Result<SqlitePool, String> 
     seed::run(&pool).await.map_err(error)?;
     ownership::initialize_existing(&pool).await.map_err(error)?;
     system_user::secure(&pool).await.map_err(error)?;
+    account_deletion::initialize(&pool).await.map_err(error)?;
 
     Ok(pool)
 }
@@ -89,5 +91,6 @@ pub async fn memory() -> SqlitePool {
     seed::run(&pool).await.unwrap();
     ownership::initialize_existing(&pool).await.unwrap();
     system_user::secure(&pool).await.unwrap();
+    account_deletion::initialize(&pool).await.unwrap();
     pool
 }

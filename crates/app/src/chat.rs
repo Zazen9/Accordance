@@ -9,7 +9,7 @@ use crate::{
     local_time::LocalTime,
     sleep,
 };
-use accordance_api::types::{Message, MessageCursor, PublicUser};
+use accordance_api::types::{DELETED_USER_NAME, Message, MessageCursor, PublicUser, UserDeleted};
 use dioxus::prelude::*;
 use std::{collections::BTreeMap, time::Duration};
 
@@ -106,6 +106,25 @@ pub fn Chat(
     });
 
     let session = connection.session.clone();
+    use_future(move || {
+        let session = session.clone();
+        async move {
+            let Ok(mut events) = session.on_member_deleted() else {
+                return;
+            };
+            while let Some(event) = events.next_as::<UserDeleted>().await {
+                if let Ok(event) = event
+                    && event.is_wipe
+                {
+                    messages
+                        .write()
+                        .retain(|_, message| message.user_id != event.user_id);
+                }
+            }
+        }
+    });
+
+    let session = connection.session.clone();
     // a click or Enter rather than the form's submit event, which Blitz does not deliver
     let mut submit = move || {
         let text = draft().trim().to_owned();
@@ -189,7 +208,10 @@ pub fn Chat(
                     {
                         let member = members.read().get(&message.user_id).cloned();
                         let author = member.as_ref()
-                            .map_or_else(|| "Unknown user".into(), |member| member.name.clone());
+                            .map_or("Unknown user", |member| {
+                                if member.name == DELETED_USER_NAME { "Deleted user" } else { &member.name }
+                            })
+                            .to_owned();
                         let photo = member
                             .and_then(|member| member.avatar)
                             .map(|file| connection.session.message_file_url(&file));

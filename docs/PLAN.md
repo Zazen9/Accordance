@@ -38,7 +38,10 @@ needed. Normal build, release, and recovery should work from the Rust checkout.
    its **Direct Cargo build diagnostics**. Record the tag and artifact hashes.
    The failed `v0.1.0` run used `52d78fc6`, which predates the upload job and
    the Linux tray icon path fix. Dispatch from a new tag containing both
-   changes.
+   changes and the chat spacing fix. The local x64 candidate opened on
+   XWayland and showed normal spacing above the first message. Compare
+   the installed build's tag or hash, then verify the new release on
+   native Wayland. [Handover](HANDOVER.md#linux-chat-spacing)
 
 2. **Check server recovery before changing the deployment.** Rehearse fresh
    install, restart, upgrade and rollback on disposable Docker volumes. Restore
@@ -54,6 +57,12 @@ needed. Normal build, release, and recovery should work from the Rust checkout.
    are denied through NGINX. Purge any previously cached attachment responses
    and keep signed query strings out of proxy logs.
 
+   The WebSocket sign-in deadline is 60 seconds. Next, bound connections,
+   queued responses, in-flight calls and subscriptions. On Unraid, verify that the
+   NGINX HTTPS proxy is the only route to HTTP port 4991 and scope trusted
+   proxies to the actual proxy. Verify the NGINX Stream forwarding on port
+   40000 over TCP and UDP separately, then scan the deployed image by digest.
+
 3. **Validate the packaged clients against the identified Rust image.** Use
    disposable accounts. Start with Linux x64 on native Wayland and a browser:
    sign in, chat, send an attachment and DM, join and rejoin, then share a real
@@ -61,6 +70,12 @@ needed. Normal build, release, and recovery should work from the Rust checkout.
    stop/start cleanup. Repeat with one client outside the LAN and compare
    Chromium and Firefox. Use the same smoke test on ARM64 when hardware is
    available. [Deployment checks](#deployed-server-and-client-validation)
+   Open a channel with one message and confirm it starts below the header
+   with the normal timeline padding.
+   Delete a disposable account while another client is connected. Verify
+   that the account, its messages and uploads, and its DM conversations
+   disappear. Check upgrade cleanup of the old deleted-user placeholder
+   separately on a copied database and storage volume.
 
 4. **Run Windows CI and the installer workflow alongside the Linux build.**
    Use the resulting installer to check sign-in, chat and two-way voice. Then
@@ -72,6 +87,11 @@ For the next session, start with step 1. Tagged Linux publishing and Windows
 CI can run independently. The recovery rehearsal can use a disposable instance
 while the client jobs run. Keep higher-resolution work behind the 1080p30
 baseline.
+
+The local x64 candidate reached native Wayland window creation. Capture the
+disposable one-message window to finish the spacing check. Publishing needs
+working GitHub credentials. Startup cleanup passed on copied synthetic data,
+and the Unraid volume and live client checks remain open.
 
 ## Deployed server and client validation
 
@@ -254,11 +274,46 @@ tile mounted. Use comparable runs before accepting performance claims.
 
 ## Status log
 
+- 2026-12-03: Reconfirmed the local x64 AppImage checksum and verified
+  native Wayland window creation with X11 disabled. Started the server on
+  a copied disposable SQLite database and storage fixture. The legacy
+  account, message and disk file disappeared, and both unrelated fixture
+  accounts remained.
+
+- 2026-12-03: Made account deletion permanent for both removal routes.
+  Upgraded servers purge the old placeholder and its data. Stored files are
+  queued for retryable disk removal, and other members' replies survive in
+  shared channels. All 45 server tests passed and a disposable admin API
+  run confirmed that a legacy `wipe: false` request still purges the
+  account, DM and stored upload. Existing backups remain under operator
+  retention.
+
 - 2026-12-03: Made attachment signing mandatory, removed the unsigned option,
   scoped attachment signatures separately from public assets, and checked
   conversation access when renewing attachment links. A disposable loopback
   server rejected unsigned, invalid and expired downloads and denied a DM
   outsider both attachment lookup and renewal.
+
+- 2026-12-03: Hid deleted account placeholders in Server members and
+  Moderation and wired the existing deletion event into the member list.
+
+- 2026-12-03: Fixed phantom chat spacing from Blitz counting Dioxus comment
+  nodes in flex gaps. A headless Blitz layout reproduction measured 24 px
+  top padding and 22 px between visible messages after the fix. The local
+  x64 AppImage opened on XWayland and the first message avatar began 36
+  physical pixels below the toolbar divider.
+
+- 2026-12-03: Increased the WebSocket sign-in deadline from 10 to 60 seconds.
+- 2026-12-03: Added a 10-second WebSocket sign-in deadline and a startup
+  timeout message. A loopback smoke test verified that the error arrives
+  before the socket closes and that missing or malformed parameters still
+  fail immediately. The focused server tRPC tests passed.
+
+- 2026-12-03: Made mandatory attachment signing a release requirement and
+  recorded the reported NGINX HTTPS and Stream deployment paths.
+- 2026-12-03: Reviewed the public Docker server paths. Prioritized WebSocket
+  resource limits, signed attachment URLs, and the proxy trust boundary.
+  Unraid configuration and deployed image advisories remain unverified.
 
 - 2026-12-03: Both architectures failed on the `v0.1.0` Linux AppImage
   run (47242428408). The downloaded x64 log identifies a compile-time path
