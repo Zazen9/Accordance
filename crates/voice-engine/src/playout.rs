@@ -114,8 +114,8 @@ mod tests {
             let mut process = processor(settings, Arc::default());
             let mut buffer = [0; 960];
             for _ in 0..100 {
-                for frame in buffer.chunks_exact_mut(2) {
-                    frame.copy_from_slice(&[input, input / 2]);
+                for frame in buffer.as_chunks_mut::<2>().0 {
+                    *frame = [input, input / 2];
                 }
                 process(48_000, 2, &mut buffer);
             }

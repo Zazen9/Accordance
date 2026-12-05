@@ -1777,7 +1777,7 @@ fn set_output_device(element: &HtmlAudioElement, device: Option<&str>) {
     // `setSinkId` is missing in some browsers (Firefox before 116, Safari), which keep
     // the default output
     if let Some(device) = device
-        && let Ok(set_sink) = Reflect::get(&element, &"setSinkId".into())
+        && let Ok(set_sink) = Reflect::get(element, &"setSinkId".into())
         && let Some(set_sink) = set_sink.dyn_ref::<js_sys::Function>()
         && let Ok(promise) = set_sink.call1(element, &device.into())
         && let Ok(promise) = promise.dyn_into::<js_sys::Promise>()
