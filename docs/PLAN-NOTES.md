@@ -892,3 +892,12 @@ resulting work.
 - The platform audio proxy preserves a successfully selected endpoint when
   WebRTC initializes voice with its default communications-device request.
   The two-microphone Yeti GX check is in [CHECKLIST](../CHECKLIST.md).
+
+## Exact microphone selection
+
+- The local speaking indicator reads the outgoing track, independently
+  of the other members’ playback meters. A selected microphone can
+  nevertheless expose an OS loopback or virtual mixer as its input.
+- Web now requests the exact selected browser device ID. Native and web
+  report unavailable explicit selections instead of substituting the
+  default input. System default still follows the OS or browser default.

@@ -1182,20 +1182,38 @@ async fn input_track(context: &AudioContext, options: &VoiceOptions) -> Result<A
             }
             Reflect::set(&audio, &"channelCount".into(), &1.into()).map_err(webrtc)?;
 
-            // A plain deviceId allows the browser to fall back to the default.
+            // An explicit microphone must not resolve to a different input.
             if let Some(device) = &options.input_device {
-                Reflect::set(&audio, &"deviceId".into(), &device.as_str().into())
+                let selected = js_sys::Object::new();
+                Reflect::set(&selected, &"exact".into(), &device.as_str().into())
                     .map_err(webrtc)?;
+                Reflect::set(&audio, &"deviceId".into(), &selected).map_err(webrtc)?;
             }
 
             let constraints = MediaStreamConstraints::new();
             constraints.set_audio(&audio);
-            let stream: MediaStream = wait(
-                devices
-                    .get_user_media_with_constraints(&constraints)
-                    .map_err(webrtc)?,
-            )
-            .await?;
+            let request = devices
+                .get_user_media_with_constraints(&constraints)
+                .map_err(webrtc)?;
+            let stream: MediaStream = JsFuture::from(request)
+                .await
+                .map_err(|error| {
+                    let name = Reflect::get(&error, &"name".into())
+                        .ok()
+                        .and_then(|value| value.as_string());
+                    if options.input_device.is_some()
+                        && matches!(name.as_deref(), Some("OverconstrainedError" | "NotFoundError"))
+                    {
+                        Error::WebRtc(
+                            "Selected microphone not found or unavailable. Choose a device in Voice devices."
+                                .into(),
+                        )
+                    } else {
+                        webrtc(error)
+                    }
+                })?
+                .dyn_into()
+                .map_err(webrtc)?;
             let mut capture = AudioCapture {
                 send_track: first_audio_track(&stream)?,
                 microphone: None,

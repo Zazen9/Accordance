@@ -562,13 +562,10 @@ impl Voice {
                 && let Some(id) = &options.input_device
                 && !factory.set_recording_device_by_guid(id)
             {
-                if cfg!(target_os = "windows") {
-                    return Err(Error::WebRtc(
-                        "Selected microphone not found or unavailable. Choose a device in Voice devices."
-                            .into(),
-                    ));
-                }
-                tracing::warn!(device = %id, "microphone not found, using the default");
+                return Err(Error::WebRtc(
+                    "Selected microphone not found or unavailable. Choose a device in Voice devices."
+                        .into(),
+                ));
             }
 
             if let Some(id) = &options.output_device
