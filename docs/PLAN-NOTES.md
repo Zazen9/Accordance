@@ -882,3 +882,13 @@ resulting work.
 - Server logs now identify an active voice transport removed after DTLS
   failure or closure. The short test-tone dropout on the reported devices
   still needs a live reproduction to determine whether this race occurred.
+
+## Windows microphone endpoint selection
+
+- The capture device list reads the friendly name and endpoint ID together
+  from one WebRTC entry. Windows accepts a saved legacy name only when it
+  matches one device. An unavailable explicit input fails the join with a
+  message instead of switching the recording to another microphone.
+- The platform audio proxy preserves a successfully selected endpoint when
+  WebRTC initializes voice with its default communications-device request.
+  The two-microphone Yeti GX check is in [CHECKLIST](../CHECKLIST.md).

@@ -279,6 +279,7 @@ pub mod native {
         fn recording_devices(&self) -> i16;
         fn playout_device_name(&self, index: u16) -> String;
         fn recording_device_name(&self, index: u16) -> String;
+        fn recording_device_info(&self, index: u16) -> (String, String);
         /// Get device GUID (platform-specific unique identifier, stable across hot-plug)
         fn playout_device_guid(&self, index: u16) -> String;
         fn recording_device_guid(&self, index: u16) -> String;
@@ -360,6 +361,10 @@ pub mod native {
 
         fn recording_device_name(&self, index: u16) -> String {
             self.handle.recording_device_name(index)
+        }
+
+        fn recording_device_info(&self, index: u16) -> (String, String) {
+            self.handle.recording_device_info(index)
         }
 
         fn playout_device_guid(&self, index: u16) -> String {

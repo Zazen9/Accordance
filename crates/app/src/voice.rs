@@ -150,10 +150,15 @@ pub fn VoiceGrid(
         .collect();
 
     let columns = stage_columns(participants.len(), sharing.len());
+    let class = if sharing.is_empty() {
+        "stage participant-stage"
+    } else {
+        "stage"
+    };
 
     rsx! {
         ul {
-            class: "stage",
+            class,
             aria_label: "Participants",
             style: "grid-template-columns: repeat({columns}, minmax(0, 250px))",
             for participant in sharing {
@@ -313,11 +318,9 @@ fn VoiceUserCard(
                     span { class: "secondary", "(you)" }
                 }
             }
-            if speaking {
-                span { class: "presence speaking-line",
-                    Svg { icon: Icon::Voice, size: 16 }
-                    "Speaking"
-                }
+            span { class: "presence speaking-line", aria_hidden: "true",
+                Svg { icon: Icon::Voice, size: 16 }
+                "Speaking"
             }
             span { class: "tile-badges",
                 if state.mic_muted && !state.sound_muted {

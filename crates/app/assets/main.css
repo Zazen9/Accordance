@@ -1444,6 +1444,18 @@ button.meta-link:hover:not(:disabled) {
   list-style: none;
 }
 
+.participant-stage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+}
+
+.participant-stage > .tile {
+  box-sizing: border-box;
+  flex: 0 1 230px;
+  min-height: 150px;
+}
+
 .tile {
   display: flex;
   flex-direction: column;
@@ -1572,6 +1584,11 @@ button.crown:focus-visible {
   align-items: center;
   gap: 6px;
   font-size: 0.9rem;
+  visibility: hidden;
+}
+
+.tile.speaking .speaking-line {
+  visibility: visible;
 }
 
 .tile-badges {

@@ -2601,8 +2601,7 @@ fn SharePicker(mut source: Signal<Option<String>>) -> Element {
     }
 }
 
-/// a choice of microphone or speakers, with the system default first. `None` while the
-/// list is loading or could not be read, which leaves the default
+/// A choice of microphone or speakers, including any saved device that is unavailable.
 #[component]
 pub(crate) fn DevicePicker(
     label: &'static str,
@@ -2611,15 +2610,20 @@ pub(crate) fn DevicePicker(
     disabled: bool,
     on_change: EventHandler<Option<String>>,
 ) -> Element {
+    let loaded = devices.is_some();
     let devices = devices.unwrap_or_default();
-    // a saved choice that has gone away shows as the default, which is what joining uses
-    let current = selected
-        .filter(|id| devices.iter().any(|device| &device.id == id))
-        .unwrap_or_default();
-
-    let choices = std::iter::once((String::new(), "System default".to_owned()))
-        .chain(devices.into_iter().map(|device| (device.id, device.name)))
-        .collect::<Vec<_>>();
+    let current = selected.unwrap_or_default();
+    let mut choices = Vec::with_capacity(devices.len() + 2);
+    choices.push((String::new(), "System default".to_owned()));
+    if !current.is_empty() && !devices.iter().any(|device| device.id == current) {
+        let label = if loaded {
+            "Saved device (unavailable)"
+        } else {
+            "Saved device"
+        };
+        choices.push((current.clone(), label.to_owned()));
+    }
+    choices.extend(devices.into_iter().map(|device| (device.id, device.name)));
 
     rsx! {
         SettingPicker {

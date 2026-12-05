@@ -49,6 +49,15 @@ rust::String AudioDeviceController::recording_device_name(uint16_t index) const 
   return rust::String(name);
 }
 
+RecordingDeviceInfo AudioDeviceController::recording_device_info(uint16_t index) const {
+  char name[webrtc::kAdmMaxDeviceNameSize] = {0};
+  char guid[webrtc::kAdmMaxGuidSize] = {0};
+  if (adm_proxy_->RecordingDeviceName(index, name, guid) != 0) {
+    return {};
+  }
+  return {rust::String(name), rust::String(guid)};
+}
+
 rust::String AudioDeviceController::playout_device_guid(uint16_t index) const {
   char name[webrtc::kAdmMaxDeviceNameSize] = {0};
   char guid[webrtc::kAdmMaxGuidSize] = {0};
@@ -165,16 +174,31 @@ bool AudioDeviceController::set_recording_device_by_guid(rust::String guid) cons
     }
   }
 
-  // Fallback: match by device name if no GUID matched
+  // A saved friendly name is accepted on Windows only if it identifies
+  // exactly one endpoint. Two USB devices can report the same name.
+#if defined(_WIN32)
+  int16_t match = -1;
+#endif
   for (int16_t i = 0; i < count; i++) {
     char name[webrtc::kAdmMaxDeviceNameSize] = {0};
     char device_guid[webrtc::kAdmMaxGuidSize] = {0};
-    if (adm_proxy_->RecordingDeviceName(i, name, device_guid) == 0) {
-      if (target_guid == std::string(name)) {
-        return adm_proxy_->SetRecordingDevice(i) == 0;
+    if (adm_proxy_->RecordingDeviceName(i, name, device_guid) == 0 &&
+        target_guid == std::string(name)) {
+#if defined(_WIN32)
+      if (match >= 0) {
+        return false;
       }
+      match = i;
+#else
+      return adm_proxy_->SetRecordingDevice(i) == 0;
+#endif
     }
   }
+#if defined(_WIN32)
+  if (match >= 0) {
+    return adm_proxy_->SetRecordingDevice(match) == 0;
+  }
+#endif
 
 #if defined(WEBRTC_IOS) || defined(WEBRTC_ANDROID)
   // On mobile platforms, device selection is a no-op (system handles routing),
