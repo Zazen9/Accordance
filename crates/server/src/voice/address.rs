@@ -1,7 +1,9 @@
 //! The address WebRTC announces to clients for the media port: `webRtc.announcedAddress`
 //! in `config.ini` (or `ACCORDANCE_WEBRTC_ANNOUNCED_ADDRESS`), the server's DNS name,
-//! is the only source. It is announced as written and each client looks it up, so a
-//! home connection whose public IP changes keeps working when the name follows it.
+//! is the only source. It is announced as written, and each new transport also carries
+//! the addresses the name resolves to at that moment (`add_resolved_candidates` in
+//! `runtime.rs`), since Firefox ignores named candidates. A home connection whose public
+//! IP changes keeps working when the name follows it.
 //!
 //! The reference server looks the public IP up from ipify or ifconfig.me when nothing is
 //! set; this one contacts no outside service and guesses nothing (docs/PLAN.md, "Outside

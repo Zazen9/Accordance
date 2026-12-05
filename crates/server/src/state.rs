@@ -152,6 +152,8 @@ struct Connection {
 #[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
 pub struct Activity {
     pub game: Option<String>,
+    #[serde(default, rename = "gameOnSteam")]
+    pub game_on_steam: bool,
     pub music: Option<String>,
 }
 
@@ -495,6 +497,7 @@ mod tests {
             1,
             10,
             Some(Activity {
+                game_on_steam: false,
                 game: Some("OpenMW".into()),
                 music: None,
             }),
@@ -511,6 +514,7 @@ mod tests {
             1,
             10,
             Some(Activity {
+                game_on_steam: false,
                 game: None,
                 music: Some("Track".into()),
             }),
@@ -532,6 +536,7 @@ mod tests {
             1,
             10,
             Some(Activity {
+                game_on_steam: true,
                 game: Some("OpenMW".into()),
                 music: Some("Local music".into()),
             }),
@@ -540,12 +545,14 @@ mod tests {
             1,
             11,
             Some(Activity {
+                game_on_steam: false,
                 game: None,
                 music: Some("Remote music".into()),
             }),
         );
         let activities = presence.activities(&dynamic);
         assert_eq!(activities[&1].game.as_deref(), Some("OpenMW"));
+        assert!(activities[&1].game_on_steam);
         assert_eq!(activities[&1].music, None);
 
         presence.set_activity(1, 10, None);
@@ -690,6 +697,7 @@ pub mod events {
     pub const VOICE_REMOVE_EXTERNAL_STREAM: &str = "voiceRemoveExternalStream";
     pub const VOICE_NEW_PRODUCER: &str = "voiceNewProducer";
     pub const VOICE_PRODUCER_CLOSED: &str = "voiceProducerClosed";
+    pub const VOICE_SOUNDBOARD: &str = "voiceSoundboard";
     pub const VOICE_COMMANDER_UPDATE: &str = "voiceCommanderUpdate";
     pub const EMOJI_CREATE: &str = "emojiCreate";
     pub const EMOJI_UPDATE: &str = "emojiUpdate";

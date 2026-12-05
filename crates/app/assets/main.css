@@ -648,8 +648,8 @@ input[type="password"] {
 }
 
 .members-sidebar {
-  display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   min-height: 0;
   padding: 16px 12px 12px;
@@ -659,56 +659,53 @@ input[type="password"] {
 
 .members-actions {
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 4px;
   margin-bottom: 10px;
 }
 
-.members-actions > button:first-child {
-  justify-self: start;
-}
-
-.members-actions > button:last-child {
-  justify-self: end;
-}
-
 .member-status-picker {
-  position: relative;
+  display: flex;
+  justify-content: center;
   min-width: 0;
 }
 
 button.member-status-button {
+  gap: 4px;
+  min-width: 0;
   padding-inline: 4px;
   font-size: 0.8rem;
 }
 
+.member-status-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .member-status-options {
-  position: absolute;
-  z-index: 5;
-  inset-block-start: calc(100% + 4px);
-  inset-inline-end: 0;
-  width: 170px;
   display: grid;
-  gap: 2px;
-  padding: 6px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--panel);
-}
-
-.member-status-options button {
-  justify-content: flex-start;
-}
-
-.member-status-options p {
-  margin: 4px;
-  font-size: 0.8rem;
+  gap: 4px;
 }
 
 .member-details {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   min-width: 0;
+}
+
+.member-game {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 4px;
+}
+
+.member-game-icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
 }
 
 .member-activity {
@@ -727,6 +724,8 @@ button.member-status-button {
 }
 
 .members-list {
+  flex: 1;
+  min-height: 0;
   list-style: none;
   margin: 0;
   padding: 0;
@@ -755,9 +754,11 @@ button.members-toggle {
 
 @media (max-width: 960px) {
   .workspace {
-    grid-template-columns: 250px minmax(0, 1fr);
+    grid-template-columns: clamp(170px, 24vw, 215px) minmax(0, 1fr) minmax(170px, 190px);
   }
+}
 
+@media (max-width: 719px) {
   button.members-toggle {
     display: flex;
   }
@@ -767,7 +768,7 @@ button.members-toggle {
   }
 
   .members-sidebar.expanded {
-    display: grid;
+    display: flex;
     position: fixed;
     inset: 0 0 0 auto;
     width: min(260px, 85vw);
@@ -1414,6 +1415,43 @@ button.meta-link:hover:not(:disabled) {
   border-radius: 12px;
 }
 
+.tile.with-member-volume {
+  justify-content: flex-start;
+}
+
+.card-volume {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  margin-top: auto;
+  font-size: 0.75rem;
+}
+
+button.card-volume-mute {
+  justify-self: start;
+  padding: 3px;
+  color: inherit;
+}
+
+.card-volume .gate-slider {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  min-width: 0;
+}
+
+.card-volume .gate-step {
+  height: 12px;
+}
+
+.card-volume-percent {
+  grid-column: 2;
+  grid-row: 1;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
 .tile.speaking {
   border-color: var(--presence);
   box-shadow: 0 0 0 1px var(--presence);
@@ -1808,7 +1846,7 @@ button.crown:focus-visible {
   }
 }
 
-@media (max-width: 720px) {
+@media (max-width: 719px) {
   .workspace,
   .workspace.with-panel {
     display: block;

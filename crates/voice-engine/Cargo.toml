@@ -47,6 +47,8 @@ wasm-bindgen-futures.workspace = true
 workspace = true
 features = [
     "AnalyserNode",
+    "AudioBuffer",
+    "AudioBufferSourceNode",
     "AudioContext",
     "AudioContextOptions",
     "AudioContextState",

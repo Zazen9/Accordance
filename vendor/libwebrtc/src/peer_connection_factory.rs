@@ -101,6 +101,15 @@ impl PeerConnectionFactory {
         }
     }
 
+    /// Install a callback on native speaker output before opening the audio device.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn set_playout_processor(
+        &self,
+        callback: impl FnMut(u32, usize, &mut [i16]) + Send + 'static,
+    ) -> bool {
+        self.handle.set_playout_processor(callback)
+    }
+
     /// Creates a native factory with processing options for device microphone tracks.
     /// Accordance: `denoiser` cleans each 10 ms block of one channel (480 samples at
     /// 48 kHz, 16-bit PCM scale) in place on the capture thread, before the noise gate,

@@ -38,10 +38,9 @@ is merged and Windows NVENC ships in the installer. None of the items below
 has been heard or seen in a running client: every one needs a live check.
 
 **RNNoise and playback dynamics:** browser RNNoise runs before the noise
-gate in a 48 kHz AudioWorklet. Audio settings offer a browser playback
-compressor and expander. Test both in a live browser call. The desktop
-microphone check (typing, fan, speech) stays pending, along with desktop
-playback dynamics. [Record](PLAN-NOTES.md#browser-audio-processing)
+gate in a 48 kHz AudioWorklet. Audio settings now offer playback compression
+and expansion on desktop and web. Live call checks are pending, including
+the desktop microphone check (typing, fan, speech). [Record](PLAN-NOTES.md#browser-audio-processing)
 
 **Merged into `dev`, unchecked live:** the voice Commander (Requested
 features 6), migration 0046. Needs the CHECKLIST call check on desktop and
@@ -61,7 +60,7 @@ sized to the frame (no side bars); left sidebar 250 px.
 1. Push `dev`, let CI build Windows (first Windows build of both
    `vendor/webrtc-sys` patches), and tag a pre-release for live checks:
    AppImage-to-AppImage update with the Wayland fix, the Windows update.
-2. Live browser RNNoise and playback dynamics checks, then desktop playback dynamics (item 8).
+2. Live checks for browser RNNoise, desktop and browser playback dynamics, and the voice soundboard.
 3. Address the remaining high-priority items in [CLEANUP](../CLEANUP.md). The pre-upgrade snapshot fix passed [migration and recovery tests](PLAN-NOTES.md#pre-upgrade-snapshots-and-recovery).
 4. Appear offline (item 11), then music, then game activity (item 4).
 5. Live checks: Unraid routes, Linux/web/Windows clients, the packaged
@@ -158,16 +157,15 @@ The order of remaining work after the urgent updater is open.
    each other client plays every other voice at 30 % (about -10 dB), back to
    normal after the speaking hold (about 240 ms). Decided: picked by
    moderators only, not self-picked. [Record](PLAN-NOTES.md#commander)
-7. **Per-member volume (built, untested live).** Right-click a member in
-   the voice roster or on a voice tile: a step slider, 0–200 % on desktop
-   (libwebrtc playout gain through a `vendor/webrtc-sys` patch) and 0–100 %
-   on the web (audio element volume; boosting would need a Web Audio path),
-   saved per server on this device. Voices only, not share audio.
-   [Record](PLAN-NOTES.md#per-member-volume)
-8. **Playback compressor and expander.** Browser settings apply to incoming
-   voice on the next join. The compressor reduces loud peaks and the expander
-   attenuates quiet background audio. Desktop processing and limiting the
-   200% member boost remain open.
+7. **Per-member volume (built, untested live).** Each other member's voice
+   card has a 0–150% listening slider and mute button. The right-click menu
+   shares the same setting. Gains are saved per server on this device and
+   apply to voice audio. [Record](PLAN-NOTES.md#per-member-volume)
+8. **Playback compressor and expander (built, untested live).** Changes apply
+   on the next join. The compressor reduces loud peaks and the expander
+   attenuates quiet background audio. The browser processes received voice
+   tracks. Desktop processing runs after the WebRTC speaker mix, so it
+   cannot undo clipping that already occurred during mixing.
 9. **GIF picker.** Let users search a GIF provider such as GIPHY from the chat
    composer and send a selected GIF inline in a text channel or DM.
 10. **Noise cancellation (RNNoise), desktop and web together** (decided
@@ -184,8 +182,10 @@ The order of remaining work after the urgent updater is open.
     (a new migration, so every device agrees) that `member_statuses`
     honours for everyone but the member. Joining voice, typing and sending
     messages still show they are there, as in other chat apps.
-12. **Voice soundboard.** Play short audio clips in the current voice channel
-    so everyone in the channel can hear them.
+12. **Voice soundboard (built, untested live).** The call controls offer
+    Chime, Drumroll and Fanfare on desktop and web. The server checks
+    speaking permissions and allows one clip per room every two seconds.
+    Deafened members do not hear the clips.
 
 ## Decisions
 

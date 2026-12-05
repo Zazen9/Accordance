@@ -124,6 +124,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "trpc-client",
+ "url",
  "wasm-bindgen-futures",
  "web-sys",
 ]

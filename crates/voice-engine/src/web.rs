@@ -244,6 +244,16 @@ struct ReceivedAudio {
     meter: AbortHandle,
 }
 
+impl ReceivedAudio {
+    fn set_volume(&self, volume: f64) {
+        if let Some(playback) = &self.playback {
+            playback.gain.gain().set_value(volume as f32);
+        } else {
+            self.element.set_volume(volume.min(1.0));
+        }
+    }
+}
+
 impl Drop for ReceivedAudio {
     fn drop(&mut self) {
         self.meter.abort();
@@ -257,18 +267,45 @@ impl Drop for ReceivedAudio {
 struct ProcessedPlayback {
     feed: HtmlAudioElement,
     stream: MediaStream,
-    processor: web_sys::AudioNode,
+    processor: Option<web_sys::AudioNode>,
+    gain: web_sys::GainNode,
 }
 
 impl Drop for ProcessedPlayback {
     fn drop(&mut self) {
         let _ = self.feed.pause();
         self.feed.set_src_object(None);
-        let _ = self.processor.disconnect();
+        let _ = self.gain.disconnect();
+        if let Some(processor) = &self.processor {
+            let _ = processor.disconnect();
+        }
         for track in self.stream.get_audio_tracks().iter() {
             if let Ok(track) = track.dyn_into::<MediaStreamTrack>() {
                 track.stop();
             }
+        }
+    }
+}
+
+struct SoundboardPlayback {
+    source: web_sys::AudioBufferSourceNode,
+    stream: MediaStream,
+    element: HtmlAudioElement,
+    _ended: Closure<dyn FnMut()>,
+}
+
+impl Drop for SoundboardPlayback {
+    fn drop(&mut self) {
+        let scheduled = self
+            .source
+            .unchecked_ref::<web_sys::AudioScheduledSourceNode>();
+        scheduled.set_onended(None);
+        let _ = scheduled.stop();
+        let _ = self.source.disconnect();
+        let _ = self.element.pause();
+        self.element.set_src_object(None);
+        if let Ok(track) = first_audio_track(&self.stream) {
+            track.stop();
         }
     }
 }
@@ -334,10 +371,11 @@ struct Inner {
     /// the speakers' `deviceId`, for `setSinkId`
     output_device: Option<String>,
     playback_dynamics: crate::PlaybackDynamics,
+    soundboard: RefCell<Option<SoundboardPlayback>>,
 }
 
 impl Inner {
-    /// the element volume of a member's voice
+    /// effective gain for a member, including the Commander duck
     fn member_volume(&self, user_id: i64) -> f64 {
         let volume = self.member_volumes.borrow().get(&user_id).copied();
         let volume = volume.map_or(1.0, crate::member_volume);
@@ -529,6 +567,7 @@ impl Voice {
             screens: RefCell::new(HashMap::new()),
             output_device: options.output_device.clone(),
             playback_dynamics: options.playback_dynamics,
+            soundboard: RefCell::new(None),
         });
 
         // from here on dropping `voice` stops everything
@@ -745,6 +784,59 @@ impl Voice {
         .await
     }
 
+    pub fn play_soundboard(&self, clip: accordance_api::types::SoundboardClip) -> Result<()> {
+        let inner = &self.inner;
+        if inner.sound_muted.get() || inner.output == AudioOutput::Silent {
+            return Ok(());
+        }
+
+        const RATE: u32 = 48_000;
+        let samples: Vec<_> = (0..(RATE as f32 * crate::soundboard::SECONDS) as u32)
+            .map(|sample| crate::soundboard::sample(clip, sample as f32 / RATE as f32))
+            .collect();
+        let buffer = inner
+            .context
+            .create_buffer(1, samples.len() as u32, RATE as f32)
+            .map_err(webrtc)?;
+        buffer.copy_to_channel(&samples, 0).map_err(webrtc)?;
+        let source = inner.context.create_buffer_source().map_err(webrtc)?;
+        source.set_buffer(Some(&buffer));
+
+        let destination = inner
+            .context
+            .create_media_stream_destination()
+            .map_err(webrtc)?;
+        source
+            .connect_with_audio_node(&destination)
+            .map_err(webrtc)?;
+        let element = HtmlAudioElement::new().map_err(webrtc)?;
+        let stream = destination.stream();
+        let track = first_audio_track(&stream)?;
+        let ended = {
+            let element = element.clone();
+            Closure::<dyn FnMut()>::new(move || {
+                track.stop();
+                let _ = element.pause();
+                element.set_src_object(None);
+            })
+        };
+        source
+            .unchecked_ref::<web_sys::AudioScheduledSourceNode>()
+            .set_onended(Some(ended.as_ref().unchecked_ref()));
+        let playback = SoundboardPlayback {
+            source,
+            stream,
+            element,
+            _ended: ended,
+        };
+        playback.element.set_src_object(Some(&playback.stream));
+        set_output_device(&playback.element, inner.output_device.as_deref());
+        start_audio(&playback.element);
+        playback.source.start().map_err(webrtc)?;
+        *inner.soundboard.borrow_mut() = Some(playback);
+        Ok(())
+    }
+
     /// applies a mute and deafen change locally, then tells the server in one update.
     /// Deafening mutes every received audio element, as the React client does
     pub async fn set_state(&self, update: VoiceStateUpdate) -> Result<()> {
@@ -754,6 +846,9 @@ impl Voice {
 
         if let Some(muted) = update.sound_muted {
             self.inner.sound_muted.set(muted);
+            if muted {
+                self.inner.soundboard.borrow_mut().take();
+            }
 
             let receiving = self.inner.receiving.lock().await;
 
@@ -823,8 +918,7 @@ impl Voice {
         self.inner.muted_shares.borrow().contains(&user_id)
     }
 
-    /// plays `user_id`'s voice at `volume` (1 unchanged, 0 silent; a browser cannot go
-    /// above 1), for this client only, from now and in later streams
+    /// Changes the local gain for a member (1 unchanged, 0 silent).
     pub async fn set_member_volume(&self, user_id: i64, volume: f32) {
         self.inner
             .member_volumes
@@ -838,7 +932,7 @@ impl Voice {
             .get(&(user_id, StreamKind::Audio))
             .and_then(|consumer| consumer.audio.as_ref())
         {
-            audio.element.set_volume(self.inner.member_volume(user_id));
+            audio.set_volume(self.inner.member_volume(user_id));
         }
     }
 
@@ -855,7 +949,7 @@ impl Voice {
             if kind == StreamKind::Audio
                 && let Some(audio) = consumer.audio.as_ref()
             {
-                audio.element.set_volume(self.inner.member_volume(user_id));
+                audio.set_volume(self.inner.member_volume(user_id));
             }
         }
     }
@@ -930,6 +1024,7 @@ impl Voice {
             receiving.pc.close();
         }
 
+        self.inner.soundboard.borrow_mut().take();
         self.inner.screens.borrow_mut().clear();
         self.inner.levels.borrow_mut().clear();
 
@@ -1619,17 +1714,19 @@ fn play_audio(
     let element = HtmlAudioElement::new().map_err(webrtc)?;
     let (source, analyser) = analyse(&inner.context, track)?;
     let dynamics = inner.playback_dynamics;
-    let playback = if kind == StreamKind::Audio && (dynamics.compressor || dynamics.expander) {
+    let playback = if kind == StreamKind::Audio && inner.output == AudioOutput::Speakers {
         match HtmlAudioElement::new().and_then(|feed| {
             let result = connect_playback(
                 &inner.context,
                 &source,
                 dynamics.compressor,
                 dynamics.expander,
-            )?;
+            )
+            .or_else(|_| connect_playback(&inner.context, &source, false, false))?;
             let playback = ProcessedPlayback {
                 stream: result.get(0).dyn_into()?,
-                processor: result.get(1).dyn_into()?,
+                processor: result.get(1).dyn_into().ok(),
+                gain: result.get(2).dyn_into()?,
                 feed,
             };
             playback.feed.set_muted(true);
@@ -1650,29 +1747,9 @@ fn play_audio(
 
     element.set_autoplay(true);
     element.set_muted(!inner.plays(remote_id, kind));
-    if kind == StreamKind::Audio {
-        element.set_volume(inner.member_volume(remote_id));
-    }
     element.set_src_object(Some(
         playback.as_ref().map_or(stream, |audio| &audio.stream),
     ));
-
-    // `setSinkId` is missing in some browsers (Firefox before 116, Safari), which keep
-    // the default output
-    if let Some(device) = &inner.output_device
-        && let Ok(set_sink) = Reflect::get(&element, &"setSinkId".into())
-        && let Some(set_sink) = set_sink.dyn_ref::<js_sys::Function>()
-        && let Ok(promise) = set_sink.call1(&element, &device.into())
-        && let Ok(promise) = promise.dyn_into::<js_sys::Promise>()
-    {
-        spawn_local(async move {
-            if let Err(error) = JsFuture::from(promise).await {
-                tracing::warn!(error = ?error, "speakers not found, using the default");
-            }
-        });
-    }
-
-    start_audio(&element);
 
     let levels = Rc::clone(&inner.levels);
     let meter = spawn(measure(analyser, move |level| {
@@ -1682,12 +1759,35 @@ fn play_audio(
         }
     }));
 
-    Ok(ReceivedAudio {
+    let audio = ReceivedAudio {
         element,
         playback,
         source,
         meter,
-    })
+    };
+    if kind == StreamKind::Audio {
+        audio.set_volume(inner.member_volume(remote_id));
+    }
+    set_output_device(&audio.element, inner.output_device.as_deref());
+    start_audio(&audio.element);
+    Ok(audio)
+}
+
+fn set_output_device(element: &HtmlAudioElement, device: Option<&str>) {
+    // `setSinkId` is missing in some browsers (Firefox before 116, Safari), which keep
+    // the default output
+    if let Some(device) = device
+        && let Ok(set_sink) = Reflect::get(&element, &"setSinkId".into())
+        && let Some(set_sink) = set_sink.dyn_ref::<js_sys::Function>()
+        && let Ok(promise) = set_sink.call1(element, &device.into())
+        && let Ok(promise) = promise.dyn_into::<js_sys::Promise>()
+    {
+        spawn_local(async move {
+            if let Err(error) = JsFuture::from(promise).await {
+                tracing::warn!(error = ?error, "speakers not found, using the default");
+            }
+        });
+    }
 }
 
 fn start_audio(element: &HtmlAudioElement) {

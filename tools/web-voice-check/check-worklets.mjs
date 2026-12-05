@@ -54,3 +54,32 @@ assert(level(true, false, 0.05) > 0.049);
 assert(level(false, true, 0.001) < 0.00065);
 assert(level(false, true, 0.05) > 0.049);
 console.log(`RNNoise retained ${(100 * wet / dry).toFixed(2)}% of synthetic noise power. Bypass, gate, compressor, expander and stereo balance passed.`);
+
+class AudioNode {
+  connections = [];
+
+  connect(node) {
+    this.connections.push(node);
+    return node;
+  }
+}
+
+const graph = vm.runInNewContext(
+  source.replace(/^export /gm, '') + '\nconnectPlayback',
+  { AudioWorkletNode: AudioNode },
+);
+for (const compressor of [false, true]) {
+  const sourceNode = new AudioNode();
+  const gain = new AudioNode();
+  const destination = Object.assign(new AudioNode(), { stream: {} });
+  const [stream, processor, adjustableGain] = graph({
+    createGain: () => gain,
+    createMediaStreamDestination: () => destination,
+  }, sourceNode, compressor, false);
+  assert.equal(stream, destination.stream);
+  assert.equal(adjustableGain, gain);
+  assert.equal(sourceNode.connections[0], gain);
+  assert.equal(gain.connections[0], compressor ? processor : destination);
+  if (compressor) assert.equal(processor.connections[0], destination);
+}
+console.log('Member gain reaches playback with and without dynamics.');

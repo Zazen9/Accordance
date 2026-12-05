@@ -49,12 +49,28 @@ then Firefox. Repeat the smoke test on ARM64 when hardware is available.
   window's members drawer. Idle five minutes, resume, disconnect: yellow,
   green, gray within one presence refresh (15 s).
 - [ ] Member list updates live on join, leave and rename.
+- [ ] Dynamic activity: sign in to the same server on desktop and web.
+  Play Spotify on desktop and watch the track appear in the web member list.
+  Start a Steam game from another library and check that the Steam logo
+  and game name replace the track. Close the game and check that the track returns.
+- [ ] Soundboard: play each clip in a mixed desktop/browser call. Only the
+  current room hears it, deafening stops it, and a second click inside the
+  cooldown is rejected.
+- [ ] Member card volume: in desktop and browser calls, check 0%, 100% and
+  150%, mute and restore, separate settings for two members, and the saved
+  value after rejoining.
+- [ ] Playback dynamics: rejoin with each Audio switch enabled separately.
+  Loud peaks are quieter with the compressor and low-level sounds are
+  quieter with the expander. Check speaker selection and deafen in both clients.
 - [ ] Commander: a moderator sees outlined crowns on every voice tile and a
   plain member sees none. Picking one turns it gold for everyone; picking
   another switches it; picking the gold one clears it; the Commander
   leaving clears it. While the Commander talks, the others are clearly
   quieter for the listeners, and back to normal within about half a second
   (desktop and web).
+- [ ] Sign in with a disposable account on desktop and web. A direct HTTPS
+  endpoint works, and a redirect is refused with a message to use the final
+  server address.
 - [ ] Desktop signs in automatically on launch, and Sign out returns to the
   sign-in screen.
 - [ ] Theme switching including System in light and dark, settings

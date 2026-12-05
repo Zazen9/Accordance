@@ -70,6 +70,7 @@ class AudioDeviceController {
   bool adm_recording_enabled() const;
 
   // ADM playout control
+  bool set_playout_processor(rust::Box<PlayoutProcessor> processor) const;
   void set_adm_playout_enabled(bool enabled) const;
   bool adm_playout_enabled() const;
 

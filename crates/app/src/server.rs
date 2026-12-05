@@ -66,6 +66,7 @@ impl View {
 enum Dialog {
     Share,
     Devices,
+    Soundboard,
     Profile,
 }
 
@@ -444,6 +445,31 @@ pub fn ServerView(
             });
         }
     };
+
+    use_future({
+        let session = connection.session.clone();
+        move || {
+            let session = session.clone();
+            async move {
+                let Ok(mut events) = session.on_voice_soundboard() else {
+                    return;
+                };
+                while let Some(Ok(value)) = events.next().await {
+                    let Ok(event) =
+                        serde_json::from_value::<accordance_api::types::VoiceSoundboard>(value)
+                    else {
+                        continue;
+                    };
+                    if *current_channel.peek() == Some(event.channel_id)
+                        && let Some(voice) = voice.peek().as_ref()
+                        && let Err(error) = voice.play_soundboard(event.clip)
+                    {
+                        eprintln!("soundboard playback failed: {error}");
+                    }
+                }
+            }
+        }
+    });
 
     // presence for every voice channel, from the server wide voice events
     use_future(move || {
@@ -1452,6 +1478,8 @@ pub fn ServerView(
                                                 }
                                             },
                                         ),
+                                        volume_scope: notification_scope.clone(),
+                                        voice,
                                         can_command,
                                         on_commander: {
                                             let set_commander = set_commander.clone();
@@ -1519,6 +1547,11 @@ pub fn ServerView(
                                             onclick: move |_| dialog.set(Some(Dialog::Devices)),
                                             Svg { icon: Icon::Sliders }
                                             "Devices"
+                                        }
+                                        button {
+                                            class: "control",
+                                            onclick: move |_| dialog.set(Some(Dialog::Soundboard)),
+                                            "Soundboard"
                                         }
                                         span { class: "divider", aria_hidden: "true" }
                                         button { class: "control danger", onclick: leave_click,
@@ -1626,6 +1659,10 @@ pub fn ServerView(
                         rsx! {}
                     }
                 },
+                Some(Dialog::Soundboard) if connected => rsx! {
+                    Soundboard { connection: connection.clone(), on_close: move |_| dialog.set(None) }
+                },
+                Some(Dialog::Soundboard) => rsx! {},
                 Some(Dialog::Devices) => rsx! {
                     Modal { title: "Voice devices", on_close: move |_| dialog.set(None),
                         p { class: "secondary",
@@ -1677,6 +1714,41 @@ fn presence_mode_label(mode: PresenceMode) -> &'static str {
         PresenceMode::Away => "Away",
         PresenceMode::Offline => "Appear offline",
         PresenceMode::Dynamic => "Dynamic",
+    }
+}
+
+#[component]
+fn Soundboard(connection: Connection, on_close: EventHandler<()>) -> Element {
+    let mut busy = use_signal(|| false);
+    let mut error = use_signal(|| None::<String>);
+    rsx! {
+        Modal { title: "Soundboard", on_close,
+            div { class: "controls",
+                for clip in accordance_api::types::SoundboardClip::ALL {
+                    button {
+                        disabled: busy(),
+                        onclick: {
+                            let session = connection.session.clone();
+                            move |_| {
+                                let session = session.clone();
+                                busy.set(true);
+                                error.set(None);
+                                spawn(async move {
+                                    if let Err(failure) = session.play_soundboard(clip).await {
+                                        error.set(Some(failure.to_string()));
+                                    }
+                                    busy.set(false);
+                                });
+                            }
+                        },
+                        "{clip.label()}"
+                    }
+                }
+            }
+            if let Some(error) = error() {
+                p { role: "alert", class: "secondary", "{error}" }
+            }
+        }
     }
 }
 
@@ -1778,8 +1850,12 @@ fn MemberSidebar(
                     button {
                         class: "quiet member-status-button",
                         aria_label: "Status: {presence_mode_label(mode())}",
+                        aria_haspopup: "dialog",
                         aria_expanded: status_open(),
-                        onclick: move |_| status_open.toggle(),
+                        onclick: move |_| {
+                            status_error.set(None);
+                            status_open.set(true);
+                        },
                         span {
                             class: match mode() {
                                 PresenceMode::Away => "member-status away",
@@ -1787,48 +1863,9 @@ fn MemberSidebar(
                                 _ => "member-status online",
                             },
                         }
-                        "{presence_mode_label(mode())}"
-                    }
-                    if status_open() {
-                        div { class: "member-status-options", role: "group", aria_label: "Presence status",
-                            for option in [PresenceMode::Automatic, PresenceMode::Away, PresenceMode::Offline, PresenceMode::Dynamic] {
-                                button {
-                                    class: if mode() == option { "quiet active" } else { "quiet" },
-                                    disabled: changing(),
-                                    aria_pressed: mode() == option,
-                                    onclick: {
-                                        let session = connection.session.clone();
-                                        move |_| {
-                                            let session = session.clone();
-                                            changing.set(true);
-                                            status_error.set(None);
-                                            *change_generation.write() += 1;
-                                            spawn(async move {
-                                                let local = if option == PresenceMode::Dynamic {
-                                                    crate::member_activity::detect().await
-                                                } else {
-                                                    MemberActivity::default()
-                                                };
-                                                match session.member_activity(false, local, Some(option)).await {
-                                                    Ok(snapshot) => {
-                                                        mode.set(snapshot.mode);
-                                                        statuses.set(snapshot.statuses);
-                                                        activities.set(snapshot.activities);
-                                                        status_open.set(false);
-                                                    }
-                                                    Err(_) => status_error.set(Some("Could not change your status.".into())),
-                                                }
-                                                changing.set(false);
-                                            });
-                                        }
-                                    },
-                                    "{presence_mode_label(option)}"
-                                }
-                            }
-                            p { class: "secondary", "Dynamic shows your game while playing, or your Spotify track when no game is detected." }
-                            if let Some(error) = status_error() {
-                                p { role: "alert", "{error}" }
-                            }
+                        span { class: "member-status-label",
+                            if mode() == PresenceMode::Offline { "Offline" }
+                            else { "{presence_mode_label(mode())}" }
                         }
                     }
                 }
@@ -1863,7 +1900,7 @@ fn MemberSidebar(
                                 span { class: "member-name", title: "{name}", "{name}" }
                                 if let Some(activity) = activities.read().get(&id) {
                                     if let Some(game) = &activity.game {
-                                        span { class: "member-activity", title: "Playing {game}", "Playing {game}" }
+                                        GameActivity { game: game.clone(), on_steam: activity.game_on_steam }
                                     } else if let Some(music) = &activity.music {
                                         span { class: "member-activity", title: "Listening to {music}", "Listening to {music}" }
                                     }
@@ -1890,6 +1927,88 @@ fn MemberSidebar(
                     }
                 }
             }
+        }
+        if status_open() {
+            Modal { title: "Presence status", on_close: move |_| status_open.set(false),
+                div { class: "member-status-options", role: "group", aria_label: "Presence options",
+                    for option in [PresenceMode::Automatic, PresenceMode::Away, PresenceMode::Offline, PresenceMode::Dynamic] {
+                        button {
+                            class: if mode() == option { "row selected" } else { "row" },
+                            disabled: changing(),
+                            aria_pressed: mode() == option,
+                            onclick: {
+                                let session = connection.session.clone();
+                                move |_| {
+                                    if *changing.peek() { return; }
+                                    let session = session.clone();
+                                    changing.set(true);
+                                    status_error.set(None);
+                                    *change_generation.write() += 1;
+                                    spawn(async move {
+                                        let local = if option == PresenceMode::Dynamic {
+                                            crate::member_activity::detect().await
+                                        } else {
+                                            MemberActivity::default()
+                                        };
+                                        match session.member_activity(false, local, Some(option)).await {
+                                            Ok(snapshot) => {
+                                                mode.set(snapshot.mode);
+                                                statuses.set(snapshot.statuses);
+                                                activities.set(snapshot.activities);
+                                                status_open.set(false);
+                                            }
+                                            Err(accordance_api::Error::Server(error))
+                                                if error.code_name() == Some("NOT_FOUND") =>
+                                            {
+                                                status_error.set(Some("This server needs to be updated to change presence status.".into()));
+                                            }
+                                            Err(_) => status_error.set(Some("Could not change your status.".into())),
+                                        }
+                                        changing.set(false);
+                                    });
+                                }
+                            },
+                            "{presence_mode_label(option)}"
+                        }
+                    }
+                }
+                p { class: "secondary",
+                    if cfg!(target_arch = "wasm32") {
+                        "Activity appears here when Accordance for Linux or Windows is signed in to this server with Dynamic selected."
+                    } else {
+                        "Dynamic shares your game while playing, or your Spotify track when no game is detected."
+                    }
+                }
+                if mode() == PresenceMode::Dynamic {
+                    p { role: "status",
+                        if let Some(activity) = activities.read().get(&connection.server.own_user_id) {
+                            if let Some(game) = &activity.game {
+                                GameActivity { game: game.clone(), on_steam: activity.game_on_steam }
+                            } else if let Some(music) = &activity.music {
+                                "Listening to {music}"
+                            }
+                        } else {
+                            "No game or Spotify track is being shared."
+                        }
+                    }
+                }
+                if let Some(error) = status_error() {
+                    p { role: "alert", "{error}" }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn GameActivity(game: String, on_steam: bool) -> Element {
+    const STEAM_ICON: &str = include_str!(concat!(env!("OUT_DIR"), "/steam-icon.txt"));
+    rsx! {
+        span { class: "member-game", title: "{game}",
+            if on_steam {
+                img { class: "member-game-icon", src: STEAM_ICON, alt: "Steam" }
+            }
+            span { class: "member-activity", "{game}" }
         }
     }
 }

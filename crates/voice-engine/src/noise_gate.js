@@ -193,13 +193,21 @@ export async function preparePlayback(context) {
 }
 
 export function connectPlayback(context, source, compressor, expander) {
-    const processor = new AudioWorkletNode(context, "accordance-playback-dynamics", {
-        channelCount: 2,
-        channelCountMode: "explicit",
-        outputChannelCount: [2],
-        processorOptions: { compressor, expander },
-    });
+    const processor = compressor || expander
+        ? new AudioWorkletNode(context, "accordance-playback-dynamics", {
+            channelCount: 2,
+            channelCountMode: "explicit",
+            outputChannelCount: [2],
+            processorOptions: { compressor, expander },
+        })
+        : null;
+    const gain = context.createGain();
     const destination = context.createMediaStreamDestination();
-    source.connect(processor).connect(destination);
-    return [destination.stream, processor];
+    source.connect(gain);
+    if (processor) {
+        gain.connect(processor).connect(destination);
+    } else {
+        gain.connect(destination);
+    }
+    return [destination.stream, processor, gain];
 }

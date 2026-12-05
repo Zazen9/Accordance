@@ -16,6 +16,8 @@ pub enum LoginError {
     Rejected(String),
     #[error("could not reach the server: {0}")]
     Network(String),
+    #[error("the server redirected sign-in. Enter the final HTTPS server address and try again.")]
+    Redirected,
     #[error("unexpected answer from the server ({status})")]
     Unexpected { status: u16 },
 }
@@ -56,6 +58,13 @@ fn read_answer(status: u16, body: &str) -> Result<String, LoginError> {
     }
 
     Err(read_failure(status, body))
+}
+
+fn reject_login_redirect(status: u16) -> Result<(), LoginError> {
+    if (300..400).contains(&status) {
+        return Err(LoginError::Redirected);
+    }
+    Ok(())
 }
 
 /// signs in with identity and password and returns the session token
@@ -99,17 +108,19 @@ pub async fn login_with_display_name(
 
 #[cfg(not(target_arch = "wasm32"))]
 async fn post_json(url: &str, body: &Value) -> Result<(u16, String), LoginError> {
-    let response = reqwest::Client::new()
+    let network = |error: reqwest::Error| LoginError::Network(error.without_url().to_string());
+    let response = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(network)?
         .post(url)
         .json(body)
         .send()
         .await
-        .map_err(|error| LoginError::Network(error.to_string()))?;
+        .map_err(network)?;
     let status = response.status().as_u16();
-    let text = response
-        .text()
-        .await
-        .map_err(|error| LoginError::Network(error.to_string()))?;
+    reject_login_redirect(status)?;
+    let text = response.text().await.map_err(network)?;
 
     Ok((status, text))
 }
@@ -230,12 +241,18 @@ async fn post_upload(
 #[cfg(target_arch = "wasm32")]
 async fn post_json(url: &str, body: &Value) -> Result<(u16, String), LoginError> {
     let response = gloo_net::http::Request::post(url)
+        // Manual mode blocks replay and lets Fetch identify an opaque redirect.
+        .redirect(web_sys::RequestRedirect::Manual)
         .json(body)
         .map_err(|error| LoginError::Network(error.to_string()))?
         .send()
         .await
         .map_err(|error| LoginError::Network(error.to_string()))?;
     let status = response.status();
+    if response.type_() == web_sys::ResponseType::Opaqueredirect {
+        return Err(LoginError::Redirected);
+    }
+    reject_login_redirect(status)?;
     let text = response
         .text()
         .await
@@ -481,6 +498,18 @@ mod tests {
         assert_eq!(progress.last(), Some(&(8, Some(8))));
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "complete");
         server.join().unwrap();
+    }
+
+    #[test]
+    fn rejects_login_redirects_before_reading_the_body() {
+        for status in [301, 302, 303, 307, 308] {
+            assert!(matches!(
+                reject_login_redirect(status),
+                Err(LoginError::Redirected)
+            ));
+        }
+        assert!(reject_login_redirect(200).is_ok());
+        assert!(reject_login_redirect(401).is_ok());
     }
 
     #[test]

@@ -14,13 +14,6 @@ as of `f427faf`.
 
 ## Sign-in and connections
 
-- [ ] **High — Reject redirects on credential-bearing login requests.**
-  [`post_json`](crates/accordance-api/src/http.rs#L231) follows redirects on
-  both targets, though uploads already refuse them. Build the native client
-  with `reqwest::redirect::Policy::none()`, call
-  `.redirect(web_sys::RequestRedirect::Error)` on WASM before `.json(body)`,
-  and treat any `3xx` as `LoginError::Unexpected` in `read_answer`. Validate
-  server addresses as parsed URLs.
 - [ ] **High — Bound WebSocket work and make client closure atomic.** Add
   deadlines for requests, cap per-connection work and
   [outgoing queues](crates/server/src/trpc/mod.rs#L129), and register pending
