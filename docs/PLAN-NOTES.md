@@ -871,3 +871,14 @@ resulting work.
 - Passed the thumbnail regression for an existing PNG over 512 KiB,
   strict server Clippy, and native and WebAssembly app checks. The packaged
   history and private-channel thumbnail checks remain in [CHECKLIST](../CHECKLIST.md).
+
+
+## Voice transport cleanup during replacement
+
+- A late failed-transport callback could remove an old transport, release
+  the room lock, and then remove producers or consumers registered by its
+  replacement. Failure cleanup and device transport replacement now detach
+  the affected streams under the same room lock and drop them outside it.
+- Server logs now identify an active voice transport removed after DTLS
+  failure or closure. The short test-tone dropout on the reported devices
+  still needs a live reproduction to determine whether this race occurred.
