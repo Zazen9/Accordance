@@ -92,6 +92,29 @@ pub enum MemberStatus {
     Offline,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PresenceMode {
+    #[default]
+    Automatic,
+    Away,
+    Offline,
+    Dynamic,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, serde::Serialize)]
+pub struct MemberActivity {
+    pub game: Option<String>,
+    pub music: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct MemberPresence {
+    pub mode: PresenceMode,
+    pub statuses: std::collections::BTreeMap<i64, MemberStatus>,
+    pub activities: std::collections::BTreeMap<i64, MemberActivity>,
+}
+
 pub const DELETED_USER_NAME: &str = "__deleted_user__";
 
 #[derive(Debug, Deserialize)]
@@ -168,6 +191,9 @@ pub struct VoiceChannelState {
     /// keyed by user id; JSON object keys are always strings
     #[serde(default)]
     pub users: BTreeMap<String, VoiceUserState>,
+    /// the member the others duck under; absent when there is none
+    #[serde(default)]
+    pub commander_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -399,6 +425,15 @@ pub struct UserVoiceState {
     pub channel_id: i64,
     pub user_id: i64,
     pub state: VoiceUserState,
+}
+
+/// `voice.onCommanderUpdate`: who the channel's Commander is now
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceCommander {
+    pub channel_id: i64,
+    #[serde(default)]
+    pub commander_id: Option<i64>,
 }
 
 /// `voice.onLeave`

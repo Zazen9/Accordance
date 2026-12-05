@@ -23,6 +23,7 @@ mod fullscreen;
 mod icons;
 mod local_time;
 mod login;
+mod member_activity;
 mod notifications;
 mod prefs;
 mod saved_sign_in;

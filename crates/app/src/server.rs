@@ -12,9 +12,9 @@ use crate::{
 use accordance_api::{
     CloseInfo,
     types::{
-        Category, Channel, ChannelType, DELETED_USER_NAME, DirectMessage, MemberStatus, Message,
-        OWNER_ROLE_ID, PublicUser, StreamKind, UserDeleted, UserLeftVoice, UserVoiceState,
-        VoiceStateUpdate, VoiceUserState,
+        Category, Channel, ChannelType, DELETED_USER_NAME, DirectMessage, MemberActivity,
+        MemberStatus, Message, OWNER_ROLE_ID, PresenceMode, PublicUser, StreamKind, UserDeleted,
+        UserLeftVoice, UserVoiceState, VoiceStateUpdate, VoiceUserState,
     },
 };
 use dioxus::prelude::*;
@@ -89,6 +89,16 @@ fn initial_presence(connection: &Connection) -> Presence {
         .collect()
 }
 
+/// each voice channel's Commander, keyed by channel id
+fn initial_commanders(connection: &Connection) -> BTreeMap<i64, i64> {
+    connection
+        .server
+        .voice_map
+        .iter()
+        .filter_map(|(channel, state)| Some((channel.parse().ok()?, state.commander_id?)))
+        .collect()
+}
+
 /// tries a voice join gets in all when it fails for a transient reason
 const JOIN_ATTEMPTS: u32 = 3;
 
@@ -135,6 +145,7 @@ pub fn ServerView(
         .filter(|(original, _)| *original == connection)
         .map_or(connection, |(_, updated)| updated);
     let mut presence = use_signal(|| initial_presence(&connection));
+    let mut commanders = use_signal(|| initial_commanders(&connection));
     let mut voice = use_signal(|| None::<Rc<Voice>>);
     let mut current_channel = use_signal(|| None::<i64>);
     let mut speaking = use_signal(HashSet::<i64>::new);
@@ -499,6 +510,34 @@ pub fn ServerView(
 
     let session = connection.session.clone();
 
+    // each voice channel's Commander, as moderators pick them
+    use_future(move || {
+        let session = session.clone();
+
+        async move {
+            let Ok(mut updates) = session.on_voice_commander() else {
+                error.set(Some("could not subscribe to Commander changes".into()));
+                return;
+            };
+
+            while let Some(update) = updates.next().await {
+                let Some(update) = update.ok().and_then(|value| {
+                    serde_json::from_value::<accordance_api::types::VoiceCommander>(value).ok()
+                }) else {
+                    continue;
+                };
+                let mut commanders = commanders.write();
+
+                match update.commander_id {
+                    Some(commander) => commanders.insert(update.channel_id, commander),
+                    None => commanders.remove(&update.channel_id),
+                };
+            }
+        }
+    });
+
+    let session = connection.session.clone();
+
     // the app reconnects or returns to sign in when the server drops the connection
     use_future(move || {
         let session = session.clone();
@@ -616,6 +655,23 @@ pub fn ServerView(
 
             let current: HashSet<i64> = hold.keys().copied().collect();
 
+            // the others quiet while the channel's Commander speaks, and come back up once
+            // they have been quiet for the speaking hold. Only a change reaches the media
+            let joined = voice.peek().clone();
+            if let Some(joined) = joined {
+                let channel = *current_channel.peek();
+                let commander = channel.and_then(|id| commanders.peek().get(&id).copied());
+                let users = channel
+                    .and_then(|id| presence.peek().get(&id).cloned())
+                    .unwrap_or_default();
+
+                joined
+                    .set_ducked_for(crate::voice::ducked_for(
+                        commander, own_id, &current, &users,
+                    ))
+                    .await;
+            }
+
             if *speaking.peek() != current {
                 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
                 if timing {
@@ -681,6 +737,7 @@ pub fn ServerView(
             let options = VoiceOptions {
                 input,
                 microphone: preferences.peek().microphone,
+                playback_dynamics: preferences.peek().playback_dynamics,
                 output: AudioOutput::Speakers,
                 mic_muted: state.mic_muted,
                 sound_muted: state.sound_muted,
@@ -937,6 +994,23 @@ pub fn ServerView(
             .map_or(View::Voice, |channel| View::Text(channel.id));
         view.set(next);
     }
+
+    // owners and moderators pick the Commander from the voice tiles' crowns. The server
+    // checks `SET_COMMANDER` itself; this only decides whether the crowns are offered
+    let can_command = connection.server.can("SET_COMMANDER");
+    let set_commander = {
+        let session = connection.session.clone();
+
+        move |channel_id: i64, commander: Option<i64>| {
+            let session = session.clone();
+
+            spawn(async move {
+                if let Err(failure) = session.set_voice_commander(channel_id, commander).await {
+                    error.set(Some(format!("Could not change the Commander: {failure}")));
+                }
+            });
+        }
+    };
 
     let name_of = move |user_id: i64| {
         members
@@ -1203,6 +1277,9 @@ pub fn ServerView(
                                                 size: "tiny",
                                             }
                                             span { class: "member-name", "{name_of(user_id)}" }
+                                            if commanders.read().get(&channel.id) == Some(&user_id) {
+                                                span { class: "commander-mark", title: "Commander", Svg { icon: Icon::Crown, size: 14 } }
+                                            }
                                             if state.sharing_screen {
                                                 span { title: "Sharing screen", Svg { icon: Icon::Monitor, size: 14 } }
                                             }
@@ -1362,6 +1439,7 @@ pub fn ServerView(
                                             &presence.read().get(&channel_id).cloned().unwrap_or_default(),
                                             &speaking.read(),
                                             own_id,
+                                            commanders.read().get(&channel_id).copied(),
                                             |user_id| {
                                                 let member = members.read().get(&user_id).cloned();
                                                 let url = |file: Option<&accordance_api::types::MessageFile>| {
@@ -1374,6 +1452,11 @@ pub fn ServerView(
                                                 }
                                             },
                                         ),
+                                        can_command,
+                                        on_commander: {
+                                            let set_commander = set_commander.clone();
+                                            move |commander| set_commander(channel_id, commander)
+                                        },
                                     }
                                     div { class: "controls", role: "toolbar", aria_label: "Call controls",
                                         button {
@@ -1588,6 +1671,15 @@ pub fn ServerView(
     }
 }
 
+fn presence_mode_label(mode: PresenceMode) -> &'static str {
+    match mode {
+        PresenceMode::Automatic => "Automatic",
+        PresenceMode::Away => "Away",
+        PresenceMode::Offline => "Appear offline",
+        PresenceMode::Dynamic => "Dynamic",
+    }
+}
+
 #[component]
 fn MemberSidebar(
     connection: Connection,
@@ -1609,6 +1701,12 @@ fn MemberSidebar(
             .map(|member| (member.id, member.status))
             .collect::<BTreeMap<_, _>>()
     });
+    let mut mode = use_signal(PresenceMode::default);
+    let mut activities = use_signal(BTreeMap::<i64, MemberActivity>::new);
+    let mut status_open = use_signal(|| false);
+    let mut changing = use_signal(|| false);
+    let mut status_error = use_signal(|| None::<String>);
+    let mut change_generation = use_signal(|| 0_u64);
     let session = connection.session.clone();
     use_future(move || {
         let session = session.clone();
@@ -1616,17 +1714,35 @@ fn MemberSidebar(
         async move {
             loop {
                 let had_input = activity.replace(false);
-                match session.member_presence(had_input).await {
+                let generation = *change_generation.peek();
+                let local = if *mode.peek() == PresenceMode::Dynamic {
+                    crate::member_activity::detect().await
+                } else {
+                    MemberActivity::default()
+                };
+                match session.member_activity(had_input, local, None).await {
                     Ok(snapshot) => {
-                        if *statuses.peek() != snapshot {
-                            statuses.set(snapshot);
+                        if generation == *change_generation.peek() && !*changing.peek() {
+                            if *mode.peek() != snapshot.mode {
+                                mode.set(snapshot.mode);
+                            }
+                            if *statuses.peek() != snapshot.statuses {
+                                statuses.set(snapshot.statuses);
+                            }
+                            if *activities.peek() != snapshot.activities {
+                                activities.set(snapshot.activities);
+                            }
                         }
                     }
                     Err(accordance_api::Error::Closed { .. }) => break,
                     Err(accordance_api::Error::Server(error))
                         if error.code_name() == Some("NOT_FOUND") =>
                     {
-                        break;
+                        match session.member_presence(had_input).await {
+                            Ok(snapshot) if *statuses.peek() != snapshot => statuses.set(snapshot),
+                            Err(accordance_api::Error::Closed { .. }) => break,
+                            _ => {}
+                        }
                     }
                     Err(_) if had_input => activity.set(true),
                     Err(_) => {}
@@ -1658,6 +1774,64 @@ fn MemberSidebar(
                     onclick: move |_| on_settings.call(()),
                     Svg { icon: Icon::Gear }
                 }
+                div { class: "member-status-picker",
+                    button {
+                        class: "quiet member-status-button",
+                        aria_label: "Status: {presence_mode_label(mode())}",
+                        aria_expanded: status_open(),
+                        onclick: move |_| status_open.toggle(),
+                        span {
+                            class: match mode() {
+                                PresenceMode::Away => "member-status away",
+                                PresenceMode::Offline => "member-status",
+                                _ => "member-status online",
+                            },
+                        }
+                        "{presence_mode_label(mode())}"
+                    }
+                    if status_open() {
+                        div { class: "member-status-options", role: "group", aria_label: "Presence status",
+                            for option in [PresenceMode::Automatic, PresenceMode::Away, PresenceMode::Offline, PresenceMode::Dynamic] {
+                                button {
+                                    class: if mode() == option { "quiet active" } else { "quiet" },
+                                    disabled: changing(),
+                                    aria_pressed: mode() == option,
+                                    onclick: {
+                                        let session = connection.session.clone();
+                                        move |_| {
+                                            let session = session.clone();
+                                            changing.set(true);
+                                            status_error.set(None);
+                                            *change_generation.write() += 1;
+                                            spawn(async move {
+                                                let local = if option == PresenceMode::Dynamic {
+                                                    crate::member_activity::detect().await
+                                                } else {
+                                                    MemberActivity::default()
+                                                };
+                                                match session.member_activity(false, local, Some(option)).await {
+                                                    Ok(snapshot) => {
+                                                        mode.set(snapshot.mode);
+                                                        statuses.set(snapshot.statuses);
+                                                        activities.set(snapshot.activities);
+                                                        status_open.set(false);
+                                                    }
+                                                    Err(_) => status_error.set(Some("Could not change your status.".into())),
+                                                }
+                                                changing.set(false);
+                                            });
+                                        }
+                                    },
+                                    "{presence_mode_label(option)}"
+                                }
+                            }
+                            p { class: "secondary", "Dynamic shows your game while playing, or your Spotify track when no game is detected." }
+                            if let Some(error) = status_error() {
+                                p { role: "alert", "{error}" }
+                            }
+                        }
+                    }
+                }
                 button {
                     class: "icon-button",
                     aria_label: "Sign out",
@@ -1685,7 +1859,16 @@ fn MemberSidebar(
                         };
                         let content = rsx! {
                             span { class, role: "img", aria_label: label, title: label }
-                            span { class: "member-name", title: "{name}", "{name}" }
+                            span { class: "member-details",
+                                span { class: "member-name", title: "{name}", "{name}" }
+                                if let Some(activity) = activities.read().get(&id) {
+                                    if let Some(game) = &activity.game {
+                                        span { class: "member-activity", title: "Playing {game}", "Playing {game}" }
+                                    } else if let Some(music) = &activity.music {
+                                        span { class: "member-activity", title: "Listening to {music}", "Listening to {music}" }
+                                    }
+                                }
+                            }
                         };
                         rsx! {
                             li { key: "{id}",

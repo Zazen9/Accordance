@@ -37,13 +37,15 @@ of `origin/dev`, **not pushed**; nothing since `v0.1.6` is released.
 is merged and Windows NVENC ships in the installer. None of the items below
 has been heard or seen in a running client: every one needs a live check.
 
-**In progress: RNNoise noise cancellation** (Requested features 10). Desktop
-built and committed; web not started. Next: run the desktop build on a real
-microphone (typing, fan, speech) and add a debug line showing whether
-RNNoise runs, since a capture rate other than 48 kHz skips it silently. Then
-the web half: `nnnoiseless` as a separate WASM module (no wasm-bindgen) in
-an AudioWorklet before `noise_gate.js`, which needs a build step for that
-module. [Record](PLAN-NOTES.md#rnnoise-noise-cancellation)
+**RNNoise and playback dynamics:** browser RNNoise runs before the noise
+gate in a 48 kHz AudioWorklet. Audio settings offer a browser playback
+compressor and expander. Test both in a live browser call. The desktop
+microphone check (typing, fan, speech) stays pending, along with desktop
+playback dynamics. [Record](PLAN-NOTES.md#browser-audio-processing)
+
+**Merged into `dev`, unchecked live:** the voice Commander (Requested
+features 6), migration 0046. Needs the CHECKLIST call check on desktop and
+web. [Record](PLAN-NOTES.md#commander)
 
 **Waiting on the user:** a Windows log for the microphone that went fuzzy
 and cut out (CLEANUP, High; the command is there).
@@ -59,8 +61,8 @@ sized to the frame (no side bars); left sidebar 250 px.
 1. Push `dev`, let CI build Windows (first Windows build of both
    `vendor/webrtc-sys` patches), and tag a pre-release for live checks:
    AppImage-to-AppImage update with the Wayland fix, the Windows update.
-2. RNNoise web half (above), then the playback compressor (item 8).
-3. CLEANUP's High items, backups first (data loss on upgrade).
+2. Live browser RNNoise and playback dynamics checks, then desktop playback dynamics (item 8).
+3. Address the remaining high-priority items in [CLEANUP](../CLEANUP.md). The pre-upgrade snapshot fix passed [migration and recovery tests](PLAN-NOTES.md#pre-upgrade-snapshots-and-recovery).
 4. Appear offline (item 11), then music, then game activity (item 4).
 5. Live checks: Unraid routes, Linux/web/Windows clients, the packaged
    1080p30 baseline. [Server](../CHECKLIST.md#server-and-docker),
@@ -133,7 +135,8 @@ The order of remaining work after the urgent updater is open.
    not disturb.
 4. **Activity under the name: game or music.** Show "Playing <game>" or
    "Listening to <title> · <artist>" under a member's name in Server members
-   and on voice tiles. Desktop only detects (opt-in, separate switches):
+   and on voice tiles. A game takes priority when both are playing. Desktop
+   only detects when Dynamic is selected:
    games from process names against a game list or Steam's running app id;
    music from the OS media session (Linux MPRIS over D-Bus, Windows
    GlobalSystemMediaTransportControls), so Spotify, browsers and players
@@ -145,31 +148,34 @@ The order of remaining work after the urgent updater is open.
    and links, plus the five most-played games. Source to decide: playtime
    recorded from game status (no outside service) or the Steam Web API
    (outside service, API key, member opt-in; see Open questions).
-6. **Commander (voice).** A moderator or owner marks one voice-channel member
-   as "Commander" (replaces the earlier "priority speaker" idea). While the
-   Commander talks, every other member's playback is ducked client-side so
-   orders are heard over the group; volume returns when they stop. Needs a
-   permission, a per-room server field and event (one Commander per room,
-   cleared on leave or channel change), a badge on the tile and roster, and a
-   duck in the receive path (bounded, no media-path change). Open: duck depth
-   and release time, and whether the Commander can also be self-picked.
+6. **Commander (voice). Built, untested live.** A
+   member with the new `SET_COMMANDER` permission (owners; migration 0046
+   grants it to roles that can Move members) clicks the crown at the top
+   left of a voice tile. One Commander per room, set and cleared under the
+   room lock; clicking the Commander's crown clears it, another's switches
+   it; leaving clears it. Everyone sees the Commander's crown in gold; only
+   those who may pick see the outlined ones. While the Commander speaks,
+   each other client plays every other voice at 30 % (about -10 dB), back to
+   normal after the speaking hold (about 240 ms). Decided: picked by
+   moderators only, not self-picked. [Record](PLAN-NOTES.md#commander)
 7. **Per-member volume (built, untested live).** Right-click a member in
    the voice roster or on a voice tile: a step slider, 0–200 % on desktop
    (libwebrtc playout gain through a `vendor/webrtc-sys` patch) and 0–100 %
    on the web (audio element volume; boosting would need a Web Audio path),
    saved per server on this device. Voices only, not share audio.
    [Record](PLAN-NOTES.md#per-member-volume)
-8. **Compressor, on playback** (decided 2026-12-04). Evens out loud and
-   quiet members and limits the per-member boost so 200 % does not clip;
-   one switch in Audio. Not on the microphone.
+8. **Playback compressor and expander.** Browser settings apply to incoming
+   voice on the next join. The compressor reduces loud peaks and the expander
+   attenuates quiet background audio. Desktop processing and limiting the
+   200% member boost remain open.
 9. **GIF picker.** Let users search a GIF provider such as GIPHY from the chat
    composer and send a selected GIF inline in a text channel or DM.
 10. **Noise cancellation (RNNoise), desktop and web together** (decided
     2026-12-04). **Desktop built, untested live:** `nnnoiseless` runs in
     WebRTC's capture processor before the noise gate, switched live by the
     renamed "Noise cancellation" switch (which also keeps WebRTC's
-    suppression, from the next join). **Web next:** the same crate as a small
-    WASM module in an AudioWorklet before the gate. Not speech isolation:
+    suppression, from the next join). **Browser built, untested live:** the same crate runs
+    as a WASM module in an AudioWorklet before the gate. Not speech isolation:
     voices near the mic still come through.
     [Record](PLAN-NOTES.md#rnnoise-noise-cancellation)
 11. **Appear offline.** A status choice (Online / Appear offline) by the
@@ -178,6 +184,8 @@ The order of remaining work after the urgent updater is open.
     (a new migration, so every device agrees) that `member_statuses`
     honours for everyone but the member. Joining voice, typing and sending
     messages still show they are there, as in other chat apps.
+12. **Voice soundboard.** Play short audio clips in the current voice channel
+    so everyone in the channel can hear them.
 
 ## Decisions
 
@@ -295,7 +303,8 @@ From the 2026-12-02 review; an answer becomes a decision.
   every 5 min for an hour. Escape now closes Settings and the newest open
   dialog (window-wide, since Blitz only focuses text fields). Neither run in a
   release yet. [Record](PLAN-NOTES.md#updates-and-about)
-- 2026-12-04: Planned, at the user's request: a voice "Commander" (item 6 in
-  Requested features) that a moderator or owner selects and who ducks the
-  rest of the room while talking. Nothing built.
+- 2026-12-04: Built the voice Commander (Requested features 6) in a
+  worktree while Codex edited `dev`, then merged it (migrations 0045 and
+  0046 both kept). Server, desktop and web checks pass; not tried in a call.
+  [Record](PLAN-NOTES.md#commander)
 Older: [PLAN-NOTES](PLAN-NOTES.md#earlier-status).

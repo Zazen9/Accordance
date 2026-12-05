@@ -489,6 +489,38 @@ Desktop built 2026-12-04 on `dev`; web not started.
   and Windows; whether APM ever processes at another rate on real devices
   (then RNNoise silently does nothing); CPU on the capture thread.
 
+## Commander
+
+Built 2026-12-04 on branch `commander` (from `0f53565`) and merged into
+`dev` after `b2918eb`, at the user's request: a crown at the top left of
+each voice tile.
+
+- **Server:** `voice.setCommander { channelId, userId | null }` takes the
+  wanted end state, not a toggle, so a repeated or crossed click cannot flip
+  it back. It needs `SET_COMMANDER` and access to the channel, and the
+  target must be in the call. `Room::commander` changes under the room's
+  lock, so there is never more than one. Leaving clears it. The
+  `voiceCommanderUpdate` event goes to the room and the channel's viewers
+  (`voice.onCommanderUpdate`); the voice map carries `commanderId` only when
+  one is set, so the TypeScript client's answer is unchanged otherwise.
+- **Permission:** `SET_COMMANDER` ("Pick the Commander", in Roles). New
+  servers' owner role is seeded with it; migration
+  `0046_grant_set_commander` grants it to every role holding `MOVE_MEMBERS`.
+- **Client:** the crown is a button for those who may pick (outlined,
+  `--secondary` with a drop shadow; gold for the Commander) and a plain
+  gold mark on the Commander's tile for everyone else. The voice roster
+  shows a small gold crown too. The duck is decided in the speaking loop
+  (`voice::ducked_for`): the Commander is lit, unmuted and not this client.
+  `Voice::set_ducked_for` scales every other voice by `COMMANDER_DUCK`
+  (0.3) on top of its member volume: playout gain on the desktop, element
+  volume on the web. Only changes reach the tracks.
+- **Checks:** `cargo test` for server (53, three new on the room), app
+  native (32, the duck decision and the commander flag), accordance-api and
+  voice-engine; workspace Clippy with all targets; web Clippy for the app and
+  engine; `cargo fmt`. Not run: a live call (crown visibility per role,
+  switching, clearing on leave, the duck heard on desktop and web), Windows
+  and the TypeScript client against the new voice-map field.
+
 ## Earlier status
 
 Rotated-out status entries. Older history:
@@ -547,3 +579,63 @@ review in [archive](archive/2026-12-02-suggestions.md).
   AppImages).
 - 2026-12-02: Startup refusal reasons preserved, partial-join cleanup fixed,
   copied SQLite upgraded through migration 45 and again from a snapshot.
+
+## Update banner and About
+
+- The banner and About use the same in-app installer. The banner appears
+  when the platform installer and checksum are available. With automatic
+  checks enabled, the updater checks again every five minutes while waiting
+  for those files.
+- `cargo test --locked -p app --no-default-features --features native update::tests`
+  passed three tests. The live release check was skipped.
+- `cargo test --locked -p app update::tests` failed to link because this
+  machine lacks libxdo. Windows and AppImage installs were not run.
+
+## Member status and dynamic activity
+
+- The centered status picker saves Automatic, Away, Appear offline or
+  Dynamic on the server account. Dynamic publishes a game or a Spotify
+  track from supported desktop clients. A detected game takes priority across
+  sessions. Browser clients can display activity, and the existing status
+  route still returns its status-string map.
+- `cargo check --locked -p app --no-default-features --features native` and
+  `cargo check --locked -p app --no-default-features --features web --target wasm32-unknown-unknown`
+  passed. `cargo test --locked -p server db::migrate::tests` passed all three
+  migration tests. The full server test run passed 43 tests, including the
+  activity tests. Eight tests could not bind a local UDP socket in the sandbox.
+- Windows cross-check was blocked by DNS while fetching the Rust target.
+  Live status, Steam and Spotify checks are pending.
+
+## Browser audio processing
+
+- The web build embeds the freestanding `rnnoise-worklet` WASM module. The
+  microphone worklet processes 480 samples at a time at 48 kHz before the
+  noise gate. It can switch RNNoise live and falls back to browser noise
+  suppression if the module or sample rate is unavailable.
+- Audio settings offer separate browser playback compressor and expander
+  switches. They apply to received voice on the next join. Desktop playback
+  dynamics and live desktop microphone testing remain pending.
+- `cargo build --locked --release --target wasm32-unknown-unknown -p rnnoise-worklet`
+  and `node tools/web-voice-check/check-worklets.mjs` exercised the actual
+  WASM module, 128-sample render quanta, bypass, gate, compression, expansion
+  and stereo balance. The synthetic low-pass noise retained 0.01% of its input
+  power after processing. A live browser call was not run.
+- The native app check and the full browser WASM build passed:
+  `cargo check --locked -p app --no-default-features --features native` and
+  `cargo build --locked -p app --no-default-features --features web --target wasm32-unknown-unknown`.
+
+## Pre-upgrade snapshots and recovery
+
+- The SQLite migrator takes a fresh snapshot in a private temporary file
+  for each attempt. It opens the snapshot read-only, checks integrity,
+  flushes it and publishes it without replacing an existing backup.
+  Snapshot failures stop the upgrade before migration SQL runs.
+- `cargo test --locked -p server db::migrate::tests` passed all five tests,
+  including retry with empty, partial and stale snapshots, recovery into a
+  new database file, and refusal to migrate when the backup cannot be written.
+- The [Docker and Unraid guide](../website/docs/clients/docker.md) now covers
+  compressed full-volume archives, uncompressed SQLite snapshots and
+  recovery into fresh volumes. The shell snippets passed syntax checks,
+  `docker compose -f docker/compose.yaml config --quiet` passed, and a tar/gzip
+  archive round-tripped disposable Appdata and Storage files. Docker daemon
+  access was denied in this environment, so no live container recovery ran.

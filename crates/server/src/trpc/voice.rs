@@ -67,10 +67,15 @@ async fn publish_channel_state(state: &AppState, runtime: &VoiceRuntime, members
 /// longer see taken off their list
 pub async fn remove_user_from_voice(state: &AppState, runtime: &Arc<VoiceRuntime>, user_id: i64) {
     let members = runtime.user_ids();
-    let ended = runtime.remove_user(user_id);
+    let (ended, was_commander) = runtime.remove_user(user_id);
 
     if ended {
-        publish_channel_state(state, runtime, members).await;
+        publish_channel_state(state, runtime, members.clone()).await;
+    }
+
+    // the Commander left: nobody is Commander until a moderator picks again
+    if was_commander {
+        publish_commander(state, runtime, members).await;
     }
 
     publish_presence(
@@ -560,6 +565,59 @@ pub async fn destroy_room(state: &AppState, channel_id: i64) {
     for member in members {
         runtime.remove_user(member);
     }
+}
+
+/// tells the room and everyone who can see the channel who its Commander is now
+async fn publish_commander(state: &AppState, runtime: &VoiceRuntime, members: Vec<i64>) {
+    publish_presence(
+        state,
+        runtime,
+        members,
+        events::VOICE_COMMANDER_UPDATE,
+        json!({ "channelId": runtime.id, "commanderId": runtime.commander() }),
+    )
+    .await;
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommanderInput {
+    channel_id: i64,
+    /// the new Commander; `null` clears the role
+    user_id: Option<i64>,
+}
+
+/// `voice.setCommander` (`SET_COMMANDER`): makes a member of the call its Commander,
+/// replacing any other, or clears the role. Sent as the wanted end state rather than a
+/// toggle, so a repeated or crossed click cannot flip it back
+pub async fn set_commander(session: &Session, input: CommanderInput) -> Result<()> {
+    let state = session.state();
+    permissions::needs_permission(&state.pool, session.user.id, "SET_COMMANDER").await?;
+    permissions::assert_channel_access(state, input.channel_id, session.user.id).await?;
+
+    let Some(runtime) = state.voice.runtime(input.channel_id) else {
+        return Err(TrpcError::new("NOT_FOUND", "No call in this channel"));
+    };
+    let before = runtime.commander();
+
+    if runtime.set_commander(input.user_id).is_none() {
+        return Err(TrpcError::new(
+            "BAD_REQUEST",
+            "User is not in this voice channel",
+        ));
+    }
+
+    if before != input.user_id {
+        publish_commander(state, &runtime, runtime.user_ids()).await;
+        tracing::info!(
+            "{} set the commander of voice channel {} to {:?}",
+            session.user.name,
+            input.channel_id,
+            input.user_id
+        );
+    }
+
+    Ok(())
 }
 
 /// `REVOCABLE_STREAMS`: the kinds a permission change can take away, whether they are

@@ -97,6 +97,33 @@ struct Room {
     /// per consuming user, by (remote user, kind)
     consumers: HashMap<i64, HashMap<(i64, StreamKind), Consumer>>,
     quality_layers: HashMap<(i64, StreamKind), Value>,
+    /// the member whose voice the others duck under; always one of `users`
+    commander: Option<i64>,
+}
+
+impl Room {
+    /// see [`VoiceRuntime::set_commander`]
+    fn set_commander(&mut self, user_id: Option<i64>) -> Option<Option<i64>> {
+        if let Some(id) = user_id
+            && !self.users.iter().any(|(member, _)| *member == id)
+        {
+            return None;
+        }
+
+        self.commander = user_id;
+        Some(user_id)
+    }
+
+    /// a leaving member stops being Commander. Answers whether they were
+    fn forget_commander(&mut self, user_id: i64) -> bool {
+        let was = self.commander == Some(user_id);
+
+        if was {
+            self.commander = None;
+        }
+
+        was
+    }
 }
 
 pub struct VoiceRuntime {
@@ -223,7 +250,26 @@ impl VoiceRuntime {
             })
             .collect();
 
-        json!({ "users": users, "activeSince": room.active_since })
+        let mut entry = json!({ "users": users, "activeSince": room.active_since });
+
+        // only when set, so the answer is unchanged for the TypeScript client otherwise
+        if let Some(commander) = room.commander {
+            entry["commanderId"] = Value::from(commander);
+        }
+
+        entry
+    }
+
+    /// the room's Commander, if any
+    pub fn commander(&self) -> Option<i64> {
+        self.room.lock().unwrap().commander
+    }
+
+    /// makes `user_id` the Commander, replacing any other, or clears the role with
+    /// `None`. One lock covers the check and the change, so two moderators clicking at
+    /// once leave exactly one Commander. `None` answers that the user is not in the room
+    pub fn set_commander(&self, user_id: Option<i64>) -> Option<Option<i64>> {
+        self.room.lock().unwrap().set_commander(user_id)
     }
 
     /// `addUser`; the first user starts the call. Answers whether it started
@@ -244,11 +290,12 @@ impl VoiceRuntime {
         false
     }
 
-    /// `removeUser`: out of the room with everything they sent or received. Answers
-    /// whether the call ended
-    pub fn remove_user(&self, user_id: i64) -> bool {
+    /// `removeUser`: out of the room with everything they sent or received, and no
+    /// longer Commander. Answers whether the call ended and whether they were Commander
+    pub fn remove_user(&self, user_id: i64) -> (bool, bool) {
         let dropped;
         let ended;
+        let was_commander;
         {
             let mut room = self.room.lock().unwrap();
             let was_member = room.users.iter().any(|(id, _)| *id == user_id);
@@ -258,13 +305,15 @@ impl VoiceRuntime {
                 room.active_since = None;
             }
 
+            was_commander = room.forget_commander(user_id);
+
             room.users.retain(|(id, _)| *id != user_id);
             dropped = Self::take_user_resources(&mut room, user_id);
         }
 
         // closed outside the lock
         drop(dropped);
-        ended
+        (ended, was_commander)
     }
 
     /// `cleanupUserResources`, handing back what to drop
@@ -661,4 +710,51 @@ pub fn rtp_parameters_json(parameters: &RtpParameters) -> Value {
     }
 
     value
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn room_of(users: &[i64]) -> Room {
+        Room {
+            users: users.iter().map(|&id| (id, UserState::default())).collect(),
+            ..Room::default()
+        }
+    }
+
+    #[test]
+    fn one_commander_switched_and_cleared() {
+        let mut room = room_of(&[1, 2, 3]);
+
+        assert_eq!(room.set_commander(Some(2)), Some(Some(2)));
+        assert_eq!(room.commander, Some(2));
+
+        // picking another switches, it never adds a second
+        assert_eq!(room.set_commander(Some(3)), Some(Some(3)));
+        assert_eq!(room.commander, Some(3));
+
+        assert_eq!(room.set_commander(None), Some(None));
+        assert_eq!(room.commander, None);
+    }
+
+    #[test]
+    fn only_a_member_of_the_call_can_be_commander() {
+        let mut room = room_of(&[1, 2]);
+        room.set_commander(Some(1));
+
+        assert_eq!(room.set_commander(Some(9)), None);
+        assert_eq!(room.commander, Some(1));
+    }
+
+    #[test]
+    fn the_commander_leaving_clears_it() {
+        let mut room = room_of(&[1, 2]);
+        room.set_commander(Some(2));
+
+        assert!(!room.forget_commander(1));
+        assert_eq!(room.commander, Some(2));
+        assert!(room.forget_commander(2));
+        assert_eq!(room.commander, None);
+    }
 }

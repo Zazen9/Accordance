@@ -49,6 +49,12 @@ then Firefox. Repeat the smoke test on ARM64 when hardware is available.
   window's members drawer. Idle five minutes, resume, disconnect: yellow,
   green, gray within one presence refresh (15 s).
 - [ ] Member list updates live on join, leave and rename.
+- [ ] Commander: a moderator sees outlined crowns on every voice tile and a
+  plain member sees none. Picking one turns it gold for everyone; picking
+  another switches it; picking the gold one clears it; the Commander
+  leaving clears it. While the Commander talks, the others are clearly
+  quieter for the listeners, and back to normal within about half a second
+  (desktop and web).
 - [ ] Desktop signs in automatically on launch, and Sign out returns to the
   sign-in screen.
 - [ ] Theme switching including System in light and dark, settings

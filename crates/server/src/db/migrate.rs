@@ -14,7 +14,7 @@
 
 use crate::config::Paths;
 use sha2::{Digest, Sha256};
-use sqlx::{Connection, Row, SqliteConnection};
+use sqlx::{Connection, Row, SqliteConnection, sqlite::SqliteConnectOptions};
 
 pub struct Migration {
     pub tag: &'static str,
@@ -123,41 +123,66 @@ pub async fn run(
     Ok(())
 }
 
-/// `VACUUM INTO` a snapshot named like the reference server's, once per pending state
+/// Make a new snapshot for each attempt. Only publish a durable, checked file
+/// under the final backup name. An interrupted attempt can leave a .partial file.
 async fn backup_database(
     connection: &mut SqliteConnection,
     paths: &Paths,
     first_pending: &str,
 ) -> Result<(), String> {
-    if !paths.db.exists() || std::fs::metadata(&paths.db).map(|m| m.len()).unwrap_or(0) == 0 {
-        return Ok(());
-    }
-
-    let suffix = format!(".before-{first_pending}.sqlite");
-    let base = "db.sqlite";
-
-    if let Ok(entries) = std::fs::read_dir(&paths.backups) {
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-
-            if name.starts_with(base) && name.ends_with(&suffix) {
-                tracing::info!("database already backed up to {}", entry.path().display());
-                return Ok(());
-            }
-        }
-    }
-
-    let millis = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
-    let target = paths.backups.join(format!("{base}.{millis}{suffix}"));
+    let error = |cause: &dyn std::fmt::Display| {
+        format!(
+            "database backup in {} failed: {cause}",
+            paths.backups.display()
+        )
+    };
+    let snapshot = tempfile::Builder::new()
+        .prefix(".db.sqlite.")
+        .suffix(".partial")
+        .tempfile_in(&paths.backups)
+        .map_err(|cause| error(&cause))?;
+    let snapshot_path = snapshot
+        .path()
+        .to_str()
+        .ok_or_else(|| error(&"snapshot path is not valid UTF-8"))?;
 
     sqlx::query("VACUUM INTO ?")
-        .bind(target.display().to_string())
+        .bind(snapshot_path)
         .execute(&mut *connection)
         .await
-        .map_err(|error| format!("database backup failed: {error}"))?;
+        .map_err(|cause| error(&cause))?;
+
+    let options = SqliteConnectOptions::new()
+        .filename(snapshot.path())
+        .read_only(true);
+    let mut check = SqliteConnection::connect_with(&options)
+        .await
+        .map_err(|cause| error(&cause))?;
+    let integrity: String = sqlx::query_scalar("PRAGMA integrity_check(1)")
+        .fetch_one(&mut check)
+        .await
+        .map_err(|cause| error(&cause))?;
+    check.close().await.map_err(|cause| error(&cause))?;
+    if integrity != "ok" {
+        return Err(error(&integrity));
+    }
+
+    // VACUUM INTO can return before the operating system flushes the new file.
+    snapshot
+        .as_file()
+        .sync_all()
+        .map_err(|cause| error(&cause))?;
+    let target = paths.backups.join(format!(
+        "db.sqlite.{}.before-{first_pending}.sqlite",
+        uuid::Uuid::now_v7(),
+    ));
+    snapshot
+        .persist_noclobber(&target)
+        .map_err(|cause| error(&cause))?;
+    #[cfg(unix)]
+    std::fs::File::open(&paths.backups)
+        .and_then(|directory| directory.sync_all())
+        .map_err(|cause| error(&cause))?;
 
     tracing::info!("database backed up to {}", target.display());
     Ok(())
@@ -189,7 +214,7 @@ mod tests {
 
     #[test]
     fn embeds_every_migration_in_journal_order() {
-        assert_eq!(MIGRATIONS.len(), 45);
+        assert_eq!(MIGRATIONS.len(), 47);
         assert!(
             MIGRATIONS
                 .windows(2)
@@ -223,6 +248,91 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn upgrade_takes_a_fresh_snapshot_and_restores_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = Paths::with_storage(directory.path().into(), directory.path().into());
+        std::fs::create_dir(&paths.backups).unwrap();
+        let first = MIGRATIONS[0].tag;
+        let stale = paths
+            .backups
+            .join(format!("db.sqlite.stale.before-{first}.sqlite"));
+        let interrupted = paths.backups.join(".db.sqlite.interrupted.partial");
+        std::fs::write(&interrupted, b"partial snapshot").unwrap();
+        // Older versions could publish this empty file under the final name.
+        std::fs::write(&stale, []).unwrap();
+
+        let mut connection = SqliteConnection::connect_with(
+            &SqliteConnectOptions::new()
+                .filename(&paths.db)
+                .create_if_missing(true),
+        )
+        .await
+        .unwrap();
+        sqlx::query(
+            "CREATE TABLE backup_probe (value TEXT); INSERT INTO backup_probe VALUES ('first')",
+        )
+        .execute(&mut connection)
+        .await
+        .unwrap();
+        backup_database(&mut connection, &paths, first)
+            .await
+            .unwrap();
+
+        // An existing valid snapshot can also be stale after an aborted upgrade.
+        sqlx::query("INSERT INTO backup_probe VALUES ('after first attempt')")
+            .execute(&mut connection)
+            .await
+            .unwrap();
+        run(&mut connection, &paths, true).await.unwrap();
+        assert_eq!(
+            applied_through(&mut connection).await.unwrap(),
+            MIGRATIONS.last().unwrap().when
+        );
+
+        let mut snapshots: Vec<_> = std::fs::read_dir(&paths.backups)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "sqlite") && *path != stale)
+            .collect();
+        assert_eq!(snapshots.len(), 2);
+        snapshots.sort();
+
+        let restored_path = directory.path().join("restored.sqlite");
+        std::fs::copy(snapshots.last().unwrap(), &restored_path).unwrap();
+        let mut restored =
+            SqliteConnection::connect_with(&SqliteConnectOptions::new().filename(&restored_path))
+                .await
+                .unwrap();
+        assert_eq!(applied_through(&mut restored).await.unwrap(), 0);
+        let restored_rows: Vec<String> =
+            sqlx::query_scalar("SELECT value FROM backup_probe ORDER BY rowid")
+                .fetch_all(&mut restored)
+                .await
+                .unwrap();
+        assert_eq!(restored_rows, ["first", "after first attempt"]);
+        assert_eq!(apply(&mut restored).await.unwrap().len(), MIGRATIONS.len());
+        assert_eq!(std::fs::read(&interrupted).unwrap(), b"partial snapshot");
+    }
+
+    #[tokio::test]
+    async fn backup_failure_stops_migrations() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = Paths::with_storage(directory.path().into(), directory.path().into());
+        std::fs::write(&paths.backups, b"not a directory").unwrap();
+        let mut connection = SqliteConnection::connect_with(
+            &SqliteConnectOptions::new()
+                .filename(&paths.db)
+                .create_if_missing(true),
+        )
+        .await
+        .unwrap();
+
+        let error = run(&mut connection, &paths, true).await.unwrap_err();
+        assert!(error.contains("database backup"));
+        assert_eq!(applied_through(&mut connection).await.unwrap(), 0);
+    }
+
+    #[tokio::test]
     async fn migrates_and_seeds_a_new_database() {
         let pool = crate::db::memory().await;
         let (migrations,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM __drizzle_migrations")
@@ -239,7 +349,7 @@ mod tests {
                 .await
                 .unwrap();
 
-        assert_eq!(migrations, 45);
+        assert_eq!(migrations, 47);
         assert_eq!(channels, 4);
         assert_eq!(owner_permissions, crate::db::seed_permission_count() as i64);
     }

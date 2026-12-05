@@ -16,6 +16,18 @@ use tokio_stream::wrappers::{BroadcastStream, errors::BroadcastStreamRecvError};
 
 type Result<T> = std::result::Result<T, TrpcError>;
 
+async fn presence_modes(
+    state: &crate::state::AppState,
+) -> Result<std::collections::HashMap<i64, String>> {
+    Ok(
+        sqlx::query_as("SELECT id, presence_mode FROM users WHERE presence_mode <> 'automatic'")
+            .fetch_all(&state.pool)
+            .await?
+            .into_iter()
+            .collect(),
+    )
+}
+
 fn not_found(kind: &str, path: &str) -> TrpcError {
     TrpcError::new(
         "NOT_FOUND",
@@ -364,7 +376,7 @@ pub async fn call(
     let known = matches!(
         (method, path),
         ("mutation", "users.renewToken")
-            | ("mutation", "users.memberPresence")
+            | ("mutation", "users.memberPresence" | "users.memberActivity")
             | ("query", "users.getAll")
             | ("query", "users.getInfo")
             | ("query", "users.getSessions")
@@ -429,6 +441,7 @@ pub async fn call(
             | ("mutation", "voice.setConsumerQuality")
             | ("mutation", "voice.sendReaction")
             | ("mutation", "voice.moveUser")
+            | ("mutation", "voice.setCommander")
             | ("mutation", "users.update")
             | ("mutation", "users.updatePassword")
             | ("mutation", "users.changeAvatar")
@@ -458,19 +471,77 @@ pub async fn call(
     }
 
     authenticated(session)?;
-    if path == "users.memberPresence" {
+    if matches!(path, "users.memberPresence" | "users.memberActivity") {
         check_rate_limit(session, path)?;
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Input {
             had_input: bool,
+            mode: Option<String>,
+            activity: Option<crate::state::Activity>,
         }
-        let Input { had_input } = parse(input)?;
-        return Ok(Some(json!(session.state.presence.member_statuses(
-            session.user.id,
-            session.id,
+        let Input {
             had_input,
-        ))));
+            mode,
+            activity,
+        } = parse(input)?;
+        let user_id = session.user.id;
+        let state = &session.state;
+        let detailed = path == "users.memberActivity";
+        if detailed && let Some(mode) = mode {
+            invariant(
+                matches!(mode.as_str(), "automatic" | "away" | "offline" | "dynamic"),
+                "BAD_REQUEST",
+                "Unknown presence mode.",
+            )?;
+            sqlx::query("UPDATE users SET presence_mode = ? WHERE id = ?")
+                .bind(&mode)
+                .bind(user_id)
+                .execute(&state.pool)
+                .await?;
+            if mode != "dynamic" {
+                state.presence.clear_activity(user_id);
+            }
+        }
+        let modes = presence_modes(state).await?;
+        let own_mode = modes.get(&user_id).map_or("automatic", String::as_str);
+        let mut statuses = state
+            .presence
+            .member_statuses(user_id, session.id, had_input);
+        for (id, status) in &mut statuses {
+            match modes.get(id).map(String::as_str) {
+                Some("offline") => *status = "offline",
+                Some("away") => *status = "away",
+                _ => {}
+            }
+        }
+        if !detailed {
+            return Ok(Some(json!(statuses)));
+        }
+        let clean = |text: String| {
+            let text: String = text.chars().filter(|c| !c.is_control()).take(160).collect();
+            let text = text.trim();
+            (!text.is_empty()).then(|| text.to_owned())
+        };
+        state.presence.set_activity(
+            user_id,
+            session.id,
+            activity
+                .filter(|_| own_mode == "dynamic")
+                .map(|activity| crate::state::Activity {
+                    game: activity.game.and_then(clean),
+                    music: activity.music.and_then(clean),
+                }),
+        );
+        let dynamic = modes
+            .iter()
+            .filter_map(|(&id, mode)| (mode == "dynamic").then_some(id))
+            .collect();
+        return Ok(Some(json!({
+            "mode": own_mode,
+            "statuses": statuses,
+            "activities": state.presence.activities(&dynamic),
+        })));
     }
     session.state.presence.touch(session.user.id, session.id);
     check_rate_limit(session, path)?;
@@ -605,6 +676,7 @@ pub async fn call(
         }
         "voice.sendReaction" => nothing(super::voice::send_reaction(session, parse(input)?).await),
         "voice.moveUser" => nothing(super::voice::move_user(session, parse(input)?).await),
+        "voice.setCommander" => nothing(super::voice::set_commander(session, parse(input)?).await),
         "users.update" => nothing(super::profile::update(session, parse(input)?).await),
         "users.updatePassword" => {
             nothing(super::profile::update_password(session, parse(input)?).await)
@@ -704,6 +776,7 @@ fn subscription_topic(path: &str) -> Option<(&'static str, bool)> {
         "voice.onMoved" => (USER_VOICE_MOVED, true),
         "voice.onReaction" => (USER_VOICE_REACTION, true),
         "voice.onChannelStateUpdate" => (VOICE_CHANNEL_STATE_UPDATE, true),
+        "voice.onCommanderUpdate" => (VOICE_COMMANDER_UPDATE, true),
         "voice.onAddExternalStream" => (VOICE_ADD_EXTERNAL_STREAM, true),
         "voice.onUpdateExternalStream" => (VOICE_UPDATE_EXTERNAL_STREAM, true),
         "voice.onRemoveExternalStream" => (VOICE_REMOVE_EXTERNAL_STREAM, true),
@@ -1012,15 +1085,19 @@ async fn join_server(session: &Session, input: Option<Value>) -> Result<Value> {
     let show_welcome_dialog =
         settings.get("showWelcomeDialog").and_then(Value::as_bool) == Some(true) && !joined_before;
 
+    let modes = presence_modes(state).await?;
     let users: Vec<serde_json::Map<String, Value>> = users
         .into_iter()
         .map(|mut user| {
             user.remove("_identity");
             let id = user.get("id").and_then(Value::as_i64).unwrap_or_default();
-            let status = if state.presence.is_online(id) {
-                "online"
-            } else {
-                "offline"
+            let status = match (
+                state.presence.is_online(id),
+                modes.get(&id).map(String::as_str),
+            ) {
+                (false, _) | (_, Some("offline")) => "offline",
+                (_, Some("away")) => "away",
+                _ => "online",
             };
             user.insert("status".into(), Value::from(status));
             user

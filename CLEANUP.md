@@ -6,13 +6,6 @@ as of `f427faf`.
 
 ## Release and recovery
 
-- [ ] **High — Make pre-upgrade backups reliable.** The
-  [migrator](crates/server/src/db/migrate.rs#L126) accepts a matching
-  snapshot filename without checking its contents. A review saw all 45
-  migrations run with a zero-byte file as the only snapshot, and a valid one
-  can be stale if the old server took writes between attempts. Write a fresh
-  snapshot for each attempt, verify it, and publish it atomically before
-  migrating. Test an interrupted backup and a restore before retrying.
 - [ ] **Medium — Shut down cleanly on `SIGTERM`.** The
   [entrypoint](docker/entrypoint.sh#L31) runs the server as PID 1, and
   [the server](crates/server/src/main.rs#L93) waits only for Ctrl-C, so a

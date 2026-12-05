@@ -45,6 +45,10 @@ pub const MAX_MEMBER_VOLUME: f32 = 2.0;
 #[cfg(target_arch = "wasm32")]
 pub const MAX_MEMBER_VOLUME: f32 = 1.0;
 
+/// the gain on every other voice while the channel's Commander speaks (about -10 dB):
+/// low enough that orders carry, high enough that replies are still heard
+pub const COMMANDER_DUCK: f32 = 0.3;
+
 /// a saved member volume within what this platform plays: 0 to [`MAX_MEMBER_VOLUME`]
 pub fn member_volume(volume: f32) -> f32 {
     if volume.is_finite() {
@@ -150,7 +154,7 @@ pub struct MicrophoneSettings {
     pub gate_threshold_dbfs: i32,
     pub echo_cancellation: bool,
     /// "Noise cancellation" in Settings (the saved name predates it): WebRTC's or the
-    /// browser's noise suppression, and on the desktop RNNoise, which follows live
+    /// browser's noise suppression and RNNoise, which follows live
     pub voice_isolation: bool,
 }
 
@@ -176,10 +180,19 @@ impl MicrophoneSettings {
     }
 }
 
+/// Playback processing for received voice, after joining in the browser.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PlaybackDynamics {
+    pub compressor: bool,
+    pub expander: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct VoiceOptions {
     pub input: AudioInput,
     pub microphone: MicrophoneSettings,
+    pub playback_dynamics: PlaybackDynamics,
     pub output: AudioOutput,
     pub mic_muted: bool,
     /// join deafened: received audio is not played, as after [`Voice::set_state`]
@@ -205,6 +218,7 @@ impl Default for VoiceOptions {
         Self {
             input: AudioInput::Microphone,
             microphone: MicrophoneSettings::default(),
+            playback_dynamics: PlaybackDynamics::default(),
             output: AudioOutput::Speakers,
             mic_muted: false,
             sound_muted: false,

@@ -324,6 +324,20 @@ impl Session {
             .await
     }
 
+    pub async fn member_activity(
+        &self,
+        had_input: bool,
+        activity: MemberActivity,
+        mode: Option<PresenceMode>,
+    ) -> Result<MemberPresence, Error> {
+        self.client
+            .mutation(
+                "users.memberActivity",
+                Some(json!({ "hadInput": had_input, "activity": activity, "mode": mode })),
+            )
+            .await
+    }
+
     pub fn on_member_created(&self) -> Result<Subscription, Error> {
         self.client.subscribe("users.onCreate", NO_INPUT)
     }
@@ -637,6 +651,25 @@ impl Session {
 
     pub fn on_user_voice_state(&self) -> Result<Subscription, Error> {
         self.client.subscribe("voice.onUpdateState", NO_INPUT)
+    }
+
+    /// makes `user_id` the Commander of the call in `channel_id`, replacing any other, or
+    /// clears the role with `None` (`SET_COMMANDER`)
+    pub async fn set_voice_commander(
+        &self,
+        channel_id: i64,
+        user_id: Option<i64>,
+    ) -> Result<(), Error> {
+        self.mutation_without_output(
+            "voice.setCommander",
+            Some(json!({ "channelId": channel_id, "userId": user_id })),
+        )
+        .await
+    }
+
+    /// [`types::VoiceCommander`] for every voice channel the user can see
+    pub fn on_voice_commander(&self) -> Result<Subscription, Error> {
+        self.client.subscribe("voice.onCommanderUpdate", NO_INPUT)
     }
 
     async fn mutation_without_output(

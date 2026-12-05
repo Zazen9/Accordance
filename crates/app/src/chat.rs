@@ -387,7 +387,7 @@ pub fn Chat(
                                                 }
                                                 if can_react {
                                                     button {
-                                                        class: "icon-button message-action", r#type: "button",
+                                                        class: "icon-button message-action chat-action-reaction", r#type: "button",
                                                         aria_label: "Add reaction", title: "Add reaction",
                                                         disabled: reaction_busy(),
                                                         onclick: move |_| reaction_picker.set(Some(message_id)),
@@ -412,7 +412,7 @@ pub fn Chat(
                                                     }
                                                 } else if can_edit {
                                                     button {
-                                                        class: "icon-button message-action", r#type: "button",
+                                                        class: "icon-button message-action chat-action-edit", r#type: "button",
                                                         aria_label: "Edit message", title: "Edit message",
                                                         disabled: active.is_some() || deleting(),
                                                         onclick: move |_| {
@@ -428,7 +428,7 @@ pub fn Chat(
                                                 }
                                                 if can_delete {
                                                     button {
-                                                        class: "icon-button message-action", r#type: "button",
+                                                        class: "icon-button message-action chat-action-delete", r#type: "button",
                                                         aria_label: "Delete message", title: "Delete message",
                                                         disabled: deleting() || current_edit.is_some(),
                                                         onclick: move |_| deletion.set(Some(Deletion::Message(message_id))),
@@ -900,7 +900,7 @@ fn AttachmentCard(
                 span { class: "attachment-actions",
                     if can_preview {
                         button {
-                            class: if expanded { "icon-button attachment-action selected" } else { "icon-button attachment-action" },
+                            class: if expanded { "icon-button attachment-action chat-action-preview selected" } else { "icon-button attachment-action chat-action-preview" },
                             r#type: "button",
                             aria_expanded: expanded,
                             aria_label: preview_label,
@@ -911,7 +911,7 @@ fn AttachmentCard(
                     }
                     if let Some(id) = delete_id {
                         button {
-                            class: "icon-button attachment-action danger", r#type: "button",
+                            class: "icon-button attachment-action chat-action-delete", r#type: "button",
                             aria_label: "Delete attachment", title: "Delete attachment",
                             onclick: move |_| on_delete.call(id),
                             Svg { icon: Icon::Trash }
@@ -1009,7 +1009,7 @@ fn DownloadAttachment(connection: Connection, file: MessageFile) -> Element {
 
     rsx! {
         button {
-            class: "icon-button attachment-action", r#type: "button",
+            class: "icon-button attachment-action chat-action-download", r#type: "button",
             aria_label: label, title: label,
             onclick: move |_| {
                 if let Some(active) = task.take() {

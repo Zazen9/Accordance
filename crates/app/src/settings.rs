@@ -418,7 +418,7 @@ fn UpdateSettings() -> Element {
                                 let release = release.clone();
                                 move |_| { spawn(install(release.clone(), status)); }
                             },
-                            "Update to {release.version}"
+                            "Update now"
                         }
                     }
                     button {
@@ -476,7 +476,7 @@ fn AudioPage(
     let microphone = preferences.read().microphone;
     let supported = voice_engine::microphone_controls();
     let isolation_help = if cfg!(target_arch = "wasm32") {
-        "Uses your browser’s voice isolation or background-noise suppression."
+        "Uses RNNoise to reduce background noise and your browser’s noise suppression when available."
     } else {
         "Removes background noise such as keyboards, fans and traffic (RNNoise). Voices near your microphone still come through."
     };
@@ -485,7 +485,7 @@ fn AudioPage(
         section { class: "appearance-settings", aria_label: "Audio",
             h2 { "Audio" }
             if cfg!(target_arch = "wasm32") {
-                p { class: "secondary", "Saved in this browser. Echo cancellation and voice isolation apply the next time you join voice." }
+                p { class: "secondary", "Saved in this browser. Browser echo cancellation and playback settings apply the next time you join voice." }
             } else {
                 p { class: "secondary", "Saved on this device. Echo cancellation applies the next time you join voice; the others at once." }
             }
@@ -564,14 +564,41 @@ fn AudioPage(
                         current.save();
                         let settings = current.microphone;
                         drop(current);
-                        // RNNoise follows at once on the desktop; the browser's own
-                        // suppression waits for the next join
+                        // RNNoise switches live. Built-in suppression applies on join.
                         if let Some(voice) = voice.peek().as_ref() {
                             voice.set_microphone_gate(settings);
                         }
                     },
                 }
             }
+            if cfg!(target_arch = "wasm32") {
+                div { class: "settings-card switch-list",
+                    h3 { class: "card-title", "Voice playback" }
+                    Switch {
+                        label: "Compressor",
+                        help: "Tames loud peaks in incoming voices.",
+                        checked: preferences.read().playback_dynamics.compressor,
+                        supported: supported.noise_gate,
+                        on_change: move |checked| {
+                            let mut current = preferences.write();
+                            current.playback_dynamics.compressor = checked;
+                            current.save();
+                        },
+                    }
+                    Switch {
+                        label: "Expander",
+                        help: "Turns down quiet background sound in incoming voices.",
+                        checked: preferences.read().playback_dynamics.expander,
+                        supported: supported.noise_gate,
+                        on_change: move |checked| {
+                            let mut current = preferences.write();
+                            current.playback_dynamics.expander = checked;
+                            current.save();
+                        },
+                    }
+                }
+            }
+
         }
     }
 }
@@ -1270,6 +1297,11 @@ const ADMIN_PERMISSIONS: &[PermissionChoice] = &[
         "MOVE_MEMBERS",
         "Move members",
         "Move members between voice channels.",
+    ),
+    (
+        "SET_COMMANDER",
+        "Pick the Commander",
+        "Choose who others in a call quiet down for.",
     ),
     (
         "MANAGE_MESSAGES",

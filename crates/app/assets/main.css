@@ -2,6 +2,7 @@
    two PNG concepts). The appearance picker chooses the other palettes by setting
    data-theme on the app's outer element (and on the page's root, in browsers). */
 
+[data-theme],
 :root {
   color-scheme: dark;
   --canvas: #0e1730;
@@ -16,6 +17,9 @@
   --danger: #ffc0bc;
   --on-accent: #0e1730;
   --brand-gold: #e3b75f;
+  --chat-reaction: #f3ca78;
+  --chat-preview: #98c8ff;
+  --chat-edit: #d7b5ff;
   --radius: 8px;
   /* gradients laid over the plain colours; only the gradient themes set them */
   --canvas-sheen: none;
@@ -185,6 +189,22 @@
 
 /* end of the gradient themes */
 
+[data-theme="parchment"],
+[data-theme="pearl"],
+[data-theme="opal"] {
+  --chat-reaction: #78500f;
+  --chat-preview: #24598a;
+  --chat-edit: #684097;
+}
+
+@media (prefers-color-scheme: light) {
+  [data-theme="system"] {
+    --chat-reaction: #78500f;
+    --chat-preview: #24598a;
+    --chat-edit: #684097;
+  }
+}
+
 * {
   box-sizing: border-box;
 }
@@ -337,16 +357,16 @@ button.quiet.active {
   padding: 6px;
   background: transparent;
   border-color: transparent;
-  color: var(--secondary);
+  color: var(--icon-color, var(--secondary));
 }
 
 .icon-button:hover:not(:disabled) {
-  color: var(--text);
+  color: var(--icon-color, var(--text));
   border-color: var(--line);
 }
 
 .icon-button.selected {
-  color: var(--accent);
+  color: var(--icon-color, var(--accent));
   background: var(--selected);
 }
 
@@ -356,6 +376,26 @@ button.quiet.active {
 
 .icon-button.danger {
   color: var(--danger);
+}
+
+.icon-button.chat-action-reaction {
+  --icon-color: var(--chat-reaction);
+}
+
+.icon-button.chat-action-download {
+  --icon-color: var(--presence);
+}
+
+.icon-button.chat-action-preview {
+  --icon-color: var(--chat-preview);
+}
+
+.icon-button.chat-action-edit {
+  --icon-color: var(--chat-edit);
+}
+
+.icon-button.chat-action-delete {
+  --icon-color: var(--danger);
 }
 
 input,
@@ -618,11 +658,65 @@ input[type="password"] {
 }
 
 .members-actions {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  justify-content: space-between;
   gap: 4px;
   margin-bottom: 10px;
+}
+
+.members-actions > button:first-child {
+  justify-self: start;
+}
+
+.members-actions > button:last-child {
+  justify-self: end;
+}
+
+.member-status-picker {
+  position: relative;
+  min-width: 0;
+}
+
+button.member-status-button {
+  padding-inline: 4px;
+  font-size: 0.8rem;
+}
+
+.member-status-options {
+  position: absolute;
+  z-index: 5;
+  inset-block-start: calc(100% + 4px);
+  inset-inline-end: 0;
+  width: 170px;
+  display: grid;
+  gap: 2px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+
+.member-status-options button {
+  justify-content: flex-start;
+}
+
+.member-status-options p {
+  margin: 4px;
+  font-size: 0.8rem;
+}
+
+.member-details {
+  display: grid;
+  min-width: 0;
+}
+
+.member-activity {
+  color: var(--secondary);
+  font-size: 0.75rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .members-header {
@@ -1325,6 +1419,60 @@ button.meta-link:hover:not(:disabled) {
   box-shadow: 0 0 0 1px var(--presence);
 }
 
+/* the Commander's crown, top left of a voice tile: gold for everyone; members who may
+   pick the Commander also see an outlined, embossed crown on every other tile */
+.tile {
+  position: relative;
+}
+
+.crown {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--secondary);
+  filter: drop-shadow(0 1px 0 rgb(0 0 0 / 0.35));
+  opacity: 0.6;
+}
+
+button.crown {
+  cursor: pointer;
+}
+
+button.crown:hover,
+button.crown:focus-visible {
+  opacity: 1;
+  background: rgb(255 255 255 / 0.08);
+}
+
+.tile.with-banner .crown {
+  color: rgb(255 255 255 / 0.8);
+}
+
+.crown.commander,
+.tile.with-banner .crown.commander {
+  color: var(--brand-gold);
+  opacity: 1;
+}
+
+.crown.commander .icon,
+.commander-mark .icon {
+  fill: var(--brand-gold);
+}
+
+.commander-mark {
+  display: inline-flex;
+  color: var(--brand-gold);
+}
+
 .tile-name {
   display: flex;
   gap: 6px;
@@ -1479,14 +1627,25 @@ button.meta-link:hover:not(:disabled) {
 }
 
 .thumb {
-  display: flex;
+  display: grid;
   flex: none;
-  width: 92px;
-  height: 52px;
+  width: clamp(76px, 24vw, 128px);
+  height: 70px;
   overflow: hidden;
-  border: 1px solid var(--t-line);
+  border: 1px solid var(--line);
   border-radius: 6px;
-  background: var(--t-panel);
+}
+
+.thumb.system {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.thumb-workspace {
+  display: grid;
+  grid-template-columns: 1fr 2fr;
+  min-width: 0;
+  background: var(--canvas);
+  background-image: var(--canvas-sheen);
 }
 
 .thumb-side,
@@ -1494,47 +1653,45 @@ button.meta-link:hover:not(:disabled) {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 8px 6px;
+  min-width: 0;
+  padding: 8px 4px;
 }
 
 .thumb-side {
-  width: 34%;
-  background: var(--t-side);
-}
-
-.thumb-main {
-  flex: 1;
+  border-right: 1px solid var(--line);
+  background: var(--sidebar);
+  background-image: var(--sidebar-sheen);
 }
 
 .thumb-bar {
   display: block;
-  height: 4px;
-  width: 70%;
+  height: 3px;
+  width: 68%;
   border-radius: 2px;
-  background: var(--t-text);
-  opacity: 0.7;
+  background: var(--secondary);
 }
 
 .thumb-bar.accent {
-  background: var(--t-accent);
-  opacity: 1;
+  width: 100%;
+  background: var(--accent);
+  background-image: var(--accent-sheen);
 }
 
 .thumb-bar.long {
-  width: 90%;
+  width: 87%;
 }
 
-/* light and dark halves, as the System card in the design */
-.thumb.system {
-  background: linear-gradient(115deg, #fffdf9 0 48%, #262d38 48% 100%);
+.thumb-header,
+.thumb-composer {
+  height: 10px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--panel);
+  background-image: var(--panel-sheen);
 }
 
-.thumb.system .thumb-side {
-  background: #e4e8f1;
-}
-
-.thumb.system .thumb-main .thumb-bar {
-  background: #b9c2d0;
+.thumb-composer {
+  margin-top: auto;
 }
 
 .live-preview {
