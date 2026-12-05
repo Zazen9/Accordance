@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="Accordance brings text chat, voice channels, and screen sharing to a server you host. Join from the web or Linux desktop.">
+    <meta name="description" content="Accordance brings text chat, voice channels, and screen sharing to a server you host. Join from the web or the Linux and Windows desktop clients.">
     <meta name="theme-color" content="#11141b">
     <title>Accordance | Self-hosted chat and voice</title>
     <link rel="icon" href="assets/accordance.png" type="image/png">
@@ -21,6 +21,7 @@
             </a>
             <nav aria-label="Main navigation">
                 <a href="#features">Features</a>
+                <a href="#themes">Themes</a>
                 <a href="docs/docs.html">Docs</a>
                 <a href="#download">Downloads</a>
             </nav>
@@ -30,109 +31,115 @@
 
     <main id="main">
         <section class="hero-showcase" aria-labelledby="hero-title">
-            <div class="shell">
+            <div class="shell hero-layout">
                 <div class="hero-copy">
-                    <h1 id="hero-title">Chat and voice on<br class="desktop-break"> your own <span>server.</span></h1>
-                    <p>Bring your group together with text channels, direct messages, voice, and screen sharing. Host Accordance with Docker and connect from the web or Linux desktop.</p>
+                    <h1 id="hero-title">Chat and voice on your own <span>server.</span></h1>
+                    <p>Run text channels, voice calls, and screen sharing on your own server with Docker. Join from a browser or the Linux and Windows desktop apps.</p>
                     <div class="actions">
                         <a class="action action-primary" href="docs/docs.html?page=setup%2Findex.md">Set up a server <span aria-hidden="true">↗</span></a>
                         <a class="action action-secondary" href="#download">Get the client</a>
                     </div>
                 </div>
-                <section class="theme-preview" id="themes" aria-labelledby="theme-title">
-                    <div class="theme-preview-heading">
-                        <h2 id="theme-title">Preview an Accordance theme</h2>
-                        <p>System follows your device’s light or dark setting.</p>
-                    </div>
-                    <fieldset class="theme-options">
-                        <legend>Choose a theme</legend>
-                        <div class="theme-option-list">
-                            <label class="theme-option" data-theme="sapphire">
-                                <input type="radio" name="preview-theme" value="sapphire" checked>
-                                <span class="theme-swatch" aria-hidden="true"></span>
-                                <span>Archsage Sapphire</span>
-                            </label>
-                            <label class="theme-option" data-theme="ink">
-                                <input type="radio" name="preview-theme" value="ink">
-                                <span class="theme-swatch" aria-hidden="true"></span>
-                                <span>Ink</span>
-                            </label>
-                            <label class="theme-option" data-theme="parchment">
-                                <input type="radio" name="preview-theme" value="parchment">
-                                <span class="theme-swatch" aria-hidden="true"></span>
-                                <span>Parchment</span>
-                            </label>
-                            <label class="theme-option" data-theme="pearl">
-                                <input type="radio" name="preview-theme" value="pearl">
-                                <span class="theme-swatch" aria-hidden="true"></span>
-                                <span>Pearl</span>
-                            </label>
-                            <label class="theme-option" data-theme="opal">
-                                <input type="radio" name="preview-theme" value="opal">
-                                <span class="theme-swatch" aria-hidden="true"></span>
-                                <span>Rose Opal</span>
-                            </label>
-                            <label class="theme-option" data-theme="abalone">
-                                <input type="radio" name="preview-theme" value="abalone">
-                                <span class="theme-swatch" aria-hidden="true"></span>
-                                <span>Abalone</span>
-                            </label>
-                            <label class="theme-option" data-theme="blackpearl">
-                                <input type="radio" name="preview-theme" value="blackpearl">
-                                <span class="theme-swatch" aria-hidden="true"></span>
-                                <span>Black Pearl</span>
-                            </label>
-                            <label class="theme-option" data-theme="dusk">
-                                <input type="radio" name="preview-theme" value="dusk">
-                                <span class="theme-swatch" aria-hidden="true"></span>
-                                <span>Dusk</span>
-                            </label>
-                            <label class="theme-option" data-theme="system">
-                                <input type="radio" name="preview-theme" value="system">
-                                <span class="theme-swatch" aria-hidden="true"></span>
-                                <span>System</span>
-                            </label>
-                        </div>
-                    </fieldset>
-                    <div class="theme-workspace" role="group" aria-label="Sample chat using the selected theme">
-                        <div class="theme-sidebar">
-                            <div class="theme-server">
-                                <img src="assets/accordance.png" width="30" height="30" alt="">
-                                <strong>Accordance</strong>
-                            </div>
-                            <span class="theme-channel-heading">Text channels</span>
-                            <div class="theme-channel theme-channel-current"># general</div>
-                            <div class="theme-channel"># projects</div>
-                            <span class="theme-channel-heading">Voice channels</span>
-                            <div class="theme-channel">Lounge</div>
-                        </div>
-                        <div class="theme-chat">
-                            <div class="theme-chat-heading"><strong># general</strong></div>
-                            <div class="theme-messages">
-                                <div class="theme-message">
-                                    <span class="theme-avatar" aria-hidden="true">M</span>
-                                    <div>
-                                        <p><strong>Mira</strong> <time datetime="19:42">7:42 PM</time></p>
-                                        <p>I dropped the new cover sketches in #projects.</p>
-                                    </div>
-                                </div>
-                                <div class="theme-message">
-                                    <span class="theme-avatar theme-avatar-alt" aria-hidden="true">J</span>
-                                    <div>
-                                        <p><strong>Jules</strong> <time datetime="19:44">7:44 PM</time></p>
-                                        <p>The second one’s my favorite. Want to look at it together in Lounge?</p>
-                                    </div>
-                                </div>
-                            </div>
-                            <div class="theme-composer">
-                                <span>Message #general</span>
-                                <span class="theme-send" aria-hidden="true">Send</span>
-                            </div>
-                        </div>
-                    </div>
-                </section>
+                <a class="showcase-image hero-image" href="assets/client-chat.webp" aria-label="Open the full-size chat screenshot">
+                    <img src="assets/client-chat.webp" width="1920" height="1079" fetchpriority="high" alt="The General Text channel in Accordance, with text and voice channels and the server member list.">
+                </a>
             </div>
         </section>
+
+        <div class="shell theme-section">
+            <section class="theme-preview" id="themes" aria-labelledby="theme-title">
+                <div class="theme-preview-heading">
+                    <h2 id="theme-title">Preview an Accordance theme</h2>
+                    <p>System follows your device’s light or dark setting.</p>
+                </div>
+                <fieldset class="theme-options">
+                    <legend>Choose a theme</legend>
+                    <div class="theme-option-list">
+                        <label class="theme-option" data-theme="sapphire">
+                            <input type="radio" name="preview-theme" value="sapphire" checked>
+                            <span class="theme-swatch" aria-hidden="true"></span>
+                            <span>Archsage Sapphire</span>
+                        </label>
+                        <label class="theme-option" data-theme="ink">
+                            <input type="radio" name="preview-theme" value="ink">
+                            <span class="theme-swatch" aria-hidden="true"></span>
+                            <span>Ink</span>
+                        </label>
+                        <label class="theme-option" data-theme="parchment">
+                            <input type="radio" name="preview-theme" value="parchment">
+                            <span class="theme-swatch" aria-hidden="true"></span>
+                            <span>Parchment</span>
+                        </label>
+                        <label class="theme-option" data-theme="pearl">
+                            <input type="radio" name="preview-theme" value="pearl">
+                            <span class="theme-swatch" aria-hidden="true"></span>
+                            <span>Pearl</span>
+                        </label>
+                        <label class="theme-option" data-theme="opal">
+                            <input type="radio" name="preview-theme" value="opal">
+                            <span class="theme-swatch" aria-hidden="true"></span>
+                            <span>Rose Opal</span>
+                        </label>
+                        <label class="theme-option" data-theme="abalone">
+                            <input type="radio" name="preview-theme" value="abalone">
+                            <span class="theme-swatch" aria-hidden="true"></span>
+                            <span>Abalone</span>
+                        </label>
+                        <label class="theme-option" data-theme="blackpearl">
+                            <input type="radio" name="preview-theme" value="blackpearl">
+                            <span class="theme-swatch" aria-hidden="true"></span>
+                            <span>Black Pearl</span>
+                        </label>
+                        <label class="theme-option" data-theme="dusk">
+                            <input type="radio" name="preview-theme" value="dusk">
+                            <span class="theme-swatch" aria-hidden="true"></span>
+                            <span>Dusk</span>
+                        </label>
+                        <label class="theme-option" data-theme="system">
+                            <input type="radio" name="preview-theme" value="system">
+                            <span class="theme-swatch" aria-hidden="true"></span>
+                            <span>System</span>
+                        </label>
+                    </div>
+                </fieldset>
+                <div class="theme-workspace" role="group" aria-label="Sample chat using the selected theme">
+                    <div class="theme-sidebar">
+                        <div class="theme-server">
+                            <img src="assets/accordance.png" width="30" height="30" alt="">
+                            <strong>Accordance</strong>
+                        </div>
+                        <span class="theme-channel-heading">Text channels</span>
+                        <div class="theme-channel theme-channel-current"># general</div>
+                        <div class="theme-channel"># projects</div>
+                        <span class="theme-channel-heading">Voice channels</span>
+                        <div class="theme-channel">Lounge</div>
+                    </div>
+                    <div class="theme-chat">
+                        <div class="theme-chat-heading"><strong># general</strong></div>
+                        <div class="theme-messages">
+                            <div class="theme-message">
+                                <span class="theme-avatar" aria-hidden="true">M</span>
+                                <div>
+                                    <p><strong>Mira</strong> <time datetime="19:42">7:42 PM</time></p>
+                                    <p>I dropped the new cover sketches in #projects.</p>
+                                </div>
+                            </div>
+                            <div class="theme-message">
+                                <span class="theme-avatar theme-avatar-alt" aria-hidden="true">J</span>
+                                <div>
+                                    <p><strong>Jules</strong> <time datetime="19:44">7:44 PM</time></p>
+                                    <p>The second one’s my favorite. Want to look at it together in Lounge?</p>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="theme-composer">
+                            <span>Message #general</span>
+                            <span class="theme-send" aria-hidden="true">Send</span>
+                        </div>
+                    </div>
+                </div>
+            </section>
+        </div>
 
         <section class="features-section shell" id="features" aria-labelledby="features-title">
             <div class="section-intro">
@@ -141,30 +148,21 @@
             </div>
             <div class="showcase-grid">
                 <article class="showcase-card">
-                    <a class="showcase-image" href="assets/client-chat.webp" aria-label="Open the full-size chat screenshot">
-                        <img src="assets/client-chat.webp" width="1440" height="900" loading="lazy" decoding="async" alt="Accordance with text and voice channels in the sidebar and a conversation open in the General channel.">
-                    </a>
-                    <div class="showcase-copy">
-                        <h3>Text channels</h3>
-                        <p>Chat in channels organized around your group’s projects and interests.</p>
-                    </div>
-                </article>
-                <article class="showcase-card">
                     <a class="showcase-image" href="assets/client-voice.webp" aria-label="Open the full-size voice channel screenshot">
-                        <img src="assets/client-voice.webp" width="1440" height="900" loading="lazy" decoding="async" alt="The Accordance voice view with a participant tile and controls for the microphone, audio, screen sharing, and leaving the call.">
+                        <img src="assets/client-voice.webp" width="1920" height="1080" loading="lazy" decoding="async" alt="An Accordance voice channel with a participant card, screen-sharing controls, and the Soundboard button.">
                     </a>
                     <div class="showcase-copy">
                         <h3>Voice and screen sharing</h3>
-                        <p>Drop into a voice channel, share your screen, and keep the conversation going alongside text chat.</p>
+                        <p>Join a call, adjust each member’s volume, or play a soundboard clip. Share your screen with audio where your device supports it.</p>
                     </div>
                 </article>
                 <article class="showcase-card">
-                    <a class="showcase-image" href="assets/client-settings.webp" aria-label="Open the full-size server settings screenshot">
-                        <img src="assets/client-settings.webp" width="1440" height="900" loading="lazy" decoding="async" alt="Accordance server settings with navigation for channels, roles, invites, moderation, emojis, and storage.">
+                    <a class="showcase-image" href="assets/client-settings.webp" aria-label="Open the full-size About and updates screenshot">
+                        <img src="assets/client-settings.webp" width="1902" height="1067" loading="lazy" decoding="async" alt="Accordance About settings with desktop update controls and the server administration menu.">
                     </a>
                     <div class="showcase-copy">
-                        <h3>Server controls in the client</h3>
-                        <p>Set up channels, roles, and invites, moderate members, and manage uploads from Server Settings.</p>
+                        <h3>Settings and server controls</h3>
+                        <p>Manage channels, roles, invites, and uploads. Pick a theme or check for desktop updates in the same settings menu.</p>
                     </div>
                 </article>
             </div>
@@ -178,23 +176,27 @@
             <div class="shell">
                 <div class="section-intro">
                     <h2 id="download-title">Get Accordance</h2>
-                    <p>Join an existing server from your browser or grab a Linux desktop build.</p>
+                    <p>Join an existing server from the web or desktop, or run your own with Docker.</p>
                 </div>
                 <div class="get-grid">
                     <a class="get-card" href="docs/docs.html?page=web%2Findex.md">
                         <h3>Web client <span aria-hidden="true">↗</span></h3>
                         <p>Open your server’s HTTPS address in a browser.</p>
                     </a>
-                    <a class="get-card" href="https://github.com/Zazen9/accordance-rs/releases">
+                    <a class="get-card" href="https://github.com/Zazen9/Accordance/releases">
                         <h3>Linux desktop <span aria-hidden="true">↗</span></h3>
-                        <p>Check GitHub Releases for Linux AppImage builds.</p>
+                        <p>AppImages for x64 and ARM64.</p>
+                    </a>
+                    <a class="get-card" href="https://github.com/Zazen9/Accordance/releases">
+                        <h3>Windows desktop <span aria-hidden="true">↗</span></h3>
+                        <p>Unsigned preview installer for x64.</p>
                     </a>
                     <a class="get-card" href="docs/docs.html?page=setup%2Findex.md">
                         <h3>Docker server <span aria-hidden="true">↗</span></h3>
                         <p>Install the server and web client with Docker Compose.</p>
                     </a>
                 </div>
-                <p class="platform-note">Windows and macOS desktop builds are planned.</p>
+                <p class="platform-note">Native macOS and mobile builds are on the roadmap.</p>
             </div>
         </section>
     </main>
@@ -207,7 +209,7 @@
             </a>
             <nav aria-label="Footer">
                 <a href="docs/docs.html">Documentation</a>
-                <a href="https://github.com/Zazen9/accordance-rs">GitHub</a>
+                <a href="https://github.com/Zazen9/Accordance">GitHub</a>
                 <a href="https://ko-fi.com/Y8Y5Q9XJ4F">Support on Ko-fi</a>
             </nav>
         </div>

@@ -55,7 +55,21 @@ Settings and dialogs; device pickers in Settings → Audio; per-member volume
 by right-click ([Record](PLAN-NOTES.md#per-member-volume)); screen shares
 sized to the frame (no side bars); left sidebar 250 px.
 
-**Next, in order:**
+## Next distribution task
+
+Try listing Accordance in both NAS app catalogs. First verify a fresh install
+and a backup and upgrade on each platform with disposable data.
+
+- [ ] **Unraid Community Apps.** Use the existing Docker XML. Add a root
+  MIT license file and `ca_profile.xml` with project and support metadata,
+  make the template available from the public submission branch, then use
+  Validate and Scan in the submission portal. [Submission requirements](https://ca.unraid.net/submit/help)
+- [ ] **TrueNAS Apps.** Open a forum feature request. If invited to contribute,
+  adapt the Custom App YAML into a community-train app, with install
+  questions, metadata, and render tests. Follow the catalog maintainers'
+  instructions for the pull request. [Request process](https://apps.truenas.com/getting-started/contributing-to-apps/) · [Catalog contribution guide](https://github.com/truenas/apps/blob/master/CONTRIBUTIONS.md)
+
+**Other release work, in order:**
 
 1. Push `dev`, let CI build Windows (first Windows build of both
    `vendor/webrtc-sys` patches), and tag a pre-release for live checks:

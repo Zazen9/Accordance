@@ -842,3 +842,43 @@ resulting work.
   and playout tests, the WebAssembly app check and strict WebAssembly
   voice-engine Clippy. A live browser cleanup retry and mixed-client audio
   call remain pending.
+
+## One emoji reaction per member
+
+- Message reactions use a SQLite transaction and unique message/member
+  index. Choosing a different emoji replaces the member’s existing reaction.
+  Choosing the same one removes it. Migration 0048 retains the newest
+  legacy reaction for each member, with insertion order breaking ties.
+  Plugin reactions are preserved.
+- The picker includes 64 searchable built-in reactions alongside custom
+  emojis. Hover or keyboard focus on a reaction shows the reacting members.
+- The server reaction and migration suites and native and WebAssembly app
+  checks passed. The live two-account replacement and tooltip check is in
+  [CHECKLIST](../CHECKLIST.md).
+
+## Thumbnails for existing attachments
+
+- The desktop thumbnail request previously used the original file, with a
+  512 KiB response cap. Desktop and web now request a generated thumbnail
+  through the attachment route. PNG, JPEG, GIF and WebP attachments are
+  resized on demand, including older files saved with a generic MIME type
+  and a recognizable filename.
+- The server caches up to 64 PNG thumbnails in memory after checking
+  attachment access. The cache is recreated after restarting the server.
+  Sources are limited to 32 MiB, 8192 pixels per side and 32 million pixels,
+  with two concurrent decodes. Original downloads and expanded preview
+  URLs still use the original attachment.
+- Passed the thumbnail regression for an existing PNG over 512 KiB,
+  strict server Clippy, and native and WebAssembly app checks. The packaged
+  history and private-channel thumbnail checks remain in [CHECKLIST](../CHECKLIST.md).
+
+
+## Voice transport cleanup during replacement
+
+- A late failed-transport callback could remove an old transport, release
+  the room lock, and then remove producers or consumers registered by its
+  replacement. Failure cleanup and device transport replacement now detach
+  the affected streams under the same room lock and drop them outside it.
+- Server logs now identify an active voice transport removed after DTLS
+  failure or closure. The short test-tone dropout on the reported devices
+  still needs a live reproduction to determine whether this race occurred.

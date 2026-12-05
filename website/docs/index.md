@@ -15,6 +15,8 @@ Ask the administrator for its HTTPS address or an invite link. Open it in your b
 Start with a fresh Docker installation. Put a reverse proxy in front of the web service for HTTPS, and publish the media port directly for calls and screen sharing.
 
 - [Set up an Accordance server](docs.html?page=setup%2Findex.md)
+- [Install on Unraid](docs.html?page=setup%2Funraid.md)
+- [Install on TrueNAS SCALE](docs.html?page=setup%2Ftruenas.md)
 - [Configure networking and storage](docs.html?page=setup%2Fconfig.md)
 - [Manage your server](docs.html?page=setup%2Fadmin.md)
 

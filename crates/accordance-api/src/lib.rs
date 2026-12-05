@@ -484,6 +484,11 @@ impl Session {
             .http(&format!("/public/{}", encode_component(&file.name)))
     }
 
+    /// The server generates this preview on demand, including for previously saved files.
+    pub fn attachment_thumbnail_url(&self, file: &MessageFile) -> String {
+        format!("{}?thumbnail=1", self.attachment_url(file))
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     pub async fn download_attachment(
         &self,
@@ -515,7 +520,12 @@ impl Session {
             .acquire()
             .await
             .expect("thumbnail semaphore stays open");
-        http::attachment_preview(&self.attachment_url(file), &self.token(), 512 * 1024).await
+        http::attachment_preview(
+            &self.attachment_thumbnail_url(file),
+            &self.token(),
+            512 * 1024,
+        )
+        .await
     }
 
     #[cfg(target_arch = "wasm32")]

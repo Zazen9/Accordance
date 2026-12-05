@@ -25,7 +25,9 @@ pub struct Inner {
     pub config: Config,
     pub paths: Paths,
     pub temp_files: TempFiles,
+    pub thumbnails: crate::thumbnails::Thumbnails,
     pub account_file_cleanup: tokio::sync::Notify,
+    reaction_updates: [tokio::sync::Mutex<()>; 32],
     /// `settings.secret_token`: signs sign-in tokens and file links; never changes
     pub secret: String,
     pub presence: Presence,
@@ -47,6 +49,13 @@ impl std::ops::Deref for AppState {
 }
 
 impl AppState {
+    /// Keep a message's reaction broadcasts in the same order as its writes.
+    pub async fn lock_reactions(&self, message_id: i64) -> tokio::sync::MutexGuard<'_, ()> {
+        self.reaction_updates[message_id.rem_euclid(self.reaction_updates.len() as i64) as usize]
+            .lock()
+            .await
+    }
+
     pub async fn new(pool: SqlitePool, config: Config, paths: Paths) -> Result<Self, String> {
         let secret: Option<String> =
             sqlx::query_scalar("SELECT secret_token FROM settings LIMIT 1")
@@ -92,7 +101,9 @@ impl AppState {
             config,
             paths,
             temp_files: TempFiles::default(),
+            thumbnails: crate::thumbnails::Thumbnails::default(),
             account_file_cleanup: tokio::sync::Notify::new(),
+            reaction_updates: Default::default(),
             secret: secret.ok_or("secret token not found in the server settings")?,
             presence: Presence::default(),
             pubsub,

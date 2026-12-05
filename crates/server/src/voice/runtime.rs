@@ -528,83 +528,91 @@ impl VoiceRuntime {
                     let weak = weak.clone();
 
                     tasks.spawn(async move {
-                        if let Some(runtime) = weak.upgrade() {
-                            runtime.remove_transport(user_id, producing, transport_id);
+                        if let Some(runtime) = weak.upgrade()
+                            && runtime.remove_transport(user_id, producing, transport_id)
+                        {
+                            tracing::warn!(
+                                channel_id = runtime.id,
+                                user_id,
+                                producing,
+                                ?state,
+                                "voice transport disconnected"
+                            );
                         }
                     });
                 }
             })
             .detach();
 
-        let previous = {
+        let (previous, dropped) = {
             let mut room = self.room.lock().unwrap();
             let map = if producing {
                 &mut room.producer_transports
             } else {
                 &mut room.consumer_transports
             };
-            map.insert(user_id, transport)
+            let previous = map.insert(user_id, transport);
+            let dropped = if previous.is_some() {
+                Self::take_transport_streams(&mut room, user_id, producing)
+            } else {
+                Vec::new()
+            };
+            (previous, dropped)
         };
-
-        if previous.is_some() {
-            // the old transport's producers or consumers go with it
-            self.drop_transport_streams(user_id, producing);
-        }
+        drop(dropped);
+        drop(previous);
 
         Ok(params)
     }
 
-    /// a transport gone: what it carried goes too (the reference's transport `close`
-    /// observer)
-    fn remove_transport(&self, user_id: i64, producing: bool, transport_id: TransportId) {
-        let removed = {
+    /// Remove the failed transport and its streams together, before a replacement
+    /// transport for the same account can register its own streams.
+    fn remove_transport(&self, user_id: i64, producing: bool, transport_id: TransportId) -> bool {
+        let (removed, dropped) = {
             let mut room = self.room.lock().unwrap();
             let map = if producing {
                 &mut room.producer_transports
             } else {
                 &mut room.consumer_transports
             };
-
-            if map.get(&user_id).is_some_and(|t| t.id() == transport_id) {
-                map.remove(&user_id)
-            } else {
-                None
+            if map.get(&user_id).is_none_or(|t| t.id() != transport_id) {
+                return false;
             }
+            let removed = map.remove(&user_id);
+            let dropped = Self::take_transport_streams(&mut room, user_id, producing);
+            (removed, dropped)
         };
-
-        if removed.is_some() {
-            self.drop_transport_streams(user_id, producing);
-        }
+        drop(dropped);
+        drop(removed);
+        true
     }
 
-    fn drop_transport_streams(&self, user_id: i64, producing: bool) {
-        let dropped: Vec<Box<dyn std::any::Any + Send>> = {
-            let mut room = self.room.lock().unwrap();
-
-            if producing {
-                let keys: Vec<_> = room
-                    .producers
-                    .keys()
-                    .filter(|(id, _)| *id == user_id)
-                    .copied()
-                    .collect();
-                keys.into_iter()
-                    .filter_map(|key| {
-                        room.quality_layers.remove(&key);
-                        room.producers
-                            .remove(&key)
-                            .map(|p| Box::new(p) as Box<dyn std::any::Any + Send>)
-                    })
-                    .collect()
-            } else {
-                room.consumers
-                    .remove(&user_id)
-                    .map(|c| vec![Box::new(c) as Box<dyn std::any::Any + Send>])
-                    .unwrap_or_default()
-            }
-        };
-
-        drop(dropped);
+    fn take_transport_streams(
+        room: &mut Room,
+        user_id: i64,
+        producing: bool,
+    ) -> Vec<Box<dyn std::any::Any + Send>> {
+        if producing {
+            let keys: Vec<_> = room
+                .producers
+                .keys()
+                .filter(|(id, _)| *id == user_id)
+                .copied()
+                .collect();
+            keys.into_iter()
+                .filter_map(|key| {
+                    room.quality_layers.remove(&key);
+                    room.producers
+                        .remove(&key)
+                        .map(|p| Box::new(p) as Box<dyn std::any::Any + Send>)
+                })
+                .collect()
+        } else {
+            room.consumers
+                .remove(&user_id)
+                .map(|c| vec![Box::new(c) as Box<dyn std::any::Any + Send>])
+                .unwrap_or_default()
+        }
     }
 
     pub fn transport(&self, user_id: i64, producing: bool) -> Option<WebRtcTransport> {

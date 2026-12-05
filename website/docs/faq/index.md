@@ -6,7 +6,7 @@ Open your actual server's HTTPS address. The project website links to documentat
 
 ## The web client loads but live chat disconnects
 
-Check that the reverse proxy forwards WebSocket upgrades to the Accordance service and uses an adequate read timeout. A successful HTTP health check can coexist with a broken WebSocket connection. See the [reverse proxy guide](https://github.com/Zazen9/accordance-rs/blob/main/docs/REVERSE_PROXY.md).
+Check that the reverse proxy forwards WebSocket upgrades to the Accordance service and uses an adequate read timeout. A successful HTTP health check can coexist with a broken WebSocket connection. See the [reverse proxy guide](https://github.com/Zazen9/Accordance/blob/main/docs/REVERSE_PROXY.md).
 
 ## Chat works but calls stay connecting
 

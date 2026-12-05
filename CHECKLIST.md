@@ -22,8 +22,15 @@ remove an item once it passes and the plan's status log links its record.
   from desktop and web. Fill a disposable server quota and verify that a
   recent attachment stays available and an upload is refused if reclaiming
   older attachments would free too little space.
+- [ ] Open chat history containing an existing PNG or JPEG over 512 KiB.
+  Confirm it shows a thumbnail on desktop and web without reposting, and
+  that an account outside the private channel cannot fetch the thumbnail.
 - [ ] Exercise edits, reactions, pins, threads and search through the API,
   separately from the UI checks.
+- [ ] React to the same message on two accounts. Change one member’s emoji
+  and verify their old reaction is replaced without changing the other
+  member’s reaction. Hover and keyboard-focus the reaction chips to check
+  names, and search for a built-in and a custom emoji.
 - [ ] On Unraid: NGINX HTTPS is the only route to port 4991, trusted proxies
   are scoped to that proxy, and port 40000 forwards over TCP and UDP (check
   each). Scan the deployed image by digest.
