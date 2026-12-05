@@ -124,6 +124,43 @@ async fn current_runtime(session: &Session) -> Result<(Arc<VoiceRuntime>, i64)> 
     Ok((runtime, channel_id))
 }
 
+#[derive(Deserialize)]
+pub struct SoundboardInput {
+    clip: String,
+}
+
+pub async fn play_soundboard(session: &Session, input: SoundboardInput) -> Result<()> {
+    invariant(
+        matches!(input.clip.as_str(), "chime" | "drumroll" | "fanfare"),
+        "BAD_REQUEST",
+        "Unknown soundboard clip.",
+    )?;
+    let (runtime, channel_id) = current_runtime(session).await?;
+    let state = session.state();
+    let user_id = session.user.id;
+    invariant(
+        channel_can(state, channel_id, user_id, "SPEAK").await?,
+        "FORBIDDEN",
+        "You cannot speak in this channel.",
+    )?;
+    invariant(
+        session.voice_channel() == Some(channel_id),
+        "BAD_REQUEST",
+        "You left the voice channel.",
+    )?;
+    invariant(
+        runtime.allow_soundboard(user_id),
+        "TOO_MANY_REQUESTS",
+        "Soundboard is muted or a clip was just played.",
+    )?;
+    state.pubsub.publish_for_channel(
+        channel_id,
+        events::VOICE_SOUNDBOARD,
+        json!({ "channelId": channel_id, "clip": input.clip }),
+    );
+    Ok(())
+}
+
 async fn channel_can(
     state: &AppState,
     channel_id: i64,

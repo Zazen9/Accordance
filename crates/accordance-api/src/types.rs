@@ -105,6 +105,8 @@ pub enum PresenceMode {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, serde::Serialize)]
 pub struct MemberActivity {
     pub game: Option<String>,
+    #[serde(default, rename = "gameOnSteam")]
+    pub game_on_steam: bool,
     pub music: Option<String>,
 }
 
@@ -338,6 +340,33 @@ pub struct JoinVoiceState {
 #[serde(rename_all = "camelCase")]
 pub struct JoinedVoice {
     pub router_rtp_capabilities: Value,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SoundboardClip {
+    Chime,
+    Drumroll,
+    Fanfare,
+}
+
+impl SoundboardClip {
+    pub const ALL: [Self; 3] = [Self::Chime, Self::Drumroll, Self::Fanfare];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Chime => "Chime",
+            Self::Drumroll => "Drumroll",
+            Self::Fanfare => "Fanfare",
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceSoundboard {
+    pub channel_id: i64,
+    pub clip: SoundboardClip,
 }
 
 /// what `createProducerTransport` / `createConsumerTransport` return, handed as is to the

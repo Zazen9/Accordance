@@ -130,6 +130,8 @@ pub fn ducked_for(
 #[component]
 pub fn VoiceGrid(
     participants: Vec<Participant>,
+    volume_scope: String,
+    voice: Signal<Option<std::rc::Rc<voice_engine::Voice>>>,
     /// this client may pick the Commander (`SET_COMMANDER`): every tile gets a crown
     can_command: bool,
     /// the wanted Commander after a crown click; `None` clears the role
@@ -158,7 +160,7 @@ pub fn VoiceGrid(
                 ScreenShareTile { key: "share-{participant.user_id}", participant }
             }
             for participant in participants {
-                VoiceUserCard { key: "{participant.user_id}", participant, can_command, on_commander }
+                VoiceUserCard { key: "{participant.user_id}", participant, can_command, on_commander, volume_scope: volume_scope.clone(), voice }
             }
         }
     }
@@ -256,6 +258,8 @@ fn VoiceUserCard(
     participant: Participant,
     can_command: bool,
     on_commander: EventHandler<Option<i64>>,
+    volume_scope: String,
+    voice: Signal<Option<std::rc::Rc<voice_engine::Voice>>>,
 ) -> Element {
     let Participant {
         user_id,
@@ -285,7 +289,7 @@ fn VoiceUserCard(
 
     rsx! {
         li {
-            class,
+            class: if own { class.to_owned() } else { format!("{class} with-member-volume") },
             style,
             aria_label: if speaking { "{name}, speaking" } else { "{name}" },
             onmousedown: {
@@ -337,6 +341,9 @@ fn VoiceUserCard(
                     }
                 }
             }
+            if !own {
+                CardVolume { user_id, name: name.clone(), scope: volume_scope, voice }
+            }
         }
     }
 }
@@ -375,9 +382,7 @@ pub fn open_volume_menu(event: &MouseEvent, user_id: i64, name: &str) {
     }));
 }
 
-/// the right-click menu with a member's voice volume: a step slider from silent to the
-/// platform's most (200 % on the desktop, 100 % in a browser), saved on this device for
-/// this server and applied at once when in voice
+/// The right-click menu controls the same local 0–150% gain as the slider on the card.
 #[component]
 pub fn MemberVolumeMenu(
     target: VolumeTarget,
@@ -385,37 +390,9 @@ pub fn MemberVolumeMenu(
     voice: Signal<Option<std::rc::Rc<voice_engine::Voice>>>,
     on_close: EventHandler<()>,
 ) -> Element {
-    use dioxus::html::input_data::MouseButton;
-
-    const STEP: u16 = 10;
     crate::escape::use_escape(on_close);
-    let mut preferences = use_context::<Signal<crate::prefs::Preferences>>();
+    let (percent, set_volume) = use_member_volume(scope, target.user_id, voice);
     let max = crate::prefs::max_member_volume();
-    let user_id = target.user_id;
-    let percent = preferences.read().member_volume(&scope, user_id);
-    let selected = (percent + STEP / 2) / STEP * STEP;
-
-    let set_volume = use_callback({
-        let scope = scope.clone();
-        move |percent: u16| {
-            let percent = percent.min(max);
-            if preferences.peek().member_volume(&scope, user_id) == percent {
-                return;
-            }
-            let mut current = preferences.write();
-            current.set_member_volume(&scope, user_id, percent);
-            current.save();
-            drop(current);
-
-            if let Some(joined) = voice.peek().clone() {
-                spawn(async move {
-                    joined
-                        .set_member_volume(user_id, f32::from(percent) / 100.0)
-                        .await;
-                });
-            }
-        }
-    });
 
     let name = target.name.clone();
     // the menu opens at the click, nudged left and up near the window's far edges
@@ -440,40 +417,7 @@ pub fn MemberVolumeMenu(
                 strong { class: "context-menu-title", title: "{name}", "{name}" }
                 span { "{percent}%" }
             }
-            div {
-                class: "gate-slider",
-                role: "slider",
-                tabindex: "0",
-                aria_label: "Volume for {name}",
-                aria_valuemin: "0",
-                aria_valuemax: "{max}",
-                aria_valuenow: "{percent}",
-                aria_valuetext: "{percent} percent",
-                onkeydown: move |event| {
-                    let value = match event.key() {
-                        Key::ArrowLeft | Key::ArrowDown => percent.saturating_sub(STEP),
-                        Key::ArrowRight | Key::ArrowUp => percent + STEP,
-                        Key::Home => 0,
-                        Key::End => max,
-                        _ => return,
-                    };
-                    event.prevent_default();
-                    set_volume.call(value);
-                },
-                for step in (0..=max).step_by(usize::from(STEP)) {
-                    span {
-                        key: "{step}",
-                        class: if step == selected { "gate-step selected" } else { "gate-step" },
-                        "data-level": step > 0 && step <= percent,
-                        onclick: move |_| set_volume.call(step),
-                        onmousemove: move |event| {
-                            if event.held_buttons().contains(MouseButton::Primary) {
-                                set_volume.call(step);
-                            }
-                        },
-                    }
-                }
-            }
+            MemberVolumeSlider { name: name.clone(), percent, on_change: set_volume }
             div { class: "gate-labels secondary",
                 span { "0%" }
                 span { "{max}%" }
@@ -484,6 +428,116 @@ pub fn MemberVolumeMenu(
                     disabled: percent == 100,
                     onclick: move |_| set_volume.call(100),
                     "Reset to 100%"
+                }
+            }
+        }
+    }
+}
+
+fn use_member_volume(
+    scope: String,
+    user_id: i64,
+    voice: Signal<Option<std::rc::Rc<voice_engine::Voice>>>,
+) -> (u16, EventHandler<u16>) {
+    let mut preferences = use_context::<Signal<crate::prefs::Preferences>>();
+    let max = crate::prefs::max_member_volume();
+    let percent = preferences.read().member_volume(&scope, user_id);
+
+    let set_volume = use_callback(move |percent: u16| {
+        let percent = percent.min(max);
+        if preferences.peek().member_volume(&scope, user_id) == percent {
+            return;
+        }
+        let mut current = preferences.write();
+        current.set_member_volume(&scope, user_id, percent);
+        current.save();
+        drop(current);
+
+        if let Some(joined) = voice.peek().clone() {
+            spawn(async move {
+                joined
+                    .set_member_volume(user_id, f32::from(percent) / 100.0)
+                    .await;
+            });
+        }
+    });
+
+    (percent, set_volume)
+}
+
+#[component]
+fn CardVolume(
+    user_id: i64,
+    name: String,
+    scope: String,
+    voice: Signal<Option<std::rc::Rc<voice_engine::Voice>>>,
+) -> Element {
+    let (percent, set_volume) = use_member_volume(scope, user_id, voice);
+    let mut resume_volume = use_signal(|| 100);
+    rsx! {
+        div { class: "card-volume",
+            button {
+                class: "icon-button card-volume-mute",
+                r#type: "button",
+                aria_label: "Mute {name} for me",
+                aria_pressed: percent == 0,
+                title: if percent == 0 { "Restore listening volume" } else { "Mute for me" },
+                onclick: move |_| {
+                    if percent == 0 {
+                        set_volume.call(resume_volume());
+                    } else {
+                        resume_volume.set(percent);
+                        set_volume.call(0);
+                    }
+                },
+                Svg { icon: if percent == 0 { Icon::SpeakerOff } else { Icon::Speaker }, size: 16 }
+            }
+            MemberVolumeSlider { name: name.clone(), percent, on_change: set_volume }
+            span { class: "card-volume-percent", "{percent}%" }
+        }
+    }
+}
+
+#[component]
+fn MemberVolumeSlider(name: String, percent: u16, on_change: EventHandler<u16>) -> Element {
+    use dioxus::html::input_data::MouseButton;
+
+    const STEP: u16 = 10;
+    let max = crate::prefs::max_member_volume();
+    let selected = (percent + STEP / 2) / STEP * STEP;
+
+    rsx! {
+        div {
+            class: "gate-slider",
+            role: "slider",
+            tabindex: "0",
+            aria_label: "Volume for {name}",
+            aria_valuemin: "0",
+            aria_valuemax: "{max}",
+            aria_valuenow: "{percent}",
+            aria_valuetext: "{percent} percent",
+            onkeydown: move |event| {
+                let value = match event.key() {
+                    Key::ArrowLeft | Key::ArrowDown => percent.saturating_sub(STEP),
+                    Key::ArrowRight | Key::ArrowUp => percent + STEP,
+                    Key::Home => 0,
+                    Key::End => max,
+                    _ => return,
+                };
+                event.prevent_default();
+                on_change.call(value);
+            },
+            for step in (0..=max).step_by(usize::from(STEP)) {
+                span {
+                    key: "{step}",
+                    class: if step == selected { "gate-step selected" } else { "gate-step" },
+                    "data-level": step > 0 && step <= percent,
+                    onclick: move |_| on_change.call(step),
+                    onmousemove: move |event| {
+                        if event.held_buttons().contains(MouseButton::Primary) {
+                            on_change.call(step);
+                        }
+                    },
                 }
             }
         }

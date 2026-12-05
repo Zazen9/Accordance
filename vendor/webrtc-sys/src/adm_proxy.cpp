@@ -16,6 +16,9 @@
 
 #include "livekit/adm_proxy.h"
 
+#include <atomic>
+#include "webrtc-sys/src/audio_device_controller.rs.h"
+
 #include "api/audio/audio_device.h"
 #include "api/audio/create_audio_device_module.h"
 #include "api/make_ref_counted.h"
@@ -29,6 +32,100 @@
 #endif
 
 namespace livekit_ffi {
+
+// Wrap only the platform ADM. The synthetic ADM keeps its original callback;
+// changing devices cannot make two callbacks share the DSP state.
+class ProcessedAudioTransport final : public webrtc::AudioTransport {
+ public:
+  explicit ProcessedAudioTransport(rust::Box<PlayoutProcessor> processor)
+      : processor_(std::move(processor)) {}
+
+  void SetTarget(webrtc::AudioTransport* target) {
+    target_.store(target, std::memory_order_release);
+  }
+
+  int32_t RecordedDataIsAvailable(const void* data, size_t frames, size_t bytes,
+                                  size_t channels, uint32_t rate, uint32_t delay,
+                                  int32_t drift, uint32_t level, bool key,
+                                  uint32_t& new_level) override {
+    auto* target = target_.load(std::memory_order_acquire);
+    if (!target) {
+      new_level = level;
+      return -1;
+    }
+    return target->RecordedDataIsAvailable(data, frames, bytes, channels, rate,
+                                           delay, drift, level, key, new_level);
+  }
+
+  int32_t RecordedDataIsAvailable(
+      const void* data, size_t frames, size_t bytes, size_t channels,
+      uint32_t rate, uint32_t delay, int32_t drift, uint32_t level, bool key,
+      uint32_t& new_level, std::optional<int64_t> timestamp) override {
+    auto* target = target_.load(std::memory_order_acquire);
+    if (!target) {
+      new_level = level;
+      return -1;
+    }
+    return target->RecordedDataIsAvailable(data, frames, bytes, channels, rate,
+                                           delay, drift, level, key, new_level,
+                                           timestamp);
+  }
+
+  int32_t NeedMorePlayData(size_t frames, size_t bytes, size_t channels,
+                           uint32_t rate, void* data, size_t& written,
+                           int64_t* elapsed, int64_t* ntp) override {
+    auto* target = target_.load(std::memory_order_acquire);
+    if (!target) {
+      written = 0;
+      return -1;
+    }
+    auto result = target->NeedMorePlayData(frames, bytes, channels, rate, data,
+                                          written, elapsed, ntp);
+    if (result == 0 && written >= frames && channels > 0 && channels <= 2 &&
+        (bytes == sizeof(int16_t) || bytes == sizeof(int16_t) * channels)) {
+      Process(data, frames, channels, rate);
+    }
+    return result;
+  }
+
+  void PullRenderData(int bits, int rate, size_t channels, size_t frames,
+                      void* data, int64_t* elapsed, int64_t* ntp) override {
+    auto* target = target_.load(std::memory_order_acquire);
+    if (!target) {
+      return;
+    }
+    target->PullRenderData(bits, rate, channels, frames, data, elapsed, ntp);
+    if (bits == 16 && rate > 0 && channels > 0 && channels <= 2) {
+      Process(data, frames, channels, static_cast<uint32_t>(rate));
+    }
+  }
+
+ private:
+  void Process(void* data, size_t frames, size_t channels, uint32_t rate) {
+    if (data && frames && frames <= 8192 && rate &&
+        !processing_.test_and_set(std::memory_order_acquire)) {
+      processor_->process(
+          rate, channels,
+          rust::Slice<int16_t>(static_cast<int16_t*>(data), frames * channels));
+      processing_.clear(std::memory_order_release);
+    }
+  }
+
+  std::atomic<webrtc::AudioTransport*> target_{nullptr};
+  std::atomic_flag processing_ = ATOMIC_FLAG_INIT;
+  rust::Box<PlayoutProcessor> processor_;
+};
+
+bool AdmProxy::set_playout_processor(rust::Box<PlayoutProcessor> processor) {
+  return RunOnWorker([this, &processor] {
+    if (platform_adm_ || processed_transport_) {
+      return false;
+    }
+    processed_transport_ =
+        std::make_unique<ProcessedAudioTransport>(std::move(processor));
+    return true;
+  });
+}
 
 AdmProxy::AdmProxy(const webrtc::Environment& env, webrtc::Thread* worker_thread)
     : env_(env),
@@ -137,7 +234,11 @@ bool AdmProxy::EnsurePlatformAdmCreated() {
   // WebRTC registered its audio transport before the ADM existed,
   // pass it along so recorded audio actually reaches the pipeline
   if (audio_transport_) {
-    platform_adm_->RegisterAudioCallback(audio_transport_);
+    if (processed_transport_) {
+      processed_transport_->SetTarget(audio_transport_);
+    }
+    platform_adm_->RegisterAudioCallback(
+        processed_transport_ ? processed_transport_.get() : audio_transport_);
   }
 
   // Re-apply any device selection made before the ADM existed
@@ -344,7 +445,11 @@ int32_t AdmProxy::RegisterAudioCallback(webrtc::AudioTransport* transport) {
       synthetic_adm_->RegisterAudioCallback(transport);
     }
     if (platform_adm_) {
-      platform_adm_->RegisterAudioCallback(transport);
+      if (processed_transport_) {
+        processed_transport_->SetTarget(transport);
+      }
+      platform_adm_->RegisterAudioCallback(
+          transport && processed_transport_ ? processed_transport_.get() : transport);
     }
     return 0;
   });

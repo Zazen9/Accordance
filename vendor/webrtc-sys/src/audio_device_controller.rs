@@ -18,6 +18,11 @@ use crate::impl_thread_safety;
 
 #[cxx::bridge(namespace = "livekit_ffi")]
 pub mod ffi {
+    extern "Rust" {
+        type PlayoutProcessor;
+        fn process(self: &mut PlayoutProcessor, rate: u32, channels: usize, samples: &mut [i16]);
+    }
+
     unsafe extern "C++" {
         include!("livekit/audio_device_controller.h");
         include!("livekit/peer_connection_factory.h");
@@ -59,6 +64,10 @@ pub mod ffi {
         fn set_adm_recording_enabled(self: &AudioDeviceController, enabled: bool);
         fn adm_recording_enabled(self: &AudioDeviceController) -> bool;
 
+        fn set_playout_processor(
+            self: &AudioDeviceController,
+            processor: Box<PlayoutProcessor>,
+        ) -> bool;
         fn set_adm_playout_enabled(self: &AudioDeviceController, enabled: bool);
         fn adm_playout_enabled(self: &AudioDeviceController) -> bool;
 
@@ -66,6 +75,20 @@ pub mod ffi {
         fn release_platform_adm(self: &AudioDeviceController);
         fn platform_adm_ref_count(self: &AudioDeviceController) -> i32;
         fn is_platform_adm_active(self: &AudioDeviceController) -> bool;
+    }
+}
+
+pub type PlayoutCallback = dyn FnMut(u32, usize, &mut [i16]) + Send;
+
+pub struct PlayoutProcessor(Box<PlayoutCallback>);
+
+impl PlayoutProcessor {
+    pub fn new(callback: impl FnMut(u32, usize, &mut [i16]) + Send + 'static) -> Self {
+        Self(Box::new(callback))
+    }
+
+    fn process(&mut self, rate: u32, channels: usize, samples: &mut [i16]) {
+        (self.0)(rate, channels, samples);
     }
 }
 
@@ -92,7 +115,10 @@ mod tests {
         if recording_count > 0 {
             let _ = audio.recording_device_name(0);
             let guid = audio.recording_device_guid(0);
-            assert!(!guid.is_empty(), "recording device guid should not be empty");
+            assert!(
+                !guid.is_empty(),
+                "recording device guid should not be empty"
+            );
             let _ = audio.set_recording_device_by_guid(guid);
         }
 

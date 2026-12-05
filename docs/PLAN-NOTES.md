@@ -325,6 +325,11 @@ Use comparable runs before accepting performance claims.
   historical Unraid hang remains unconfirmed.
 - Firefox needs a numeric LAN candidate (hostname-only and loopback timed
   out). Firefox `AudioContext` cleanup fixed.
+- 2026-12-04, uncommitted: the server resolves `webRtc.announcedAddress` on
+  each new transport and sends a numeric copy of each named candidate, ranked
+  just below it (`add_resolved_candidates`, 2 s timeout, name alone if it
+  fails), since Firefox drops named candidates. Unit test passes; not yet
+  tried from Firefox.
 - Native: named ICE candidates are resolved before libwebrtc gets the SDP
   (fixed `localhost` announcement). Failed joins clean up and retry.
 - Unraid: HTTPS and TCP 40000 answered; UDP probe inconclusive. Joins
@@ -639,3 +644,63 @@ review in [archive](archive/2026-12-02-suggestions.md).
   `docker compose -f docker/compose.yaml config --quiet` passed, and a tar/gzip
   archive round-tripped disposable Appdata and Storage files. Docker daemon
   access was denied in this environment, so no live container recovery ran.
+
+## Desktop playback dynamics and voice soundboard
+
+- Desktop Audio settings enable compression and downward expansion on the
+  next voice join. The processor runs on the platform ADM speaker output
+  after the WebRTC mix. It can reduce loud output but cannot undo clipping
+  earlier in that mix.
+- The voice soundboard ships with Chime, Drumroll and Fanfare. The server
+  sends clip IDs only to the current room and checks speaking permissions,
+  moderation mute and a two-second room cooldown. Playback is local to each
+  client and respects deafen.
+- `cargo test --locked -p voice-engine --lib playout::tests` passed both DSP
+  tests. `cargo test --locked -p server soundboard_requires_a_member` passed
+  the membership, moderation mute and cooldown test.
+- `cargo check --locked -p app --no-default-features --features native` and
+  `cargo check --locked -p app --no-default-features --features web --target wasm32-unknown-unknown`
+  passed. Windows and live mixed desktop/browser calls are pending.
+
+## Sign-in redirects
+
+- Desktop sign-in disables redirects in the HTTP client. Browser sign-in
+  uses Fetch manual mode and rejects an opaque redirect so it can show the
+  same final-address message. Neither path reads redirect response bodies.
+- Server addresses are parsed and normalized before the local-network HTTP
+  check. Credentials, query strings, fragments and backslashes are rejected.
+- The accordance-api unit tests cover redirect status handling and ambiguous
+  addresses. Loopback TCP is blocked by the sandbox, so a live redirect
+  check with a disposable account remains on the release checklist.
+
+## Member sidebar and presence dialog
+
+- The member sidebar remains visible from 720 px up. Between 720 and 960 px,
+  both sidebars narrow to make room for the center pane. Smaller windows use
+  the Server members drawer.
+- The status button opens the shared modal above the workspace. It shows the
+  selected status and reports when the connected server needs an update.
+- `cargo check --locked -p app --no-default-features --features native` and
+  `cargo check --locked -p app --no-default-features --features web --target wasm32-unknown-unknown`
+  passed. Live AppImage verification is pending.
+
+## Activity in the browser
+
+- The web status dialog explains that game and Spotify activity comes from
+  a signed-in desktop client. It also shows the current shared activity.
+- Linux detection checks Spotify's MPRIS instances and Steam's configured
+  libraries, including libraries outside the default install location.
+- Native and WASM app build checks passed. The sandbox denied access to the
+  live session bus, and desktop-to-browser activity verification is on the
+  release checklist.
+
+## Voice card volume and Steam label
+
+- Other members' voice cards show a local 0–150% gain slider and a mute
+  toggle. The right-click menu uses the same saved gain. Browser gain runs
+  through Web Audio, ahead of the optional playback dynamics.
+- Dynamic status shows the game title with the Steam launcher icon for
+  detected Steam games. Other titles are shown without the Steam icon.
+- Native and WASM app checks passed, the server game-priority regression
+  passed, and the Node worklet check verified the gain graph with and
+  without playback dynamics. Live audio and appearance checks are pending.

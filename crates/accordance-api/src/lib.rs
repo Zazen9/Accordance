@@ -36,17 +36,28 @@ impl ServerUrl {
             return Err("enter the server address with http:// or https://".into());
         }
 
-        let url = Self {
-            http: address.to_owned(),
-        };
-
-        // every hop is encrypted (docs/PLAN.md, "Network and privacy"): unencrypted HTTP only to the
-        // user's own machine or network
-        if url.unencrypted() && !is_local_host(url.host()) {
-            return Err("servers on the internet need https://".into());
+        if address.contains('\\') {
+            return Err("enter a valid server address".into());
         }
 
-        Ok(url)
+        let parsed = url::Url::parse(address).map_err(|_| "enter a valid server address")?;
+        let host = parsed.host_str().ok_or("enter a valid server address")?;
+        if parsed.scheme() == "http" && !is_local_host(host.trim_matches(['[', ']'])) {
+            return Err("servers on the internet need https://".into());
+        }
+        if !parsed.username().is_empty()
+            || parsed.password().is_some()
+            || parsed.query().is_some()
+            || parsed.fragment().is_some()
+        {
+            return Err(
+                "enter the server address without credentials, a query, or a fragment".into(),
+            );
+        }
+
+        Ok(Self {
+            http: parsed.as_str().trim_end_matches('/').to_owned(),
+        })
     }
 
     /// `http://`: allowed on a local network, where the app shows a warning
@@ -54,20 +65,7 @@ impl ServerUrl {
         self.http.starts_with("http://")
     }
 
-    /// the host name or address, without port, user information or brackets
-    fn host(&self) -> &str {
-        let rest = self.http.split("://").nth(1).unwrap_or_default();
-        let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-        let authority = authority.rsplit('@').next().unwrap_or_default();
-
-        if let Some(bracketed) = authority.strip_prefix('[') {
-            return bracketed.split(']').next().unwrap_or_default();
-        }
-
-        authority.split(':').next().unwrap_or_default()
-    }
-
-    /// the address as entered, without a trailing `/`, for saving and parsing again
+    /// the parsed server address without a trailing `/`, for saving and parsing again
     pub fn as_str(&self) -> &str {
         &self.http
     }
@@ -653,6 +651,15 @@ impl Session {
         self.client.subscribe("voice.onUpdateState", NO_INPUT)
     }
 
+    pub async fn play_soundboard(&self, clip: SoundboardClip) -> Result<(), Error> {
+        self.mutation_without_output("voice.playSoundboard", Some(json!({ "clip": clip })))
+            .await
+    }
+
+    pub fn on_voice_soundboard(&self) -> Result<Subscription, Error> {
+        self.client.subscribe("voice.onSoundboard", NO_INPUT)
+    }
+
     /// makes `user_id` the Commander of the call in `channel_id`, replacing any other, or
     /// clears the role with `None` (`SET_COMMANDER`)
     pub async fn set_voice_commander(
@@ -748,6 +755,24 @@ mod tests {
         }
         let hosted = ServerUrl::parse("https://chat.example.com").unwrap();
         assert!(!hosted.unencrypted());
+    }
+
+    #[test]
+    fn rejects_ambiguous_or_credential_bearing_server_addresses() {
+        for address in [
+            r"http://example.com\@localhost",
+            "https://user:password@localhost",
+            "https://localhost?x=1",
+            "https://localhost#part",
+            "https://localhost:bad",
+        ] {
+            assert!(ServerUrl::parse(address).is_err(), "{address}");
+        }
+        let address = ServerUrl::parse(" https://Chat.Example.com:443/prefix/ ").unwrap();
+        assert_eq!(
+            address.http("/login"),
+            "https://chat.example.com/prefix/login"
+        );
     }
 
     #[test]

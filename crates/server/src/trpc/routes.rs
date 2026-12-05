@@ -441,7 +441,7 @@ pub async fn call(
             | ("mutation", "voice.setConsumerQuality")
             | ("mutation", "voice.sendReaction")
             | ("mutation", "voice.moveUser")
-            | ("mutation", "voice.setCommander")
+            | ("mutation", "voice.setCommander" | "voice.playSoundboard")
             | ("mutation", "users.update")
             | ("mutation", "users.updatePassword")
             | ("mutation", "users.changeAvatar")
@@ -530,6 +530,7 @@ pub async fn call(
                 .filter(|_| own_mode == "dynamic")
                 .map(|activity| crate::state::Activity {
                     game: activity.game.and_then(clean),
+                    game_on_steam: activity.game_on_steam,
                     music: activity.music.and_then(clean),
                 }),
         );
@@ -676,6 +677,9 @@ pub async fn call(
         }
         "voice.sendReaction" => nothing(super::voice::send_reaction(session, parse(input)?).await),
         "voice.moveUser" => nothing(super::voice::move_user(session, parse(input)?).await),
+        "voice.playSoundboard" => {
+            nothing(super::voice::play_soundboard(session, parse(input)?).await)
+        }
         "voice.setCommander" => nothing(super::voice::set_commander(session, parse(input)?).await),
         "users.update" => nothing(super::profile::update(session, parse(input)?).await),
         "users.updatePassword" => {
@@ -790,6 +794,7 @@ pub fn subscribe(
     _input: Option<Value>,
 ) -> Result<BoxStream<'static, Value>> {
     let room_topic = match path {
+        "voice.onSoundboard" => Some(events::VOICE_SOUNDBOARD),
         "voice.onNewProducer" => Some(events::VOICE_NEW_PRODUCER),
         "voice.onProducerClosed" => Some(events::VOICE_PRODUCER_CLOSED),
         _ => None,
@@ -857,7 +862,9 @@ fn topic_stream(
                 | events::CHANNEL_READ_STATES_UPDATE
                 | events::THREAD_FOLLOW_UPDATE
                 | events::DM_CONVERSATION_UPDATE => payload["channelId"].as_i64(),
-                events::VOICE_NEW_PRODUCER | events::VOICE_PRODUCER_CLOSED => {
+                events::VOICE_NEW_PRODUCER
+                | events::VOICE_PRODUCER_CLOSED
+                | events::VOICE_SOUNDBOARD => {
                     let channel = event.channel?;
                     if session.voice_channel() != Some(channel) {
                         return None;

@@ -4,6 +4,7 @@
 use crate::{
     icons::{Icon, Svg},
     prefs::{ChatFont, ChatTextSize, Preferences, Theme},
+    server::SettingPicker,
 };
 use dioxus::prelude::*;
 
@@ -72,37 +73,33 @@ pub fn AppearancePage() -> Element {
                 "Reset theme"
             }
             div { class: "chat-appearance",
-                label { class: "field",
-                    "Chat font"
-                    select {
-                        value: font.name(),
-                        onchange: move |event| {
-                            if let Some(font) = ChatFont::ALL.into_iter().find(|font| font.name() == event.value()) {
-                                let mut current = preferences.write();
-                                current.chat_font = font;
-                                current.save();
-                            }
-                        },
-                        for choice in ChatFont::ALL {
-                            option { value: choice.name(), selected: font == choice, "{choice.name()}" }
+                SettingPicker {
+                    label: "Chat font",
+                    current: font.name().to_owned(),
+                    choices: ChatFont::ALL.into_iter().map(|choice| {
+                        (choice.name().to_owned(), choice.name().to_owned())
+                    }).collect::<Vec<_>>(),
+                    on_change: move |name: String| {
+                        if let Some(font) = ChatFont::ALL.into_iter().find(|font| font.name() == name) {
+                            let mut current = preferences.write();
+                            current.chat_font = font;
+                            current.save();
                         }
-                    }
+                    },
                 }
-                label { class: "field",
-                    "Chat text size"
-                    select {
-                        value: size.name(),
-                        onchange: move |event| {
-                            if let Some(size) = ChatTextSize::ALL.into_iter().find(|size| size.name() == event.value()) {
-                                let mut current = preferences.write();
-                                current.chat_text_size = size;
-                                current.save();
-                            }
-                        },
-                        for choice in ChatTextSize::ALL {
-                            option { value: choice.name(), selected: size == choice, "{choice.name()}" }
+                SettingPicker {
+                    label: "Chat text size",
+                    current: size.name().to_owned(),
+                    choices: ChatTextSize::ALL.into_iter().map(|choice| {
+                        (choice.name().to_owned(), choice.name().to_owned())
+                    }).collect::<Vec<_>>(),
+                    on_change: move |name: String| {
+                        if let Some(size) = ChatTextSize::ALL.into_iter().find(|size| size.name() == name) {
+                            let mut current = preferences.write();
+                            current.chat_text_size = size;
+                            current.save();
                         }
-                    }
+                    },
                 }
             }
             div { class: "live-preview",

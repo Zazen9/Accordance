@@ -8,14 +8,21 @@ pub async fn detect() -> MemberActivity {
             .await
             .ok()
             .flatten();
-        if game.is_some() {
-            return MemberActivity { game, music: None };
+        if let Some((game, game_on_steam)) = game {
+            return MemberActivity {
+                game: Some(game),
+                game_on_steam,
+                music: None,
+            };
         }
         let music = tokio::time::timeout(std::time::Duration::from_secs(2), linux::spotify())
             .await
             .ok()
             .flatten();
-        MemberActivity { game, music }
+        MemberActivity {
+            music,
+            ..MemberActivity::default()
+        }
     }
     #[cfg(windows)]
     {
@@ -29,14 +36,53 @@ pub async fn detect() -> MemberActivity {
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use std::{fs, io::Read, os::unix::fs::MetadataExt, path::Path};
+    use std::{
+        fs,
+        io::Read,
+        os::unix::fs::MetadataExt,
+        path::{Path, PathBuf},
+    };
 
     pub(super) async fn spotify() -> Option<String> {
-        use zbus::zvariant::OwnedValue;
         let bus = zbus::Connection::session().await.ok()?;
+        let names = zbus::fdo::DBusProxy::new(&bus)
+            .await
+            .ok()?
+            .list_names()
+            .await
+            .ok()?;
+        let mut players: Vec<_> = names
+            .iter()
+            .map(|name| name.as_str())
+            .filter(|name| spotify_service(name))
+            .collect();
+        players.sort_unstable();
+        for service in players {
+            if let Some(track) = spotify_track(&bus, service).await {
+                return Some(track);
+            }
+        }
+        None
+    }
+
+    fn spotify_service(name: &str) -> bool {
+        name.strip_prefix("org.mpris.MediaPlayer2.spotify")
+            .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with('.'))
+    }
+
+    #[test]
+    fn accepts_spotify_player_instances_only() {
+        assert!(spotify_service("org.mpris.MediaPlayer2.spotify"));
+        assert!(spotify_service("org.mpris.MediaPlayer2.spotify.instance42"));
+        assert!(!spotify_service("org.mpris.MediaPlayer2.spotifyd"));
+        assert!(!spotify_service("org.mpris.MediaPlayer2.chromium"));
+    }
+
+    async fn spotify_track(bus: &zbus::Connection, service: &str) -> Option<String> {
+        use zbus::zvariant::OwnedValue;
         let player = zbus::Proxy::new(
-            &bus,
-            "org.mpris.MediaPlayer2.spotify",
+            bus,
+            service,
             "/org/mpris/MediaPlayer2",
             "org.mpris.MediaPlayer2.Player",
         )
@@ -56,20 +102,36 @@ mod linux {
             .await
             .ok()?;
         let title = String::try_from(metadata.remove("xesam:title")?).ok()?;
+        let title = title.trim();
+        if title.is_empty() {
+            return None;
+        }
         let artists = metadata
             .remove("xesam:artist")
             .and_then(|artists| Vec::<String>::try_from(artists).ok())
             .unwrap_or_default();
         Some(if artists.is_empty() {
-            title
+            title.to_owned()
         } else {
             format!("{title} · {}", artists.join(", "))
         })
     }
 
-    pub(super) fn game() -> Option<String> {
+    pub(super) fn game() -> Option<(String, bool)> {
         let uid = fs::metadata("/proc/self").ok()?.uid();
         let mut known_game = None;
+        let steam_libraries: Vec<_> = dirs::home_dir()
+            .into_iter()
+            .flat_map(|home| {
+                [
+                    home.join(".steam/steam/steamapps"),
+                    home.join(".local/share/Steam/steamapps"),
+                    home.join(".var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps"),
+                ]
+            })
+            .filter(|path| path.is_dir())
+            .flat_map(super::steam_libraries)
+            .collect();
         for process in fs::read_dir("/proc").ok()?.flatten().take(4096) {
             if !process
                 .file_name()
@@ -86,8 +148,8 @@ mod linux {
             {
                 continue;
             }
-            if let Some(name) = steam_game(&path) {
-                return Some(name);
+            if let Some(name) = steam_game(&path, &steam_libraries) {
+                return Some((name, true));
             }
             if known_game.is_none() {
                 known_game = fs::read_link(path.join("exe"))
@@ -95,10 +157,10 @@ mod linux {
                     .and_then(|exe| super::known_game(exe.file_name()?.to_str()?));
             }
         }
-        known_game
+        known_game.map(|name| (name, false))
     }
 
-    fn steam_game(process: &Path) -> Option<String> {
+    fn steam_game(process: &Path, steam_libraries: &[PathBuf]) -> Option<String> {
         let mut env = Vec::new();
         fs::File::open(process.join("environ"))
             .ok()?
@@ -114,18 +176,12 @@ mod linux {
             .filter(|&id| id != 0)?;
         let cwd = fs::read_link(process.join("cwd")).ok();
         let exe = fs::read_link(process.join("exe")).ok();
-        let home = dirs::home_dir()?;
-        let default_libraries = [
-            home.join(".steam/steam/steamapps"),
-            home.join(".local/share/Steam/steamapps"),
-            home.join(".var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps"),
-        ];
         for library in cwd
             .iter()
             .chain(exe.iter())
             .flat_map(|path| path.ancestors())
             .filter(|path| path.file_name().is_some_and(|name| name == "steamapps"))
-            .chain(default_libraries.iter().map(std::path::PathBuf::as_path))
+            .chain(steam_libraries.iter().map(PathBuf::as_path))
         {
             if let Some(name) = super::steam_name(library, app_id) {
                 return Some(name);
@@ -133,6 +189,41 @@ mod linux {
         }
         None
     }
+}
+
+#[cfg(any(target_os = "linux", windows))]
+fn steam_libraries(steamapps: std::path::PathBuf) -> impl Iterator<Item = std::path::PathBuf> {
+    let folders = std::fs::read_to_string(steamapps.join("libraryfolders.vdf")).unwrap_or_default();
+    std::iter::once(steamapps).chain(parse_steam_libraries(&folders).collect::<Vec<_>>())
+}
+
+#[cfg(any(target_os = "linux", windows))]
+fn parse_steam_libraries(folders: &str) -> impl Iterator<Item = std::path::PathBuf> + '_ {
+    folders.lines().filter_map(|line| {
+        let path = line
+            .trim()
+            .strip_prefix("\"path\"")?
+            .trim()
+            .strip_prefix('"')?
+            .strip_suffix('"')?;
+        Some(std::path::PathBuf::from(path.replace(r"\\", r"\")).join("steamapps"))
+    })
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn reads_secondary_steam_libraries() {
+    let folders = r#" "path" "/mnt/Games/Steam Library"
+       "label" "Games"
+       "path" "/home/player/External Steam" "#;
+    let paths: Vec<_> = parse_steam_libraries(folders).collect();
+    assert_eq!(
+        paths,
+        [
+            std::path::PathBuf::from("/mnt/Games/Steam Library/steamapps"),
+            std::path::PathBuf::from("/home/player/External Steam/steamapps"),
+        ]
+    );
 }
 
 #[cfg(any(target_os = "linux", windows))]
@@ -168,7 +259,7 @@ fn known_game(executable: &str) -> Option<String> {
 #[cfg(windows)]
 mod windows_activity {
     use super::{MemberActivity, steam_name};
-    use std::{fs, path::PathBuf};
+    use std::path::PathBuf;
     use windows::{
         Media::Control::{
             GlobalSystemMediaTransportControlsSessionManager as Manager,
@@ -189,9 +280,15 @@ mod windows_activity {
     };
 
     pub(super) fn detect() -> MemberActivity {
-        let game = steam_game().or_else(running_game);
-        if game.is_some() {
-            return MemberActivity { game, music: None };
+        let game = steam_game()
+            .map(|name| (name, true))
+            .or_else(|| running_game().map(|name| (name, false)));
+        if let Some((game, game_on_steam)) = game {
+            return MemberActivity {
+                game: Some(game),
+                game_on_steam,
+                music: None,
+            };
         }
         // This worker owns its WinRT apartment for the lifetime of the media objects.
         let music = if unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.is_ok() {
@@ -201,7 +298,10 @@ mod windows_activity {
         } else {
             None
         };
-        MemberActivity { game, music }
+        MemberActivity {
+            music,
+            ..MemberActivity::default()
+        }
     }
 
     fn running_game() -> Option<String> {
@@ -301,20 +401,6 @@ mod windows_activity {
         .ok()?;
         let length = path.iter().position(|&ch| ch == 0)?;
         let steamapps = PathBuf::from(String::from_utf16(&path[..length]).ok()?).join("steamapps");
-        steam_name(&steamapps, app_id).or_else(|| {
-            let libraries = fs::read_to_string(steamapps.join("libraryfolders.vdf")).ok()?;
-            libraries
-                .lines()
-                .filter_map(|line| {
-                    let path = line
-                        .trim()
-                        .strip_prefix("\"path\"")?
-                        .trim()
-                        .strip_prefix('"')?
-                        .strip_suffix('"')?;
-                    Some(PathBuf::from(path.replace("\\\\", "\\")).join("steamapps"))
-                })
-                .find_map(|library| steam_name(&library, app_id))
-        })
+        super::steam_libraries(steamapps).find_map(|library| steam_name(&library, app_id))
     }
 }

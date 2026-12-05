@@ -8,6 +8,9 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
+#[cfg(not(target_arch = "wasm32"))]
+mod playout;
+mod soundboard;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::{Voice, audio_devices, screen_sources, video_devices};
@@ -38,12 +41,8 @@ mod web;
 #[cfg(target_arch = "wasm32")]
 pub use web::{Voice, audio_devices, microphone_controls};
 
-/// the loudest a member's voice can be set, as a gain (1 unchanged). libwebrtc's playout
-/// gain goes to 10; a browser's audio element stops at 1, so the web can only turn down
-#[cfg(not(target_arch = "wasm32"))]
-pub const MAX_MEMBER_VOLUME: f32 = 2.0;
-#[cfg(target_arch = "wasm32")]
-pub const MAX_MEMBER_VOLUME: f32 = 1.0;
+/// The maximum local gain for a member's voice (1.0 leaves it unchanged).
+pub const MAX_MEMBER_VOLUME: f32 = 1.5;
 
 /// the gain on every other voice while the channel's Commander speaks (about -10 dB):
 /// low enough that orders carry, high enough that replies are still heard
@@ -180,7 +179,7 @@ impl MicrophoneSettings {
     }
 }
 
-/// Playback processing for received voice, after joining in the browser.
+/// Playback processing for received audio, applied when joining voice.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct PlaybackDynamics {

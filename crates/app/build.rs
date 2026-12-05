@@ -7,6 +7,14 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=assets/icons/accordance.ico");
     bundle_chat_fonts();
+    println!("cargo:rerun-if-changed=assets/icons/steam.png");
+    let icon = fs::read("assets/icons/steam.png").expect("read Steam icon");
+    let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
+    fs::write(
+        out.join("steam-icon.txt"),
+        format!("data:image/png;base64,{}", STANDARD.encode(icon)),
+    )
+    .expect("embed Steam icon");
     let version = stamp_version();
 
     // other systems, and building for Windows from them, go without

@@ -292,7 +292,9 @@ impl Preferences {
             .get(scope)
             .into_iter()
             .flatten()
-            .map(|(&user_id, &percent)| (user_id, f32::from(percent) / 100.0))
+            .map(|(&user_id, &percent)| {
+                (user_id, f32::from(percent.min(max_member_volume())) / 100.0)
+            })
             .collect()
     }
 

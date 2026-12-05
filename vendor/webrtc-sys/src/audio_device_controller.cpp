@@ -15,6 +15,7 @@
  */
 
 #include "livekit/audio_device_controller.h"
+#include "webrtc-sys/src/audio_device_controller.rs.h"
 
 #include <string>
 #include <utility>
@@ -248,6 +249,11 @@ void AudioDeviceController::set_adm_recording_enabled(bool enabled) const {
 
 bool AudioDeviceController::adm_recording_enabled() const {
   return adm_proxy_->recording_enabled();
+}
+
+bool AudioDeviceController::set_playout_processor(
+    rust::Box<PlayoutProcessor> processor) const {
+  return adm_proxy_->set_playout_processor(std::move(processor));
 }
 
 void AudioDeviceController::set_adm_playout_enabled(bool enabled) const {

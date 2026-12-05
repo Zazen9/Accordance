@@ -437,6 +437,7 @@ struct Inner {
     gate_power: Mutex<f32>,
     /// deafened: received audio is not played
     sound_muted: AtomicBool,
+    soundboard: Arc<crate::playout::SoundboardOutput>,
     /// whose screen share audio is not played
     muted_shares: Mutex<HashSet<i64>>,
     /// members' voice gains, 1 unchanged; absent is 1
@@ -517,6 +518,17 @@ impl Voice {
 
         factory.set_microphone_denoise(microphone.voice_isolation);
 
+        let soundboard = Arc::new(crate::playout::SoundboardOutput::default());
+        soundboard
+            .muted
+            .store(options.sound_muted, Ordering::Relaxed);
+        if options.output == AudioOutput::Speakers {
+            factory.set_playout_processor(crate::playout::processor(
+                options.playback_dynamics,
+                Arc::clone(&soundboard),
+            ));
+        }
+
         // the platform audio device module gives the microphone and speakers; with playout
         // off it falls back to a synthetic device that still decodes for the sinks, which
         // is what Silent relies on. the factory is dropped with the session, which ends it
@@ -562,6 +574,7 @@ impl Voice {
             &joined,
             &factory,
             uses_device_module,
+            soundboard,
         );
         let result = tokio::time::timeout(crate::SETUP_WAIT, set_up)
             .await
@@ -588,6 +601,7 @@ impl Voice {
         joined: &JoinedVoice,
         factory: &Arc<PeerConnectionFactory>,
         uses_device_module: bool,
+        soundboard: Arc<crate::playout::SoundboardOutput>,
     ) -> Result<Self> {
         let (recv_probe, send_probe) = probes().await?;
         let device = Device::load(&joined.router_rtp_capabilities, recv_probe, send_probe)?;
@@ -618,6 +632,7 @@ impl Voice {
             mic_level: Mutex::new(0.0),
             gate_power: Mutex::new(options.microphone.gate_power()),
             sound_muted: AtomicBool::new(options.sound_muted),
+            soundboard,
             muted_shares: Mutex::new(HashSet::new()),
             member_volumes: Mutex::new(options.member_volumes.clone()),
             ducked_for: Mutex::new(None),
@@ -1043,6 +1058,11 @@ impl Voice {
         .await
     }
 
+    pub fn play_soundboard(&self, clip: accordance_api::types::SoundboardClip) -> Result<()> {
+        self.inner.soundboard.play(clip);
+        Ok(())
+    }
+
     /// applies a mute and deafen change locally, then tells the server in one update.
     /// Deafening disables every received audio track, which libwebrtc plays at volume 0
     pub async fn set_state(&self, update: VoiceStateUpdate) -> Result<()> {
@@ -1052,6 +1072,7 @@ impl Voice {
 
         if let Some(muted) = update.sound_muted {
             self.inner.sound_muted.store(muted, Ordering::Relaxed);
+            self.inner.soundboard.muted.store(muted, Ordering::Relaxed);
 
             let receiving = self.inner.receiving.lock().await;
 

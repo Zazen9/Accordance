@@ -487,7 +487,7 @@ fn AudioPage(
             if cfg!(target_arch = "wasm32") {
                 p { class: "secondary", "Saved in this browser. Browser echo cancellation and playback settings apply the next time you join voice." }
             } else {
-                p { class: "secondary", "Saved on this device. Echo cancellation applies the next time you join voice; the others at once." }
+                p { class: "secondary", "Saved on this device. Echo cancellation and playback settings apply the next time you join voice." }
             }
             div { class: "settings-card",
                 h3 { class: "card-title", "Devices" }
@@ -571,31 +571,29 @@ fn AudioPage(
                     },
                 }
             }
-            if cfg!(target_arch = "wasm32") {
-                div { class: "settings-card switch-list",
-                    h3 { class: "card-title", "Voice playback" }
-                    Switch {
-                        label: "Compressor",
-                        help: "Tames loud peaks in incoming voices.",
-                        checked: preferences.read().playback_dynamics.compressor,
-                        supported: supported.noise_gate,
-                        on_change: move |checked| {
-                            let mut current = preferences.write();
-                            current.playback_dynamics.compressor = checked;
-                            current.save();
-                        },
-                    }
-                    Switch {
-                        label: "Expander",
-                        help: "Turns down quiet background sound in incoming voices.",
-                        checked: preferences.read().playback_dynamics.expander,
-                        supported: supported.noise_gate,
-                        on_change: move |checked| {
-                            let mut current = preferences.write();
-                            current.playback_dynamics.expander = checked;
-                            current.save();
-                        },
-                    }
+            div { class: "settings-card switch-list",
+                h3 { class: "card-title", "Voice playback" }
+                Switch {
+                    label: "Compressor",
+                    help: "Tames loud peaks in incoming voices.",
+                    checked: preferences.read().playback_dynamics.compressor,
+                    supported: !cfg!(target_arch = "wasm32") || supported.noise_gate,
+                    on_change: move |checked| {
+                        let mut current = preferences.write();
+                        current.playback_dynamics.compressor = checked;
+                        current.save();
+                    },
+                }
+                Switch {
+                    label: "Expander",
+                    help: "Turns down quiet background sound in incoming voices.",
+                    checked: preferences.read().playback_dynamics.expander,
+                    supported: !cfg!(target_arch = "wasm32") || supported.noise_gate,
+                    on_change: move |checked| {
+                        let mut current = preferences.write();
+                        current.playback_dynamics.expander = checked;
+                        current.save();
+                    },
                 }
             }
 

@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include <memory>
 #include <optional>
 #include <utility>
 #include <variant>
@@ -27,9 +28,13 @@
 #include "modules/audio_device/include/audio_device.h"
 #include "modules/audio_device/include/audio_device_defines.h"
 #include "rtc_base/thread.h"
+#include "rust/cxx.h"
 #include "rtc_base/thread_annotations.h"
 
 namespace livekit_ffi {
+
+struct PlayoutProcessor;
+class ProcessedAudioTransport;
 
 /// ADM Proxy that manages synthetic and platform audio modes.
 ///
@@ -93,6 +98,9 @@ class AdmProxy : public webrtc::AudioDeviceModule {
   explicit AdmProxy(const webrtc::Environment& env,
                     webrtc::Thread* worker_thread);
   ~AdmProxy() override;
+
+  // Only called before the platform ADM is acquired.
+  bool set_playout_processor(rust::Box<PlayoutProcessor> processor);
 
   // ===========================================================================
   // Platform ADM Lifecycle Management
@@ -298,6 +306,8 @@ class AdmProxy : public webrtc::AudioDeviceModule {
   // Audio transport callback (registered by WebRTC)
   webrtc::AudioTransport* audio_transport_ RTC_GUARDED_BY(worker_thread_) =
       nullptr;
+
+  std::unique_ptr<ProcessedAudioTransport> processed_transport_ RTC_GUARDED_BY(worker_thread_);
 
   // State tracking
   bool playing_ RTC_GUARDED_BY(worker_thread_) = false;

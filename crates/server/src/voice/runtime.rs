@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, Weak},
+    time::{Duration, Instant},
 };
 
 /// `StreamKind`
@@ -99,9 +100,25 @@ struct Room {
     quality_layers: HashMap<(i64, StreamKind), Value>,
     /// the member whose voice the others duck under; always one of `users`
     commander: Option<i64>,
+    last_soundboard: Option<Instant>,
 }
 
 impl Room {
+    fn allow_soundboard(&mut self, user_id: i64, now: Instant) -> bool {
+        if self
+            .last_soundboard
+            .is_some_and(|last| now.duration_since(last) < Duration::from_secs(2))
+            || !self
+                .users
+                .iter()
+                .any(|(id, voice)| *id == user_id && !voice.server_muted)
+        {
+            return false;
+        }
+        self.last_soundboard = Some(now);
+        true
+    }
+
     /// see [`VoiceRuntime::set_commander`]
     fn set_commander(&mut self, user_id: Option<i64>) -> Option<Option<i64>> {
         if let Some(id) = user_id
@@ -134,6 +151,94 @@ pub struct VoiceRuntime {
     max_bitrate: u64,
     pubsub: PubSub,
     room: Mutex<Room>,
+}
+
+/// how long a transport waits for the announced name to resolve before it is sent
+/// with the name alone
+const RESOLVE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Firefox ignores ICE candidates whose address is a DNS name, so a server announced by
+/// name (`webRtc.announcedAddress`) could not be reached from it at all; Chrome and the
+/// desktop client look the name up themselves. Each named candidate gains a copy per
+/// address the name resolves to now, ranked just below it, so the name still decides
+/// for the clients that resolve it and a changing home IP is followed on every join.
+/// A name that does not resolve in time is sent alone, as before
+async fn add_resolved_candidates(params: &mut Value) {
+    let Some(candidates) = params["iceCandidates"].as_array() else {
+        return;
+    };
+    let mut resolved: HashMap<String, Vec<std::net::IpAddr>> = HashMap::new();
+
+    for candidate in candidates {
+        let Some(name) = candidate["address"].as_str() else {
+            continue;
+        };
+
+        if name.parse::<std::net::IpAddr>().is_ok() || resolved.contains_key(name) {
+            continue;
+        }
+
+        let lookup = tokio::time::timeout(RESOLVE_TIMEOUT, tokio::net::lookup_host((name, 0)));
+        let ips = match lookup.await {
+            Ok(Ok(addresses)) => {
+                let mut ips: Vec<_> = addresses.map(|address| address.ip()).collect();
+                ips.dedup();
+                ips
+            }
+            Ok(Err(error)) => {
+                tracing::warn!("voice: could not resolve the announced address {name}: {error}");
+                Vec::new()
+            }
+            Err(_) => {
+                tracing::warn!("voice: resolving the announced address {name} timed out");
+                Vec::new()
+            }
+        };
+
+        resolved.insert(name.to_owned(), ips);
+    }
+
+    params["iceCandidates"] = Value::from(with_resolved_candidates(candidates, &resolved));
+}
+
+/// see [`add_resolved_candidates`]: each named candidate, then its numeric copies
+fn with_resolved_candidates(
+    candidates: &[Value],
+    resolved: &HashMap<String, Vec<std::net::IpAddr>>,
+) -> Vec<Value> {
+    let mut out = Vec::with_capacity(candidates.len());
+
+    for candidate in candidates {
+        out.push(candidate.clone());
+
+        let Some(ips) = candidate["address"]
+            .as_str()
+            .and_then(|name| resolved.get(name))
+        else {
+            continue;
+        };
+
+        for (index, ip) in ips.iter().enumerate() {
+            let mut copy = candidate.clone();
+            let ip = ip.to_string();
+
+            copy["foundation"] = Value::from(format!(
+                "{}resolved{index}",
+                candidate["foundation"].as_str().unwrap_or("")
+            ));
+            copy["priority"] = Value::from(
+                candidate["priority"]
+                    .as_u64()
+                    .unwrap_or(1)
+                    .saturating_sub(1),
+            );
+            copy["ip"] = Value::from(ip.as_str());
+            copy["address"] = Value::from(ip);
+            out.push(copy);
+        }
+    }
+
+    out
 }
 
 /// transport parameters as clients receive them (`TTransportParams`)
@@ -258,6 +363,13 @@ impl VoiceRuntime {
         }
 
         entry
+    }
+
+    pub fn allow_soundboard(&self, user_id: i64) -> bool {
+        self.room
+            .lock()
+            .unwrap()
+            .allow_soundboard(user_id, Instant::now())
     }
 
     /// the room's Commander, if any
@@ -403,7 +515,8 @@ impl VoiceRuntime {
         producing: bool,
     ) -> Result<Value, String> {
         let transport = self.create_transport().await?;
-        let params = transport_params(&transport, self.internal_address.as_deref());
+        let mut params = transport_params(&transport, self.internal_address.as_deref());
+        add_resolved_candidates(&mut params).await;
         let weak: Weak<Self> = Arc::downgrade(self);
         let transport_id = transport.id();
 
@@ -721,6 +834,49 @@ mod tests {
             users: users.iter().map(|&id| (id, UserState::default())).collect(),
             ..Room::default()
         }
+    }
+
+    #[test]
+    fn soundboard_requires_a_member_who_can_speak_and_limits_the_room() {
+        let mut room = room_of(&[1, 2, 3]);
+        let now = Instant::now();
+        room.users[2].1.server_muted = true;
+        assert!(!room.allow_soundboard(99, now));
+        assert!(!room.allow_soundboard(3, now));
+        assert!(room.allow_soundboard(1, now));
+        assert!(!room.allow_soundboard(2, now + Duration::from_secs(1)));
+        assert!(room.allow_soundboard(2, now + Duration::from_secs(2)));
+    }
+
+    #[test]
+    fn named_candidates_gain_numeric_copies_below_them() {
+        let named = json!({
+            "foundation": "udpcandidate",
+            "priority": 1076302079u64,
+            "ip": "chat.example.com",
+            "address": "chat.example.com",
+            "protocol": "udp",
+            "port": 40000,
+            "type": "host",
+        });
+        let numeric =
+            json!({ "foundation": "x", "priority": 5, "address": "10.0.0.2", "ip": "10.0.0.2" });
+        let resolved = HashMap::from([(
+            "chat.example.com".to_owned(),
+            vec!["203.0.113.7".parse().unwrap()],
+        )]);
+
+        let out = with_resolved_candidates(&[named.clone(), numeric.clone()], &resolved);
+
+        assert_eq!(out.len(), 3);
+        assert_eq!(out[0], named);
+        assert_eq!(out[1]["address"], "203.0.113.7");
+        assert_eq!(out[1]["ip"], "203.0.113.7");
+        assert_eq!(out[1]["port"], 40000);
+        assert_eq!(out[1]["protocol"], "udp");
+        assert_eq!(out[1]["priority"], 1076302078u64);
+        assert_eq!(out[1]["foundation"], "udpcandidateresolved0");
+        assert_eq!(out[2], numeric);
     }
 
     #[test]
