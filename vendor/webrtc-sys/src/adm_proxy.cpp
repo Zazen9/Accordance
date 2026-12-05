@@ -540,10 +540,13 @@ int32_t AdmProxy::SetPlayoutDevice(WindowsDeviceType device) {
 int32_t AdmProxy::SetRecordingDevice(uint16_t index) {
   return RunOnWorker([this, index] {
     RTC_DCHECK_RUN_ON(worker_thread_);
-    selected_recording_device_ = DeviceSelection(index);
     if (platform_adm_) {
-      return platform_adm_->SetRecordingDevice(index);
+      const auto result = platform_adm_->SetRecordingDevice(index);
+      if (result != 0) {
+        return result;
+      }
     }
+    selected_recording_device_ = DeviceSelection(index);
     return 0;
   });
 }
@@ -551,6 +554,15 @@ int32_t AdmProxy::SetRecordingDevice(uint16_t index) {
 int32_t AdmProxy::SetRecordingDevice(WindowsDeviceType device) {
   return RunOnWorker([this, device] {
     RTC_DCHECK_RUN_ON(worker_thread_);
+#if defined(_WIN32)
+    // WebRTC can initialize its voice engine after the application has selected
+    // an endpoint. Its default communications-device request is a fallback.
+    if (device == WindowsDeviceType::kDefaultCommunicationDevice &&
+        selected_recording_device_ &&
+        std::holds_alternative<uint16_t>(*selected_recording_device_)) {
+      return 0;
+    }
+#endif
     selected_recording_device_ = DeviceSelection(device);
     if (platform_adm_) {
       return platform_adm_->SetRecordingDevice(device);

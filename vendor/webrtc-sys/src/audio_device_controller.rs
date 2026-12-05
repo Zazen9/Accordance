@@ -18,6 +18,11 @@ use crate::impl_thread_safety;
 
 #[cxx::bridge(namespace = "livekit_ffi")]
 pub mod ffi {
+    pub struct RecordingDeviceInfo {
+        pub name: String,
+        pub guid: String,
+    }
+
     extern "Rust" {
         type PlayoutProcessor;
         fn process(self: &mut PlayoutProcessor, rate: u32, channels: usize, samples: &mut [i16]);
@@ -36,6 +41,7 @@ pub mod ffi {
         fn recording_devices(self: &AudioDeviceController) -> i16;
         fn playout_device_name(self: &AudioDeviceController, index: u16) -> String;
         fn recording_device_name(self: &AudioDeviceController, index: u16) -> String;
+        fn recording_device_info(self: &AudioDeviceController, index: u16) -> RecordingDeviceInfo;
         fn playout_device_guid(self: &AudioDeviceController, index: u16) -> String;
         fn recording_device_guid(self: &AudioDeviceController, index: u16) -> String;
 

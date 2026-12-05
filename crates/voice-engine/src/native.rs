@@ -129,13 +129,12 @@ pub async fn audio_devices() -> Result<AudioDevices> {
             }
         };
         let inputs = (0..factory.recording_devices().max(0) as u16)
-            .map(|index| {
-                let name = factory.recording_device_name(index);
-
-                AudioDevice {
-                    id: id(factory.recording_device_guid(index), &name),
+            .filter_map(|index| {
+                let (name, guid) = factory.recording_device_info(index);
+                (!name.is_empty()).then(|| AudioDevice {
+                    id: id(guid, &name),
                     name,
-                }
+                })
             })
             .collect();
         let outputs = (0..factory.playout_devices().max(0) as u16)
@@ -559,9 +558,16 @@ impl Voice {
 
         // chosen before recording and playout start, so the module opens these directly
         if uses_device_module {
-            if let Some(id) = &options.input_device
+            if options.input == AudioInput::Microphone
+                && let Some(id) = &options.input_device
                 && !factory.set_recording_device_by_guid(id)
             {
+                if cfg!(target_os = "windows") {
+                    return Err(Error::WebRtc(
+                        "Selected microphone not found or unavailable. Choose a device in Voice devices."
+                            .into(),
+                    ));
+                }
                 tracing::warn!(device = %id, "microphone not found, using the default");
             }
 

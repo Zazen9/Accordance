@@ -25,6 +25,7 @@
 namespace livekit_ffi {
 
 class RtcRuntime;
+struct RecordingDeviceInfo;
 
 class AudioDeviceController {
  public:
@@ -36,6 +37,7 @@ class AudioDeviceController {
   int16_t recording_devices() const;
   rust::String playout_device_name(uint16_t index) const;
   rust::String recording_device_name(uint16_t index) const;
+  RecordingDeviceInfo recording_device_info(uint16_t index) const;
   rust::String playout_device_guid(uint16_t index) const;
   rust::String recording_device_guid(uint16_t index) const;
 

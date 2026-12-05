@@ -222,6 +222,12 @@ impl PeerConnectionFactory {
         self.sys_handle.audio_device().recording_device_name(index)
     }
 
+    /// Read a recording device's name and GUID from the same enumeration entry.
+    pub fn recording_device_info(&self, index: u16) -> (String, String) {
+        let device = self.sys_handle.audio_device().recording_device_info(index);
+        (device.name, device.guid)
+    }
+
     /// Get the GUID of a playout device by index
     /// The GUID is a platform-specific unique identifier that is stable across device hot-plug events.
     pub fn playout_device_guid(&self, index: u16) -> String {

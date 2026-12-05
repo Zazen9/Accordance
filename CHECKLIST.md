@@ -130,6 +130,10 @@ then Firefox. Repeat the smoke test on ARM64 when hardware is available.
 
 ## Windows x64
 
+- [ ] With two microphones connected, select the Yeti GX in Voice devices
+  while another mic is the Windows default communications device. Confirm
+  the Yeti is the input after joining and rejoining. Unplug it and check that
+  Accordance reports an unavailable selection.
 - [ ] Sign in, restart and stay signed in (Credential Manager). Chat, file
   picking, themes and window size.
 - [ ] Two-way voice with microphone permission allowed and denied, device
