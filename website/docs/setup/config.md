@@ -20,4 +20,4 @@ Keep the data volume when replacing a container. It holds the database and confi
 
 The `[settings]` and `[storage]` sections mirror the corresponding admin settings. The server applies edits to those sections while running and writes changes from Server Settings back to the file.
 
-See the [reverse proxy examples](https://github.com/Zazen9/accordance-rs/blob/main/docs/REVERSE_PROXY.md) and [Docker deployment notes](docs.html?page=clients%2Fdocker.md).
+See the [reverse proxy examples](https://github.com/Zazen9/Accordance/blob/main/docs/REVERSE_PROXY.md) and [Docker deployment notes](docs.html?page=clients%2Fdocker.md).

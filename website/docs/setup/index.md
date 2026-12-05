@@ -2,6 +2,8 @@
 
 Use Docker Compose for a fresh installation. Accordance serves its web client at the root of your server's HTTPS address.
 
+For NAS deployments, use the [Unraid template guide](docs.html?page=setup%2Funraid.md) or [TrueNAS SCALE YAML guide](docs.html?page=setup%2Ftruenas.md).
+
 ## Before you start
 
 - Install Docker and the Compose plugin.
@@ -25,4 +27,4 @@ Open your server's HTTPS address and sign in. On the first start, the container 
 
 Restart the container and verify that the same account still has access to Server Settings. Then test chat, voice and screen sharing with a second account.
 
-See the [release README](https://github.com/Zazen9/accordance-rs#run-a-server-with-docker) for the deployment checklist, the [reverse proxy guide](https://github.com/Zazen9/accordance-rs/blob/main/docs/REVERSE_PROXY.md) for other proxies, or the [Unraid template](https://github.com/Zazen9/Accordance/blob/main/templates/accordance.xml) for Unraid.
+See the [release README](https://github.com/Zazen9/Accordance#run-a-server-with-docker) for the deployment checklist, the [reverse proxy guide](https://github.com/Zazen9/Accordance/blob/main/docs/REVERSE_PROXY.md) for other proxies, or the [Unraid template](https://github.com/Zazen9/Accordance/blob/main/templates/accordance.xml) for Unraid.

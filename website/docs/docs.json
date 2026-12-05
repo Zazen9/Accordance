@@ -20,6 +20,14 @@
         "page": "setup/index.md"
       },
       {
+        "title": "Install on Unraid",
+        "page": "setup/unraid.md"
+      },
+      {
+        "title": "Install on TrueNAS SCALE",
+        "page": "setup/truenas.md"
+      },
+      {
         "title": "Configuration",
         "page": "setup/config.md"
       },
