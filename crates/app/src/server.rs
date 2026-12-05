@@ -365,7 +365,10 @@ pub fn ServerView(
     let branding = crate::brand::use_branding(
         connection.session.clone(),
         connection.server.server_name.clone(),
-        connection.server.public_settings.storage_upload_max_file_size,
+        connection
+            .server
+            .public_settings
+            .storage_upload_max_file_size,
     );
     use_effect(move || on_name.call(branding.read().name.clone()));
 
@@ -825,7 +828,10 @@ pub fn ServerView(
                     && !joined.video_sending().await.contains(&StreamKind::Screen)
                     && *sharing.peek()
                     && !*share_busy.peek()
-                    && voice.peek().as_ref().is_some_and(|active| Rc::ptr_eq(active, &joined))
+                    && voice
+                        .peek()
+                        .as_ref()
+                        .is_some_and(|active| Rc::ptr_eq(active, &joined))
                 {
                     sharing.set(false);
                     share_busy.set(true);
@@ -839,12 +845,20 @@ pub fn ServerView(
                         })
                         .await;
 
-                    if voice.peek().as_ref().is_some_and(|active| Rc::ptr_eq(active, &joined)) {
+                    if voice
+                        .peek()
+                        .as_ref()
+                        .is_some_and(|active| Rc::ptr_eq(active, &joined))
+                    {
                         match stopped.and(told) {
-                            Ok(()) => error.set(Some(reason.unwrap_or_else(|| "Screen sharing ended.".into()))),
+                            Ok(()) => error.set(Some(
+                                reason.unwrap_or_else(|| "Screen sharing ended.".into()),
+                            )),
                             Err(failure) => {
                                 share_cleanup_pending.set(true);
-                                error.set(Some(format!("Screen capture ended. Retry stopping the share: {failure}")));
+                                error.set(Some(format!(
+                                    "Screen capture ended. Retry stopping the share: {failure}"
+                                )));
                             }
                         }
                     }
@@ -1237,12 +1251,16 @@ pub fn ServerView(
                 })
                 .await;
 
-            if voice.peek().as_ref().is_some_and(|active| Rc::ptr_eq(active, &joined)) {
+            if voice
+                .peek()
+                .as_ref()
+                .is_some_and(|active| Rc::ptr_eq(active, &joined))
+            {
                 let result = stopped.and(told);
                 share_cleanup_pending.set(result.is_err());
-                error.set(result.err().map(|failure|
+                error.set(result.err().map(|failure| {
                     format!("Screen capture ended. Retry stopping the share: {failure}")
-                ));
+                }));
             }
 
             share_busy.set(false);

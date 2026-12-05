@@ -272,7 +272,8 @@ impl Session {
         channel_id: i64,
         state: JoinVoiceState,
     ) -> Result<JoinedVoice, Error> {
-        self.join_voice_for_attempt(channel_id, state, None, false).await
+        self.join_voice_for_attempt(channel_id, state, None, false)
+            .await
     }
 
     pub async fn join_voice_for_attempt(
