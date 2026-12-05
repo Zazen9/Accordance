@@ -23,6 +23,7 @@ mod settings;
 mod settings_file;
 mod state;
 mod threads;
+mod thumbnails;
 mod trpc;
 mod voice;
 

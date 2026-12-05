@@ -337,6 +337,13 @@
       "when": 1796600000000,
       "tag": "0047_soundboard_items",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "6",
+      "when": 1796700000000,
+      "tag": "0048_one_reaction_per_member",
+      "breakpoints": true
     }
   ]
 }

@@ -1172,6 +1172,33 @@ button.meta-link:hover:not(:disabled) {
   gap: 4px;
 }
 
+.reaction-with-details {
+  position: relative;
+}
+
+.reaction-details {
+  display: none;
+  position: absolute;
+  z-index: 3;
+  top: calc(100% + 3px);
+  left: 0;
+  width: max-content;
+  max-width: min(16rem, 55vw);
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+.reaction-with-details:hover .reaction-details,
+.reaction-button:focus-visible + .reaction-details {
+  display: block;
+}
+
 .reaction-button {
   display: inline-flex;
   align-items: center;
@@ -1194,8 +1221,23 @@ button.meta-link:hover:not(:disabled) {
 }
 
 .reaction-catalog {
-  max-height: 240px;
+  max-height: min(360px, 52vh);
   overflow-y: auto;
+}
+
+.reaction-section-heading {
+  margin: 10px 0 6px;
+  font-size: 0.9rem;
+}
+
+.reaction-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(36px, 1fr));
+  gap: 4px;
+}
+
+.reaction-picker-grid .reaction-button {
+  font-size: 1.25rem;
 }
 
 /* between messages sent on different days */

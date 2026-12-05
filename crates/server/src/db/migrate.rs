@@ -214,7 +214,7 @@ mod tests {
 
     #[test]
     fn embeds_every_migration_in_journal_order() {
-        assert_eq!(MIGRATIONS.len(), 48);
+        assert_eq!(MIGRATIONS.len(), 49);
         assert!(
             MIGRATIONS
                 .windows(2)
@@ -349,7 +349,7 @@ mod tests {
                 .await
                 .unwrap();
 
-        assert_eq!(migrations, 48);
+        assert_eq!(migrations as usize, MIGRATIONS.len());
         assert_eq!(channels, 4);
         assert_eq!(owner_permissions, crate::db::seed_permission_count() as i64);
     }

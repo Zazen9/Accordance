@@ -803,11 +803,12 @@ async fn serve_public(
     // the last segment, as `path.basename` of the already percent-decoded path
     let name = path.rsplit('/').next().unwrap_or("").to_owned();
 
-    let Some(file) =
-        sqlx::query("SELECT id, name, md5, mime_type, original_name FROM files WHERE name = ?")
-            .bind(&name)
-            .fetch_optional(&state.pool)
-            .await?
+    let Some(file) = sqlx::query(
+        "SELECT id, name, md5, mime_type, original_name, created_at FROM files WHERE name = ?",
+    )
+    .bind(&name)
+    .fetch_optional(&state.pool)
+    .await?
     else {
         return Ok(json_error(StatusCode::NOT_FOUND, "File not found"));
     };
@@ -920,6 +921,43 @@ async fn serve_public(
     {
         tracing::error!("file {name} exists in the database but not on disk");
         return Ok(json_error(StatusCode::NOT_FOUND, "File not found on disk"));
+    }
+
+    if attachment
+        && query.get("thumbnail").is_some_and(|value| value == "1")
+        && (crate::thumbnails::supports(&mime, &name)
+            || crate::thumbnails::supports(&mime, &original))
+    {
+        let revision = format!("{}:{etag}", file.get::<i64, _>("created_at"));
+        let Some(thumbnail) = state.thumbnails.get(id, revision, file_path).await else {
+            return Ok(json_error(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Image could not be thumbnailed",
+            ));
+        };
+        return Ok((
+            [
+                (header::CONTENT_TYPE, HeaderValue::from_static("image/png")),
+                (
+                    header::CACHE_CONTROL,
+                    HeaderValue::from_static("private, no-store"),
+                ),
+                (
+                    header::HeaderName::from_static("cross-origin-resource-policy"),
+                    HeaderValue::from_static("same-origin"),
+                ),
+                (
+                    header::REFERRER_POLICY,
+                    HeaderValue::from_static("no-referrer"),
+                ),
+                (
+                    header::CONTENT_SECURITY_POLICY,
+                    HeaderValue::from_static("default-src 'none'; sandbox"),
+                ),
+            ],
+            thumbnail,
+        )
+            .into_response());
     }
 
     let has_range = request.headers().contains_key(header::RANGE);
