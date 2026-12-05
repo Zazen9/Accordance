@@ -91,6 +91,24 @@ fn denoiser() -> impl FnMut(usize, &mut [f32]) + Send + 'static {
     }
 }
 
+fn capture_processor(
+    settings: crate::MicrophoneDynamics,
+) -> impl FnMut(usize, u32, bool, &mut [f32]) + Send + 'static {
+    let mut denoise = denoiser();
+    let mut dynamics = [
+        crate::capture_dynamics::Processor::new(settings),
+        crate::capture_dynamics::Processor::new(settings),
+    ];
+    move |channel, rate, use_denoise, samples| {
+        if use_denoise {
+            denoise(channel, samples);
+        }
+        if let Some(dynamics) = dynamics.get_mut(channel) {
+            dynamics.process(rate, samples);
+        }
+    }
+}
+
 /// the microphones and speakers WebRTC's audio device module sees, from a factory of its
 /// own (as the capability probes are), on a blocking thread since opening the module talks
 /// to the sound server. An id is the device's GUID, or its name where Linux has only
@@ -511,7 +529,7 @@ impl Voice {
                 microphone.echo_cancellation,
                 microphone.voice_isolation,
                 microphone.gate_power(),
-                denoiser(),
+                capture_processor(options.microphone_dynamics),
             ),
             AudioInput::Tone { .. } => PeerConnectionFactory::default(),
         });
@@ -523,10 +541,7 @@ impl Voice {
             .muted
             .store(options.sound_muted, Ordering::Relaxed);
         if options.output == AudioOutput::Speakers {
-            factory.set_playout_processor(crate::playout::processor(
-                options.playback_dynamics,
-                Arc::clone(&soundboard),
-            ));
+            factory.set_playout_processor(crate::playout::processor(Arc::clone(&soundboard)));
         }
 
         // the platform audio device module gives the microphone and speakers; with playout
@@ -558,12 +573,14 @@ impl Voice {
         }
 
         let joined = session
-            .join_voice(
+            .join_voice_for_attempt(
                 channel_id,
                 JoinVoiceState {
                     mic_muted: options.mic_muted,
                     sound_muted: options.sound_muted,
                 },
+                options.join_attempt,
+                options.resume_only,
             )
             .await?;
 
@@ -1056,6 +1073,15 @@ impl Voice {
             ..VoiceStateUpdate::default()
         })
         .await
+    }
+
+    pub fn is_deafened(&self) -> bool {
+        self.inner.sound_muted.load(Ordering::Relaxed)
+    }
+
+    pub fn play_recorded_soundboard(&self, samples: Arc<[i16]>) -> Result<()> {
+        self.inner.soundboard.play_recording(samples);
+        Ok(())
     }
 
     pub fn play_soundboard(&self, clip: accordance_api::types::SoundboardClip) -> Result<()> {

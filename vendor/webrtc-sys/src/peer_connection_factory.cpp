@@ -76,11 +76,12 @@ class MicrophoneNoiseGate final : public webrtc::CustomProcessing {
     const size_t channels = audio->num_channels();
     auto samples = audio->channels();
 
-    if (denoiser_ && state_->denoise.load(std::memory_order_relaxed) &&
-        sample_rate_hz_ == 48000 && frames == 480) {
+    if (denoiser_ && sample_rate_hz_ > 0) {
+      const bool denoise = state_->denoise.load(std::memory_order_relaxed) &&
+                           sample_rate_hz_ == 48000 && frames == 480;
       for (size_t channel = 0; channel < channels; ++channel) {
-        (*denoiser_)->process(channel,
-                              rust::Slice<float>(samples[channel], frames));
+        (*denoiser_)->process(channel, static_cast<uint32_t>(sample_rate_hz_),
+                              denoise, rust::Slice<float>(samples[channel], frames));
       }
     }
 

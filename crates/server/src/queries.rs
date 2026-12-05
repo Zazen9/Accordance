@@ -564,13 +564,17 @@ pub async fn get_user_info(
     })))
 }
 
-pub async fn user_storage_quota(pool: &SqlitePool, user_id: i64, fallback: i64) -> Result<i64> {
+pub async fn user_storage_quota(
+    executor: impl sqlx::SqliteExecutor<'_>,
+    user_id: i64,
+    fallback: i64,
+) -> Result<i64> {
     let overrides: Vec<i64> = sqlx::query_scalar(
         "SELECT r.storage_space_quota FROM user_roles ur JOIN roles r ON ur.role_id = r.id
          WHERE ur.user_id = ? AND r.storage_quota_override_enabled = 1",
     )
     .bind(user_id)
-    .fetch_all(pool)
+    .fetch_all(executor)
     .await?;
     Ok(if overrides.contains(&0) {
         0

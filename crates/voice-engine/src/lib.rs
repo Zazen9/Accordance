@@ -7,10 +7,13 @@
 //! build uses the browser's WebRTC through `web-sys`, with the same signaling port.
 
 #[cfg(not(target_arch = "wasm32"))]
+mod capture_dynamics;
+#[cfg(not(target_arch = "wasm32"))]
 mod native;
 #[cfg(not(target_arch = "wasm32"))]
 mod playout;
 mod soundboard;
+pub use soundboard::{SECONDS as SOUNDBOARD_SECONDS, sample as soundboard_sample};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::{Voice, audio_devices, screen_sources, video_devices};
@@ -179,19 +182,21 @@ impl MicrophoneSettings {
     }
 }
 
-/// Playback processing for received audio, applied when joining voice.
+/// Microphone processing applied to outgoing speech when joining voice.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(default, rename_all = "camelCase")]
-pub struct PlaybackDynamics {
+pub struct MicrophoneDynamics {
     pub compressor: bool,
     pub expander: bool,
 }
 
 #[derive(Debug, Clone)]
 pub struct VoiceOptions {
+    pub join_attempt: Option<u64>,
+    pub resume_only: bool,
     pub input: AudioInput,
     pub microphone: MicrophoneSettings,
-    pub playback_dynamics: PlaybackDynamics,
+    pub microphone_dynamics: MicrophoneDynamics,
     pub output: AudioOutput,
     pub mic_muted: bool,
     /// join deafened: received audio is not played, as after [`Voice::set_state`]
@@ -215,9 +220,11 @@ pub struct VoiceOptions {
 impl Default for VoiceOptions {
     fn default() -> Self {
         Self {
+            join_attempt: None,
+            resume_only: false,
             input: AudioInput::Microphone,
             microphone: MicrophoneSettings::default(),
-            playback_dynamics: PlaybackDynamics::default(),
+            microphone_dynamics: MicrophoneDynamics::default(),
             output: AudioOutput::Speakers,
             mic_muted: false,
             sound_muted: false,

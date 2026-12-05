@@ -170,6 +170,7 @@ pub struct PublicSettings {
     pub name: String,
     pub direct_messages_enabled: Option<bool>,
     pub storage_file_sharing_in_direct_messages: Option<bool>,
+    pub storage_upload_max_file_size: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -353,6 +354,14 @@ pub enum SoundboardClip {
 impl SoundboardClip {
     pub const ALL: [Self; 3] = [Self::Chime, Self::Drumroll, Self::Fanfare];
 
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Chime => "chime",
+            Self::Drumroll => "drumroll",
+            Self::Fanfare => "fanfare",
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Chime => "Chime",
@@ -366,7 +375,18 @@ impl SoundboardClip {
 #[serde(rename_all = "camelCase")]
 pub struct VoiceSoundboard {
     pub channel_id: i64,
-    pub clip: SoundboardClip,
+    #[serde(default)]
+    pub user_id: Option<i64>,
+    #[serde(default)]
+    pub clip: Option<SoundboardClip>,
+    #[serde(default)]
+    pub audio_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct SoundboardItem {
+    pub id: String,
+    pub name: String,
 }
 
 /// what `createProducerTransport` / `createConsumerTransport` return, handed as is to the

@@ -12,6 +12,12 @@ class AccordanceNoiseGate extends AudioWorkletProcessor {
         super();
         this.index = 0;
         this.denoising = false;
+        this.compressor = processorOptions?.compressor ?? false;
+        this.expander = processorOptions?.expander ?? false;
+        this.envelope = 0;
+        this.dynamicsGain = 1;
+        this.attack = 1 - Math.exp(-1 / (0.004 * sampleRate));
+        this.release = 1 - Math.exp(-1 / (0.12 * sampleRate));
         const module = processorOptions?.rnnoise;
         if (module && sampleRate === 48000) {
             try {
@@ -56,6 +62,26 @@ class AccordanceNoiseGate extends AudioWorkletProcessor {
             output.set(input);
         }
 
+        if (this.compressor || this.expander) {
+            for (let i = 0; i < output.length; i++) {
+                const peak = Math.abs(output[i]);
+                this.envelope += (peak - this.envelope)
+                    * (peak > this.envelope ? this.attack : this.release);
+                const expanding = this.expander && this.envelope < 0.004;
+                let target = 1;
+                if (this.compressor && this.envelope > 0.126) {
+                    target = Math.pow(0.126 / this.envelope, 2 / 3);
+                } else if (expanding) {
+                    target = Math.max(0.251, Math.sqrt(this.envelope / 0.004));
+                }
+                this.dynamicsGain += (target - this.dynamicsGain)
+                    * (expanding ? this.release : this.attack);
+                output[i] *= this.compressor
+                    ? Math.min(this.dynamicsGain, 0.98 / Math.max(peak, 0.98))
+                    : this.dynamicsGain;
+            }
+        }
+
         const threshold = parameters.threshold[0];
         if (threshold === 0) {
             this.gain = 0;
@@ -96,7 +122,7 @@ export function supportsNoiseGate() {
 
 let compiledDenoiser;
 
-export async function gateMicrophone(context, stream, threshold, denoise, wasm) {
+export async function gateMicrophone(context, stream, threshold, denoise, compressor, expander, wasm) {
     let rnnoise;
     if (context.sampleRate === 48000) {
         compiledDenoiser ??= WebAssembly.compile(wasm).catch(() => undefined);
@@ -112,7 +138,7 @@ export async function gateMicrophone(context, stream, threshold, denoise, wasm) 
     const source = context.createMediaStreamSource(stream);
     const createGate = (module) => new AudioWorkletNode(context, "accordance-noise-gate", {
         parameterData: { threshold, denoise },
-        processorOptions: { rnnoise: module },
+        processorOptions: { rnnoise: module, compressor, expander },
         channelCount: 1,
         channelCountMode: "explicit",
         outputChannelCount: [1],
@@ -134,80 +160,9 @@ export async function gateMicrophone(context, stream, threshold, denoise, wasm) 
     ];
 }
 
-const playbackProcessor = `
-class AccordancePlaybackDynamics extends AudioWorkletProcessor {
-    constructor({ processorOptions }) {
-        super();
-        this.compressor = processorOptions.compressor;
-        this.expander = processorOptions.expander;
-        this.envelope = 0;
-        this.gain = 1;
-        this.attack = 1 - Math.exp(-1 / (0.004 * sampleRate));
-        this.release = 1 - Math.exp(-1 / (0.12 * sampleRate));
-    }
-
-    process(inputs, outputs) {
-        const input = inputs[0];
-        const output = outputs[0];
-        if (input.length === 0) {
-            for (const channel of output) channel.fill(0);
-            return true;
-        }
-
-        // Link both channels, so loud sounds do not shift the stereo balance.
-        for (let i = 0; i < output[0].length; i++) {
-            let peak = 0;
-            for (const channel of input) peak = Math.max(peak, Math.abs(channel[i]));
-            this.envelope += (peak - this.envelope)
-                * (peak > this.envelope ? this.attack : this.release);
-
-            let target = 1;
-            // 3:1 above -18 dBFS, and 1.5:1 below -48 dBFS (up to 12 dB reduction).
-            if (this.compressor && this.envelope > 0.126) {
-                target = Math.pow(0.126 / this.envelope, 2 / 3);
-            }
-            if (this.expander && this.envelope < 0.004) {
-                target = Math.max(0.251, Math.sqrt(this.envelope / 0.004));
-            }
-            const coefficient = this.envelope < 0.004 && this.expander
-                ? this.release : this.attack;
-            this.gain += (target - this.gain) * coefficient;
-            const gain = this.compressor ? Math.min(this.gain, 0.98 / Math.max(peak, 0.98)) : this.gain;
-            for (let ch = 0; ch < output.length; ch++) {
-                output[ch][i] = input[Math.min(ch, input.length - 1)][i] * gain;
-            }
-        }
-        return true;
-    }
-}
-registerProcessor("accordance-playback-dynamics", AccordancePlaybackDynamics);
-`;
-
-export async function preparePlayback(context) {
-    const url = URL.createObjectURL(new Blob([playbackProcessor], { type: "text/javascript" }));
-    try {
-        await context.audioWorklet.addModule(url);
-    } finally {
-        URL.revokeObjectURL(url);
-    }
-}
-
-export function connectPlayback(context, source, compressor, expander) {
-    const processor = compressor || expander
-        ? new AudioWorkletNode(context, "accordance-playback-dynamics", {
-            channelCount: 2,
-            channelCountMode: "explicit",
-            outputChannelCount: [2],
-            processorOptions: { compressor, expander },
-        })
-        : null;
+export function connectPlayback(context, source) {
     const gain = context.createGain();
     const destination = context.createMediaStreamDestination();
-    source.connect(gain);
-    if (processor) {
-        gain.connect(processor).connect(destination);
-    } else {
-        gain.connect(destination);
-    }
-    return [destination.stream, processor, gain];
+    source.connect(gain).connect(destination);
+    return [destination.stream, gain];
 }

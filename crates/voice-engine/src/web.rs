@@ -28,6 +28,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     rc::Rc,
+    sync::Arc,
     time::Duration,
 };
 use wasm_bindgen::{JsCast, JsValue, closure::Closure, prelude::wasm_bindgen};
@@ -267,7 +268,6 @@ impl Drop for ReceivedAudio {
 struct ProcessedPlayback {
     feed: HtmlAudioElement,
     stream: MediaStream,
-    processor: Option<web_sys::AudioNode>,
     gain: web_sys::GainNode,
 }
 
@@ -276,9 +276,6 @@ impl Drop for ProcessedPlayback {
         let _ = self.feed.pause();
         self.feed.set_src_object(None);
         let _ = self.gain.disconnect();
-        if let Some(processor) = &self.processor {
-            let _ = processor.disconnect();
-        }
         for track in self.stream.get_audio_tracks().iter() {
             if let Ok(track) = track.dyn_into::<MediaStreamTrack>() {
                 track.stop();
@@ -332,15 +329,36 @@ struct Sending {
 /// a screen share from `getDisplayMedia`
 struct SentScreen {
     track: MediaStreamTrack,
-    transceiver: RtcRtpTransceiver,
-    mid: String,
+    video_sent: ScreenProducer,
     /// set when the browser ends the capture (its own stop button, a closed window)
     ended: Rc<Cell<bool>>,
     _on_ended: Closure<dyn FnMut()>,
     /// the sound captured with it, when the user shared some
     audio: Option<MediaStreamTrack>,
     stream_id: String,
-    audio_sent: Option<(RtcRtpTransceiver, String)>,
+    audio_sent: Option<ScreenProducer>,
+}
+
+struct ScreenProducer {
+    transceiver: RtcRtpTransceiver,
+    mid: String,
+    removal: ScreenRemoval,
+}
+
+enum ScreenRemoval {
+    Sending,
+    AnswerPending(String),
+    Detached,
+}
+
+impl ScreenProducer {
+    fn new(transceiver: RtcRtpTransceiver, mid: String) -> Self {
+        Self {
+            transceiver,
+            mid,
+            removal: ScreenRemoval::Sending,
+        }
+    }
 }
 
 struct Inner {
@@ -370,7 +388,6 @@ struct Inner {
     ducked_for: Cell<Option<i64>>,
     /// the speakers' `deviceId`, for `setSinkId`
     output_device: Option<String>,
-    playback_dynamics: crate::PlaybackDynamics,
     soundboard: RefCell<Option<SoundboardPlayback>>,
 }
 
@@ -406,11 +423,7 @@ impl Voice {
     ///
     /// Call it from a user gesture (a click), or the browser may keep audio suspended and
     /// refuse the microphone prompt.
-    pub async fn join(
-        session: &Session,
-        channel_id: i64,
-        mut options: VoiceOptions,
-    ) -> Result<Self> {
+    pub async fn join(session: &Session, channel_id: i64, options: VoiceOptions) -> Result<Self> {
         let context_options = web_sys::AudioContextOptions::new();
         context_options.set_sample_rate(48_000.0);
         let context = AudioContext::new_with_context_options(&context_options)
@@ -420,20 +433,6 @@ impl Voice {
         // a suspended context measures nothing; resuming needs a user gesture, which the
         // join button gives
         let _ = JsFuture::from(context.resume().map_err(webrtc)?).await;
-
-        let dynamics = options.playback_dynamics;
-        options.playback_dynamics =
-            if (dynamics.compressor || dynamics.expander) && supports_noise_gate() {
-                match prepare_playback(&context).await {
-                    Ok(()) => dynamics,
-                    Err(error) => {
-                        tracing::warn!(?error, "playback dynamics unavailable");
-                        crate::PlaybackDynamics::default()
-                    }
-                }
-            } else {
-                crate::PlaybackDynamics::default()
-            };
 
         let capture = match input_track(&context, &options).await {
             Ok(capture) => Rc::new(capture),
@@ -446,12 +445,14 @@ impl Voice {
         capture.send_track.set_enabled(!options.mic_muted);
 
         let joined = session
-            .join_voice(
+            .join_voice_for_attempt(
                 channel_id,
                 JoinVoiceState {
                     mic_muted: options.mic_muted,
                     sound_muted: options.sound_muted,
                 },
+                options.join_attempt,
+                options.resume_only,
             )
             .await;
 
@@ -566,7 +567,6 @@ impl Voice {
             ducked_for: Cell::new(None),
             screens: RefCell::new(HashMap::new()),
             output_device: options.output_device.clone(),
-            playback_dynamics: options.playback_dynamics,
             soundboard: RefCell::new(None),
         });
 
@@ -784,6 +784,10 @@ impl Voice {
         .await
     }
 
+    pub fn is_deafened(&self) -> bool {
+        self.inner.sound_muted.get()
+    }
+
     pub fn play_soundboard(&self, clip: accordance_api::types::SoundboardClip) -> Result<()> {
         let inner = &self.inner;
         if inner.sound_muted.get() || inner.output == AudioOutput::Silent {
@@ -794,11 +798,29 @@ impl Voice {
         let samples: Vec<_> = (0..(RATE as f32 * crate::soundboard::SECONDS) as u32)
             .map(|sample| crate::soundboard::sample(clip, sample as f32 / RATE as f32))
             .collect();
+        self.play_soundboard_samples(&samples)
+    }
+
+    pub fn play_recorded_soundboard(&self, samples: Arc<[i16]>) -> Result<()> {
+        if self.is_deafened() || self.inner.output == AudioOutput::Silent {
+            return Ok(());
+        }
+        let samples: Vec<_> = samples
+            .iter()
+            .copied()
+            .map(|sample| f32::from(sample) / 32768.0)
+            .collect();
+        self.play_soundboard_samples(&samples)
+    }
+
+    fn play_soundboard_samples(&self, samples: &[f32]) -> Result<()> {
+        const RATE: u32 = 48_000;
+        let inner = &self.inner;
         let buffer = inner
             .context
             .create_buffer(1, samples.len() as u32, RATE as f32)
             .map_err(webrtc)?;
-        buffer.copy_to_channel(&samples, 0).map_err(webrtc)?;
+        buffer.copy_to_channel(samples, 0).map_err(webrtc)?;
         let source = inner.context.create_buffer_source().map_err(webrtc)?;
         source.set_buffer(Some(&buffer));
 
@@ -1085,15 +1107,10 @@ extern "C" {
     #[wasm_bindgen(js_name = supportsNoiseGate)]
     fn supports_noise_gate() -> bool;
 
-    #[wasm_bindgen(js_name = preparePlayback, catch)]
-    async fn prepare_playback(context: &AudioContext) -> std::result::Result<(), JsValue>;
-
     #[wasm_bindgen(js_name = connectPlayback, catch)]
     fn connect_playback(
         context: &AudioContext,
         source: &MediaStreamAudioSourceNode,
-        compressor: bool,
-        expander: bool,
     ) -> std::result::Result<Array, JsValue>;
 
     #[wasm_bindgen(js_name = gateMicrophone, catch)]
@@ -1102,6 +1119,8 @@ extern "C" {
         stream: &MediaStream,
         threshold: f32,
         denoise: bool,
+        compressor: bool,
+        expander: bool,
         wasm: &[u8],
     ) -> std::result::Result<Array, JsValue>;
 }
@@ -1195,6 +1214,8 @@ async fn input_track(context: &AudioContext, options: &VoiceOptions) -> Result<A
                     &stream,
                     settings.gate_power(),
                     settings.voice_isolation,
+                    options.microphone_dynamics.compressor,
+                    options.microphone_dynamics.expander,
                     RNNOISE,
                 )
                 .await
@@ -1475,8 +1496,7 @@ async fn send_screen(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
         Ok((transceiver, mid)) => {
             sending.screen = Some(SentScreen {
                 track,
-                transceiver,
-                mid,
+                video_sent: ScreenProducer::new(transceiver, mid),
                 ended,
                 _on_ended: on_ended,
                 audio,
@@ -1498,55 +1518,60 @@ async fn send_screen(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
 /// stops the screen share and its sound, then `closeProducer`
 async fn stop_screen(inner: &Inner) -> Result<()> {
     let mut sending = inner.sending.lock().await;
-    let Some(screen) = sending.screen.take() else {
+    let Sending {
+        handler, screen, ..
+    } = &mut *sending;
+    let Some(active) = screen.as_mut() else {
         return Ok(());
     };
 
-    screen.track.set_onended(None);
-    screen.track.stop();
-
-    if let Some(audio) = &screen.audio {
+    active.track.set_onended(None);
+    active.track.stop();
+    active.ended.set(true);
+    if let Some(audio) = &active.audio {
         audio.stop();
     }
-    if let Some((transceiver, mid)) = &screen.audio_sent {
-        stop_sending(inner, &mut sending, transceiver, mid).await?;
+
+    if let Some(audio) = &mut active.audio_sent {
+        stop_sending(inner, handler, audio).await?;
         inner
             .session
             .close_producer(StreamKind::ScreenAudio)
             .await?;
+        active.audio_sent = None;
     }
 
-    stop_sending(inner, &mut sending, &screen.transceiver, &screen.mid).await?;
-    drop(sending);
-
+    stop_sending(inner, handler, &mut active.video_sent).await?;
     inner.session.close_producer(StreamKind::Screen).await?;
-
+    *screen = None;
     Ok(())
 }
 
-/// Chrome111.stopSending for one transceiver
+/// Chrome111.stopSending for one transceiver. Record progress before waits so a retry
+/// can finish an outstanding answer or just close the server producer.
 async fn stop_sending(
     inner: &Inner,
-    sending: &mut Sending,
-    transceiver: &RtcRtpTransceiver,
-    mid: &str,
+    handler: &mut SendHandler,
+    producer: &mut ScreenProducer,
 ) -> Result<()> {
-    let sender = transceiver.sender();
-    let _ = sender.replace_track(None);
-
-    inner.send_pc.remove_track(&sender);
-
-    let (closed, answer) = sending.handler.stop_send(mid)?;
-
-    if closed {
-        transceiver.stop();
+    if matches!(producer.removal, ScreenRemoval::Sending) {
+        let (closed, answer) = handler.stop_send(&producer.mid)?;
+        let sender = producer.transceiver.sender();
+        inner.send_pc.remove_track(&sender);
+        if closed {
+            producer.transceiver.stop();
+        }
+        producer.removal = ScreenRemoval::AnswerPending(answer);
     }
 
-    let offer = create(&inner.send_pc, true).await?;
-
-    set_local(&inner.send_pc, &offer).await?;
-    set_remote(&inner.send_pc, &description(RtcSdpType::Answer, &answer)).await?;
-
+    if let ScreenRemoval::AnswerPending(answer) = &producer.removal {
+        if inner.send_pc.pending_local_description().is_none() {
+            let offer = create(&inner.send_pc, true).await?;
+            set_local(&inner.send_pc, &offer).await?;
+        }
+        set_remote(&inner.send_pc, &description(RtcSdpType::Answer, answer)).await?;
+        producer.removal = ScreenRemoval::Detached;
+    }
     Ok(())
 }
 
@@ -1614,7 +1639,7 @@ async fn send_screen_audio(inner: &Inner) -> Result<bool> {
     .await?;
 
     if let Some(screen) = &mut sending.screen {
-        screen.audio_sent = Some((transceiver, mid));
+        screen.audio_sent = Some(ScreenProducer::new(transceiver, mid));
     }
     inner
         .session
@@ -1713,20 +1738,12 @@ fn play_audio(
     // it, so there is always an element; Silent mutes it
     let element = HtmlAudioElement::new().map_err(webrtc)?;
     let (source, analyser) = analyse(&inner.context, track)?;
-    let dynamics = inner.playback_dynamics;
     let playback = if kind == StreamKind::Audio && inner.output == AudioOutput::Speakers {
         match HtmlAudioElement::new().and_then(|feed| {
-            let result = connect_playback(
-                &inner.context,
-                &source,
-                dynamics.compressor,
-                dynamics.expander,
-            )
-            .or_else(|_| connect_playback(&inner.context, &source, false, false))?;
+            let result = connect_playback(&inner.context, &source)?;
             let playback = ProcessedPlayback {
                 stream: result.get(0).dyn_into()?,
-                processor: result.get(1).dyn_into().ok(),
-                gain: result.get(2).dyn_into()?,
+                gain: result.get(1).dyn_into()?,
                 feed,
             };
             playback.feed.set_muted(true);

@@ -100,14 +100,12 @@ struct Room {
     quality_layers: HashMap<(i64, StreamKind), Value>,
     /// the member whose voice the others duck under; always one of `users`
     commander: Option<i64>,
-    last_soundboard: Option<Instant>,
+    next_soundboard: Option<Instant>,
 }
 
 impl Room {
-    fn allow_soundboard(&mut self, user_id: i64, now: Instant) -> bool {
-        if self
-            .last_soundboard
-            .is_some_and(|last| now.duration_since(last) < Duration::from_secs(2))
+    fn allow_soundboard(&mut self, user_id: i64, now: Instant, duration: Duration) -> bool {
+        if self.next_soundboard.is_some_and(|next| now < next)
             || !self
                 .users
                 .iter()
@@ -115,7 +113,7 @@ impl Room {
         {
             return false;
         }
-        self.last_soundboard = Some(now);
+        self.next_soundboard = Some(now + duration.max(Duration::from_secs(2)));
         true
     }
 
@@ -365,11 +363,11 @@ impl VoiceRuntime {
         entry
     }
 
-    pub fn allow_soundboard(&self, user_id: i64) -> bool {
+    pub fn allow_soundboard(&self, user_id: i64, duration: Duration) -> bool {
         self.room
             .lock()
             .unwrap()
-            .allow_soundboard(user_id, Instant::now())
+            .allow_soundboard(user_id, Instant::now(), duration)
     }
 
     /// the room's Commander, if any
@@ -841,11 +839,11 @@ mod tests {
         let mut room = room_of(&[1, 2, 3]);
         let now = Instant::now();
         room.users[2].1.server_muted = true;
-        assert!(!room.allow_soundboard(99, now));
-        assert!(!room.allow_soundboard(3, now));
-        assert!(room.allow_soundboard(1, now));
-        assert!(!room.allow_soundboard(2, now + Duration::from_secs(1)));
-        assert!(room.allow_soundboard(2, now + Duration::from_secs(2)));
+        assert!(!room.allow_soundboard(99, now, Duration::ZERO));
+        assert!(!room.allow_soundboard(3, now, Duration::ZERO));
+        assert!(room.allow_soundboard(1, now, Duration::ZERO));
+        assert!(!room.allow_soundboard(2, now + Duration::from_secs(1), Duration::ZERO));
+        assert!(room.allow_soundboard(2, now + Duration::from_secs(2), Duration::ZERO));
     }
 
     #[test]

@@ -202,7 +202,7 @@ async fn move_file(from: &FsPath, to: &FsPath) -> std::io::Result<()> {
     match tokio::fs::rename(from, to).await {
         Ok(()) => Ok(()),
         // across filesystems (a separate volume for the data folder)
-        Err(error) if error.raw_os_error() == Some(18) => {
+        Err(error) if error.kind() == std::io::ErrorKind::CrossesDevices => {
             tokio::fs::copy(from, to).await?;
             tokio::fs::remove_file(from).await
         }
@@ -508,8 +508,6 @@ pub async fn save_file(
         )));
     }
 
-    storage_limits(state, &settings, user_id, size).await?;
-
     // sqlite reads a leading U+FEFF or U+FFFE as a byte order mark and alters the name
     let original_name = temp
         .original_name
@@ -525,26 +523,36 @@ pub async fn save_file(
 
     state.temp_files.take(temp_id);
 
-    let row = sqlx::query(
-        "INSERT INTO files (name, extension, md5, size, original_name, user_id, plugin_id, mime_type, created_at)
-         SELECT ?, ?, ?, ?, ?, id, NULL, ?, ? FROM users WHERE id = ? RETURNING *",
-    )
-    .bind(&name)
-    .bind(&temp.extension)
-    .bind(&temp.md5)
-    .bind(size)
-    .bind(&original_name)
-    .bind(mime_type(&destination))
-    .bind(now_millis())
-    .bind(user_id)
-    .fetch_one(&state.pool)
+    let row = async {
+        let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let evicted = storage_limits(&mut tx, &settings, user_id, size).await?;
+        let row = sqlx::query(
+            "INSERT INTO files (name, extension, md5, size, original_name, user_id, plugin_id, mime_type, created_at)
+             SELECT ?, ?, ?, ?, ?, id, NULL, ?, ? FROM users WHERE id = ? RETURNING *",
+        )
+        .bind(&name)
+        .bind(&temp.extension)
+        .bind(&temp.md5)
+        .bind(size)
+        .bind(&original_name)
+        .bind(mime_type(&destination))
+        .bind(now_millis())
+        .bind(user_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        if evicted {
+            state.account_file_cleanup.notify_one();
+        }
+        Ok::<_, TrpcError>(row)
+    }
     .await;
 
     let row = match row {
         Ok(row) => row,
         Err(error) => {
             let _ = tokio::fs::remove_file(&destination).await;
-            return Err(error.into());
+            return Err(error);
         }
     };
 
@@ -566,72 +574,81 @@ fn megabytes(bytes: i64) -> String {
 /// server's per-user quota), then the server's, deleting the oldest message attachments
 /// when the server is set to make room
 async fn storage_limits(
-    state: &AppState,
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     settings: &serde_json::Map<String, Value>,
     user_id: i64,
     size: i64,
-) -> Result<(), TrpcError> {
-    let pool = &state.pool;
+) -> Result<bool, TrpcError> {
+    const ATTACHMENT_PROTECTION_MS: i64 = 60 * 24 * 60 * 60 * 1000;
     let number = |key: &str| settings.get(key).and_then(Value::as_i64).unwrap_or(0);
 
     let used: i64 =
         sqlx::query_scalar("SELECT coalesce(sum(size), 0) FROM files WHERE user_id = ?")
             .bind(user_id)
-            .fetch_one(pool)
+            .fetch_one(&mut **tx)
             .await?;
     let quota =
-        crate::queries::user_storage_quota(pool, user_id, number("storageSpaceQuotaByUser"))
+        crate::queries::user_storage_quota(&mut **tx, user_id, number("storageSpaceQuotaByUser"))
             .await?;
 
-    if quota > 0 && used + size > quota {
+    if quota > 0 && used.saturating_add(size) > quota {
         return Err(plain("User storage limit exceeded"));
     }
 
-    let server_used: i64 = sqlx::query_scalar("SELECT coalesce(sum(size), 0) FROM files")
-        .fetch_one(pool)
-        .await?;
     let server_quota = number("storageQuota");
+    if server_quota <= 0 {
+        return Ok(false);
+    }
+    let server_used: i64 = sqlx::query_scalar("SELECT coalesce(sum(size), 0) FROM files")
+        .fetch_one(&mut **tx)
+        .await?;
+    let mut remaining = server_used.saturating_add(size) - server_quota;
+    if remaining <= 0 {
+        return Ok(false);
+    }
 
-    if server_quota > 0 && server_used + size > server_quota {
-        match settings
-            .get("storageOverflowAction")
-            .and_then(Value::as_str)
-        {
-            Some("prevent") => return Err(plain("Server storage limit exceeded.")),
-            Some("delete") => {
-                if size > number("storageUploadMaxFileSize") {
-                    return Err(plain("File size exceeds the maximum allowed file size"));
-                }
+    if settings
+        .get("storageOverflowAction")
+        .and_then(Value::as_str)
+        != Some("delete")
+    {
+        return Err(plain("Server storage limit exceeded."));
+    }
 
-                let exceed_by = server_used + size - server_quota;
-                let candidates = sqlx::query(
-                    "SELECT f.id, f.size FROM files f
-                     WHERE EXISTS (SELECT 1 FROM message_files mf WHERE mf.file_id = f.id)
-                       AND NOT EXISTS (SELECT 1 FROM users u WHERE u.avatar_id = f.id OR u.banner_id = f.id)
-                       AND NOT EXISTS (SELECT 1 FROM emojis e WHERE e.file_id = f.id)
-                       AND NOT EXISTS (SELECT 1 FROM message_reactions mr WHERE mr.file_id = f.id)
-                       AND NOT EXISTS (SELECT 1 FROM settings s WHERE s.logo_id = f.id)
-                     ORDER BY f.created_at ASC",
-                )
-                .fetch_all(pool)
+    let candidates: Vec<i64> = sqlx::query_scalar(
+        "SELECT f.id FROM files f
+         WHERE f.created_at <= ?1
+           AND EXISTS (SELECT 1 FROM message_files mf WHERE mf.file_id = f.id)
+           AND NOT EXISTS (SELECT 1 FROM message_files mf WHERE mf.file_id = f.id AND mf.created_at > ?1)
+           AND NOT EXISTS (SELECT 1 FROM users u WHERE u.avatar_id = f.id OR u.banner_id = f.id)
+           AND NOT EXISTS (SELECT 1 FROM emojis e WHERE e.file_id = f.id)
+           AND NOT EXISTS (SELECT 1 FROM message_reactions mr WHERE mr.file_id = f.id)
+           AND NOT EXISTS (SELECT 1 FROM settings s WHERE s.logo_id = f.id)
+         ORDER BY f.created_at, f.id",
+    )
+    .bind(now_millis() - ATTACHMENT_PROTECTION_MS)
+    .fetch_all(&mut **tx)
+    .await?;
+    for id in candidates {
+        let (name, freed): (String, i64) =
+            sqlx::query_as("DELETE FROM files WHERE id = ? RETURNING name, size")
+                .bind(id)
+                .fetch_one(&mut **tx)
                 .await?;
-                let mut freed = 0;
-
-                for file in candidates {
-                    use sqlx::Row;
-                    remove_file(state, file.get("id")).await?;
-                    freed += file.get::<i64, _>("size");
-
-                    if freed >= exceed_by {
-                        break;
-                    }
-                }
-            }
-            _ => {}
+        sqlx::query("INSERT OR IGNORE INTO account_file_deletions (name) VALUES (?)")
+            .bind(name)
+            .execute(&mut **tx)
+            .await?;
+        remaining -= freed;
+        if remaining <= 0 {
+            return Ok(true);
         }
     }
 
-    Ok(())
+    // Returning an error rolls back every attempted eviction with the upload.
+    Err(plain(
+        "Server storage limit exceeded. Attachments less than 60 days old are protected.",
+    ))
 }
 
 /// `claimUniqueName`: the safe name, or `name-2.ext`, `name-3.ext`, ... free both in the
@@ -962,6 +979,10 @@ async fn serve_public(
             HeaderValue::from_static("no-referrer"),
         );
     }
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("default-src 'none'; sandbox"),
+    );
     headers.insert(header::VARY, HeaderValue::from_static("Range"));
 
     Ok(response)
@@ -970,6 +991,63 @@ async fn serve_public(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn quota_eviction_protects_recent_attachments_and_rolls_back_if_insufficient() {
+        let pool = crate::db::memory().await;
+        sqlx::raw_sql(
+            "INSERT INTO users (id, identity, name, password, created_at, last_login_at)
+             VALUES (10, 'sender', 'Sender', 'unused', 0, 0);
+             INSERT INTO channels (id, type, name, private, position, created_at, is_dm_channel)
+             VALUES (90, 'TEXT', 'Chat', 0, 0, 0, 0);
+             INSERT INTO messages (id, channel_id, content, user_id, created_at)
+             VALUES (90, 90, 'attachment', 10, 0);
+             INSERT INTO files (id, name, original_name, md5, user_id, size, mime_type, extension, created_at)
+             VALUES (90, 'old.txt', 'old.txt', 'old', 10, 5, 'text/plain', 'txt', 0),
+                    (91, 'recent.txt', 'recent.txt', 'recent', 10, 5, 'text/plain', 'txt', 0);
+             INSERT INTO message_files (message_id, file_id, created_at)
+             VALUES (90, 90, 0), (90, 91, 0);",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("UPDATE message_files SET created_at = ? WHERE file_id = 91")
+            .bind(now_millis() - 59 * 24 * 60 * 60 * 1000)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let settings = serde_json::json!({"storageQuota": 10, "storageOverflowAction": "delete"});
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+        assert!(
+            storage_limits(&mut tx, settings.as_object().unwrap(), 10, 6)
+                .await
+                .is_err()
+        );
+        tx.rollback().await.unwrap();
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM files WHERE id >= 90")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(count, 2);
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+        assert!(
+            storage_limits(&mut tx, settings.as_object().unwrap(), 10, 5)
+                .await
+                .unwrap()
+        );
+        tx.commit().await.unwrap();
+
+        let ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM files WHERE id >= 90")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(ids, [91]);
+        let queued: Vec<String> = sqlx::query_scalar("SELECT name FROM account_file_deletions")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(queued, ["old.txt"]);
+    }
 
     #[test]
     fn names() {

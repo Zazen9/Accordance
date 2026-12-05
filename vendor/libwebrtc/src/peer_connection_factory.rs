@@ -111,15 +111,14 @@ impl PeerConnectionFactory {
     }
 
     /// Creates a native factory with processing options for device microphone tracks.
-    /// Accordance: `denoiser` cleans each 10 ms block of one channel (480 samples at
-    /// 48 kHz, 16-bit PCM scale) in place on the capture thread, before the noise gate,
-    /// while [`Self::set_microphone_denoise`] has it on. It must not block or panic.
+    /// The callback sees each channel, the capture rate and whether to denoise.
+    /// It runs before the noise gate and must not block or panic.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn with_microphone(
         echo_cancellation: bool,
         noise_suppression: bool,
         gate_power: f32,
-        denoiser: impl FnMut(usize, &mut [f32]) + Send + 'static,
+        denoiser: impl FnMut(usize, u32, bool, &mut [f32]) + Send + 'static,
     ) -> Self {
         Self {
             handle: imp_pcf::PeerConnectionFactory::with_microphone(

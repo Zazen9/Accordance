@@ -25,6 +25,7 @@ pub(crate) mod profile;
 mod roles;
 mod routes;
 mod server_admin;
+mod soundboard;
 mod validation;
 mod voice;
 
@@ -41,19 +42,139 @@ use std::{
     net::SocketAddr,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
-use tokio::{sync::mpsc, task::AbortHandle};
+use tokio::{
+    sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc},
+    task::AbortHandle,
+};
 
 const KEEP_ALIVE_PING: Duration = Duration::from_secs(30);
 const KEEP_ALIVE_PONG_WAIT: Duration = Duration::from_secs(10);
 const SIGN_IN_DEADLINE: Duration = Duration::from_secs(60);
+const REQUEST_DEADLINE: Duration = Duration::from_secs(30);
+const VOICE_REQUEST_DEADLINE: Duration = Duration::from_secs(60);
+const MAX_REQUESTS: usize = 32;
+const MAX_SUBSCRIPTIONS: usize = 128;
+const MAX_OUTGOING_MESSAGES: usize = 256;
+const MAX_OUTGOING_BYTES: usize = 8 * 1024 * 1024;
+const OUTGOING_GRACE: Duration = Duration::from_secs(5);
+
 /// how long a refused client gets to read why
 const REFUSAL_WAIT: Duration = Duration::from_secs(2);
 
 static NEXT_CONNECTION: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Clone)]
+pub(crate) struct Outgoing {
+    sender: mpsc::Sender<QueuedMessage>,
+    bytes: Arc<Semaphore>,
+    overload: Arc<Overload>,
+}
+
+pub(crate) struct QueuedMessage {
+    message: Message,
+    // Include the frame being written in the byte budget until the sink releases it.
+    _bytes: OwnedSemaphorePermit,
+}
+
+#[derive(Default)]
+struct Overload {
+    full: AtomicBool,
+    ready: Notify,
+}
+
+impl Outgoing {
+    pub(crate) fn channel() -> (Self, mpsc::Receiver<QueuedMessage>) {
+        let (sender, receiver) = mpsc::channel(MAX_OUTGOING_MESSAGES);
+        (
+            Self {
+                sender,
+                bytes: Arc::new(Semaphore::new(MAX_OUTGOING_BYTES)),
+                overload: Arc::new(Overload::default()),
+            },
+            receiver,
+        )
+    }
+
+    pub(crate) fn send(&self, message: Message) -> Result<(), ()> {
+        if self.sender.is_closed() || self.is_overloaded() {
+            return Err(());
+        }
+        let Some(size) = Self::frame_size(&message) else {
+            return self.overflow("bytes");
+        };
+        let Ok(bytes) = self.bytes.clone().try_acquire_many_owned(size) else {
+            return self.overflow("bytes");
+        };
+        match self.sender.try_send(QueuedMessage {
+            message,
+            _bytes: bytes,
+        }) {
+            Ok(()) => Ok(()),
+            Err(mpsc::error::TrySendError::Closed(_)) => Err(()),
+            Err(mpsc::error::TrySendError::Full(_)) => self.overflow("messages"),
+        }
+    }
+
+    async fn send_wait(&self, message: Message) -> Result<(), ()> {
+        if self.sender.is_closed() || self.is_overloaded() {
+            return Err(());
+        }
+        let Some(size) = Self::frame_size(&message) else {
+            return self.overflow("bytes");
+        };
+        let enqueue = async {
+            let bytes = self
+                .bytes
+                .clone()
+                .acquire_many_owned(size)
+                .await
+                .map_err(|_| ())?;
+            if self.is_overloaded() {
+                return Err(());
+            }
+            self.sender
+                .send(QueuedMessage {
+                    message,
+                    _bytes: bytes,
+                })
+                .await
+                .map_err(|_| ())
+        };
+        match tokio::time::timeout(OUTGOING_GRACE, enqueue).await {
+            Ok(result) => result,
+            Err(_) => self.overflow("backpressure"),
+        }
+    }
+
+    fn frame_size(message: &Message) -> Option<u32> {
+        let payload = match message {
+            Message::Text(text) => text.len(),
+            Message::Binary(bytes) | Message::Ping(bytes) | Message::Pong(bytes) => bytes.len(),
+            Message::Close(frame) => frame.as_ref().map_or(0, |frame| frame.reason.len() + 2),
+        };
+        let size = payload.saturating_add(16);
+        (size <= MAX_OUTGOING_BYTES).then_some(size as u32)
+    }
+
+    fn is_overloaded(&self) -> bool {
+        self.overload.full.load(Ordering::Acquire)
+    }
+
+    fn overflow(&self, limit: &'static str) -> Result<(), ()> {
+        if !self.overload.full.swap(true, Ordering::AcqRel) {
+            tracing::warn!(
+                limit,
+                "WebSocket outgoing queue full; closing slow connection"
+            );
+            self.overload.ready.notify_one();
+        }
+        Err(())
+    }
+}
 
 /// what the reference keeps on its tRPC context and on the socket
 pub struct Session {
@@ -64,7 +185,7 @@ pub struct Session {
     pub address: SocketAddr,
     pub user_agent: Option<String>,
     pub mutable: Mutex<SessionState>,
-    outgoing: mpsc::UnboundedSender<Message>,
+    outgoing: Outgoing,
 }
 
 #[derive(Default)]
@@ -81,15 +202,19 @@ impl Session {
         self.state.presence.voice_channel(self.user.id, self.id)
     }
 
-    pub fn set_voice_channel(&self, channel_id: Option<i64>) {
-        self.set_voice_membership(channel_id, false);
-    }
-
-    pub fn set_voice_membership(&self, channel_id: Option<i64>, moved: bool) {
+    pub fn set_voice_membership(&self, channel_id: Option<i64>, moved: bool, attempt: Option<u64>) {
         self.mutable.lock().unwrap().voice_move_channel = channel_id.filter(|_| moved);
-        self.state
-            .presence
-            .mark_voice_session(self.user.id, self.id, channel_id);
+        if let Some((previous, attempt)) =
+            self.state
+                .presence
+                .mark_voice_session(self.user.id, self.id, channel_id, attempt)
+        {
+            self.state.pubsub.publish_for_connection(
+                previous,
+                crate::state::events::VOICE_TAKEN_OVER,
+                json!({ "attempt": attempt }),
+            );
+        }
     }
 
     pub fn has_voice_move_access(&self, channel_id: i64) -> bool {
@@ -101,10 +226,11 @@ impl Session {
         &self.state
     }
 
-    fn send(&self, value: Value) {
+    async fn send(&self, value: Value) {
         let _ = self
             .outgoing
-            .send(Message::Text(Utf8Bytes::from(value.to_string())));
+            .send_wait(Message::Text(Utf8Bytes::from(value.to_string())))
+            .await;
     }
 
     pub async fn credentials_current(&self) -> Result<bool, sqlx::Error> {
@@ -119,7 +245,9 @@ impl Session {
     }
 
     pub fn is_authenticated(&self) -> bool {
-        self.mutable.lock().unwrap().authenticated
+        let connection = self.mutable.lock().unwrap();
+        !connection.closed
+            && connection.authenticated
             && self.state.presence.is_active(self.user.id, self.id)
     }
 }
@@ -149,19 +277,33 @@ pub async fn serve(
     expects_params: bool,
 ) {
     let (mut sink, mut stream) = socket.split();
-    let (outgoing, mut queue) = mpsc::unbounded_channel::<Message>();
+    let (outgoing, mut queue) = Outgoing::channel();
+    let overload = outgoing.overload.clone();
 
     let mut writer = tokio::spawn(async move {
-        while let Some(message) = queue.recv().await {
-            let close = matches!(message, Message::Close(_));
-
-            if sink.send(message).await.is_err() || close {
-                break;
+        let drain = async {
+            while let Some(QueuedMessage { message, _bytes }) = queue.recv().await {
+                let close = matches!(message, Message::Close(_));
+                if sink.send(message).await.is_err() || close {
+                    break;
+                }
             }
+        };
+        tokio::select! {
+            biased;
+            _ = overload.ready.notified() => {}
+            _ = drain => return,
         }
+        queue.close();
+        drop(queue);
+        let frame = Message::Close(Some(axum::extract::ws::CloseFrame {
+            code: 1013,
+            reason: "Outgoing queue full. Reconnect to reload.".into(),
+        }));
+        let _ = tokio::time::timeout(REFUSAL_WAIT, sink.send(frame)).await;
     });
 
-    let reject = |outgoing: &mpsc::UnboundedSender<Message>, error: TrpcError| {
+    let reject = |outgoing: &Outgoing, error: TrpcError| {
         let _ = outgoing.send(Message::Text(Utf8Bytes::from(
             json!({ "id": null, "error": error.shape(None) }).to_string(),
         )));
@@ -224,6 +366,7 @@ pub async fn serve(
         outgoing: outgoing.clone(),
     });
     let mut subscriptions: HashMap<String, AbortHandle> = HashMap::new();
+    let request_slots = Arc::new(Semaphore::new(MAX_REQUESTS));
     let mut awaiting_pong = false;
 
     loop {
@@ -244,7 +387,9 @@ pub async fn serve(
             Err(_) if awaiting_pong => break,
             Err(_) => {
                 awaiting_pong = true;
-                let _ = outgoing.send(Message::Text(Utf8Bytes::from_static("PING")));
+                let _ = outgoing
+                    .send_wait(Message::Text(Utf8Bytes::from_static("PING")))
+                    .await;
                 continue;
             }
         };
@@ -260,7 +405,9 @@ pub async fn serve(
 
         match text.as_str() {
             "PING" => {
-                let _ = outgoing.send(Message::Text(Utf8Bytes::from_static("PONG")));
+                let _ = outgoing
+                    .send_wait(Message::Text(Utf8Bytes::from_static("PONG")))
+                    .await;
                 continue;
             }
             "PONG" => continue,
@@ -268,10 +415,12 @@ pub async fn serve(
         }
 
         let Ok(value) = serde_json::from_str::<Value>(&text) else {
-            session.send(json!({
-                "id": null,
-                "error": TrpcError::new("PARSE_ERROR", "Unable to parse message").shape(None),
-            }));
+            session
+                .send(json!({
+                    "id": null,
+                    "error": TrpcError::new("PARSE_ERROR", "Unable to parse message").shape(None),
+                }))
+                .await;
             continue;
         };
 
@@ -282,7 +431,10 @@ pub async fn serve(
         };
 
         for request in requests {
-            handle(&session, request, &mut subscriptions);
+            if outgoing.is_overloaded() {
+                break;
+            }
+            handle(&session, request, &mut subscriptions, &request_slots).await;
         }
 
         subscriptions.retain(|_, handle| !handle.is_finished());
@@ -292,10 +444,8 @@ pub async fn serve(
         handle.abort();
     }
 
-    on_close(&session).await;
-    drop(session);
-    drop(outgoing);
     writer.abort();
+    on_close(&session).await;
 }
 
 fn missing_token() -> TrpcError {
@@ -355,24 +505,29 @@ fn id_key(id: &Value) -> String {
     id.to_string()
 }
 
-fn handle(
+async fn handle(
     session: &Arc<Session>,
     request: Value,
     subscriptions: &mut HashMap<String, AbortHandle>,
+    request_slots: &Arc<Semaphore>,
 ) {
     let Ok(request) = serde_json::from_value::<Request>(request) else {
-        session.send(json!({
-            "id": null,
-            "error": TrpcError::new("PARSE_ERROR", "Invalid request").shape(None),
-        }));
+        session
+            .send(json!({
+                "id": null,
+                "error": TrpcError::new("PARSE_ERROR", "Invalid request").shape(None),
+            }))
+            .await;
         return;
     };
 
     let Some(id) = request.id.clone().filter(|id| !id.is_null()) else {
-        session.send(json!({
-            "id": null,
-            "error": TrpcError::new("PARSE_ERROR", "`id` is required").shape(None),
-        }));
+        session
+            .send(json!({
+                "id": null,
+                "error": TrpcError::new("PARSE_ERROR", "`id` is required").shape(None),
+            }))
+            .await;
         return;
     };
 
@@ -384,18 +539,29 @@ fn handle(
     }
 
     let Some(params) = request.params else {
-        session.send(json!({
-            "id": id,
-            "error": TrpcError::new("PARSE_ERROR", "Invalid request").shape(None),
-        }));
+        session
+            .send(json!({
+                "id": id,
+                "error": TrpcError::new("PARSE_ERROR", "Invalid request").shape(None),
+            }))
+            .await;
         return;
     };
 
     match request.method.as_str() {
         "query" | "mutation" => {
+            let Ok(slot) = request_slots.clone().try_acquire_owned() else {
+                reject_busy(session, id, &params.path, "request").await;
+                return;
+            };
             let session = session.clone();
             tokio::spawn(async move {
-                let response = match routes::call(&session, &request.method, &params.path, params.input).await {
+                let _slot = slot;
+                let result = run_request(&session, &request.method, &params.path, params.input, &id).await;
+                let Some(result) = result else {
+                    return;
+                };
+                let response = match result {
                     Ok(Some(data)) => json!({ "id": id, "result": { "type": "data", "data": data } }),
                     Ok(None) => json!({ "id": id, "result": { "type": "data" } }),
                     Err(error) => {
@@ -403,15 +569,21 @@ fn handle(
                         json!({ "id": id, "error": error.shape(Some(&params.path)) })
                     }
                 };
-                session.send(response);
+                session.send(response).await;
             });
         }
         "subscription" => {
-            if subscriptions.contains_key(&id_key(&id)) {
+            subscriptions.retain(|_, handle| !handle.is_finished());
+            let key = id_key(&id);
+            if subscriptions.contains_key(&key) {
                 session.send(json!({
                     "id": id,
                     "error": TrpcError::new("BAD_REQUEST", &format!("Duplicate id {id}")).shape(Some(&params.path)),
-                }));
+                })).await;
+                return;
+            }
+            if subscriptions.len() >= MAX_SUBSCRIPTIONS {
+                reject_busy(session, id, &params.path, "subscription").await;
                 return;
             }
 
@@ -423,26 +595,78 @@ fn handle(
 
                     match routes::subscribe(&session, &path, params.input) {
                         Ok(mut events) => {
-                            session.send(json!({ "id": id, "result": { "type": "started" } }));
+                            session.send(json!({ "id": id, "result": { "type": "started" } })).await;
 
                             while let Some(data) = events.next().await {
-                                session.send(json!({ "id": id, "result": { "type": "data", "data": data } }));
+                                session.send(json!({ "id": id, "result": { "type": "data", "data": data } })).await;
                             }
                         }
                         Err(error) => {
                             error.log(&path);
-                            session.send(json!({ "id": id, "error": error.shape(Some(&path)) }));
+                            session.send(json!({ "id": id, "error": error.shape(Some(&path)) })).await;
                         }
                     }
                 })
             };
 
-            subscriptions.insert(id_key(&id), task.abort_handle());
+            subscriptions.insert(key, task.abort_handle());
         }
         _ => session.send(json!({
             "id": id,
             "error": TrpcError::new("METHOD_NOT_SUPPORTED", "Unsupported method").shape(Some(&params.path)),
-        })),
+        })).await,
+    }
+}
+
+async fn reject_busy(session: &Session, id: Value, path: &str, limit: &'static str) {
+    tracing::warn!(
+        connection = session.id,
+        limit,
+        "WebSocket work limit reached"
+    );
+    let error = TrpcError::new(
+        "TOO_MANY_REQUESTS",
+        "Connection is busy. Try again shortly.",
+    );
+    session
+        .send(json!({ "id": id, "error": error.shape(Some(path)) }))
+        .await;
+}
+
+async fn run_request(
+    session: &Arc<Session>,
+    method: &str,
+    path: &str,
+    input: Option<Value>,
+    id: &Value,
+) -> Option<Result<Option<Value>, TrpcError>> {
+    let deadline = if path.starts_with("voice.") || path == "others.joinServer" {
+        VOICE_REQUEST_DEADLINE
+    } else {
+        REQUEST_DEADLINE
+    };
+    let mut work = std::pin::pin!(routes::call(session, method, path, input));
+    match tokio::time::timeout(deadline, work.as_mut()).await {
+        Ok(result) => Some(result),
+        Err(_) => {
+            tracing::warn!(connection = session.id, path, "WebSocket request timed out");
+            let mut message = "Request timed out.";
+            let may_write = method == "mutation" || path == "others.joinServer";
+            if may_write {
+                message = "Request timed out. Check whether it completed before retrying.";
+            }
+            let error = TrpcError::new("TIMEOUT", message);
+            session
+                .send(json!({ "id": id, "error": error.shape(Some(path)) }))
+                .await;
+
+            // Writes may have committed part of a file or database operation already.
+            // Let them finish with their admission slot held and send only one reply.
+            if may_write && let Err(error) = work.await {
+                error.log(path);
+            }
+            None
+        }
     }
 }
 
@@ -453,6 +677,7 @@ async fn on_close(session: &Session) {
         connection.closed = true;
         connection.authenticated
     };
+    let _voice = session.state.presence.lock_voice(session.user.id).await;
     let (last, voice_channel) = session.state.presence.remove(session.user.id, session.id);
     if !authenticated {
         return;
@@ -461,7 +686,7 @@ async fn on_close(session: &Session) {
     // `handleSocketClose`: the call goes with the last connection, or with the one that
     // joined it
     if let Some(runtime) = session.state.voice.runtime_of_user(session.user.id)
-        && (last || voice_channel == Some(runtime.id))
+        && voice_channel == Some(runtime.id)
     {
         voice::remove_user_from_voice(&session.state, &runtime, session.user.id).await;
     }
@@ -484,6 +709,79 @@ async fn on_close(session: &Session) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn outgoing_message_limit_marks_the_connection_overloaded() {
+        let (outgoing, mut queue) = Outgoing::channel();
+        for _ in 0..MAX_OUTGOING_MESSAGES {
+            assert!(outgoing.send(Message::Text("ping".into())).is_ok());
+        }
+        assert!(outgoing.send(Message::Text("overflow".into())).is_err());
+        outgoing.overload.ready.notified().await;
+        assert!(outgoing.is_overloaded());
+
+        queue.try_recv().unwrap();
+        assert!(outgoing.send(Message::Text("still closed".into())).is_err());
+    }
+
+    #[tokio::test]
+    async fn temporarily_full_queue_can_recover_without_disconnect() {
+        let (outgoing, mut queue) = Outgoing::channel();
+        for _ in 0..MAX_OUTGOING_MESSAGES {
+            assert!(outgoing.send(Message::Text("queued".into())).is_ok());
+        }
+        let mut waiting = std::pin::pin!(outgoing.send_wait(Message::Text("reply".into())));
+        assert!(futures::poll!(&mut waiting).is_pending());
+        assert!(!outgoing.is_overloaded());
+        queue.try_recv().unwrap();
+        assert!(waiting.await.is_ok());
+        assert!(!outgoing.is_overloaded());
+    }
+
+    #[tokio::test]
+    async fn sustained_queue_pressure_requests_a_disconnect() {
+        let (outgoing, _queue) = Outgoing::channel();
+        for _ in 0..MAX_OUTGOING_MESSAGES {
+            assert!(outgoing.send(Message::Text("queued".into())).is_ok());
+        }
+        assert!(
+            outgoing
+                .send_wait(Message::Text("stalled".into()))
+                .await
+                .is_err()
+        );
+        assert!(outgoing.is_overloaded());
+        // The writer can observe this even while a socket send is stalled.
+        assert!(futures::poll!(std::pin::pin!(outgoing.overload.ready.notified())).is_ready());
+    }
+
+    #[test]
+    fn outgoing_byte_budget_counts_the_frame_being_written() {
+        let half = vec![0; MAX_OUTGOING_BYTES / 2 - 16];
+        let (outgoing, mut queue) = Outgoing::channel();
+        assert!(outgoing.send(Message::Binary(half.clone().into())).is_ok());
+        let writing = queue.try_recv().unwrap();
+        assert!(outgoing.send(Message::Binary(half.into())).is_ok());
+        assert_eq!(outgoing.bytes.available_permits(), 0);
+        drop(writing);
+        assert_eq!(outgoing.bytes.available_permits(), MAX_OUTGOING_BYTES / 2);
+        assert!(outgoing.send(Message::Text("fits again".into())).is_ok());
+
+        assert!(
+            outgoing
+                .send(Message::Binary(vec![0; MAX_OUTGOING_BYTES / 2].into()))
+                .is_err()
+        );
+        assert!(outgoing.is_overloaded());
+    }
+
+    #[test]
+    fn closed_writer_does_not_report_queue_overload() {
+        let (outgoing, queue) = Outgoing::channel();
+        drop(queue);
+        assert!(outgoing.send(Message::Text("reply".into())).is_err());
+        assert!(!outgoing.is_overloaded());
+    }
 
     fn reason(text: &str) -> &'static str {
         read_token(text).unwrap_err().cause.unwrap().1

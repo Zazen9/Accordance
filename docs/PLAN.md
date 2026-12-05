@@ -37,10 +37,10 @@ of `origin/dev`, **not pushed**; nothing since `v0.1.6` is released.
 is merged and Windows NVENC ships in the installer. None of the items below
 has been heard or seen in a running client: every one needs a live check.
 
-**RNNoise and playback dynamics:** browser RNNoise runs before the noise
-gate in a 48 kHz AudioWorklet. Audio settings now offer playback compression
-and expansion on desktop and web. Live call checks are pending, including
-the desktop microphone check (typing, fan, speech). [Record](PLAN-NOTES.md#browser-audio-processing)
+**RNNoise and microphone dynamics:** browser RNNoise runs in a 48 kHz
+AudioWorklet before the compressor, expander and noise gate. The compressor
+and expander process outgoing microphone audio on desktop and web. Live
+call checks are pending. [Record](PLAN-NOTES.md#microphone-dynamics-and-soundboard-management)
 
 **Merged into `dev`, unchecked live:** the voice Commander (Requested
 features 6), migration 0046. Needs the CHECKLIST call check on desktop and
@@ -60,7 +60,7 @@ sized to the frame (no side bars); left sidebar 250 px.
 1. Push `dev`, let CI build Windows (first Windows build of both
    `vendor/webrtc-sys` patches), and tag a pre-release for live checks:
    AppImage-to-AppImage update with the Wayland fix, the Windows update.
-2. Live checks for browser RNNoise, desktop and browser playback dynamics, and the voice soundboard.
+2. Live checks for browser RNNoise, desktop and browser microphone dynamics, and the voice soundboard.
 3. Address the remaining high-priority items in [CLEANUP](../CLEANUP.md). The pre-upgrade snapshot fix passed [migration and recovery tests](PLAN-NOTES.md#pre-upgrade-snapshots-and-recovery).
 4. Appear offline (item 11), then music, then game activity (item 4).
 5. Live checks: Unraid routes, Linux/web/Windows clients, the packaged
@@ -161,11 +161,9 @@ The order of remaining work after the urgent updater is open.
    card has a 0–150% listening slider and mute button. The right-click menu
    shares the same setting. Gains are saved per server on this device and
    apply to voice audio. [Record](PLAN-NOTES.md#per-member-volume)
-8. **Playback compressor and expander (built, untested live).** Changes apply
-   on the next join. The compressor reduces loud peaks and the expander
-   attenuates quiet background audio. The browser processes received voice
-   tracks. Desktop processing runs after the WebRTC speaker mix, so it
-   cannot undo clipping that already occurred during mixing.
+8. **Microphone compressor and expander (built, untested live).** Changes
+   apply on the next join. The compressor reduces loud microphone peaks and
+   the expander attenuates quiet background sound before transmission.
 9. **GIF picker.** Let users search a GIF provider such as GIPHY from the chat
    composer and send a selected GIF inline in a text channel or DM.
 10. **Noise cancellation (RNNoise), desktop and web together** (decided
@@ -182,10 +180,11 @@ The order of remaining work after the urgent updater is open.
     (a new migration, so every device agrees) that `member_statuses`
     honours for everyone but the member. Joining voice, typing and sending
     messages still show they are there, as in other chat apps.
-12. **Voice soundboard (built, untested live).** The call controls offer
-    Chime, Drumroll and Fanfare on desktop and web. The server checks
-    speaking permissions and allows one clip per room every two seconds.
-    Deafened members do not hear the clips.
+12. **Voice soundboard (built, untested live).** The call controls list the
+    server's soundboard. Roles with Manage soundboard can add, replace and
+    remove short WAV clips in Settings. A room can play one clip at a time.
+    Playback requires permission to speak. Deafen silences clips from other
+    members. Your own clip is previewed locally once, including while deafened.
 
 ## Decisions
 

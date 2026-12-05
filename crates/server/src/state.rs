@@ -5,6 +5,7 @@ use crate::{
     config::{Config, Paths},
     files::TempFiles,
     sessions::SessionDetails,
+    trpc::Outgoing,
     voice::Voice,
 };
 use serde_json::Value;
@@ -137,9 +138,8 @@ pub(crate) async fn test_state() -> AppState {
 #[derive(Default)]
 pub struct Presence {
     sockets: Mutex<HashMap<i64, HashMap<u64, Connection>>>,
+    voice_transitions: [tokio::sync::Mutex<()>; 32],
 }
-
-pub type Outgoing = tokio::sync::mpsc::UnboundedSender<axum::extract::ws::Message>;
 
 struct Connection {
     outgoing: Outgoing,
@@ -147,6 +147,7 @@ struct Connection {
     closing: bool,
     last_input: Instant,
     activity: Option<(Instant, Activity)>,
+    voice_attempt: Option<u64>,
 }
 
 #[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
@@ -211,15 +212,17 @@ impl Presence {
         user_id: i64,
         connection: u64,
         outgoing: Outgoing,
-        details: SessionDetails,
+        mut details: SessionDetails,
     ) -> bool {
         let mut sockets = self.sockets.lock().unwrap();
         let connections = sockets.entry(user_id).or_default();
-        if connections
-            .get(&connection)
-            .is_some_and(|socket| socket.closing)
-        {
-            return false;
+        if let Some(socket) = connections.get_mut(&connection) {
+            if socket.closing {
+                return false;
+            }
+            details.voice_channel_id = socket.details.voice_channel_id;
+            socket.details = details;
+            return true;
         }
         connections.insert(
             connection,
@@ -229,6 +232,7 @@ impl Presence {
                 closing: false,
                 last_input: Instant::now(),
                 activity: None,
+                voice_attempt: None,
             },
         );
         true
@@ -284,14 +288,32 @@ impl Presence {
             .collect()
     }
 
-    pub fn mark_voice_session(&self, user_id: i64, connection: u64, channel: Option<i64>) {
-        if let Some(connections) = self.sockets.lock().unwrap().get_mut(&user_id) {
-            for (&id, socket) in connections {
-                if id == connection || channel.is_some() {
-                    socket.details.voice_channel_id = if id == connection { channel } else { None };
-                }
+    /// Serialize voice requests and disconnect cleanup for an account.
+    pub async fn lock_voice(&self, user_id: i64) -> tokio::sync::MutexGuard<'_, ()> {
+        self.voice_transitions[user_id.rem_euclid(self.voice_transitions.len() as i64) as usize]
+            .lock()
+            .await
+    }
+
+    pub fn mark_voice_session(
+        &self,
+        user_id: i64,
+        connection: u64,
+        channel: Option<i64>,
+        attempt: Option<u64>,
+    ) -> Option<(u64, Option<u64>)> {
+        let mut sockets = self.sockets.lock().unwrap();
+        let connections = sockets.get_mut(&user_id)?;
+        let mut displaced = None;
+        for (&id, socket) in connections {
+            if id == connection {
+                socket.details.voice_channel_id = channel;
+                socket.voice_attempt = attempt;
+            } else if channel.is_some() && socket.details.voice_channel_id.take().is_some() {
+                displaced = Some((id, socket.voice_attempt.take()));
             }
         }
+        displaced
     }
 
     pub fn voice_channel(&self, user_id: i64, connection: u64) -> Option<i64> {
@@ -487,10 +509,37 @@ impl Presence {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn voice_handoff_serializes_device_joins_and_ignores_old_disconnect() {
+        let presence = Presence::default();
+        for id in [10, 11] {
+            let (outgoing, _receiver) = Outgoing::channel();
+            let details = SessionDetails::new("127.0.0.1".parse().unwrap(), None, None, 0);
+            assert!(presence.add(1, id, outgoing, details));
+        }
+
+        let first = presence.lock_voice(1).await;
+        assert_eq!(
+            presence.mark_voice_session(1, 10, Some(42), Some(100)),
+            None
+        );
+        let mut second = std::pin::pin!(presence.lock_voice(1));
+        assert!(futures::poll!(&mut second).is_pending());
+        drop(first);
+        let _second = second.await;
+        assert_eq!(
+            presence.mark_voice_session(1, 11, Some(42), Some(101)),
+            Some((10, Some(100))),
+        );
+        assert_eq!(presence.voice_channel(1, 10), None);
+        assert_eq!(presence.remove(1, 10), (false, None));
+        assert_eq!(presence.voice_channel(1, 11), Some(42));
+    }
+
     #[test]
     fn activity_requires_dynamic_and_a_live_connection() {
         let presence = Presence::default();
-        let (outgoing, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let (outgoing, _receiver) = Outgoing::channel();
         let details = SessionDetails::new("127.0.0.1".parse().unwrap(), None, None, 0);
         presence.add(1, 10, outgoing, details);
         presence.set_activity(
@@ -526,7 +575,7 @@ mod tests {
     #[test]
     fn game_overrides_music_across_connections_until_it_stops() {
         let presence = Presence::default();
-        let (outgoing, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let (outgoing, _receiver) = Outgoing::channel();
         let details = SessionDetails::new("127.0.0.1".parse().unwrap(), None, None, 0);
         presence.add(1, 10, outgoing.clone(), details.clone());
         presence.add(1, 11, outgoing, details);
@@ -564,7 +613,7 @@ mod tests {
     #[test]
     fn member_presence_tracks_multiple_connections() {
         let presence = Presence::default();
-        let (outgoing, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let (outgoing, _receiver) = Outgoing::channel();
         let details = SessionDetails::new("127.0.0.1".parse().unwrap(), None, None, 0);
         assert!(presence.add(1, 10, outgoing.clone(), details.clone()));
         assert!(presence.add(1, 11, outgoing, details));
@@ -621,6 +670,7 @@ pub struct Event {
     pub targets: Option<Vec<i64>>,
     /// for `subscribeForChannel` listeners: the voice room it concerns
     pub channel: Option<i64>,
+    pub connection: Option<u64>,
     pub payload: Value,
 }
 
@@ -641,6 +691,7 @@ impl PubSub {
             topic,
             targets: None,
             channel: None,
+            connection: None,
             payload,
         }));
     }
@@ -650,6 +701,7 @@ impl PubSub {
             topic,
             targets: Some(user_ids),
             channel: None,
+            connection: None,
             payload,
         }));
     }
@@ -660,6 +712,17 @@ impl PubSub {
             topic,
             targets: None,
             channel: Some(channel_id),
+            connection: None,
+            payload,
+        }));
+    }
+
+    pub fn publish_for_connection(&self, connection: u64, topic: &'static str, payload: Value) {
+        let _ = self.sender.send(Arc::new(Event {
+            topic,
+            targets: None,
+            channel: None,
+            connection: Some(connection),
             payload,
         }));
     }
@@ -687,6 +750,7 @@ pub mod events {
     pub const CHANNEL_READ_STATES_UPDATE: &str = "channelReadStatesUpdate";
     pub const CHANNEL_READ_STATES_DELTA: &str = "channelReadStatesDelta";
     pub const USER_JOIN_VOICE: &str = "userJoinVoice";
+    pub const VOICE_TAKEN_OVER: &str = "voiceTakenOver";
     pub const USER_LEAVE_VOICE: &str = "userLeaveVoice";
     pub const USER_VOICE_STATE_UPDATE: &str = "userVoiceStateUpdate";
     pub const USER_VOICE_MOVED: &str = "userVoiceMoved";

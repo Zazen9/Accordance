@@ -17,6 +17,7 @@ use std::time::Duration;
 pub struct Branding {
     pub name: String,
     pub logo_url: Option<String>,
+    pub attachment_limit: Option<u64>,
 }
 
 /// the server's own limits apply too (`storageMaxAvatarSize`); this only stops an
@@ -50,9 +51,14 @@ pub fn ServerEmblem(logo_url: Option<String>, #[props(default = 36)] size: u32) 
 
 /// fetches the server's branding: the name from `joinServer` straight away, the logo from
 /// `GET /info`; again whenever an owner changes the settings
-pub fn use_branding(session: Session, name: String) -> Signal<Branding> {
+pub fn use_branding(
+    session: Session,
+    name: String,
+    attachment_limit: Option<u64>,
+) -> Signal<Branding> {
     let mut branding = use_signal(|| Branding {
         name,
+        attachment_limit,
         ..Branding::default()
     });
 
@@ -71,7 +77,9 @@ pub fn use_branding(session: Session, name: String) -> Signal<Branding> {
                 .await
             {
                 if let Ok(settings) = update {
-                    branding.write().name = settings.name;
+                    let mut current = branding.write();
+                    current.name = settings.name;
+                    current.attachment_limit = settings.storage_upload_max_file_size;
                 }
 
                 // the logo is not in the public settings; a change to it publishes the
@@ -129,6 +137,7 @@ pub fn use_server_preview(address: Signal<String>) -> Signal<Option<Branding>> {
                             .as_ref()
                             .map(|logo| accordance_api::public_file_url(&server, logo)),
                         name: info.name,
+                        ..Branding::default()
                     })
                 }
                 .await;

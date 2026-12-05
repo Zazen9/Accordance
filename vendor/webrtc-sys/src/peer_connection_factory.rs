@@ -154,7 +154,7 @@ pub mod ffi {
     extern "Rust" {
         type MicrophoneDenoiser;
 
-        fn process(self: &mut MicrophoneDenoiser, channel: usize, samples: &mut [f32]);
+        fn process(self: &mut MicrophoneDenoiser, channel: usize, rate: u32, denoise: bool, samples: &mut [f32]);
     }
 
     extern "Rust" {
@@ -254,17 +254,17 @@ pub trait PeerConnectionObserver: Send + Sync {
 // Wrapper for PeerConnectionObserver because cxx doesn't support dyn Trait on c++
 // https://github.com/dtolnay/cxx/issues/665
 /// Accordance: cleans a microphone block in place on WebRTC's capture thread, before
-/// the noise gate: one channel's 480 samples at 48 kHz, scaled like 16-bit PCM. It must
+/// the noise gate: one channel at the capture rate, scaled like 16-bit PCM. It must
 /// not block, allocate per call or panic (a panic across the bridge aborts).
-pub struct MicrophoneDenoiser(Box<dyn FnMut(usize, &mut [f32]) + Send>);
+pub struct MicrophoneDenoiser(Box<dyn FnMut(usize, u32, bool, &mut [f32]) + Send>);
 
 impl MicrophoneDenoiser {
-    pub fn new(process: impl FnMut(usize, &mut [f32]) + Send + 'static) -> Self {
+    pub fn new(process: impl FnMut(usize, u32, bool, &mut [f32]) + Send + 'static) -> Self {
         Self(Box::new(process))
     }
 
-    fn process(&mut self, channel: usize, samples: &mut [f32]) {
-        (self.0)(channel, samples);
+    fn process(&mut self, channel: usize, rate: u32, denoise: bool, samples: &mut [f32]) {
+        (self.0)(channel, rate, denoise, samples);
     }
 }
 

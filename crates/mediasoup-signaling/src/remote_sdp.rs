@@ -821,8 +821,11 @@ impl RemoteSdp {
             return Ok(false);
         }
 
-        self.find_media_section(mid)?.close();
-        self.regenerate_bundle_mids();
+        let section = self.find_media_section(mid)?;
+        if !section.closed() {
+            section.close();
+            self.regenerate_bundle_mids();
+        }
 
         Ok(true)
     }

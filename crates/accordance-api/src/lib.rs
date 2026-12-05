@@ -272,12 +272,25 @@ impl Session {
         channel_id: i64,
         state: JoinVoiceState,
     ) -> Result<JoinedVoice, Error> {
-        self.client
-            .mutation(
-                "voice.join",
-                Some(json!({ "channelId": channel_id, "state": state })),
-            )
+        self.join_voice_for_attempt(channel_id, state, None, false)
             .await
+    }
+
+    pub async fn join_voice_for_attempt(
+        &self,
+        channel_id: i64,
+        state: JoinVoiceState,
+        attempt: Option<u64>,
+        resume_only: bool,
+    ) -> Result<JoinedVoice, Error> {
+        let mut input = json!({ "channelId": channel_id, "state": state });
+        if let Some(attempt) = attempt {
+            input["attempt"] = json!(attempt);
+        }
+        if resume_only {
+            input["resumeOnly"] = json!(true);
+        }
+        self.client.mutation("voice.join", Some(input)).await
     }
 
     pub async fn open_direct_message(&self, user_id: i64) -> Result<i64, Error> {
@@ -643,6 +656,10 @@ impl Session {
         self.client.subscribe("voice.onJoin", NO_INPUT)
     }
 
+    pub fn on_voice_taken_over(&self) -> Result<Subscription, Error> {
+        self.client.subscribe("voice.onTakenOver", NO_INPUT)
+    }
+
     pub fn on_user_leave_voice(&self) -> Result<Subscription, Error> {
         self.client.subscribe("voice.onLeave", NO_INPUT)
     }
@@ -651,9 +668,58 @@ impl Session {
         self.client.subscribe("voice.onUpdateState", NO_INPUT)
     }
 
-    pub async fn play_soundboard(&self, clip: SoundboardClip) -> Result<(), Error> {
-        self.mutation_without_output("voice.playSoundboard", Some(json!({ "clip": clip })))
+    pub async fn play_soundboard(&self, id: &str) -> Result<(), Error> {
+        self.mutation_without_output("voice.playSoundboard", Some(json!({ "clip": id })))
             .await
+    }
+
+    pub async fn soundboard_items(&self) -> Result<Vec<SoundboardItem>, Error> {
+        self.client.query("soundboard.list", NO_INPUT).await
+    }
+
+    pub async fn save_soundboard_item(
+        &self,
+        id: Option<&str>,
+        name: &str,
+        wav: &[u8],
+    ) -> Result<(), Error> {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+
+        self.mutation_without_output(
+            "soundboard.save",
+            Some(json!({ "id": id, "name": name, "wav": STANDARD.encode(wav) })),
+        )
+        .await
+    }
+
+    pub async fn delete_soundboard_item(&self, id: &str) -> Result<(), Error> {
+        self.mutation_without_output("soundboard.delete", Some(json!({ "id": id })))
+            .await
+    }
+
+    pub async fn soundboard_audio(&self, id: &str) -> Result<Vec<i16>, Error> {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        use serde::de::Error as _;
+
+        let body: String = self
+            .client
+            .query("soundboard.audio", Some(json!({ "id": id })))
+            .await?;
+        let invalid = || Error::Decode(serde_json::Error::custom("invalid soundboard audio"));
+        const MAX_BYTES: usize = 48_000 * 5 * 2;
+        if body.len() > MAX_BYTES.div_ceil(3) * 4 {
+            return Err(invalid());
+        }
+        let bytes = STANDARD.decode(body).map_err(|_| invalid())?;
+        if bytes.is_empty() || bytes.len() > MAX_BYTES || bytes.len() % 2 != 0 {
+            return Err(invalid());
+        }
+        Ok(bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|sample| i16::from_le_bytes(*sample))
+            .collect())
     }
 
     pub fn on_voice_soundboard(&self) -> Result<Subscription, Error> {

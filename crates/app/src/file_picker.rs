@@ -100,7 +100,12 @@ fn percent_decode(text: &str) -> String {
 }
 
 fn too_large(max_bytes: u64) -> String {
-    format!("Choose a file up to {} MiB.", max_bytes / (1024 * 1024))
+    const MIB: u64 = 1024 * 1024;
+    if max_bytes.is_multiple_of(MIB) {
+        format!("Choose a file up to {} MiB.", max_bytes / MIB)
+    } else {
+        format!("Choose a file up to {max_bytes} bytes.")
+    }
 }
 
 /// a control that picks one file; `children` are what it shows (an icon, a label)

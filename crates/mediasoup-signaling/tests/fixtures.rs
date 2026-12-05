@@ -338,3 +338,46 @@ fn video_receive_matches() {
         }
     }
 }
+
+#[test]
+fn closing_an_already_closed_media_section_keeps_the_same_offer() {
+    let (_, fixture) = video_fixtures().into_iter().next().unwrap();
+    let device = load(&fixture);
+    let inputs = &fixture["inputs"];
+    let mut handler =
+        RecvHandler::new(TransportParameters::from_json(&inputs["consumerTransport"]));
+    let consumers = inputs["consumers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["canConsume"] == Value::Bool(true))
+        .map(|entry| &entry["consumer"]);
+    let mut mids = Vec::new();
+    for consumer in consumers.take(2) {
+        let prepared = handler
+            .prepare_receive(
+                &device,
+                consumer["kind"].as_str().unwrap(),
+                consumer["id"].as_str().unwrap(),
+                &consumer["rtpParameters"],
+            )
+            .unwrap();
+        let mid = prepared.local_id.clone();
+        handler
+            .complete_receive(prepared, inputs["answers"][mids.len()].as_str().unwrap())
+            .unwrap();
+        mids.push(mid);
+    }
+
+    let first = handler.stop_receiving(&mids[1]).unwrap();
+    let retry = handler.stop_receiving(&mids[1]).unwrap();
+    let media = |offer: &str| {
+        offer
+            .lines()
+            .filter(|line| !line.starts_with("o="))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    assert_eq!(media(&first), media(&retry));
+    assert!(retry.lines().any(|line| line.starts_with("m=video 0 ")));
+}
