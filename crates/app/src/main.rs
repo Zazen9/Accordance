@@ -15,6 +15,7 @@ mod appearance;
 ))]
 mod blitz_screen_stage;
 mod brand;
+mod call_cues;
 mod chat;
 mod escape;
 mod file_picker;
@@ -30,6 +31,7 @@ mod saved_sign_in;
 mod server;
 mod server_picker;
 mod settings;
+mod soundboard_settings;
 #[cfg(all(feature = "native", any(target_os = "linux", windows)))]
 mod tray;
 #[cfg(not(target_arch = "wasm32"))]

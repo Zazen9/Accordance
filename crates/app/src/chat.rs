@@ -16,7 +16,7 @@ use dioxus::prelude::*;
 use std::{collections::BTreeMap, time::Duration};
 
 const MAX_MESSAGES: usize = 500;
-const MAX_ATTACHMENT_BYTES: u64 = 10 * 1024 * 1024;
+const FALLBACK_ATTACHMENT_BYTES: u64 = 10 * 1024 * 1024;
 /// how often to check whether the day has changed
 const DAY_CHECK: Duration = Duration::from_secs(30);
 
@@ -33,6 +33,7 @@ pub fn Chat(
     channel_id: i64,
     channel_name: String,
     members: ReadSignal<BTreeMap<i64, PublicUser>>,
+    #[props(default)] attachment_limit: Option<u64>,
     #[props(default)] direct_message: bool,
     #[props(default = true)] allow_attachments: bool,
 ) -> Element {
@@ -533,9 +534,9 @@ pub fn Chat(
                 if allow_attachments {
                   FilePicker {
                     class: "attach",
-                    title: "Attach a file (up to 10 MiB)",
+                    title: "Attach a file",
                     kind: ANY_FILE,
-                    max_bytes: MAX_ATTACHMENT_BYTES,
+                    max_bytes: attachment_limit.unwrap_or(FALLBACK_ATTACHMENT_BYTES),
                     disabled: sending(),
                     on_pick: move |picked: Result<PickedFile, String>| match picked {
                         Ok(picked) => {

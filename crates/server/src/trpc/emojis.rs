@@ -301,7 +301,7 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        let (outgoing, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let (outgoing, _receiver) = super::super::Outgoing::channel();
         let session = Arc::new(Session {
             id: 1,
             state,

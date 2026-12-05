@@ -4,6 +4,7 @@
 
 use crate::{
     Connection,
+    call_cues::{Cue, Player as CallCuePlayer},
     icons::{Icon, Svg},
     notifications::{self, ChatIndicator, Conversation, MuteChat},
     prefs::ScreenShareSettings,
@@ -21,8 +22,9 @@ use dioxus::prelude::*;
 use futures::{StreamExt, future::ready};
 use std::{
     cell::Cell,
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     rc::Rc,
+    sync::Arc,
     time::Duration,
 };
 use voice_engine::{
@@ -121,9 +123,146 @@ struct JoinState {
     sound_muted: bool,
 }
 
+#[derive(Default)]
+struct SoundboardCache {
+    clips: VecDeque<(String, Arc<[i16]>)>,
+}
+
+impl SoundboardCache {
+    async fn get_or_fetch<E>(
+        &mut self,
+        id: String,
+        fetch: impl Future<Output = Result<Vec<i16>, E>>,
+    ) -> Result<Arc<[i16]>, E> {
+        if let Some(index) = self.clips.iter().position(|(key, _)| key == &id) {
+            let entry = self
+                .clips
+                .remove(index)
+                .expect("clip index came from the cache");
+            let samples = Arc::clone(&entry.1);
+            self.clips.push_front(entry);
+            return Ok(samples);
+        }
+        let samples = Arc::from(fetch.await?);
+        self.clips.push_front((id, Arc::clone(&samples)));
+        self.clips.truncate(4);
+        Ok(samples)
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn soundboard_cache_reuses_clips_and_evicts_old_revisions() {
+    let mut cache = SoundboardCache::default();
+    let requests = Cell::new(0);
+    let requests = &requests;
+    let fetch = |sample| async move {
+        requests.set(requests.get() + 1);
+        Ok::<_, ()>(vec![sample])
+    };
+    assert_eq!(
+        &*cache.get_or_fetch("first".into(), fetch(1)).await.unwrap(),
+        &[1]
+    );
+    assert_eq!(
+        &*cache.get_or_fetch("first".into(), fetch(2)).await.unwrap(),
+        &[1]
+    );
+    assert_eq!(requests.get(), 1);
+    for index in 0..4 {
+        cache
+            .get_or_fetch(index.to_string(), fetch(index))
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        &*cache.get_or_fetch("first".into(), fetch(3)).await.unwrap(),
+        &[3]
+    );
+    assert_eq!(requests.get(), 6);
+}
+
 enum PresenceEvent {
-    State(UserVoiceState),
+    State {
+        event: UserVoiceState,
+        joining: bool,
+    },
     Left(UserLeftVoice),
+}
+
+fn apply_presence_event(
+    presence: &mut Presence,
+    event: PresenceEvent,
+    local_channel: Option<i64>,
+    own_id: i64,
+) -> Option<Cue> {
+    match event {
+        PresenceEvent::State { event, joining } => {
+            let mut cue = None;
+            // A state in a different channel also covers moves between rooms.
+            for (channel, users) in presence.iter_mut() {
+                if *channel != event.channel_id
+                    && users.remove(&event.user_id).is_some()
+                    && Some(*channel) == local_channel
+                {
+                    cue = Some(Cue::Leave);
+                }
+            }
+            let previous = presence
+                .entry(event.channel_id)
+                .or_default()
+                .insert(event.user_id, event.state);
+            if joining && previous.is_none() && Some(event.channel_id) == local_channel {
+                cue = Some(Cue::Join);
+            }
+            if event.user_id == own_id { None } else { cue }
+        }
+        PresenceEvent::Left(event) => {
+            let removed = presence
+                .get_mut(&event.channel_id)
+                .and_then(|users| users.remove(&event.user_id))
+                .is_some();
+            (removed && Some(event.channel_id) == local_channel && event.user_id != own_id)
+                .then_some(Cue::Leave)
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn presence_cues_only_for_other_members_entering_or_leaving_the_current_call() {
+    let state = |user_id, channel_id, joining| PresenceEvent::State {
+        event: UserVoiceState {
+            channel_id,
+            user_id,
+            state: VoiceUserState::default(),
+        },
+        joining,
+    };
+    let left = |user_id, channel_id| {
+        PresenceEvent::Left(UserLeftVoice {
+            channel_id,
+            user_id,
+        })
+    };
+    let mut presence = Presence::new();
+    let channel = Some(10);
+
+    assert!(apply_presence_event(&mut presence, state(1, 10, true), channel, 1).is_none());
+    assert!(apply_presence_event(&mut presence, state(2, 11, true), channel, 1).is_none());
+    assert!(matches!(
+        apply_presence_event(&mut presence, state(2, 10, true), channel, 1),
+        Some(Cue::Join)
+    ));
+    assert!(apply_presence_event(&mut presence, state(2, 10, true), channel, 1).is_none());
+    assert!(apply_presence_event(&mut presence, state(2, 10, false), channel, 1).is_none());
+    assert!(matches!(
+        apply_presence_event(&mut presence, state(2, 11, true), channel, 1),
+        Some(Cue::Leave)
+    ));
+    assert!(apply_presence_event(&mut presence, left(2, 10), channel, 1).is_none());
+    assert!(apply_presence_event(&mut presence, left(2, 11), channel, 1).is_none());
+    assert!(apply_presence_event(&mut presence, left(1, 10), channel, 1).is_none());
 }
 
 #[component]
@@ -147,8 +286,10 @@ pub fn ServerView(
         .map_or(connection, |(_, updated)| updated);
     let mut presence = use_signal(|| initial_presence(&connection));
     let mut commanders = use_signal(|| initial_commanders(&connection));
+    let call_cues = use_hook(Rc::<CallCuePlayer>::default);
     let mut voice = use_signal(|| None::<Rc<Voice>>);
     let mut current_channel = use_signal(|| None::<i64>);
+    let mut voice_attempt = use_signal(|| 0_u64);
     let mut speaking = use_signal(HashSet::<i64>::new);
     let mut busy = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
@@ -217,15 +358,18 @@ pub fn ServerView(
     // this client's own screen share is running in the engine
     let mut sharing = use_signal(|| false);
     let mut share_busy = use_signal(|| false);
+    let mut share_cleanup_pending = use_signal(|| false);
     let mut voice_chat_open = use_signal(|| false);
     let mut branding_open = use_signal(|| false);
     let mut volume_menu = use_context_provider(|| crate::voice::VolumeMenu(Signal::new(None))).0;
     let branding = crate::brand::use_branding(
         connection.session.clone(),
         connection.server.server_name.clone(),
+        connection.server.public_settings.storage_upload_max_file_size,
     );
     use_effect(move || on_name.call(branding.read().name.clone()));
 
+    let attachment_limit = branding.read().attachment_limit;
     let own_id = connection.server.own_user_id;
     let can_claim = connection.server.can_claim_ownership
         && !members
@@ -299,7 +443,8 @@ pub fn ServerView(
                     updated.boxed_local(),
                     deleted.boxed_local(),
                 ]);
-                while let Some((what, Ok(value))) = events.next().await {
+                while let Some((what, result)) = events.next().await {
+                    let Ok(value) = result else { continue };
                     if what == "Delete" {
                         if let Some(id) = value.as_i64() {
                             channels.write().remove(&id);
@@ -330,7 +475,8 @@ pub fn ServerView(
                     updated.boxed_local(),
                     deleted.boxed_local(),
                 ]);
-                while let Some((what, Ok(value))) = events.next().await {
+                while let Some((what, result)) = events.next().await {
+                    let Ok(value) = result else { continue };
                     if what == "Delete" {
                         if let Some(id) = value.as_i64() {
                             categories.write().remove(&id);
@@ -448,86 +594,123 @@ pub fn ServerView(
 
     use_future({
         let session = connection.session.clone();
+        let call_cues = call_cues.clone();
         move || {
             let session = session.clone();
+            let call_cues = call_cues.clone();
             async move {
                 let Ok(mut events) = session.on_voice_soundboard() else {
                     return;
                 };
-                while let Some(Ok(value)) = events.next().await {
+                let mut audio = SoundboardCache::default();
+                while let Some(item) = events.next().await {
+                    let Ok(value) = item else { continue };
                     let Ok(event) =
                         serde_json::from_value::<accordance_api::types::VoiceSoundboard>(value)
                     else {
                         continue;
                     };
-                    if *current_channel.peek() == Some(event.channel_id)
-                        && let Some(voice) = voice.peek().as_ref()
-                        && let Err(error) = voice.play_soundboard(event.clip)
-                    {
-                        eprintln!("soundboard playback failed: {error}");
+                    if *current_channel.peek() != Some(event.channel_id) {
+                        continue;
+                    }
+                    let own = event.user_id == Some(own_id);
+                    if let Some(audio_id) = event.audio_id {
+                        if !own
+                            && !voice
+                                .peek()
+                                .as_ref()
+                                .is_some_and(|call| !call.is_deafened())
+                        {
+                            continue;
+                        }
+                        match audio
+                            .get_or_fetch(audio_id.clone(), session.soundboard_audio(&audio_id))
+                            .await
+                        {
+                            Ok(samples)
+                                if *current_channel.peek() == Some(event.channel_id)
+                                    && (own
+                                        || voice
+                                            .peek()
+                                            .as_ref()
+                                            .is_some_and(|call| !call.is_deafened())) =>
+                            {
+                                if own {
+                                    call_cues.play(Cue::Recording(samples));
+                                } else if let Some(call) = voice.peek().as_ref()
+                                    && let Err(error) = call.play_recorded_soundboard(samples)
+                                {
+                                    eprintln!("soundboard playback failed: {error}");
+                                }
+                            }
+                            Ok(_) => {}
+                            Err(error) => eprintln!("soundboard audio unavailable: {error}"),
+                        }
+                    } else if let Some(clip) = event.clip {
+                        if own {
+                            call_cues.play(Cue::Soundboard(clip));
+                        } else if let Some(voice) = voice.peek().as_ref()
+                            && let Err(error) = voice.play_soundboard(clip)
+                        {
+                            eprintln!("soundboard playback failed: {error}");
+                        }
                     }
                 }
             }
         }
     });
 
-    // presence for every voice channel, from the server wide voice events
-    use_future(move || {
-        let session = session.clone();
+    // Presence for every voice channel, from the server-wide voice events.
+    use_future({
+        let call_cues = call_cues.clone();
+        move || {
+            let session = session.clone();
+            let call_cues = call_cues.clone();
 
-        async move {
-            let (Ok(joins), Ok(updates), Ok(leaves)) = (
-                session.on_user_join_voice(),
-                session.on_user_voice_state(),
-                session.on_user_leave_voice(),
-            ) else {
-                error.set(Some("could not subscribe to voice events".into()));
-                return;
-            };
+            async move {
+                let (Ok(joins), Ok(updates), Ok(leaves)) = (
+                    session.on_user_join_voice(),
+                    session.on_user_voice_state(),
+                    session.on_user_leave_voice(),
+                ) else {
+                    error.set(Some("could not subscribe to voice events".into()));
+                    return;
+                };
 
-            let state = |reply: Result<serde_json::Value, accordance_api::Error>| {
-                ready(
-                    reply
-                        .ok()
-                        .and_then(|value| serde_json::from_value(value).ok())
-                        .map(PresenceEvent::State),
-                )
-            };
-            let left = leaves.filter_map(|reply| {
-                ready(
-                    reply
-                        .ok()
-                        .and_then(|value| serde_json::from_value(value).ok())
-                        .map(PresenceEvent::Left),
-                )
-            });
-            let mut events = futures::stream::select(
-                futures::stream::select(joins.filter_map(state), updates.filter_map(state)),
-                left,
-            );
+                let state = |reply: Result<serde_json::Value, accordance_api::Error>, joining| {
+                    ready(
+                        reply
+                            .ok()
+                            .and_then(|value| serde_json::from_value(value).ok())
+                            .map(|event| PresenceEvent::State { event, joining }),
+                    )
+                };
+                let left = leaves.filter_map(|reply| {
+                    ready(
+                        reply
+                            .ok()
+                            .and_then(|value| serde_json::from_value(value).ok())
+                            .map(PresenceEvent::Left),
+                    )
+                });
+                let mut events = futures::stream::select(
+                    futures::stream::select(
+                        joins.filter_map(|reply| state(reply, true)),
+                        updates.filter_map(|reply| state(reply, false)),
+                    ),
+                    left,
+                );
 
-            while let Some(event) = events.next().await {
-                let mut presence = presence.write();
-
-                match event {
-                    PresenceEvent::State(event) => {
-                        // a user is in one voice channel at a time, so a state elsewhere
-                        // means they moved
-                        for (channel, users) in presence.iter_mut() {
-                            if *channel != event.channel_id {
-                                users.remove(&event.user_id);
-                            }
-                        }
-
-                        presence
-                            .entry(event.channel_id)
-                            .or_default()
-                            .insert(event.user_id, event.state);
-                    }
-                    PresenceEvent::Left(event) => {
-                        if let Some(users) = presence.get_mut(&event.channel_id) {
-                            users.remove(&event.user_id);
-                        }
+                while let Some(event) = events.next().await {
+                    let channel = *current_channel.peek();
+                    let cue = apply_presence_event(&mut presence.write(), event, channel, own_id);
+                    if let Some(cue) = cue
+                        && voice
+                            .peek()
+                            .as_ref()
+                            .is_some_and(|call| !call.is_deafened())
+                    {
+                        call_cues.play(cue);
                     }
                 }
             }
@@ -635,26 +818,37 @@ pub fn ServerView(
 
             // a share the user ended outside the app (the portal, the browser's own stop
             // button) or whose capture failed: clean up and tell the server
-            if *sharing.peek() && ticks.is_multiple_of(SHARE_CHECK_EVERY) {
+            if *sharing.peek() && !*share_busy.peek() && ticks.is_multiple_of(SHARE_CHECK_EVERY) {
                 let joined = voice.peek().clone();
 
                 if let Some(joined) = joined
                     && !joined.video_sending().await.contains(&StreamKind::Screen)
+                    && *sharing.peek()
+                    && !*share_busy.peek()
+                    && voice.peek().as_ref().is_some_and(|active| Rc::ptr_eq(active, &joined))
                 {
                     sharing.set(false);
+                    share_busy.set(true);
 
                     let reason = joined.video_errors().pop();
-                    let _ = joined.stop_video(StreamKind::Screen).await;
-                    let _ = joined
+                    let stopped = joined.stop_video(StreamKind::Screen).await;
+                    let told = joined
                         .set_state(VoiceStateUpdate {
                             sharing_screen: Some(false),
                             ..VoiceStateUpdate::default()
                         })
                         .await;
 
-                    error.set(Some(
-                        reason.unwrap_or_else(|| "Screen sharing ended.".into()),
-                    ));
+                    if voice.peek().as_ref().is_some_and(|active| Rc::ptr_eq(active, &joined)) {
+                        match stopped.and(told) {
+                            Ok(()) => error.set(Some(reason.unwrap_or_else(|| "Screen sharing ended.".into()))),
+                            Err(failure) => {
+                                share_cleanup_pending.set(true);
+                                error.set(Some(format!("Screen capture ended. Retry stopping the share: {failure}")));
+                            }
+                        }
+                    }
+                    share_busy.set(false);
                 }
             }
 
@@ -710,8 +904,49 @@ pub fn ServerView(
 
     let session = connection.session.clone();
 
+    use_future({
+        let call_cues = call_cues.clone();
+        let session = session.clone();
+        move || {
+            let call_cues = call_cues.clone();
+            let session = session.clone();
+            async move {
+                let Ok(mut events) = session.on_voice_taken_over() else {
+                    return;
+                };
+                #[derive(serde::Deserialize)]
+                struct Takeover {
+                    attempt: Option<u64>,
+                }
+                while let Some(event) = events.next_as::<Takeover>().await {
+                    let Ok(event) = event else {
+                        continue;
+                    };
+                    let attempt = *voice_attempt.peek();
+                    if event.attempt != Some(attempt) {
+                        continue;
+                    }
+
+                    // Invalidate any setup already in flight for this call.
+                    voice_attempt.set(attempt.wrapping_add(1));
+                    let left = voice.write().take();
+                    current_channel.set(None);
+                    restore_mic.set(None);
+                    sharing.set(false);
+                    share_cleanup_pending.set(false);
+                    if left.is_some() {
+                        call_cues.play(Cue::Leave);
+                    }
+                    error.set(Some("Voice moved to another device.".into()));
+                }
+            }
+        }
+    });
+
+    let leave_cues = call_cues.clone();
     let leave = move || {
         let session = session.clone();
+        let call_cues = leave_cues.clone();
 
         async move {
             let Some(left) = voice.write().take() else {
@@ -719,10 +954,12 @@ pub fn ServerView(
             };
 
             current_channel.set(None);
+            call_cues.play(Cue::Leave);
             restore_mic.set(None);
             // the engine stops the capture with the session, and the server closes the
             // leaver's producers
             sharing.set(false);
+            share_cleanup_pending.set(false);
 
             if let Err(message) = session.leave_voice().await {
                 error.set(Some(message.to_string()));
@@ -737,16 +974,18 @@ pub fn ServerView(
     let leave_for_join = leave.clone();
     let scope_for_join = notification_scope.clone();
 
-    let join = move |channel_id: i64, state: JoinState| {
+    let join = move |channel_id: i64, state: JoinState, resume_only: bool| {
         let session = session.clone();
         let leave = leave_for_join.clone();
         let scope = scope_for_join.clone();
+        let call_cues = call_cues.clone();
 
         async move {
             if *busy.peek() || *current_channel.peek() == Some(channel_id) {
                 return;
             }
 
+            call_cues.prepare();
             busy.set(true);
             error.set(None);
             // show the join at once, not only once it worked
@@ -760,10 +999,14 @@ pub fn ServerView(
             } else {
                 AudioInput::Microphone
             };
-            let options = VoiceOptions {
+            let call_attempt = voice_attempt.peek().wrapping_add(1);
+            voice_attempt.set(call_attempt);
+            let mut options = VoiceOptions {
+                join_attempt: Some(call_attempt),
+                resume_only,
                 input,
                 microphone: preferences.peek().microphone,
-                playback_dynamics: preferences.peek().playback_dynamics,
+                microphone_dynamics: preferences.peek().microphone_dynamics,
                 output: AudioOutput::Speakers,
                 mic_muted: state.mic_muted,
                 sound_muted: state.sound_muted,
@@ -779,11 +1022,21 @@ pub fn ServerView(
             // denied microphone will not, so those fail at once
             let mut attempt = 1;
             let joined = loop {
-                match Voice::join(&session, channel_id, options.clone()).await {
+                let result = Voice::join(&session, channel_id, options.clone()).await;
+                if *voice_attempt.peek() != call_attempt {
+                    busy.set(false);
+                    return;
+                }
+                match result {
                     Err(failure) if failure.is_transient() && attempt < JOIN_ATTEMPTS => {
                         error.set(Some(format!("Joining voice failed, retrying: {failure}")));
                         sleep(Duration::from_secs(1 << (attempt - 1))).await;
+                        if *voice_attempt.peek() != call_attempt {
+                            busy.set(false);
+                            return;
+                        }
                         attempt += 1;
+                        options.resume_only = true;
                     }
                     result => break result,
                 }
@@ -795,6 +1048,7 @@ pub fn ServerView(
                     error.set(None);
                     voice.set(Some(Rc::new(joined)));
                     current_channel.set(Some(channel_id));
+                    call_cues.play(Cue::Join);
                 }
                 // the browser (or its embedding) refused the microphone
                 Err(failure) if failure.to_string().contains("Permission denied") => {
@@ -832,6 +1086,7 @@ pub fn ServerView(
                 mic_muted: resume.mic_muted,
                 sound_muted: resume.sound_muted,
             },
+            true,
         ));
     });
 
@@ -982,11 +1237,12 @@ pub fn ServerView(
                 })
                 .await;
 
-            if let Err(message) = stopped
-                .map_err(|e| e.to_string())
-                .and(told.map_err(|e| e.to_string()))
-            {
-                error.set(Some(message));
+            if voice.peek().as_ref().is_some_and(|active| Rc::ptr_eq(active, &joined)) {
+                let result = stopped.and(told);
+                share_cleanup_pending.set(result.is_err());
+                error.set(result.err().map(|failure|
+                    format!("Screen capture ended. Retry stopping the share: {failure}")
+                ));
             }
 
             share_busy.set(false);
@@ -1270,7 +1526,7 @@ pub fn ServerView(
                                                 view.set(View::Voice);
                                             } else {
                                                 restore_mic.set(None);
-                                                spawn(join(channel.id, JoinState::default()));
+                                                spawn(join(channel.id, JoinState::default(), false));
                                             }
                                         }
                                     },
@@ -1419,6 +1675,7 @@ pub fn ServerView(
                             }
                             crate::chat::Chat {
                                 connection: connection.clone(),
+                                attachment_limit,
                                 channel_id,
                                 channel_name: channel_name(channel_id),
                                 members,
@@ -1433,6 +1690,7 @@ pub fn ServerView(
                             }
                             crate::chat::Chat {
                                 connection: connection.clone(),
+                                attachment_limit,
                                 channel_id,
                                 channel_name: member_name(user_id),
                                 members,
@@ -1522,7 +1780,7 @@ pub fn ServerView(
                                                         return;
                                                     }
 
-                                                    if sharing() {
+                                                    if sharing() || share_cleanup_pending() {
                                                         stop_share();
                                                     } else {
                                                         dialog.set(Some(Dialog::Share));
@@ -1530,7 +1788,9 @@ pub fn ServerView(
                                                 }
                                             },
                                             Svg { icon: Icon::Monitor }
-                                            if sharing() { "Stop sharing" } else { "Share screen" }
+                                            if share_cleanup_pending() { "Retry stopping share" }
+                                            else if sharing() { "Stop sharing" }
+                                            else { "Share screen" }
                                         }
                                         if sharing() && let Some(muted) = share_audio_muted() {
                                             button {
@@ -1565,6 +1825,7 @@ pub fn ServerView(
                                         crate::chat::Chat {
                                             key: "{channel_id}",
                                             connection: connection.clone(),
+                                            attachment_limit,
                                             channel_id,
                                             channel_name: name.clone(),
                                             members,
@@ -1626,7 +1887,7 @@ pub fn ServerView(
                         settings: preferences.read().screen,
                         on_cancel: move |_| dialog.set(None),
                         on_start: move |(settings, source): (ScreenShareSettings, Option<String>)| {
-                            if share_busy() || sharing() || !SCREEN_SHARE_SUPPORTED || voice().is_none() {
+                            if share_busy() || sharing() || share_cleanup_pending() || !SCREEN_SHARE_SUPPORTED || voice().is_none() {
                                 return;
                             }
 
@@ -1719,30 +1980,64 @@ fn presence_mode_label(mode: PresenceMode) -> &'static str {
 
 #[component]
 fn Soundboard(connection: Connection, on_close: EventHandler<()>) -> Element {
+    let session = connection.session.clone();
+    let mut items = use_resource(move || {
+        let session = session.clone();
+        async move {
+            match session.soundboard_items().await {
+                Err(accordance_api::Error::Server(error))
+                    if error.code_name() == Some("NOT_FOUND") =>
+                {
+                    Ok(accordance_api::types::SoundboardClip::ALL
+                        .into_iter()
+                        .map(|clip| accordance_api::types::SoundboardItem {
+                            id: clip.id().into(),
+                            name: clip.label().into(),
+                        })
+                        .collect())
+                }
+                result => result,
+            }
+        }
+    });
     let mut busy = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
     rsx! {
         Modal { title: "Soundboard", on_close,
             div { class: "controls",
-                for clip in accordance_api::types::SoundboardClip::ALL {
-                    button {
-                        disabled: busy(),
-                        onclick: {
-                            let session = connection.session.clone();
-                            move |_| {
-                                let session = session.clone();
-                                busy.set(true);
-                                error.set(None);
-                                spawn(async move {
-                                    if let Err(failure) = session.play_soundboard(clip).await {
-                                        error.set(Some(failure.to_string()));
+                match items.read().as_ref() {
+                    None => rsx! { p { role: "status", "Loading soundboard…" } },
+                    Some(Err(error)) => rsx! { p { role: "alert", "{error}" } },
+                    Some(Ok(items)) if items.is_empty() => rsx! { p { class: "secondary", "No clips on this soundboard." } },
+                    Some(Ok(entries)) => rsx! {
+                        for item in entries.iter() {
+                            button {
+                                key: "{item.id}",
+                                disabled: busy(),
+                                onclick: {
+                                    let session = connection.session.clone();
+                                    let id = item.id.clone();
+                                    move |_| {
+                                        if *busy.peek() { return; }
+                                        let id = id.clone();
+                                        let session = session.clone();
+                                        busy.set(true);
+                                        error.set(None);
+                                        spawn(async move {
+                                            if let Err(failure) = session.play_soundboard(&id).await {
+                                                if matches!(&failure, accordance_api::Error::Server(server) if server.code_name() == Some("NOT_FOUND")) {
+                                                    items.restart();
+                                                }
+                                                error.set(Some(failure.to_string()));
+                                            }
+                                            busy.set(false);
+                                        });
                                     }
-                                    busy.set(false);
-                                });
+                                },
+                                "{item.name}"
                             }
-                        },
-                        "{clip.label()}"
-                    }
+                        }
+                    },
                 }
             }
             if let Some(error) = error() {

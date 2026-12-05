@@ -47,21 +47,23 @@ jiff = { version = "1.1.0", default-features = false, features = ["std", "tz-sys
 [target.'cfg(target_os = "linux")'.dependencies]
 keyring = { version = "=3.6.3", default-features = false, features = ["async-secret-service", "async-io", "crypto-rust"] }
 zbus = "4.4"
+tempfile = "3.27"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "=0.61.3", features = ["Media_Control", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Registry", "Win32_System_RemoteDesktop", "Win32_System_Threading", "Win32_System_WinRT"] }
+windows = { version = "=0.61.3", features = ["Media_Control", "Win32_Media_Audio", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Registry", "Win32_System_RemoteDesktop", "Win32_System_Threading", "Win32_System_WinRT"] }
 keyring = { version = "=3.6.3", default-features = false, features = ["windows-native"] }
 # the tray icon (`tray/windows.rs`); a version other dependencies already use
 windows-sys = { version = "0.61.2", optional = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "=3.6.3", default-features = false, features = ["apple-native"] }
+tempfile = "3.27"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 gloo-timers.workspace = true
 js-sys.workspace = true
 wasm-bindgen.workspace = true
-web-sys = { workspace = true, features = ["Document", "EventTarget", "HtmlAnchorElement", "HtmlVideoElement", "KeyboardEvent", "Location", "Storage", "Url", "Window"] }
+web-sys = { workspace = true, features = ["AudioBuffer", "AudioBufferSourceNode", "AudioContext", "AudioDestinationNode", "AudioNode", "Document", "EventTarget", "HtmlAnchorElement", "HtmlVideoElement", "KeyboardEvent", "Location", "Storage", "Url", "Window"] }
 
 [features]
 # `dx serve --platform web|desktop` picks one; plain cargo builds the desktop app

@@ -106,7 +106,7 @@ const ENTRIES: &[(&str, &str, &str)] = &[
     (
         "storage",
         "storageOverflowAction",
-        "When the server quota is full: delete (oldest files go) or prevent (uploads refused).",
+        "When the server quota is full: delete (attachments at least 60 days old) or prevent (uploads refused).",
     ),
     (
         "storage",

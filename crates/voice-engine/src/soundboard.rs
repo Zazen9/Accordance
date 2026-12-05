@@ -2,9 +2,9 @@
 use accordance_api::types::SoundboardClip;
 use std::f32::consts::TAU;
 
-pub(crate) const SECONDS: f32 = 1.0;
+pub const SECONDS: f32 = 1.0;
 
-pub(crate) fn sample(clip: SoundboardClip, seconds: f32) -> f32 {
+pub fn sample(clip: SoundboardClip, seconds: f32) -> f32 {
     let note = |frequency: f32, length: f32| {
         if seconds >= length {
             return 0.0;

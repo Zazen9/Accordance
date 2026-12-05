@@ -10,10 +10,18 @@ remove an item once it passes and the plan's status log links its record.
 - [ ] Upgrade a copy of the Unraid database and upload volumes. The legacy
   deleted-user placeholder and its content disappear; other accounts remain.
 - [ ] First-owner claim and restart on a fresh instance.
+- [ ] Throttle one WebSocket client. Verify normal sign-in, rapid channel
+  switching, voice handoff, and screen share. Confirm a brief read stall
+  recovers, a sustained full queue disconnects and resyncs, and a second
+  client keeps receiving events. Verify subscription stop works at capacity.
 - [ ] Link-only invite in a second browser profile, invite expiry,
   private-channel overrides, moderation, role defaults and quotas, owner
   restrictions, emoji upload, and a reversible server-name change in Settings
   and `config.ini`.
+- [ ] Set Largest upload above 10 MiB and send a file between those limits
+  from desktop and web. Fill a disposable server quota and verify that a
+  recent attachment stays available and an upload is refused if reclaiming
+  older attachments would free too little space.
 - [ ] Exercise edits, reactions, pins, threads and search through the API,
   separately from the UI checks.
 - [ ] On Unraid: NGINX HTTPS is the only route to port 4991, trusted proxies
@@ -37,12 +45,25 @@ then Firefox. Repeat the smoke test on ARM64 when hardware is available.
   chatting while in voice.
 - [ ] Two-way audio, mute, deafen, device choice and repeated join/leave.
   Rejoin after a proxy drop, a graceful close, and with two sessions open.
+- [ ] Sign in with the same account on desktop and web. Join voice on
+  desktop, then join the same room on web. Verify the desktop shows
+  “Voice moved to another device” and can still chat. Repeat across rooms,
+  then close or reconnect the displaced client and verify the call stays on
+  the new device. Use a third account to confirm only one device is audible.
 - [ ] Firefox joins from inside and outside the LAN. Unraid announces the
   public hostname plus the LAN IPv4.
 - [ ] Share a text-heavy screen at readable 1080p30 both ways, with share
   audio, share mute, A/V sync, and repeated stop/start cleanup.
+- [ ] In a disposable browser call, fail one `voice.closeProducer` reply
+  for video and separately for share audio. Verify capture ends immediately,
+  **Retry stopping share** clears the stale tile or audio, and a new share
+  can start. Repeat after using the browser's own stop button.
 - [ ] A channel with one message starts below the header with normal padding
   (native Wayland).
+- [ ] On a disposable server, open Make sole owner from Moderation. Close
+  the verification dialog and check that ownership stays put. Reopen it,
+  type the selected member's name, and confirm. Verify the new account is
+  the sole owner.
 - [ ] Delete a disposable account while another client watches shared chat
   and their DM. The account, its messages, uploads and DM disappear live.
 - [ ] Two accounts: the member sidebar, opening a DM from it, and the narrow
@@ -53,15 +74,22 @@ then Firefox. Repeat the smoke test on ARM64 when hardware is available.
   Play Spotify on desktop and watch the track appear in the web member list.
   Start a Steam game from another library and check that the Steam logo
   and game name replace the track. Close the game and check that the track returns.
+- [ ] Call cues: joining gives a rising chime and leaving gives a falling
+  chime on desktop and browser. Other members in the call hear each cue once.
+  A state change, activity in another room, or a deafened listener stays quiet.
 - [ ] Soundboard: play each clip in a mixed desktop/browser call. Only the
-  current room hears it, deafening stops it, and a second click inside the
-  cooldown is rejected.
+  current room hears it, deafening stops incoming clips, and a second click
+  inside the cooldown is rejected. The person who played it hears the clip
+  once, including when they are alone, without hearing their own microphone.
 - [ ] Member card volume: in desktop and browser calls, check 0%, 100% and
   150%, mute and restore, separate settings for two members, and the saved
   value after rejoining.
-- [ ] Playback dynamics: rejoin with each Audio switch enabled separately.
-  Loud peaks are quieter with the compressor and low-level sounds are
-  quieter with the expander. Check speaker selection and deafen in both clients.
+- [ ] Microphone dynamics: rejoin with each Audio switch enabled separately.
+  A second client hears reduced loud peaks with compression and reduced
+  quiet background sound with expansion. The local incoming feed stays unchanged.
+- [ ] Soundboard settings: a role with Manage soundboard can add a short WAV,
+  replace it, and remove it. A member without the permission can play clips
+  in voice but cannot modify the catalog.
 - [ ] Commander: a moderator sees outlined crowns on every voice tile and a
   plain member sees none. Picking one turns it gold for everyone; picking
   another switches it; picking the gold one clears it; the Commander

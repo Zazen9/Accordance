@@ -704,3 +704,141 @@ review in [archive](archive/2026-12-02-suggestions.md).
 - Native and WASM app checks passed, the server game-priority regression
   passed, and the Node worklet check verified the gain graph with and
   without playback dynamics. Live audio and appearance checks are pending.
+
+## Call join and leave cues
+
+- Calls use two short bell cues with the same soft attack and decaying
+  overtones. Join rises from C5 to E5, and leave falls from E5 to C5.
+  These play locally through the default system output. Desktop message
+  notifications still use the operating system's sound.
+- A successful local join and leaving the local call each play one cue.
+  Joins and departures of other members play only in the current call.
+  Routine state updates and duplicate events do not play a cue, and new
+  cues from other members are skipped while deafened.
+- `cargo test --locked -p app --no-default-features --features native cues`
+  passed the waveform and presence tests. Native and browser build checks
+  passed. Live playback on each platform remains on the checklist.
+
+## Soundboard self-monitoring
+
+- The soundboard event includes the member who requested it. Their client
+  plays the same synthesized clip through local output, even without an
+  incoming voice stream. Other listeners use normal call playback and
+  deafen. The requester's clip takes a single playback path and does not
+  enable monitoring of their microphone.
+- The focused native test compares each preview sample with the room clip.
+  A live call, including a one-person room, remains on the checklist.
+
+## Microphone dynamics and soundboard management
+
+- Audio settings now apply the compressor and expander to outgoing
+  microphone audio, between RNNoise and the noise gate. The switches apply
+  on the next join. Existing switch values carry over from the former
+  playback settings. Member volume remains a playback adjustment.
+- Soundboard settings are available to roles with Manage soundboard. Server
+  writes check the same permission. Migration 0047 preserves the three
+  built-in clips as editable items. Uploaded mono or stereo 16-bit PCM WAV
+  clips are capped at five seconds and 1 MiB, converted to mono PCM and
+  stored in SQLite. Replacing or removing a clip also removes its old audio.
+- The sender still hears a local preview. Other members hear clips through
+  normal call playback, including deafen and speaker selection.
+- The Node worklet check exercises outgoing compression and expansion,
+  RNNoise and the independent playback gain. The server tests exercise
+  soundboard storage, WAV validation, role grants and cooldown.
+
+## Repair review verification
+
+The review reproduced the server and WASM Clippy failures and exercised
+soundboard storage, WAV validation, permissions and rate limiting. The
+implementation record below and [CLEANUP.md](../CLEANUP.md) track the
+resulting work.
+
+## December 4 repair implementation
+
+- Registered the ownership transfer mutation and added a routing check
+  against client procedures. The member dialog now requires typing the
+  recipient's display name before enabling the final Transfer ownership
+  button. Cancel dismisses the confirmation without changing ownership.
+- Fixed the sample parsing Clippy findings and cross-device upload fallback.
+  Public file responses now carry a restrictive, sandboxed content security
+  policy. Channel, category and soundboard subscriptions continue receiving
+  updates after an individual event error.
+- Added a four-clip cache per active server view, accepted common
+  streaming WAV lengths and missing final padding, and reserved the 24-upload
+  allowance for user clips. Recordings above half scale are attenuated and
+  desktop playout reserves mix headroom. The existing one-time local preview
+  stays audible while deafened. Linux call cue players share a six-second
+  deadline and stalled processes are killed and reaped.
+- Passed native and WebAssembly app checks, strict server and WebAssembly
+  API Clippy checks, and targeted tests for client procedure routing,
+  ownership transactions, server soundboard operations, clip caching,
+  playout and Linux player timeout. The release checklist tracks interactive
+  ownership confirmation and live audio checks. Update signing and permission
+  query measurement are in [CLEANUP.md](../CLEANUP.md).
+
+## Attachment upload limit and 60-day protection
+
+- Chat uses the server's Largest upload setting at sign-in and on settings
+  updates. Servers that omit this field retain the legacy 10 MiB picker limit.
+- Quota eviction considers attachments only after 60 days, including their
+  most recent message link. The quota check, evictions and new file record use
+  one immediate SQLite transaction. Failed admission rolls back attempted
+  evictions. Committed evictions queue disk cleanup for retry.
+- The WebSocket follow-up now tracks server caps and deadlines. Client calls
+  and subscriptions already register under the lock used to mark closure.
+- The server file tests and native and WebAssembly app checks passed.
+  A packaged upload through the deployed reverse proxy remains a live check.
+
+## Voice handoff across devices
+
+- The server serializes voice requests and socket cleanup for the same
+  account. After checking the destination, it removes the previous room
+  membership and its media resources before granting voice to the new
+  session. An old socket close has no ownership of the replacement call.
+- The server sends the takeover notice only to the displaced socket.
+  Desktop and web correlate it with the join attempt, close local voice and
+  leave chat connected. Automatic resume and retries cannot displace voice
+  held by another device. The handoff occurs at server join acceptance,
+  before the new device finishes WebRTC setup.
+- Tests for serialized handoff and private notification passed. The
+  packaged same-account desktop/browser handoff still needs the
+  two-device call check in [CHECKLIST](../CHECKLIST.md).
+
+## WebSocket work and backpressure limits
+
+- The server admits up to 32 simultaneous requests and 128 active
+  subscriptions per WebSocket. Excess work receives a busy error;
+  subscription stops bypass admission. Queue capacity is 256 frames and
+  8 MiB including frame overhead. The byte budget includes the frame
+  currently being written.
+- Ordinary replies and subscription events wait up to five seconds for
+  output capacity. If capacity remains unavailable, the writer attempts
+  a 1013 close so the client can reconnect and reload. A single frame
+  beyond the byte budget closes the connection immediately.
+- Request deadlines are 30 seconds for ordinary calls and 60 seconds for
+  voice signaling and join-server. Timed-out mutations and join-server hold
+  their admission slot until they finish so writes are not interrupted
+  partway through. They send only the timeout reply.
+- Verification uses the server's `trpc::tests` and `state::tests` and strict
+  server Clippy. The packaged test with a throttled connection remains
+  on [CHECKLIST](../CHECKLIST.md).
+
+
+## Retrying browser screen-share cleanup
+
+- Stopping capture releases the browser tracks immediately. The sending
+  transport retains each producer until its pending SDP answer is applied
+  and the server acknowledges closing that producer. Retrying skips any
+  negotiation or producer close that already finished.
+- The call control offers **Retry stopping share** after an error from a
+  manual stop or the browser's stop button. Starting another share waits
+  for cleanup to succeed. The release checklist covers injected video and
+  audio close failures followed by retry and restart.
+- The soundboard review fixes were already implemented. The regression
+  WAV fixture now uses byte escapes for its incomplete chunk header so
+  the Rust source stays searchable as text.
+- Passed `cargo test --locked -p mediasoup-signaling`, including repeated
+  SDP section closure, the server soundboard tests, native soundboard cache
+  and playout tests, the WebAssembly app check and strict WebAssembly
+  voice-engine Clippy. A live browser cleanup retry and mixed-client audio
+  call remain pending.

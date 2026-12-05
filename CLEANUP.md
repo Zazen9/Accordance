@@ -12,14 +12,17 @@ as of `f427faf`.
   container stop ends with exit 137. Handle `SIGTERM` on Unix and verify
   shutdown with active HTTP and WebSocket clients.
 
+- [ ] **Medium — Verify updates against an independently signed manifest.**
+  The [updater](crates/app/src/update.rs) currently downloads the installer
+  and checksum from the same release. Keep the signing key offline and embed
+  its public key in each client. Sign a manifest that binds the version and
+  platform asset names to their SHA-256 digests. Once the trusted key ships
+  through a verified installation or bootstrap release, require a valid
+  signature and matching digest before automatic installation. Plan recovery
+  and key rotation before enforcement.
+
 ## Sign-in and connections
 
-- [ ] **High — Bound WebSocket work and make client closure atomic.** Add
-  deadlines for requests, cap per-connection work and
-  [outgoing queues](crates/server/src/trpc/mod.rs#L129), and register pending
-  [calls and subscriptions](crates/trpc-client/src/lib.rs#L143) under the
-  same lock that marks the connection closed. The sign-in deadline (60 s) is
-  done.
 - [ ] **Medium — Report a failed attachment session at sign-in.** On WASM,
   [sign-in](crates/app/src/main.rs#L411) ignores
   `attachment_browser_session(true)` errors, so previews and range requests
@@ -31,16 +34,6 @@ as of `f427faf`.
 
 ## Attachments and settings
 
-- [ ] **High — Make quota eviction and attachment saves consistent.** With
-  `storageOverflowAction = delete`,
-  [quota admission](crates/server/src/files.rs#L527) deletes the oldest
-  attachments until it has freed enough, then admits the upload even if it
-  freed too little or nothing. Two uploads can also both pass against the same
-  usage. Run the check, deletes and new `files` insert in one
-  `BEGIN IMMEDIATE` transaction passed into `save_file`. Sum candidate sizes
-  first and refuse if they cannot cover the excess. Count freed bytes from
-  `RETURNING size`. Record deleted names in `account_file_deletions` and
-  unlink after commit. Keep the per-user check in the same transaction.
 - [ ] **Medium — Reconcile disk bytes with attachment records.**
   [Saving](crates/server/src/files.rs#L485) moves bytes before inserting the
   row, [deleting](crates/server/src/files.rs#L635) drops the row before
@@ -65,20 +58,18 @@ as of `f427faf`.
   (`server.rs`, every 5 s) go to stderr, which the release build has no
   console for. Collect them by redirecting stderr, and note the
   device, noise gate, echo cancellation and voice isolation settings.
-- [ ] **High — Make screen-share stop retryable.**
-  [`stop_screen`](crates/voice-engine/src/web.rs) takes `sending.screen` and
-  stops local tracks before `stop_sending` and `close_producer` finish, so a
-  failure leaves the SFU producer open and a second stop finds nothing. Keep
-  `audio_sent` until that leg's producer is closed, add a `video_detached`
-  flag so a retry skips renegotiation, and take the screen only after
-  `close_producer(Screen)` succeeds. Let `close_media_section` succeed on an
-  already-closed mid. Test a `close_producer` failure followed by a second
-  `stop_video`.
 - [ ] **Medium — Bound Linux share-audio helpers.** `pactl` and `parec` have
   no subprocess deadlines, and `parec --version` ignores its exit status.
   Document the host requirements.
 
 ## Low
+
+- [ ] **Measure permission queries during subscription fanout.**
+  [Topic delivery](crates/server/src/trpc/routes.rs) rechecks channel access
+  for each matching subscriber. Measure query volume and delivery latency
+  before changing this path. If a cache is warranted, verify that role,
+  membership and channel access changes invalidate it promptly, including
+  permissions revoked during a live subscription.
 
 - [ ] [The tRPC crate docs](crates/trpc-client/src/lib.rs#L4) link to the
   private `protocol` module. Use plain code text.

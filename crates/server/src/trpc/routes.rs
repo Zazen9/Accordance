@@ -354,26 +354,8 @@ fn session_list(session: &Session, user_id: i64, admin_sensitive: Option<bool>) 
 /// nothing) leaves `data` out, as `JSON.stringify` drops `undefined`
 pub type Output = Option<Value>;
 
-pub async fn call(
-    session: &Arc<Session>,
-    method: &str,
-    path: &str,
-    input: Option<Value>,
-) -> Result<Output> {
-    // the two public procedures: the handshake and join are what authenticate
-    match (method, path) {
-        ("query", "others.handshake") => {
-            check_rate_limit(session, path)?;
-            return handshake(session).await.map(Some);
-        }
-        ("query", "others.joinServer") => {
-            check_rate_limit(session, path)?;
-            return join_server(session, input).await.map(Some);
-        }
-        _ => {}
-    }
-
-    let known = matches!(
+fn known_procedure(method: &str, path: &str) -> bool {
+    matches!(
         (method, path),
         ("mutation", "users.renewToken")
             | ("mutation", "users.memberPresence" | "users.memberActivity")
@@ -446,6 +428,8 @@ pub async fn call(
             | ("mutation", "users.updatePassword")
             | ("mutation", "users.changeAvatar")
             | ("mutation", "users.changeBanner")
+            | ("query", "soundboard.list" | "soundboard.audio")
+            | ("mutation", "soundboard.save" | "soundboard.delete")
             | ("query", "emojis.getAll")
             | ("query", "emojis.getForReactions")
             | ("mutation", "emojis.add")
@@ -463,10 +447,81 @@ pub async fn call(
             | ("mutation", "roles.delete")
             | ("mutation", "roles.setDefault")
             | ("mutation", "users.addRole")
-            | ("mutation", "users.removeRole")
-    );
+            | ("mutation", "users.removeRole" | "users.transferOwnership")
+    )
+}
 
-    if !known {
+#[cfg(test)]
+#[test]
+fn client_procedures_are_routed() {
+    let calls = regex::Regex::new(
+        r#"\.(query|mutation(?:_without_output)?)(?:::<[^>]+>)?\(\s*"([A-Za-z]+\.[A-Za-z]+)""#,
+    )
+    .unwrap();
+    for source in [
+        include_str!("../../../accordance-api/src/lib.rs"),
+        include_str!("../../../accordance-api/src/admin.rs"),
+    ] {
+        for call in calls.captures_iter(source) {
+            let method = call[1].trim_end_matches("_without_output");
+            let path = &call[2];
+            if matches!(
+                (method, path),
+                ("query", "others.handshake" | "others.joinServer")
+            ) {
+                continue;
+            }
+            assert!(known_procedure(method, path), "{method} {path}");
+        }
+    }
+    // The client builds these paths dynamically.
+    for path in [
+        "users.kick",
+        "users.ban",
+        "users.addRole",
+        "users.removeRole",
+    ] {
+        assert!(known_procedure("mutation", path), "mutation {path}");
+    }
+    assert!(known_procedure("mutation", "users.transferOwnership"));
+    assert!(!known_procedure("query", "users.transferOwnership"));
+}
+
+#[cfg(test)]
+#[test]
+fn voice_takeover_notice_is_private_to_the_displaced_connection() {
+    let event = Event {
+        topic: events::VOICE_TAKEN_OVER,
+        targets: None,
+        channel: None,
+        connection: Some(10),
+        payload: json!({ "attempt": 100 }),
+    };
+    assert!(is_for(&event, event.topic, Listener::Connection(10)));
+    assert!(!is_for(&event, event.topic, Listener::Connection(11)));
+    assert!(!is_for(&event, event.topic, Listener::All));
+}
+
+pub async fn call(
+    session: &Arc<Session>,
+    method: &str,
+    path: &str,
+    input: Option<Value>,
+) -> Result<Output> {
+    // the two public procedures: the handshake and join are what authenticate
+    match (method, path) {
+        ("query", "others.handshake") => {
+            check_rate_limit(session, path)?;
+            return handshake(session).await.map(Some);
+        }
+        ("query", "others.joinServer") => {
+            check_rate_limit(session, path)?;
+            return join_server(session, input).await.map(Some);
+        }
+        _ => {}
+    }
+
+    if !known_procedure(method, path) {
         return Err(not_found(method, path));
     }
 
@@ -546,6 +601,14 @@ pub async fn call(
     }
     session.state.presence.touch(session.user.id, session.id);
     check_rate_limit(session, path)?;
+
+    let _voice = if path.starts_with("voice.") {
+        let guard = session.state.presence.lock_voice(session.user.id).await;
+        authenticated(session)?;
+        Some(guard)
+    } else {
+        None
+    };
 
     let nothing = |result: Result<()>| result.map(|()| None);
 
@@ -691,6 +754,12 @@ pub async fn call(
         "users.changeBanner" => {
             nothing(super::profile::change_image(session, parse(input)?, true).await)
         }
+        "soundboard.list" => super::soundboard::list(session).await.map(Some),
+        "soundboard.audio" => super::soundboard::audio(session, parse(input)?)
+            .await
+            .map(Some),
+        "soundboard.save" => nothing(super::soundboard::save(session, parse(input)?).await),
+        "soundboard.delete" => nothing(super::soundboard::delete(session, parse(input)?).await),
         "emojis.getAll" => super::emojis::get_all(session).await.map(Some),
         "emojis.getForReactions" => super::emojis::get_for_reactions(session).await.map(Some),
         "emojis.add" => nothing(super::emojis::add(session, parse(input)?).await),
@@ -793,6 +862,16 @@ pub fn subscribe(
     path: &str,
     _input: Option<Value>,
 ) -> Result<BoxStream<'static, Value>> {
+    if path == "voice.onTakenOver" {
+        authenticated(session)?;
+        return Ok(topic_stream(
+            session,
+            events::VOICE_TAKEN_OVER,
+            Listener::Connection(session.id),
+        )
+        .boxed());
+    }
+
     let room_topic = match path {
         "voice.onSoundboard" => Some(events::VOICE_SOUNDBOARD),
         "voice.onNewProducer" => Some(events::VOICE_NEW_PRODUCER),
@@ -828,6 +907,7 @@ pub fn subscribe(
 enum Listener {
     All,
     Own(i64),
+    Connection(u64),
     Room,
 }
 
@@ -896,7 +976,10 @@ fn is_for(event: &Event, topic: &str, listener: Listener) -> bool {
     }
 
     match listener {
-        Listener::All => event.targets.is_none() && event.channel.is_none(),
+        Listener::All => {
+            event.targets.is_none() && event.channel.is_none() && event.connection.is_none()
+        }
+        Listener::Connection(id) => event.connection == Some(id),
         Listener::Own(user) => event
             .targets
             .as_ref()

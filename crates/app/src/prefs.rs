@@ -14,7 +14,8 @@ pub struct Preferences {
     pub input_device: Option<String>,
     pub output_device: Option<String>,
     pub microphone: voice_engine::MicrophoneSettings,
-    pub playback_dynamics: voice_engine::PlaybackDynamics,
+    #[serde(alias = "playbackDynamics")]
+    pub microphone_dynamics: voice_engine::MicrophoneDynamics,
     pub screen: ScreenShareSettings,
     pub theme: Theme,
     pub chat_font: ChatFont,

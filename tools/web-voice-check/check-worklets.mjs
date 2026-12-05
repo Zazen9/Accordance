@@ -39,21 +39,21 @@ assert.deepEqual(input, output);
 mic.process([[input]], [[output]], { threshold: [1], denoise: [0] });
 assert(output.every((value) => value === 0));
 
-const Playback = processors['accordance-playback-dynamics'];
+const Microphone = processors['accordance-noise-gate'];
 function level(compressor, expander, amplitude) {
-  const worklet = new Playback({ processorOptions: { compressor, expander } });
-  const left = new Float32Array(128).fill(amplitude);
-  const right = new Float32Array(128).fill(amplitude / 2);
-  const outRight = new Float32Array(128);
-  for (let i = 0; i < 510; i++) worklet.process([[left, right]], [[output, outRight]]);
-  assert(Math.abs(output[127] - 2 * outRight[127]) < 1e-6);
+  const worklet = new Microphone({ processorOptions: { compressor, expander } });
+  input.fill(amplitude);
+  for (let i = 0; i < 510; i++) {
+    worklet.process([[input]], [[output]], { threshold: [0], denoise: [0] });
+  }
   return output[127];
 }
 assert(level(true, false, 0.8) < 0.3);
 assert(level(true, false, 0.05) > 0.049);
 assert(level(false, true, 0.001) < 0.00065);
 assert(level(false, true, 0.05) > 0.049);
-console.log(`RNNoise retained ${(100 * wet / dry).toFixed(2)}% of synthetic noise power. Bypass, gate, compressor, expander and stereo balance passed.`);
+assert(Math.abs(level(false, false, 0.8) - 0.8) < 1e-6);
+console.log('RNNoise, gate, and outgoing microphone dynamics passed.');
 
 class AudioNode {
   connections = [];
@@ -66,20 +66,16 @@ class AudioNode {
 
 const graph = vm.runInNewContext(
   source.replace(/^export /gm, '') + '\nconnectPlayback',
-  { AudioWorkletNode: AudioNode },
 );
-for (const compressor of [false, true]) {
-  const sourceNode = new AudioNode();
-  const gain = new AudioNode();
-  const destination = Object.assign(new AudioNode(), { stream: {} });
-  const [stream, processor, adjustableGain] = graph({
-    createGain: () => gain,
-    createMediaStreamDestination: () => destination,
-  }, sourceNode, compressor, false);
-  assert.equal(stream, destination.stream);
-  assert.equal(adjustableGain, gain);
-  assert.equal(sourceNode.connections[0], gain);
-  assert.equal(gain.connections[0], compressor ? processor : destination);
-  if (compressor) assert.equal(processor.connections[0], destination);
-}
-console.log('Member gain reaches playback with and without dynamics.');
+const sourceNode = new AudioNode();
+const gain = new AudioNode();
+const destination = Object.assign(new AudioNode(), { stream: {} });
+const [stream, adjustableGain] = graph({
+  createGain: () => gain,
+  createMediaStreamDestination: () => destination,
+}, sourceNode);
+assert.equal(stream, destination.stream);
+assert.equal(adjustableGain, gain);
+assert.equal(sourceNode.connections[0], gain);
+assert.equal(gain.connections[0], destination);
+console.log('Member playback retains the volume control.');

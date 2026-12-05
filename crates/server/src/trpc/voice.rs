@@ -104,7 +104,7 @@ pub async fn remove_user_from_voice(state: &AppState, runtime: &Arc<VoiceRuntime
 }
 
 /// `getCurrentVoiceRuntime`
-async fn current_runtime(session: &Session) -> Result<(Arc<VoiceRuntime>, i64)> {
+pub(super) async fn current_runtime(session: &Session) -> Result<(Arc<VoiceRuntime>, i64)> {
     let state = session.state();
     permissions::needs_permission(&state.pool, session.user.id, "JOIN_VOICE_CHANNELS").await?;
 
@@ -130,11 +130,6 @@ pub struct SoundboardInput {
 }
 
 pub async fn play_soundboard(session: &Session, input: SoundboardInput) -> Result<()> {
-    invariant(
-        matches!(input.clip.as_str(), "chime" | "drumroll" | "fanfare"),
-        "BAD_REQUEST",
-        "Unknown soundboard clip.",
-    )?;
     let (runtime, channel_id) = current_runtime(session).await?;
     let state = session.state();
     let user_id = session.user.id;
@@ -143,20 +138,29 @@ pub async fn play_soundboard(session: &Session, input: SoundboardInput) -> Resul
         "FORBIDDEN",
         "You cannot speak in this channel.",
     )?;
+    let (clip, audio_id, bytes): (Option<String>, Option<String>, Option<i64>) =
+        sqlx::query_as("SELECT preset, audio_id, length(pcm) FROM soundboard_items WHERE id = ?")
+            .bind(input.clip)
+            .fetch_optional(&state.pool)
+            .await?
+            .ok_or_else(|| TrpcError::new("NOT_FOUND", "Soundboard item not found."))?;
     invariant(
         session.voice_channel() == Some(channel_id),
         "BAD_REQUEST",
         "You left the voice channel.",
     )?;
     invariant(
-        runtime.allow_soundboard(user_id),
+        runtime.allow_soundboard(
+            user_id,
+            std::time::Duration::from_micros(bytes.unwrap_or(0).max(0) as u64 * 1_000_000 / 96_000),
+        ),
         "TOO_MANY_REQUESTS",
         "Soundboard is muted or a clip was just played.",
     )?;
     state.pubsub.publish_for_channel(
         channel_id,
         events::VOICE_SOUNDBOARD,
-        json!({ "channelId": channel_id, "clip": input.clip }),
+        json!({ "channelId": channel_id, "userId": user_id, "clip": clip, "audioId": audio_id }),
     );
     Ok(())
 }
@@ -184,6 +188,9 @@ pub struct JoinState {
 pub struct JoinInput {
     channel_id: i64,
     state: JoinState,
+    attempt: Option<u64>,
+    #[serde(default)]
+    resume_only: bool,
 }
 
 /// `voice.join`: into the room (out of any other), answering the router's capabilities
@@ -231,6 +238,11 @@ pub async fn join(session: &Session, input: JoinInput) -> Result<Value> {
     };
 
     if let Some(previous) = state.voice.runtime_of_user(user_id) {
+        invariant(
+            !input.resume_only || session.voice_channel() == Some(previous.id),
+            "CONFLICT",
+            "Voice is already active on another device.",
+        )?;
         remove_user_from_voice(state, &previous, user_id).await;
     }
 
@@ -247,11 +259,11 @@ pub async fn join(session: &Session, input: JoinInput) -> Result<Value> {
         state.voice.consume_move_grant(user_id);
     }
 
+    session.set_voice_membership(Some(input.channel_id), moved, input.attempt);
+
     if started {
         publish_channel_state(state, &runtime, runtime.user_ids()).await;
     }
-
-    session.set_voice_membership(Some(input.channel_id), moved);
 
     publish_presence(
         state,
@@ -292,7 +304,7 @@ pub async fn leave(session: &Session) -> Result<()> {
     )?;
 
     remove_user_from_voice(state, &runtime, session.user.id).await;
-    session.set_voice_channel(None);
+    session.set_voice_membership(None, false, None);
     Ok(())
 }
 

@@ -38,6 +38,7 @@ pub enum SettingsPage {
     Invites,
     Moderation,
     Emojis,
+    Soundboard,
     Storage,
 }
 
@@ -55,6 +56,7 @@ impl SettingsPage {
             SettingsPage::Invites => "Invites",
             SettingsPage::Moderation => "Moderation",
             SettingsPage::Emojis => "Emojis",
+            SettingsPage::Soundboard => "Soundboard",
             SettingsPage::Storage => "Storage",
         }
     }
@@ -72,6 +74,7 @@ impl SettingsPage {
             SettingsPage::Invites => Icon::Link,
             SettingsPage::Moderation => Icon::Gavel,
             SettingsPage::Emojis => Icon::Smile,
+            SettingsPage::Soundboard => Icon::Speaker,
             SettingsPage::Storage => Icon::Database,
         }
     }
@@ -90,6 +93,7 @@ impl SettingsPage {
             SettingsPage::Invites => Some("MANAGE_INVITES"),
             SettingsPage::Moderation => Some("MANAGE_USERS"),
             SettingsPage::Emojis => Some("MANAGE_EMOJIS"),
+            SettingsPage::Soundboard => Some("MANAGE_SOUNDBOARD"),
             SettingsPage::Storage => Some("MANAGE_STORAGE"),
         }
     }
@@ -102,6 +106,7 @@ const SERVER_PAGES: &[SettingsPage] = &[
     SettingsPage::Invites,
     SettingsPage::Moderation,
     SettingsPage::Emojis,
+    SettingsPage::Soundboard,
     SettingsPage::Storage,
 ];
 
@@ -235,6 +240,9 @@ pub fn SettingsView(
                     },
                     SettingsPage::Moderation => rsx! {
                         ModerationPage { connection: connection.clone() }
+                    },
+                    SettingsPage::Soundboard => rsx! {
+                        crate::soundboard_settings::SoundboardSettings { connection: connection.clone() }
                     },
                     SettingsPage::Emojis => rsx! {
                         EmojisPage { connection: connection.clone() }
@@ -485,9 +493,9 @@ fn AudioPage(
         section { class: "appearance-settings", aria_label: "Audio",
             h2 { "Audio" }
             if cfg!(target_arch = "wasm32") {
-                p { class: "secondary", "Saved in this browser. Browser echo cancellation and playback settings apply the next time you join voice." }
+                p { class: "secondary", "Saved in this browser. Browser echo cancellation and microphone dynamics apply the next time you join voice." }
             } else {
-                p { class: "secondary", "Saved on this device. Echo cancellation and playback settings apply the next time you join voice." }
+                p { class: "secondary", "Saved on this device. Echo cancellation and microphone dynamics apply the next time you join voice." }
             }
             div { class: "settings-card",
                 h3 { class: "card-title", "Devices" }
@@ -572,26 +580,26 @@ fn AudioPage(
                 }
             }
             div { class: "settings-card switch-list",
-                h3 { class: "card-title", "Voice playback" }
+                h3 { class: "card-title", "Microphone dynamics" }
                 Switch {
                     label: "Compressor",
-                    help: "Tames loud peaks in incoming voices.",
-                    checked: preferences.read().playback_dynamics.compressor,
+                    help: "Tames loud peaks in the microphone audio you send.",
+                    checked: preferences.read().microphone_dynamics.compressor,
                     supported: !cfg!(target_arch = "wasm32") || supported.noise_gate,
                     on_change: move |checked| {
                         let mut current = preferences.write();
-                        current.playback_dynamics.compressor = checked;
+                        current.microphone_dynamics.compressor = checked;
                         current.save();
                     },
                 }
                 Switch {
                     label: "Expander",
-                    help: "Turns down quiet background sound in incoming voices.",
-                    checked: preferences.read().playback_dynamics.expander,
+                    help: "Turns down quiet background sound in the microphone audio you send.",
+                    checked: preferences.read().microphone_dynamics.expander,
                     supported: !cfg!(target_arch = "wasm32") || supported.noise_gate,
                     on_change: move |checked| {
                         let mut current = preferences.write();
-                        current.playback_dynamics.expander = checked;
+                        current.microphone_dynamics.expander = checked;
                         current.save();
                     },
                 }
@@ -1277,6 +1285,11 @@ const ADMIN_PERMISSIONS: &[PermissionChoice] = &[
         "Create, edit and delete roles, and assign them.",
     ),
     (
+        "MANAGE_SOUNDBOARD",
+        "Manage soundboard",
+        "Add, replace and remove server soundboard clips.",
+    ),
+    (
         "MANAGE_EMOJIS",
         "Manage emojis",
         "Add, rename and delete server emojis.",
@@ -1895,6 +1908,7 @@ fn MemberDetail(
     });
     let mut reason = use_signal(String::new);
     let mut confirm_transfer = use_signal(|| false);
+    let mut transfer_name = use_signal(String::new);
     let mut confirm_delete = use_signal(|| false);
     let mut busy = use_signal(|| false);
     let mut status = use_signal(|| None::<Result<&'static str, String>>);
@@ -2001,20 +2015,48 @@ fn MemberDetail(
                 h3 { "Server ownership" }
                 p { class: "secondary", "This account will become the only server owner. All other accounts will lose owner privileges." }
                 button {
-                    class: if confirm_transfer() { "danger-button" } else { "quiet" },
+                    class: "quiet",
                     disabled: busy(),
-                    onclick: {
-                        let mut act = act.clone();
-                        move |_| {
-                            if confirm_transfer() {
-                                confirm_transfer.set(false);
-                                act("transfer");
-                            } else {
-                                confirm_transfer.set(true);
-                            }
-                        }
+                    onclick: move |_| {
+                        transfer_name.set(String::new());
+                        confirm_transfer.set(true);
                     },
-                    if confirm_transfer() { "Confirm ownership change" } else { "Make sole owner" }
+                    "Make sole owner"
+                }
+            }
+            if confirm_transfer() {
+                crate::server::Modal {
+                    title: "Verify ownership transfer",
+                    on_close: move |_| confirm_transfer.set(false),
+                    p { "Transfer sole ownership to {member.name}? Every other owner will lose ownership." }
+                    label { class: "field",
+                        "Type {member.name} to verify"
+                        input {
+                            value: "{transfer_name()}",
+                            oninput: move |event| transfer_name.set(event.value()),
+                        }
+                    }
+                    div { class: "dialog-actions",
+                        button {
+                            onclick: move |_| confirm_transfer.set(false),
+                            "Cancel"
+                        }
+                        button {
+                            class: "danger-button",
+                            disabled: busy() || transfer_name() != member.name,
+                            onclick: {
+                                let mut act = act.clone();
+                                let member_name = member.name.clone();
+                                move |_| {
+                                    if !*busy.peek() && *transfer_name.peek() == member_name {
+                                        confirm_transfer.set(false);
+                                        act("transfer");
+                                    }
+                                }
+                            },
+                            "Transfer ownership"
+                        }
+                    }
                 }
             }
         }
@@ -2708,14 +2750,14 @@ const STORAGE_FIELDS: &[(&str, &str, &str, &str, StorageKind)] = &[
         "",
         StorageKind::Choice(&[
             ("prevent", "Refuse new uploads"),
-            ("delete", "Delete the oldest files"),
+            ("delete", "Delete oldest attachments after 60 days"),
         ]),
     ),
     (
         "File links",
         "storageSignedUrlsTtlSeconds",
         "Link lifetime",
-        "Attachment links always expire. Set their lifetime in minutes.",
+        "Sets how long a generated link works. It does not change file retention.",
         StorageKind::Whole {
             scale: 60,
             min: 1,
