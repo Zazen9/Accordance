@@ -392,14 +392,14 @@ mod windows_activity {
                 if unsafe { ProcessIdToSessionId(entry.th32ProcessID, &mut session) }.is_ok()
                     && session == own_session
                 {
-                    if let Some(path) = process_image(entry.th32ProcessID, &mut image) {
-                        if let Some((library, install_dir)) = steam_install(&path) {
-                            let title = steam_titles
-                                .entry((library.to_owned(), install_dir.to_owned()))
-                                .or_insert_with(|| installed_steam_title(library, install_dir));
-                            if let Some(title) = title {
-                                return Some((title.clone(), true));
-                            }
+                    if let Some(path) = process_image(entry.th32ProcessID, &mut image)
+                        && let Some((library, install_dir)) = steam_install(&path)
+                    {
+                        let title = steam_titles
+                            .entry((library.to_owned(), install_dir.to_owned()))
+                            .or_insert_with(|| installed_steam_title(library, install_dir));
+                        if let Some(title) = title {
+                            return Some((title.clone(), true));
                         }
                     }
                     if known_game.is_none() {
