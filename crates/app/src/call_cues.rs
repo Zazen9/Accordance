@@ -10,6 +10,7 @@ const SAMPLES: usize = 11_520; // 240 ms
 pub(crate) enum Cue {
     Join,
     Leave,
+    Ring,
     Soundboard(SoundboardClip),
     Recording(std::sync::Arc<[i16]>),
 }
@@ -17,6 +18,7 @@ pub(crate) enum Cue {
 fn sample_count(cue: &Cue) -> usize {
     match cue {
         Cue::Join | Cue::Leave => SAMPLES,
+        Cue::Ring => SAMPLES * 2,
         Cue::Soundboard(_) => (voice_engine::SOUNDBOARD_SECONDS * RATE as f32) as usize,
         Cue::Recording(samples) => samples.len(),
     }
@@ -28,6 +30,10 @@ fn samples(cue: Cue) -> impl Iterator<Item = f32> {
         let (first, second) = match &cue {
             Cue::Join => (523.25, 659.25),
             Cue::Leave => (659.25, 523.25),
+            Cue::Ring => {
+                return bell(t, 659.25, 0.17) * 0.16 + bell(t - 0.21, 880.0, 0.22) * 0.16;
+            }
+
             Cue::Soundboard(clip) => return voice_engine::soundboard_sample(*clip, t),
             Cue::Recording(samples) => return f32::from(samples[i]) / 32768.0,
         };
@@ -257,7 +263,9 @@ impl Player {
         if context.is_none() {
             *context = web_sys::AudioContext::new().ok();
         }
-        if let Some(context) = context.as_ref() {
+        if let Some(context) = context.as_ref()
+            && context.state() == web_sys::AudioContextState::Suspended
+        {
             let _ = context.resume();
         }
     }
@@ -269,7 +277,7 @@ impl Player {
         };
         let now = context.current_time();
         let start = now.max(self.queued_until.get());
-        if start - now > 0.48 && matches!(cue, Cue::Join | Cue::Leave) {
+        if start - now > 0.48 && matches!(cue, Cue::Join | Cue::Leave | Cue::Ring) {
             return;
         }
 

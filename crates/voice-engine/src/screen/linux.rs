@@ -19,10 +19,7 @@ use libwebrtc::{
     video_source::{VideoResolution, native::NativeVideoSource},
 };
 use std::{
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex, atomic::Ordering},
     time::{Duration, Instant},
 };
 
@@ -279,9 +276,9 @@ pub(crate) fn capture_and_encode(
     fps: u32,
     ceiling_bps: u64,
     encoder_mode: VideoEncoder,
-    stop: &AtomicBool,
-    live: &Arc<AtomicBool>,
+    status: super::CaptureStatus<'_>,
 ) -> Result<(), String> {
+    let super::CaptureStatus { stop, live, report } = status;
     let mut options = DesktopCapturerOptions::new(DesktopCaptureSourceType::Generic);
 
     // a screen share shows the pointer, as the browser's does
@@ -358,22 +355,39 @@ pub(crate) fn capture_and_encode(
                 return Err("the screen share ended or the portal refused it".into());
             }
 
-            if debug && second.elapsed() >= Duration::from_secs(1) {
-                eprintln!(
-                    "capture: {} frames, {} without a frame, {} encoded, {} skipped over the \
-                     bitrate, source {}x{}",
-                    state.captured,
-                    state.waiting,
-                    state.encoded,
-                    state.skipped,
+            let elapsed = second.elapsed();
+            if elapsed >= Duration::from_secs(1) {
+                let capture_fps = f64::from(state.captured) / elapsed.as_secs_f64();
+                let sample = format!(
+                    "Capture source: Linux portal, {}×{}\nCapture: {:.1} / {} requested fps, {} empty capture replies\nEncoder: {}, {:.1} fps, {} bitrate skips, target {} kb/s",
                     state.last_size.0,
-                    state.last_size.1
+                    state.last_size.1,
+                    capture_fps,
+                    fps,
+                    state.waiting,
+                    state.encoder_name,
+                    f64::from(state.encoded) / elapsed.as_secs_f64(),
+                    state.skipped,
+                    state.rate.current() / 1000,
                 );
+                if debug {
+                    eprintln!(
+                        "capture: {} frames, {} without a frame, {} encoded, {} skipped over the bitrate, source {}x{}",
+                        state.captured,
+                        state.waiting,
+                        state.encoded,
+                        state.skipped,
+                        state.last_size.0,
+                        state.last_size.1,
+                    );
+                }
                 state.captured = 0;
                 state.waiting = 0;
                 state.encoded = 0;
                 state.skipped = 0;
                 second = Instant::now();
+                drop(state);
+                *report.lock().unwrap() = Some(sample);
             }
         }
 

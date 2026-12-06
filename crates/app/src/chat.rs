@@ -47,6 +47,7 @@ pub fn Chat(
     let mut draft = use_signal(String::new);
     let mut file = use_signal(|| None::<PickedFile>);
     let mut sending = use_signal(|| false);
+    let mut pasting = use_signal(|| false);
     let mut edit = use_signal(|| None::<MessageEdit>);
     let mut deletion = use_signal(|| None::<Deletion>);
     let mut deleting = use_signal(|| false);
@@ -182,12 +183,24 @@ pub fn Chat(
         }
     });
 
+    let max_attachment_bytes = attachment_limit.unwrap_or(FALLBACK_ATTACHMENT_BYTES);
+    let stage_attachment = use_callback(move |picked: Result<PickedFile, String>| match picked {
+        Ok(picked) => {
+            send_error.set(None);
+            file.set(Some(picked));
+        }
+        Err(message) => send_error.set(Some(message)),
+    });
+
     let session = connection.session.clone();
     // a click or Enter rather than the form's submit event, which Blitz does not deliver
     let mut submit = move || {
+        if sending() || pasting() {
+            return;
+        }
         let text = draft().trim().to_owned();
         let attachment = allow_attachments.then(&*file).flatten();
-        if sending() || (text.is_empty() && attachment.is_none()) {
+        if text.is_empty() && attachment.is_none() {
             return;
         }
 
@@ -320,9 +333,14 @@ pub fn Chat(
 
     let delete_session = connection.session.clone();
     let active = edit.read();
+    let timeline_id = format!("chat-timeline-{}", dioxus::core::current_scope_id().0);
+    #[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
+    use_timeline_scroll(timeline_id.clone());
     rsx! {
         div { class: "chat", style: preferences.read().chat_style(),
-            section { class: "timeline", aria_label: "Messages",
+            section { class: "timeline", id: "{timeline_id}", aria_label: "Messages",
+                "data-follow-bottom": "",
+                div { class: "timeline-content",
                 if (cursor().is_some() && messages.read().len() < MAX_MESSAGES) || history_error().is_some() {
                     button {
                         class: "quiet",
@@ -526,6 +544,7 @@ pub fn Chat(
                         }
                     }
                 }
+                }
             }
             if let Some(message_id) = reaction_picker() {
                 ReactionPicker {
@@ -541,15 +560,9 @@ pub fn Chat(
                     class: "attach",
                     title: "Attach a file",
                     kind: ANY_FILE,
-                    max_bytes: attachment_limit.unwrap_or(FALLBACK_ATTACHMENT_BYTES),
-                    disabled: sending(),
-                    on_pick: move |picked: Result<PickedFile, String>| match picked {
-                        Ok(picked) => {
-                            send_error.set(None);
-                            file.set(Some(picked));
-                        }
-                        Err(message) => send_error.set(Some(message)),
-                    },
+                    max_bytes: max_attachment_bytes,
+                    disabled: sending() || pasting(),
+                    on_pick: move |picked| stage_attachment.call(picked),
                     Svg { icon: Icon::Paperclip }
                   }
                 }
@@ -575,12 +588,47 @@ pub fn Chat(
                             onkeydown: {
                                 let mut submit = submit.clone();
                                 move |event: KeyboardEvent| {
+                                    #[cfg(not(target_arch = "wasm32"))]
+                                    if allow_attachments && !*sending.peek() && !*pasting.peek()
+                                        && crate::clipboard_photo::is_paste_shortcut(&event)
+                                    {
+                                        pasting.set(true);
+                                        spawn(async move {
+                                            let result = tokio::task::spawn_blocking(move || {
+                                                crate::clipboard_photo::read_desktop(max_attachment_bytes)
+                                            }).await;
+                                            pasting.set(false);
+                                            match result {
+                                                Ok(Ok(Some(photo))) => stage_attachment.call(Ok(photo)),
+                                                Ok(Ok(None)) => {}
+                                                Ok(Err(error)) => stage_attachment.call(Err(error)),
+                                                Err(_) => stage_attachment.call(Err("Could not read the pasted photo.".into())),
+                                            }
+                                        });
+                                    }
                                     // Enter sends and Shift+Enter starts a new line, as in the
                                     // React client
                                     if event.key() == Key::Enter && !event.modifiers().shift() {
                                         event.prevent_default();
                                         submit();
                                     }
+                                }
+                            },
+                            onpaste: move |_event: ClipboardEvent| {
+                                #[cfg(target_arch = "wasm32")]
+                                if allow_attachments
+                                    && let Some((photo, name)) = crate::clipboard_photo::browser_file(&_event)
+                                {
+                                    _event.prevent_default();
+                                    if *sending.peek() || *pasting.peek() {
+                                        return;
+                                    }
+                                    pasting.set(true);
+                                    spawn(async move {
+                                        let result = crate::clipboard_photo::read_browser(photo, name, max_attachment_bytes).await;
+                                        pasting.set(false);
+                                        stage_attachment.call(result);
+                                    });
                                 }
                             },
                             aria_label: "{composer_label}",
@@ -598,7 +646,7 @@ pub fn Chat(
                     r#type: "button",
                     class: "primary",
                     onclick: move |_| submit(),
-                    disabled: sending() || (draft.read().trim().is_empty() && file.read().is_none()),
+                    disabled: sending() || pasting() || (draft.read().trim().is_empty() && file.read().is_none()),
                     if sending() { "Sending…" } else { "Send" }
                 }
             }
@@ -665,34 +713,22 @@ pub fn Chat(
 
 #[component]
 fn CopyMessage(text: String) -> Element {
-    #[cfg(all(
-        feature = "native",
-        any(target_os = "linux", target_os = "macos", windows)
-    ))]
-    {
-        let mut result = use_signal(|| None::<bool>);
-        rsx! {
-            button {
-                class: "meta-link", r#type: "button",
-                title: "Copy message text", aria_label: "Copy message text",
-                onclick: move |_| result.set(Some(blitz_shell::clipboard::set_text(text.clone()).is_ok())),
-                span { aria_live: "polite",
-                    match result() {
-                        Some(true) => "Copied",
-                        Some(false) => "Copy failed",
-                        None => "Copy",
-                    }
-                }
-            }
+    let mut result = use_signal(|| None::<bool>);
+    let (icon, status) = match result() {
+        Some(true) => (Icon::Check, "Copied"),
+        Some(false) => (Icon::Copy, "Copy failed"),
+        None => (Icon::Copy, ""),
+    };
+    rsx! {
+        button {
+            class: if result() == Some(false) { "icon-button message-action danger" } else { "icon-button message-action" },
+            r#type: "button",
+            title: if status.is_empty() { "Copy message text" } else { status },
+            aria_label: "Copy message text",
+            onclick: move |_| crate::clipboard_text::copy(text.clone(), move |ok| result.set(Some(ok))),
+            Svg { icon, size: 16 }
         }
-    }
-    #[cfg(not(all(
-        feature = "native",
-        any(target_os = "linux", target_os = "macos", windows)
-    )))]
-    {
-        let _ = text;
-        rsx! {}
+        span { class: "visually-hidden", aria_live: "polite", "{status}" }
     }
 }
 
@@ -904,6 +940,23 @@ fn with_days<'a>(
             (message, sent, new_day)
         })
         .collect()
+}
+
+#[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
+fn use_timeline_scroll(id: String) {
+    let observer = use_hook(|| std::rc::Rc::new(std::cell::Cell::new(None::<document::Eval>)));
+    let cleanup = observer.clone();
+    use_effect(move || {
+        observer.set(Some(document::eval(&format!(
+            "const timeline = document.getElementById('{id}');\n{}",
+            include_str!("chat_scroll.js"),
+        ))));
+    });
+    use_drop(move || {
+        if let Some(observer) = cleanup.take() {
+            let _ = observer.send(());
+        }
+    });
 }
 
 fn insert_message(history: &mut BTreeMap<(i64, i64), Message>, message: Message) {

@@ -135,6 +135,10 @@ impl PeerConnectionFactory {
         self.sys_handle.microphone_input_power()
     }
 
+    pub fn take_microphone_clip(&self) -> bool {
+        self.sys_handle.take_microphone_clip()
+    }
+
     #[cfg(test)]
     pub(crate) fn zero_playout_delay_enabled(&self) -> bool {
         self.sys_handle.zero_playout_delay_enabled()

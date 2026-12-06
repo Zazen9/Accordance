@@ -449,7 +449,19 @@ impl RoundTree for BaseDocument {
     }
 
     fn set_final_layout(&mut self, node_id: NodeId, layout: &Layout) {
-        self.node_from_id_mut(node_id).final_layout = *layout;
+        let node = self.node_from_id_mut(node_id);
+        let previous_bottom = f64::from(node.final_layout.scroll_height());
+        let bottom = f64::from(layout.scroll_height());
+        if bottom != previous_bottom && node.attr("data-follow-bottom".into()).is_some() {
+            // Use the old extent so appending content doesn't make a pinned
+            // viewport look as though the user scrolled away.
+            if previous_bottom - node.scroll_offset.y <= 2.0 {
+                node.scroll_offset.y = bottom;
+            } else {
+                node.scroll_offset.y = node.scroll_offset.y.min(bottom);
+            }
+        }
+        node.final_layout = *layout;
     }
 }
 
@@ -520,6 +532,77 @@ mod tests {
     use markup5ever::{QualName, ns};
 
     #[test]
+    fn timeline_follows_growth_only_at_the_bottom() {
+        let mut doc = BaseDocument::new(crate::DocumentConfig {
+            viewport: Some(Viewport::new(500, 400, 1.0, ColorScheme::Light)),
+            ..Default::default()
+        });
+        let attr = |name: &str| QualName::new(None, ns!(), name.into());
+        let (timeline, content) = {
+            let mut dom = doc.mutate();
+            let html =
+                dom.create_element(QualName::new(None, ns!(html), local_name!("html")), vec![]);
+            let timeline =
+                dom.create_element(QualName::new(None, ns!(html), local_name!("div")), vec![]);
+            let content =
+                dom.create_element(QualName::new(None, ns!(html), local_name!("div")), vec![]);
+            dom.set_attribute(timeline, attr("data-follow-bottom"), "");
+            dom.set_attribute(timeline, attr("style"), "height:100px; overflow-y:auto");
+            dom.set_attribute(content, attr("style"), "height:250px");
+            dom.append_children(0, &[html]);
+            dom.append_children(html, &[timeline]);
+            dom.append_children(timeline, &[content]);
+            (timeline, content)
+        };
+
+        doc.resolve(0.0);
+        assert_eq!(doc.nodes[timeline].scroll_offset.y, 150.0);
+
+        doc.mutate().set_attribute(content, attr("style"), "height:300px");
+        doc.resolve(0.0);
+        assert_eq!(doc.nodes[timeline].scroll_offset.y, 200.0);
+
+        doc.scroll_node_by(timeline, 0.0, 50.0);
+        doc.mutate().set_attribute(content, attr("style"), "height:350px");
+        doc.resolve(0.0);
+        assert_eq!(doc.nodes[timeline].scroll_offset.y, 150.0);
+
+        doc.scroll_node_by(timeline, 0.0, -100.0);
+        doc.mutate().set_attribute(content, attr("style"), "height:400px");
+        doc.resolve(0.0);
+        assert_eq!(doc.nodes[timeline].scroll_offset.y, 300.0);
+    }
+
+    #[test]
+    fn editor_selection_follows_a_drag_outside_the_text_box() {
+        let mut doc = BaseDocument::new(crate::DocumentConfig {
+            viewport: Some(Viewport::new(500, 400, 1.0, ColorScheme::Light)),
+            ..Default::default()
+        });
+        let attr = |name: &str| QualName::new(None, ns!(), name.into());
+        let input = {
+            let mut dom = doc.mutate();
+            let html =
+                dom.create_element(QualName::new(None, ns!(html), local_name!("html")), vec![]);
+            let input =
+                dom.create_element(QualName::new(None, ns!(html), local_name!("input")), vec![]);
+            dom.set_attribute(input, attr("style"), "display:block; width:160px; height:40px");
+            dom.set_attribute(input, attr("value"), "Select these characters");
+            dom.append_children(0, &[html]);
+            dom.append_children(html, &[input]);
+            input
+        };
+        doc.resolve(0.0);
+
+        let start = doc.nodes[input].absolute_position(4.0, 12.0);
+        crate::events::handle_mousedown(&mut doc, input, start.x, start.y, MouseEventButton::Main, false);
+        crate::events::handle_mousemove(&mut doc, start.x + 210.0, start.y, MouseEventButtons::Primary);
+
+        let editor = &doc.nodes[input].element_data().unwrap().text_input_data().unwrap().editor;
+        assert_eq!(editor.selected_text().as_deref(), Some("Select these characters"));
+    }
+
+    #[test]
     fn growing_textarea_wraps_caps_and_resets() {
         let mut doc = BaseDocument::new(crate::DocumentConfig {
             viewport: Some(Viewport::new(500, 400, 1.0, ColorScheme::Light)),
@@ -580,10 +663,10 @@ mod tests {
             position.x,
             position.y,
             MouseEventButton::Main,
+            false,
         );
         crate::events::handle_mousemove(
             &mut doc,
-            textarea,
             position.x,
             position.y + 82.0,
             MouseEventButtons::Primary,

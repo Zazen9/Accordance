@@ -41,6 +41,7 @@ use web_sys::{
 
 /// how often received levels are sampled
 const METER_INTERVAL: Duration = Duration::from_millis(50);
+const METER_SAMPLES: usize = 1024;
 
 fn webrtc(error: impl Into<JsValue>) -> Error {
     let error = error.into();
@@ -414,6 +415,7 @@ struct Inner {
     /// the latest level of what is sent; a muted (disabled) track measures silence
     mic_level: Rc<Cell<f32>>,
     mic_input_level: Rc<Cell<f32>>,
+    mic_clip: Rc<Cell<bool>>,
     receiving: AsyncMutex<Receiving>,
     /// the latest audio level (RMS, 0 to 1) heard from each remote user
     levels: Rc<RefCell<HashMap<i64, f32>>>,
@@ -575,6 +577,13 @@ impl Voice {
 
         let (mic_source, mic_analyser) = analyse(&context, &capture.send_track)?;
         let mic_level = Rc::new(Cell::new(0.0));
+        let mic_clip = Rc::new(Cell::new(false));
+        let fallback_clip_meter =
+            capture.clip_state.is_none() && options.input == AudioInput::Microphone;
+        if fallback_clip_meter {
+            // Cover the interval between analyser reads on browsers without the worklet.
+            mic_analyser.set_fft_size(4096);
+        }
 
         let raw_meter = capture
             .microphone
@@ -605,6 +614,7 @@ impl Voice {
             mic_source,
             mic_level: Rc::clone(&mic_level),
             mic_input_level: Rc::clone(&mic_input_level),
+            mic_clip: Rc::clone(&mic_clip),
             receiving: AsyncMutex::new(receiving),
             levels: Rc::new(RefCell::new(HashMap::new())),
             sound_muted: Cell::new(options.sound_muted),
@@ -617,7 +627,12 @@ impl Voice {
         });
 
         // from here on dropping `voice` stops everything
-        let mic_meter = spawn(measure(mic_analyser, move |value| mic_level.set(value)));
+        let mic_meter = spawn(measure(mic_analyser, move |samples| {
+            mic_level.set(rms(&samples[samples.len().saturating_sub(METER_SAMPLES)..]));
+            if fallback_clip_meter && samples.iter().any(|sample| sample.abs() >= 0.9999) {
+                mic_clip.set(true);
+            }
+        }));
         let mut voice = Self {
             inner: Rc::clone(&inner),
             tasks: vec![mic_meter],
@@ -626,7 +641,7 @@ impl Voice {
         if let Some((source, analyser)) = raw_meter {
             voice.tasks.push(spawn(async move {
                 let _source = source;
-                measure(analyser, move |value| mic_input_level.set(value)).await;
+                measure(analyser, move |samples| mic_input_level.set(rms(samples))).await;
             }));
         }
 
@@ -760,6 +775,17 @@ impl Voice {
         }
     }
 
+    /// Takes the local peak flag recorded before Accordance's microphone effects.
+    pub fn take_microphone_clip(&self) -> bool {
+        let clipped = self
+            .inner
+            .capture
+            .clip_state
+            .as_ref()
+            .map_or_else(|| self.inner.mic_clip.replace(false), take_microphone_clip);
+        self.inner.capture.send_track.enabled() && clipped
+    }
+
     pub fn set_microphone_gate(&self, settings: MicrophoneSettings) {
         if let Some(denoise) = &self.inner.capture.denoise {
             denoise.set_value(f32::from(settings.voice_isolation));
@@ -771,6 +797,107 @@ impl Voice {
 
     pub fn mic_level(&self) -> f32 {
         self.inner.mic_level.get()
+    }
+
+    /// An allowlisted report without user names, source titles or network addresses.
+    pub async fn screen_share_diagnostics(&self) -> String {
+        let send_mid = self
+            .inner
+            .sending
+            .lock()
+            .await
+            .screen
+            .as_ref()
+            .map(|screen| screen.video_sent.mid.clone());
+        let (receive_pc, receive_mids) = {
+            let receiving = self.inner.receiving.lock().await;
+            (
+                receiving.pc.clone(),
+                receiving
+                    .consumers
+                    .iter()
+                    .filter(|((_, kind), _)| *kind == StreamKind::Screen)
+                    .map(|(_, consumer)| consumer.local_id.clone())
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let mut lines = Vec::new();
+        if let Some(mid) = send_mid {
+            lines.push("Capture and encoder: browser WebRTC".into());
+            let reports = stats(&self.inner.send_pc).await;
+            for report in &reports {
+                if field_str(report, "type").as_deref() != Some("outbound-rtp")
+                    || field_str(report, "mid").as_deref() != Some(mid.as_str())
+                    || field_str(report, "kind").as_deref() != Some("video")
+                {
+                    continue;
+                }
+                let field = |key| report_number(report, key);
+                let codec = field_str(report, "codecId")
+                    .and_then(|id| {
+                        reports
+                            .iter()
+                            .find(|entry| field_str(entry, "id").as_ref() == Some(&id))
+                            .and_then(|entry| field_str(entry, "mimeType"))
+                    })
+                    .unwrap_or_else(|| "codec unreported".into());
+                let encoder = field_str(report, "encoderImplementation")
+                    .unwrap_or_else(|| "unreported".into());
+                lines.push(format!(
+                    "Sent: {}×{}, {} fps, {} encoded / {} sent (total), {codec}, {}",
+                    field("frameWidth"),
+                    field("frameHeight"),
+                    field("framesPerSecond"),
+                    field("framesEncoded"),
+                    field("framesSent"),
+                    encoder
+                ));
+                if let Some(source_id) = field_str(report, "mediaSourceId")
+                    && let Some(source) = reports
+                        .iter()
+                        .find(|entry| field_str(entry, "id").as_ref() == Some(&source_id))
+                {
+                    lines.push(format!(
+                        "Capture: {}×{}, {} fps",
+                        report_number(source, "width"),
+                        report_number(source, "height"),
+                        report_number(source, "framesPerSecond")
+                    ));
+                }
+                if let Some(remote_id) = field_str(report, "remoteId")
+                    && let Some(remote) = reports
+                        .iter()
+                        .find(|entry| field_str(entry, "id").as_ref() == Some(&remote_id))
+                {
+                    lines.push(format!(
+                        "Uplink: {} packets lost (total), {} ms RTP round trip",
+                        report_number(remote, "packetsLost"),
+                        report_millis(remote, "roundTripTime")
+                    ));
+                }
+            }
+        }
+        if !receive_mids.is_empty() {
+            for report in stats(&receive_pc).await {
+                if field_str(&report, "type").as_deref() != Some("inbound-rtp")
+                    || field_str(&report, "kind").as_deref() != Some("video")
+                    || !field_str(&report, "mid").is_some_and(|mid| receive_mids.contains(&mid))
+                {
+                    continue;
+                }
+                let field = |key| report_number(&report, key);
+                lines.push(format!(
+                    "Received: {}×{}, {} fps, {} received / {} decoded / {} dropped frames, {} lost packets (totals), {} ms jitter",
+                    field("frameWidth"), field("frameHeight"), field("framesPerSecond"),
+                    field("framesReceived"), field("framesDecoded"), field("framesDropped"), field("packetsLost"),
+                    report_millis(&report, "jitter"),
+                ));
+            }
+        }
+        if lines.is_empty() {
+            lines.push("Start or watch a screen share to collect diagnostics.".into());
+        }
+        lines.join("\n")
     }
 
     /// connection states of the sending and receiving PeerConnections and the remote users
@@ -1127,6 +1254,7 @@ struct AudioCapture {
     microphone: Option<MediaStreamTrack>,
     gate_threshold: Option<web_sys::AudioParam>,
     denoise: Option<web_sys::AudioParam>,
+    clip_state: Option<JsValue>,
     tone: Option<OscillatorNode>,
 }
 
@@ -1152,6 +1280,9 @@ impl Drop for AudioCapture {
 extern "C" {
     #[wasm_bindgen(js_name = supportsNoiseGate)]
     fn supports_noise_gate() -> bool;
+
+    #[wasm_bindgen(js_name = takeMicrophoneClip)]
+    fn take_microphone_clip(clip: &JsValue) -> bool;
 
     #[wasm_bindgen(js_name = connectPlayback, catch)]
     fn connect_playback(
@@ -1265,6 +1396,7 @@ async fn input_track(context: &AudioContext, options: &VoiceOptions) -> Result<A
                 microphone: None,
                 gate_threshold: None,
                 denoise: None,
+                clip_state: None,
                 tone: None,
             };
             if supports_noise_gate() {
@@ -1288,6 +1420,7 @@ async fn input_track(context: &AudioContext, options: &VoiceOptions) -> Result<A
                         let track = gate.get(0).dyn_into::<MediaStreamTrack>().map_err(webrtc)?;
                         capture.gate_threshold = Some(gate.get(1).dyn_into().map_err(webrtc)?);
                         capture.denoise = Some(gate.get(2).dyn_into().map_err(webrtc)?);
+                        capture.clip_state = Some(gate.get(3));
                         capture.microphone =
                             Some(std::mem::replace(&mut capture.send_track, track));
                     }
@@ -1314,6 +1447,7 @@ async fn input_track(context: &AudioContext, options: &VoiceOptions) -> Result<A
                 microphone: None,
                 gate_threshold: None,
                 denoise: None,
+                clip_state: None,
                 tone: Some(oscillator),
             })
         }
@@ -1895,7 +2029,8 @@ fn play_audio(
     ));
 
     let levels = Rc::clone(&inner.levels);
-    let meter = spawn(measure(analyser, move |level| {
+    let meter = spawn(measure(analyser, move |samples| {
+        let level = rms(samples);
         // only voices light up the speaking indicators
         if kind == StreamKind::Audio {
             levels.borrow_mut().insert(remote_id, level);
@@ -1978,20 +2113,20 @@ fn analyse(
         .map_err(webrtc)?;
     let analyser = context.create_analyser().map_err(webrtc)?;
 
-    analyser.set_fft_size(1024);
+    analyser.set_fft_size(METER_SAMPLES as u32);
     source.connect_with_audio_node(&analyser).map_err(webrtc)?;
 
     Ok((source, analyser))
 }
 
-/// samples the analyser and hands each level (RMS) to `store`
-async fn measure(analyser: AnalyserNode, store: impl Fn(f32)) {
+/// Samples the analyser into a reusable buffer.
+async fn measure(analyser: AnalyserNode, store: impl Fn(&[f32])) {
     let mut samples = vec![0.0f32; analyser.fft_size() as usize];
 
     loop {
         gloo_timers::future::sleep(METER_INTERVAL).await;
         analyser.get_float_time_domain_data(&mut samples);
-        store(rms(&samples));
+        store(&samples);
     }
 }
 
@@ -2016,6 +2151,20 @@ async fn stats(pc: &RtcPeerConnection) -> Vec<JsValue> {
 
 fn field_str(object: &JsValue, key: &str) -> Option<String> {
     Reflect::get(object, &key.into()).ok()?.as_string()
+}
+
+fn report_number(report: &JsValue, key: &str) -> String {
+    Reflect::get(report, &key.into())
+        .ok()
+        .and_then(|value| value.as_f64())
+        .map_or_else(|| "—".into(), |value| value.to_string())
+}
+
+fn report_millis(report: &JsValue, key: &str) -> String {
+    Reflect::get(report, &key.into())
+        .ok()
+        .and_then(|value| value.as_f64())
+        .map_or_else(|| "—".into(), |value| format!("{:.0}", value * 1000.0))
 }
 
 fn field_f64(object: &JsValue, key: &str) -> f64 {

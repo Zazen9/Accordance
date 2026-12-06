@@ -21,23 +21,25 @@ pub(crate) fn handle_dom_event<F: FnMut(DomEvent)>(
 
     match &event.data {
         DomEventData::MouseMove(mouse_event) => {
-            let changed = handle_mousemove(
-                doc,
-                target_node_id,
-                mouse_event.x,
-                mouse_event.y,
-                mouse_event.buttons,
-            );
+            let changed = handle_mousemove(doc, mouse_event.x, mouse_event.y, mouse_event.buttons);
             if changed {
                 doc.shell_provider.request_redraw();
             }
         }
         DomEventData::MouseDown(event) => {
-            handle_mousedown(doc, target_node_id, event.x, event.y, event.button);
+            handle_mousedown(
+                doc,
+                target_node_id,
+                event.x,
+                event.y,
+                event.button,
+                event.mods.shift(),
+            );
         }
         DomEventData::MouseUp(event) => {
             if event.button == blitz_traits::events::MouseEventButton::Main {
                 doc.editor_scroll_drag = None;
+                doc.editor_selection_drag = None;
             }
             handle_mouseup(doc, target_node_id, event, dispatch_event);
         }

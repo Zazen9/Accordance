@@ -424,6 +424,7 @@ struct SentTrack {
     /// frames are flowing: a screen was picked and its share has not ended
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     live: Arc<AtomicBool>,
+    capture_report: Option<Arc<Mutex<Option<String>>>>,
 }
 
 impl SentTrack {
@@ -930,6 +931,12 @@ impl Voice {
         }
     }
 
+    /// Takes the local peak flag recorded before WebRTC processes the microphone.
+    pub fn take_microphone_clip(&self) -> bool {
+        let clipped = self.inner.factory.take_microphone_clip();
+        self.inner.send_track.enabled() && clipped
+    }
+
     /// applies the microphone settings that change live: the noise gate and RNNoise
     /// noise cancellation (echo cancellation and WebRTC's suppression wait for a rejoin)
     pub fn set_microphone_gate(&self, settings: crate::MicrophoneSettings) {
@@ -956,6 +963,100 @@ impl Voice {
         } else {
             0.0
         }
+    }
+
+    /// An allowlisted report without user names, source titles or network addresses.
+    pub async fn screen_share_diagnostics(&self) -> String {
+        let (send_mid, capture_report) = {
+            let sending = self.inner.sending.lock().await;
+            sending
+                .video
+                .iter()
+                .find(|track| track.kind == StreamKind::Screen)
+                .map_or((None, None), |track| {
+                    (Some(track.mid.clone()), track.capture_report.clone())
+                })
+        };
+        let capture = capture_report.and_then(|sample| sample.lock().unwrap().clone());
+        let (receive_pc, receive_mids) = {
+            let receiving = self.inner.receiving.lock().await;
+            (
+                receiving.pc.clone(),
+                receiving
+                    .consumers
+                    .iter()
+                    .filter(|((_, kind), _)| *kind == StreamKind::Screen)
+                    .map(|(_, consumer)| consumer.local_id.clone())
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let mut lines = Vec::new();
+        if let Some(mid) = send_mid {
+            lines.push(capture.unwrap_or_else(|| "Capture: waiting for a sample.".into()));
+            let reports = self.inner.send_pc.get_stats().await.unwrap_or_default();
+            for report in &reports {
+                let RtcStats::OutboundRtp(sent) = report else {
+                    continue;
+                };
+                if sent.outbound.mid != mid || sent.stream.kind != "video" {
+                    continue;
+                }
+                let video = &sent.outbound;
+                let codec = reports
+                    .iter()
+                    .find_map(|report| match report {
+                        RtcStats::Codec(entry) if entry.rtc.id == sent.stream.codec_id => {
+                            Some(entry.codec.mime_type.as_str())
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or("codec unreported");
+                lines.push(format!(
+                    "Sent: {}×{}, {:.1} fps, {} encoded / {} sent (total), target {:.0} kb/s, {codec}, {}",
+                    video.frame_width,
+                    video.frame_height,
+                    video.frames_per_second,
+                    video.frames_encoded,
+                    video.frames_sent,
+                    video.target_bitrate / 1000.0,
+                    video.encoder_implementation,
+                ));
+                if let Some(peer) = reports.iter().find_map(|report| match report {
+                    RtcStats::RemoteInboundRtp(peer)
+                        if peer.remote_inbound.local_id == sent.rtc.id =>
+                    {
+                        Some(peer)
+                    }
+                    _ => None,
+                }) {
+                    lines.push(format!(
+                        "Uplink: {} packets lost (total), {:.0} ms RTP round trip",
+                        peer.received.packets_lost,
+                        peer.remote_inbound.round_trip_time * 1000.0
+                    ));
+                }
+            }
+        }
+        if !receive_mids.is_empty() {
+            for report in receive_pc.get_stats().await.unwrap_or_default() {
+                let RtcStats::InboundRtp(received) = report else {
+                    continue;
+                };
+                let video = &received.inbound;
+                if !receive_mids.contains(&video.mid) || received.stream.kind != "video" {
+                    continue;
+                }
+                lines.push(format!(
+                    "Received: {}×{}, {:.1} fps, {} received / {} decoded / {} dropped frames, {} lost packets (totals), {:.0} ms jitter",
+                    video.frame_width, video.frame_height, video.frames_per_second, video.frames_received, video.frames_decoded,
+                    video.frames_dropped, received.received.packets_lost, received.received.jitter * 1000.0,
+                ));
+            }
+        }
+        if lines.is_empty() {
+            lines.push("Start or watch a screen share to collect diagnostics.".into());
+        }
+        lines.join("\n")
     }
 
     /// connection states of the sending and receiving PeerConnections and the remote users
@@ -1526,6 +1627,7 @@ async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
     let stop = Arc::new(AtomicBool::new(false));
     // a chosen screen sets it with its first frame; other sources have nothing to pick
     let live = Arc::new(AtomicBool::new(options.input != VideoInput::Screen));
+    let capture_report = (options.input == VideoInput::Screen).then(|| Arc::new(Mutex::new(None)));
     #[cfg(all(target_os = "linux", feature = "vaapi"))]
     let task = match (hardware, options.input) {
         (Some(encoder), VideoInput::TestPattern) => {
@@ -1548,10 +1650,20 @@ async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
             let encoder = options.encoder;
             let errors = Arc::clone(&inner.video_errors);
             let live = Arc::clone(&live);
+            let report = Arc::clone(capture_report.as_ref().expect("screen capture report"));
 
             tokio::task::spawn_blocking(move || {
                 let result = crate::screen::capture_and_encode(
-                    source, resolution, fps, ceiling, encoder, &stop, &live,
+                    source,
+                    resolution,
+                    fps,
+                    ceiling,
+                    encoder,
+                    crate::screen::CaptureStatus {
+                        stop: &stop,
+                        live: &live,
+                        report: &report,
+                    },
                 );
                 live.store(false, Ordering::Relaxed);
                 if let Err(error) = result {
@@ -1579,6 +1691,7 @@ async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
             let chosen = options.device.clone();
             let errors = Arc::clone(&inner.video_errors);
             let live = Arc::clone(&live);
+            let report = Arc::clone(capture_report.as_ref().expect("screen capture report"));
             #[cfg(feature = "nvenc")]
             let encode = if nvenc {
                 crate::screen::Encode::Nvenc {
@@ -1597,8 +1710,11 @@ async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
                     resolution,
                     fps,
                     encode,
-                    &stop,
-                    &live,
+                    crate::screen::CaptureStatus {
+                        stop: &stop,
+                        live: &live,
+                        report: &report,
+                    },
                 );
                 live.store(false, Ordering::Relaxed);
                 if let Err(error) = result {
@@ -1624,6 +1740,7 @@ async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
         task,
         stop,
         live,
+        capture_report,
     });
     inner
         .session
@@ -1737,6 +1854,7 @@ async fn send_screen_audio(inner: &Inner) -> Result<bool> {
         task,
         stop,
         live,
+        capture_report: None,
     });
     inner
         .session

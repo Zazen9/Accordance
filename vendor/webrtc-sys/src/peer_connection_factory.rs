@@ -106,6 +106,7 @@ pub mod ffi {
         fn set_microphone_gate(self: &PeerConnectionFactory, power: f32);
         fn set_microphone_denoise(self: &PeerConnectionFactory, enabled: bool);
         fn microphone_input_power(self: &PeerConnectionFactory) -> f32;
+        fn take_microphone_clip(self: &PeerConnectionFactory) -> bool;
 
         fn zero_playout_delay_enabled(self: &PeerConnectionFactory) -> bool;
 

@@ -736,6 +736,15 @@ impl Session {
         self.client.subscribe("voice.onSoundboard", NO_INPUT)
     }
 
+    pub async fn ring_voice_member(&self, user_id: i64) -> Result<(), Error> {
+        self.mutation_without_output("voice.ring", Some(json!({ "userId": user_id })))
+            .await
+    }
+
+    pub fn on_voice_ring(&self) -> Result<Subscription, Error> {
+        self.client.subscribe("voice.onRing", NO_INPUT)
+    }
+
     /// makes `user_id` the Commander of the call in `channel_id`, replacing any other, or
     /// clears the role with `None` (`SET_COMMANDER`)
     pub async fn set_voice_commander(

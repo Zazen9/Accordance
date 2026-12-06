@@ -99,7 +99,7 @@ fn percent_decode(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn too_large(max_bytes: u64) -> String {
+pub(crate) fn too_large(max_bytes: u64) -> String {
     const MIB: u64 = 1024 * 1024;
     if max_bytes.is_multiple_of(MIB) {
         format!("Choose a file up to {} MiB.", max_bytes / MIB)

@@ -11,15 +11,15 @@ use crate::{BaseDocument, node::SpecialElementData};
 
 pub(crate) fn handle_mousemove(
     doc: &mut BaseDocument,
-    target: usize,
     x: f32,
     y: f32,
     buttons: MouseEventButtons,
 ) -> bool {
-    let mut changed = doc.set_hover_to(x, y);
+    let changed = doc.set_hover_to(x, y);
 
     if !buttons.contains(MouseEventButtons::Primary) {
         doc.editor_scroll_drag = None;
+        doc.editor_selection_drag = None;
     } else if let Some((node_id, previous_y)) = doc.editor_scroll_drag
         && let Some(node) = doc.nodes.get_mut(node_id)
         && let Some((_, _, height)) = node.growing_editor_scrollbar()
@@ -34,45 +34,33 @@ pub(crate) fn handle_mousemove(
         return true;
     }
 
-    let Some(hit) = doc.hit(x, y) else {
+    let Some(node) = doc
+        .editor_selection_drag
+        .and_then(|id| doc.nodes.get_mut(id))
+    else {
         return changed;
     };
-
-    if hit.node_id != target {
-        return changed;
-    }
-
-    let node = &mut doc.nodes[target];
-    let Some(el) = node.data.downcast_element_mut() else {
+    let content_origin = node.absolute_position(
+        node.final_layout.padding.left + node.final_layout.border.left,
+        node.final_layout.padding.top + node.final_layout.border.top,
+    );
+    let Some(element) = node.data.downcast_element_mut() else {
         return changed;
     };
-
-    let disabled = el.attr(local_name!("disabled")).is_some();
-    if disabled {
+    if element.attr(local_name!("disabled")).is_some() {
         return changed;
     }
-
-    if let SpecialElementData::TextInput(ref mut text_input_data) = el.special_data {
-        if buttons == MouseEventButtons::None {
-            return changed;
-        }
-
-        let content_box_offset = taffy::Point {
-            x: node.final_layout.padding.left + node.final_layout.border.left,
-            y: node.final_layout.padding.top + node.final_layout.border.top,
-        };
-
-        let x = (hit.x - content_box_offset.x) as f64 * doc.viewport.scale_f64();
-        let y = (hit.y - content_box_offset.y) as f64 * doc.viewport.scale_f64();
-
-        text_input_data
+    if let SpecialElementData::TextInput(input) = &mut element.special_data {
+        let scale = doc.viewport.scale_f64() as f32;
+        input
             .editor
             .driver(&mut doc.font_ctx.lock().unwrap(), &mut doc.layout_ctx)
-            .extend_selection_to_point(x as f32, y as f32);
-
-        changed = true;
+            .extend_selection_to_point(
+                (x - content_origin.x) * scale,
+                (y - content_origin.y) * scale,
+            );
+        return true;
     }
-
     changed
 }
 
@@ -86,8 +74,13 @@ pub(crate) fn handle_mousedown(
     x: f32,
     y: f32,
     button: MouseEventButton,
+    extend: bool,
 ) {
+    if button != MouseEventButton::Main {
+        return;
+    }
     doc.editor_scroll_drag = None;
+    doc.editor_selection_drag = None;
     let Some(hit) = doc.hit(x, y) else {
         return;
     };
@@ -96,8 +89,7 @@ pub(crate) fn handle_mousedown(
     }
 
     let node = &mut doc.nodes[target];
-    if button == MouseEventButton::Main
-        && let Some((left, top, height)) = node.growing_editor_scrollbar()
+    if let Some((left, top, height)) = node.growing_editor_scrollbar()
         && f64::from(hit.x) >= left - 2.0
     {
         let track_travel = scrollbar_travel(node, height);
@@ -129,11 +121,18 @@ pub(crate) fn handle_mousedown(
         let x = (hit.x - content_box_offset.x) as f64 * doc.viewport.scale_f64();
         let y = (hit.y - content_box_offset.y) as f64 * doc.viewport.scale_f64();
 
-        text_input_data
-            .editor
-            .driver(&mut doc.font_ctx.lock().unwrap(), &mut doc.layout_ctx)
-            .move_to_point(x as f32, y as f32);
-
+        {
+            let mut fonts = doc.font_ctx.lock().unwrap();
+            let mut driver = text_input_data
+                .editor
+                .driver(&mut fonts, &mut doc.layout_ctx);
+            if extend && doc.focus_node_id == Some(target) {
+                driver.extend_selection_to_point(x as f32, y as f32);
+            } else {
+                driver.move_to_point(x as f32, y as f32);
+            }
+        }
+        doc.editor_selection_drag = Some(target);
         doc.set_focus_to(hit.node_id);
     }
 }

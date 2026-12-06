@@ -423,7 +423,10 @@ fn known_procedure(method: &str, path: &str) -> bool {
             | ("mutation", "voice.setConsumerQuality")
             | ("mutation", "voice.sendReaction")
             | ("mutation", "voice.moveUser")
-            | ("mutation", "voice.setCommander" | "voice.playSoundboard")
+            | (
+                "mutation",
+                "voice.setCommander" | "voice.playSoundboard" | "voice.ring"
+            )
             | ("mutation", "users.update")
             | ("mutation", "users.updatePassword")
             | ("mutation", "users.changeAvatar")
@@ -743,6 +746,7 @@ pub async fn call(
         "voice.playSoundboard" => {
             nothing(super::voice::play_soundboard(session, parse(input)?).await)
         }
+        "voice.ring" => nothing(super::voice::ring(session, parse(input)?).await),
         "voice.setCommander" => nothing(super::voice::set_commander(session, parse(input)?).await),
         "users.update" => nothing(super::profile::update(session, parse(input)?).await),
         "users.updatePassword" => {
@@ -846,6 +850,7 @@ fn subscription_topic(path: &str) -> Option<(&'static str, bool)> {
         "voice.onJoin" => (USER_JOIN_VOICE, true),
         "voice.onLeave" => (USER_LEAVE_VOICE, true),
         "voice.onUpdateState" => (USER_VOICE_STATE_UPDATE, true),
+        "voice.onRing" => (VOICE_RING, true),
         "voice.onMoved" => (USER_VOICE_MOVED, true),
         "voice.onReaction" => (USER_VOICE_REACTION, true),
         "voice.onChannelStateUpdate" => (VOICE_CHANNEL_STATE_UPDATE, true),
@@ -933,7 +938,8 @@ fn topic_stream(
             let payload = &event.payload;
             let channel = match topic {
                 events::CHANNEL_CREATE | events::CHANNEL_UPDATE => payload["id"].as_i64(),
-                events::NEW_MESSAGE
+                events::VOICE_RING
+                | events::NEW_MESSAGE
                 | events::MESSAGE_UPDATE
                 | events::MESSAGE_DELETE
                 | events::MESSAGE_TYPING
@@ -986,6 +992,23 @@ fn is_for(event: &Event, topic: &str, listener: Listener) -> bool {
             .is_some_and(|targets| targets.contains(&user)),
         Listener::Room => event.channel.is_some(),
     }
+}
+
+#[cfg(test)]
+#[test]
+fn ring_subscription_is_targeted_to_the_recipient() {
+    let (topic, own) = subscription_topic("voice.onRing").unwrap();
+    assert!(own);
+    let ring = Event {
+        topic,
+        targets: Some(vec![2]),
+        channel: None,
+        connection: None,
+        payload: json!({ "channelId": 10, "callerId": 1 }),
+    };
+    assert!(is_for(&ring, topic, Listener::Own(2)));
+    assert!(!is_for(&ring, topic, Listener::Own(1)));
+    assert!(!is_for(&ring, topic, Listener::All));
 }
 
 /// `others.handshake` (public: it starts the join)

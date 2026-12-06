@@ -1010,3 +1010,104 @@ the release builds already link. Not covered:
 - A standalone run of the idle monitor against the live Wayland session
   reported the initial active state and then an idle state after 17 seconds.
   X11, GNOME and Windows live idle transitions were not exercised.
+
+## Chat photo paste
+
+- The shared channel and DM composer stages pasted photos in its existing
+  attachment slot. Pasting does not upload anything. Send uses the existing
+  attachment route and supports a photo with or without text.
+- Browsers read the image file supplied by the paste event. Desktop reads
+  clipboard images on a blocking worker and encodes PNG within the upload
+  limit. Blitz leaves selected draft text alone when the clipboard supplies
+  no text. Clipboard reads require a paste in the composer and attachment
+  permission. No clipboard data is sent until the user submits the message.
+- `cargo test --locked -p app --bin accordance --no-default-features --features native clipboard_photo`
+  passed the PNG and upload-limit regression. `cargo check --locked -p app`
+  and `cargo check --locked -p app --target wasm32-unknown-unknown --no-default-features --features web`
+  passed. Live desktop and browser send checks remain in the checklist.
+
+## Chat follows new messages at the bottom
+
+- Channel and DM timelines begin at the latest message. Browser timelines
+  watch the message list and viewport for size changes. Blitz checks the
+  previous scroll extent during layout. Both follow when within two pixels
+  of the bottom and preserve the scroll position while reading higher up.
+- `cargo test --locked -p blitz-dom --lib timeline_follows_growth_only_at_the_bottom`
+  passed. A headless Chromium fixture using the production CSS and script
+  passed initial positioning, live growth, holding position, resuming, and
+  observer teardown. The two-account chat check remains in the checklist.
+
+## Voice call invites
+
+- Ring a member in the call controls sends a targeted event for the caller's
+  current room. The server checks that the recipient is online and can view
+  and join the room, and limits both caller and recipient to one ring per
+  30 seconds. Joining still requires the normal voice permissions.
+- The client rings for an incoming prompt. Accept uses the existing join
+  path, while Decline or the 24-second timeout dismisses it. Appear Offline
+  and deafen suppress incoming rings. Browsers need an interaction to unlock
+  playback before they can ring.
+- `cargo test --locked -p server ring` passed recipient targeting and
+  cooldown tests. Locked Linux native and web WASM checks passed. Live
+  ringing, playback and acceptance remain in the checklist.
+
+## Landscape voice cards
+
+- Widened participant cards and put mute, slider and level on one row to
+  keep the card landscape. Screen-share tiles retain their own sizing.
+- A headless Chromium fixture using the app stylesheet passed the landscape
+  and slider fit checks in regular, narrow and screen-sharing layouts.
+  Live Blitz appearance remains unverified.
+
+## Microphone clipping warning
+
+- Desktop latches full-scale samples from the platform audio device before
+  WebRTC capture processing. Web checks the input to Accordance's worklet
+  before its effects and falls back to a raw-track analyser. Input already
+  attenuated by the device, OS or browser can hide an earlier clipped peak.
+- The warning appears in call controls and at the Settings audio meter for
+  about 1.5 seconds. Capture keeps a single flag, with at most one browser
+  worklet notification outstanding. The UI polls at about 90 ms and updates
+  only when the warning becomes visible or clears. The flag stays local.
+- Locked Linux native and web WASM app checks passed.
+  `node tools/web-voice-check/check-worklets.mjs` passed, including peak
+  detection before compression and notification coalescing. Live
+  microphone checks, including on Windows and macOS, remain on the checklist.
+- `cargo test --locked -p voice-engine --lib capture_dynamics` passed the
+  native microphone dynamics regression.
+
+## Copyable screen-share diagnostics
+
+- The call controls open a report containing the app version, recent
+  capture and encoder figures where available, and WebRTC screen-track
+  send and receive stats. It uses an allowlist of fields and omits user
+  names, capture titles, addresses and credentials.
+- Desktop capture keeps one sample per share and replaces it each second.
+  The pane polls WebRTC at most once every two seconds while open. Copy
+  writes the visible report to the clipboard.
+- `cargo check --locked -p app --no-default-features --features native,vaapi`
+  and `cargo check --locked -p app --target wasm32-unknown-unknown --no-default-features --features web`
+  passed. The packaged Windows build and live sender/viewer copy checks
+  remain pending.
+
+## Optional stacked screen shares
+
+- Stack shares is a saved local layout choice in the voice toolbar. With
+  two shares, the participant cards move to the left in wide windows and
+  remain below the videos in narrow windows. Blitz uses two bounded paint
+  sources and keeps the existing selected-share audio behavior.
+- The locked native VA-API and web app checks passed. A Chromium fixture
+  verified the wide and narrow layouts. The native selected-share test
+  passed. Live simultaneous playback, full screen and share teardown
+  remain on the checklist.
+
+## Message copy and text selection
+
+- Copy is available for messages in both channels and DMs on desktop and
+  web. It shares the clipboard writer with the screen-share report.
+- Blitz tracks a primary-button selection from the field where the drag
+  began, including when the pointer moves outside that field. Shift+click
+  extends the selection. Copy leaves the text and selection in place.
+- `cargo test --locked -p blitz-dom --lib` passed all nine tests,
+  including a selection that extends outside the field. Live clipboard
+  checks remain on the checklist.

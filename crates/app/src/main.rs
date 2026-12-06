@@ -17,6 +17,8 @@ mod blitz_screen_stage;
 mod brand;
 mod call_cues;
 mod chat;
+mod clipboard_photo;
+mod clipboard_text;
 mod escape;
 mod file_picker;
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]

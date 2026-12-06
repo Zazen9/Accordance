@@ -16,10 +16,7 @@ use libwebrtc::{
     video_source::{VideoResolution, native::NativeVideoSource},
 };
 use std::{
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex, atomic::Ordering},
     time::{Duration, Instant},
 };
 
@@ -213,9 +210,9 @@ pub(crate) fn capture(
     limit: VideoResolution,
     fps: u32,
     encode: Encode,
-    stop: &AtomicBool,
-    live: &Arc<AtomicBool>,
+    status: super::CaptureStatus<'_>,
 ) -> Result<(), String> {
+    let super::CaptureStatus { stop, live, report } = status;
     let (kind, number) = chosen
         .and_then(parse)
         .ok_or("choose a screen or window to share")?;
@@ -318,28 +315,48 @@ pub(crate) fn capture(
                 return Err(error);
             }
 
-            if debug && second.elapsed() >= Duration::from_secs(1) {
+            let elapsed = second.elapsed();
+            if elapsed >= Duration::from_secs(1) {
+                let capture_fps = f64::from(state.captured) / elapsed.as_secs_f64();
                 #[cfg(feature = "nvenc")]
                 let encoder = state
                     .encoding
                     .as_mut()
-                    .map(nvenc::Encoding::take_report)
+                    .map(|encoding| encoding.take_report(elapsed))
                     .unwrap_or_default();
                 #[cfg(not(feature = "nvenc"))]
                 let encoder = String::new();
 
-                eprintln!(
-                    "capture: {} frames, {} without a frame, {:.1} ms each, source {}x{}{encoder}",
-                    state.captured,
+                let sample = format!(
+                    "Capture source: Windows {kind:?}, {}×{}\nCapture: {:.1} / {} requested fps, {} empty capture replies, {:.1} ms processing per frame\nEncoder: {}",
+                    state.last_size.0,
+                    state.last_size.1,
+                    capture_fps,
+                    fps,
                     state.waiting,
                     state.converting.as_secs_f64() * 1000.0 / f64::from(state.captured.max(1)),
-                    state.last_size.0,
-                    state.last_size.1
+                    if encoder.is_empty() {
+                        "libwebrtc (see sent stream below)"
+                    } else {
+                        &encoder
+                    },
                 );
+                if debug {
+                    eprintln!(
+                        "capture: {} frames, {} without a frame, {:.1} ms each, source {}x{}; {encoder}",
+                        state.captured,
+                        state.waiting,
+                        state.converting.as_secs_f64() * 1000.0 / f64::from(state.captured.max(1)),
+                        state.last_size.0,
+                        state.last_size.1,
+                    );
+                }
                 state.captured = 0;
                 state.waiting = 0;
                 state.converting = Duration::ZERO;
                 second = Instant::now();
+                drop(state);
+                *report.lock().unwrap() = Some(sample);
             }
         }
 
@@ -369,7 +386,10 @@ mod nvenc {
         video_frame::{EncodedFrameType, EncodedVideoCodec, EncodedVideoFrame},
         video_source::{VideoResolution, native::NativeVideoSource},
     };
-    use std::{sync::OnceLock, time::Instant};
+    use std::{
+        sync::OnceLock,
+        time::{Duration, Instant},
+    };
 
     /// whether NVENC opens on this computer: an NVIDIA GPU with a recent enough driver and
     /// FFmpeg's DLLs beside the app. Asked once, since opening takes a moment
@@ -603,14 +623,14 @@ mod nvenc {
             Ok(())
         }
 
-        /// the last second's counts, for `ACCORDANCE_DEBUG_ENCODE`, then starts again
-        pub fn take_report(&mut self) -> String {
+        /// Format the last capture interval and reset its counters.
+        pub fn take_report(&mut self, elapsed: Duration) -> String {
             let report = format!(
-                ", {} encoded, {} repeated, {} skipped over the bitrate, {} at {} kb/s",
-                self.encoded,
+                "{}, {:.1} fps, {} repeated, {} skipped over the bitrate, target {} kb/s",
+                self.name,
+                f64::from(self.encoded) / elapsed.as_secs_f64(),
                 self.repeated,
                 self.skipped,
-                self.name,
                 self.rate.current() / 1000
             );
 

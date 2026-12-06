@@ -50,6 +50,16 @@ then Firefox. Repeat the smoke test on ARM64 when hardware is available.
 
 - [ ] Sign in, chat with history paging, send an attachment and a DM, keep
   chatting while in voice.
+- [ ] In a channel and a DM, receive a new message at the bottom and while
+  reading older messages. Check that the former follows the new message,
+  the latter holds its place, and returning to the bottom resumes following.
+- [ ] Copy a message in a channel and DM on desktop and web. In the
+  desktop composer, drag to select several characters, including outside
+  the field, then copy or replace the selection. Check Shift+click too.
+- [ ] Paste a screenshot into a channel and a DM on web and desktop. Check
+  that it stages without uploading, preserves draft text, can be removed,
+  and sends with or without a message. Check plain-text paste, the upload
+  limit, and a role without attachment permission.
 - [ ] Two-way audio, mute, deafen, device choice and repeated join/leave.
   Rejoin after a proxy drop, a graceful close, and with two sessions open.
 - [ ] Verify audio isolation with two accounts and headphones. Mute the
@@ -89,6 +99,10 @@ then Firefox. Repeat the smoke test on ARM64 when hardware is available.
   Play Spotify on desktop and watch the track appear in the web member list.
   Start a Steam game from another library and check that the Steam logo
   and game name replace the track. Close the game and check that the track returns.
+- [ ] From a voice channel, ring a signed-in member. Verify only that member
+  gets the prompt and ring, Accept joins the caller's channel, and Decline or
+  timeout leaves them where they are. Check deafen, Appear offline, a private
+  channel the recipient cannot join, and repeated rings during the cooldown.
 - [ ] Call cues: joining gives a rising chime and leaving gives a falling
   chime on desktop and browser. Other members in the call hear each cue once.
   A state change, activity in another room, or a deafened listener stays quiet.
@@ -99,6 +113,10 @@ then Firefox. Repeat the smoke test on ARM64 when hardware is available.
 - [ ] Member card volume: in desktop and browser calls, check 0%, 100% and
   150%, mute and restore, separate settings for two members, and the saved
   value after rejoining.
+- [ ] In a desktop and web call, check that a clipped microphone input
+  shows the warning in call controls and at the Settings audio meter,
+  including with the compressor on. Lower input gain and confirm the
+  warning clears. Check mute, leave, and rejoin.
 - [ ] Microphone dynamics: rejoin with each Audio switch enabled separately.
   A second client hears reduced loud peaks with compression and reduced
   quiet background sound with expansion. The local incoming feed stays unchanged.
@@ -152,6 +170,14 @@ then Firefox. Repeat the smoke test on ARM64 when hardware is available.
 - [ ] Send a screen and a window to a browser at readable 1080p30, including
   cancel, closing the shared window, stop and restart. Record fps, drops,
   delay, CPU and memory.
+- [ ] Watch two simultaneous screen shares with Stack shares enabled.
+  Check participant cards on the left at wide widths, both shares updating,
+  entering and leaving full screen, and one share ending. Disable the
+  layout and confirm the usual view returns.
+- [ ] While a 1080p30 screen share is active, open Share diagnostics on the
+  sender and a viewer. Check the capture and encoder figures, the receive
+  and drop counters, and both copy buttons. Confirm the copied reports
+  contain no user names, capture titles, addresses or credentials.
 - [ ] NVENC on a real share: `ACCORDANCE_DEBUG_ENCODE=1` shows
   `h264_nvenc, CUDA scaling`; a browser shows readable 1080p30 with fast
   motion. Without an NVIDIA GPU or FFmpeg's DLLs, sharing still works

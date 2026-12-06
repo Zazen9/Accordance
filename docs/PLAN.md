@@ -142,10 +142,11 @@ The order of remaining work after the urgent updater is open.
    per-chat mutes. Native Linux and Windows DM alerts have a notification
    cooldown setting. Confirm live alerts, add mention and browser alerts, and
    add a sound toggle and picker. [Record](PLAN-NOTES.md#chat-unread-counts-and-notification-cooldown)
-3. **Ring to join.** From a voice channel, ring a member: their clients ring
-   with a sound and an Accept/Decline prompt; Accept joins that channel.
-   Needs a server event, rate limits and a timeout; respect deafen and do
-   not disturb.
+3. **Ring to join (built, untested live).** From a voice channel, ring a
+   signed-in member. Their clients ring and show Accept or Decline. Accept
+   uses the normal channel join. The prompt expires after 24 seconds. The
+   server checks channel access and limits rings. Deafen and Appear Offline
+   suppress incoming rings. [Record](PLAN-NOTES.md#voice-call-invites)
 4. **Activity under the name: game or music.** Show "Playing <game>" or
    "Listening to <title> · <artist>" under a member's name in Server members
    and on voice tiles. A game takes priority when both are playing. Desktop
@@ -203,6 +204,18 @@ The order of remaining work after the urgent updater is open.
     remove short WAV clips in Settings. A room can play one clip at a time.
     Playback requires permission to speak. Deafen silences clips from other
     members. Your own clip is previewed locally once, including while deafened.
+13. **Collapsible sidebar sections.** Let members collapse and expand the
+    Direct Messages, Text Channels, and Voice Channels lists from their
+    headers.
+14. **Vertical call layout.** Add a layout with chat below the stream or
+    voice tiles.
+15. **Chat autoscroll (built, pending live verification).** Follow the
+    latest message in text channels and DMs while at the bottom. Hold the
+    reader's place while scrolled up and resume following when they return
+    to the bottom. [Record](PLAN-NOTES.md#chat-follows-new-messages-at-the-bottom)
+16. **Portrait menu layouts.** Detect when the app viewport is taller than
+    it is wide and adapt menu layout and placement so controls remain
+    accessible.
 
 ## Decisions
 

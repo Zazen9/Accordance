@@ -10,6 +10,8 @@ class AccordanceNoiseGate extends AudioWorkletProcessor {
 
     constructor({ processorOptions }) {
         super();
+        this.clipPending = false;
+        this.port.onmessage = () => { this.clipPending = false; };
         this.index = 0;
         this.denoising = false;
         this.compressor = processorOptions?.compressor ?? false;
@@ -41,6 +43,17 @@ class AccordanceNoiseGate extends AudioWorkletProcessor {
         if (!input) {
             output.fill(0);
             return true;
+        }
+
+        // Keep at most one notification in flight, independent of UI speed.
+        if (!this.clipPending) {
+            for (const sample of input) {
+                if (Math.abs(sample) >= 0.9999) {
+                    this.clipPending = true;
+                    this.port.postMessage(true);
+                    break;
+                }
+            }
         }
 
         if (this.rnnoise && parameters.denoise[0] > 0) {
@@ -153,11 +166,21 @@ export async function gateMicrophone(context, stream, threshold, denoise, compre
     const destination = context.createMediaStreamDestination();
     destination.channelCount = 1;
     source.connect(gate).connect(destination);
+    const clip = { pending: false, port: gate.port };
+    gate.port.onmessage = () => { clip.pending = true; };
     return [
         destination.stream.getAudioTracks()[0],
         gate.parameters.get("threshold"),
         gate.parameters.get("denoise"),
+        clip,
     ];
+}
+
+export function takeMicrophoneClip(clip) {
+    if (!clip.pending) return false;
+    clip.pending = false;
+    clip.port.postMessage(null);
+    return true;
 }
 
 export function connectPlayback(context, source) {

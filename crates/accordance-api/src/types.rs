@@ -434,6 +434,13 @@ pub struct Consumed {
     pub consumer_type: String,
 }
 
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceRing {
+    pub channel_id: i64,
+    pub caller_id: i64,
+}
+
 #[derive(Debug, Clone, Copy, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VoiceStateUpdate {
