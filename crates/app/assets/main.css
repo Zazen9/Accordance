@@ -1613,10 +1613,26 @@ button.crown:focus-visible {
 
 .controls {
   display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.control-row {
+  display: flex;
   flex-wrap: wrap;
   justify-content: center;
   align-items: center;
   gap: 5px;
+}
+
+.primary-controls {
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 4px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
 }
 
 .control {
@@ -1626,9 +1642,9 @@ button.crown:focus-visible {
   padding: 6px;
 }
 
-.control.share-control {
-  gap: 6px;
-  padding-inline: 10px;
+.primary-controls .control {
+  width: 36px;
+  justify-content: center;
 }
 
 .control.active {

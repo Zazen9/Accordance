@@ -1119,3 +1119,43 @@ the release builds already link. Not covered:
 - `cargo test --locked -p app --bin accordance --no-default-features --features native call_cues`
   passed all four cue tests. The locked web WASM check passed. Live
   playback remains unverified.
+
+## Call control rows
+
+- Mute, deafen, camera, screen share and devices use a single icon bar
+  above the other call actions. Camera is disabled pending implementation.
+- `cargo fmt --all -- --check`, `git diff --check`,
+  `cargo check --locked -p app --no-default-features --features native,vaapi`
+  and `cargo check --locked -p app --target wasm32-unknown-unknown --no-default-features --features web`
+  passed. Live layout and interaction checks remain pending.
+
+## v0.2.0 operator status
+
+- The operator reports v0.2.0 running successfully in Docker and the
+  Windows microphone dropout resolved. Call audio quality still needs a
+  listener check.
+- A restore rehearsal on the current deployment and packaged video
+  streaming acceptance remain open.
+
+## Single desktop instance and Windows updates
+
+- Desktop startup holds an OS file lock in the per-user Accordance config
+  directory. A duplicate launch exits before creating a window or signing
+  in. The Linux AppImage replacement has a bounded wait for the old copy.
+- Both Update now entry points use a root-scoped task, and download status
+  prevents another install from starting while that task is active.
+  Windows passes the current process ID to the installer. Installers also
+  check that the executable can be opened for writing, including when an
+  earlier version omits the process ID. Relaunch runs after install success.
+- The installer continues to run as the current user. Its process ID is
+  used only to wait for exit, and the app still verifies the downloaded
+  payload before executing it. Release signing remains open.
+- `cargo fmt --all -- --check`, `git diff --check`,
+  `cargo check --locked -p app --no-default-features --features native,vaapi`,
+  and `cargo check --locked -p app --target wasm32-unknown-unknown --no-default-features --features web`
+  passed. A standalone harness exercised duplicate rejection, the Linux
+  relaunch wait and lock release, and compiled the lock module for Windows.
+  `makensis -WX` compiled the installer with placeholder app and FFmpeg
+  payloads. The full Windows cross-check stopped in native C dependencies
+  on Linux. The Windows CI smoke test and live updates from both UI entry
+  points remain unrun.

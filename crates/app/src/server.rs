@@ -1877,100 +1877,102 @@ pub fn ServerView(
                                             },
                                         }
                                     }
-                                    div { class: "controls", role: "toolbar", aria_label: "Call controls",
-                                        button {
-                                            class: if mic_muted { "control active" } else { "control" },
-                                            aria_pressed: mic_muted,
-                                            disabled: mute_disabled,
-                                            aria_label: if mic_muted { "Unmute microphone" } else { "Mute microphone" },
-                                            title: if server_muted { "Muted by a moderator" } else if mic_muted { "Unmute microphone" } else { "Mute microphone" },
-                                            onclick: toggle_mute,
-                                            Svg { icon: mic_icon }
-                                        }
-                                        if mic_clipping() && !mic_muted {
-                                            crate::settings::MicClipWarning {}
-                                        }
-                                        button {
-                                            class: if sound_muted { "control active" } else { "control" },
-                                            aria_pressed: sound_muted,
-                                            aria_label: sound_label,
-                                            title: sound_label,
-                                            onclick: toggle_deafen,
-                                            Svg { icon: sound_icon }
-                                        }
-                                        button {
-                                            class: "control",
-                                            disabled: true,
-                                            aria_label: "Camera (WIP)",
-                                            title: "Camera sending is not available yet",
-                                            Svg { icon: Icon::Camera }
-                                            "(WIP)"
-                                        }
-                                        button {
-                                            class: if sharing() { "control share-control selected" } else { "control share-control" },
-                                            aria_pressed: sharing(),
-                                            disabled: share_busy() || !SCREEN_SHARE_SUPPORTED,
-                                            title: share_title,
-                                            aria_label: share_action,
-                                            onclick: {
-                                                let mut stop_share = stop_share;
-                                                move |_| {
-                                                    if share_busy() || !SCREEN_SHARE_SUPPORTED {
-                                                        return;
-                                                    }
-
-                                                    if sharing() || share_cleanup_pending() {
-                                                        stop_share();
-                                                    } else {
-                                                        dialog.set(Some(Dialog::Share));
-                                                    }
-                                                }
-                                            },
-                                            Svg { icon: Icon::Monitor }
-                                            "Share"
-                                        }
-                                        if sharing() && let Some(muted) = share_audio_muted() {
+                                    div { class: "controls", aria_label: "Call controls", role: "group",
+                                        div { class: "control-row primary-controls", role: "group", aria_label: "Microphone, camera, sharing and devices",
                                             button {
-                                                class: if muted { "control active" } else { "control" },
-                                                aria_pressed: muted,
-                                                aria_label: if muted { "Unmute share audio" } else { "Mute share audio" },
-                                                title: if muted { "Unmute share audio" } else { "Mute share audio" },
-                                                onclick: toggle_share_audio,
-                                                Svg { icon: if muted { Icon::SpeakerOff } else { Icon::Speaker } }
+                                                class: if mic_muted { "control active" } else { "control" },
+                                                aria_pressed: mic_muted,
+                                                disabled: mute_disabled,
+                                                aria_label: if mic_muted { "Unmute microphone" } else { "Mute microphone" },
+                                                title: if server_muted { "Muted by a moderator" } else if mic_muted { "Unmute microphone" } else { "Mute microphone" },
+                                                onclick: toggle_mute,
+                                                Svg { icon: mic_icon }
+                                            }
+                                            button {
+                                                class: if sound_muted { "control active" } else { "control" },
+                                                aria_pressed: sound_muted,
+                                                aria_label: sound_label,
+                                                title: sound_label,
+                                                onclick: toggle_deafen,
+                                                Svg { icon: sound_icon }
+                                            }
+                                            button {
+                                                class: "control",
+                                                disabled: true,
+                                                aria_label: "Camera",
+                                                title: "Camera sending is not available yet",
+                                                Svg { icon: Icon::Camera }
+                                            }
+                                            button {
+                                                class: if sharing() { "control selected" } else { "control" },
+                                                aria_pressed: sharing(),
+                                                disabled: share_busy() || !SCREEN_SHARE_SUPPORTED,
+                                                title: share_title,
+                                                aria_label: share_action,
+                                                onclick: {
+                                                    let mut stop_share = stop_share;
+                                                    move |_| {
+                                                        if share_busy() || !SCREEN_SHARE_SUPPORTED {
+                                                            return;
+                                                        }
+
+                                                        if sharing() || share_cleanup_pending() {
+                                                            stop_share();
+                                                        } else {
+                                                            dialog.set(Some(Dialog::Share));
+                                                        }
+                                                    }
+                                                },
+                                                Svg { icon: Icon::Monitor }
+                                            }
+                                            button {
+                                                class: "control",
+                                                title: "Voice devices",
+                                                aria_label: "Voice devices",
+                                                onclick: move |_| dialog.set(Some(Dialog::Devices)),
+                                                Svg { icon: Icon::Sliders }
                                             }
                                         }
-                                        button {
-                                            class: "control",
-                                            title: "Voice devices",
-                                            aria_label: "Voice devices",
-                                            onclick: move |_| dialog.set(Some(Dialog::Devices)),
-                                            Svg { icon: Icon::Sliders }
-                                        }
-                                        button {
-                                            class: "control",
-                                            title: "Share diagnostics",
-                                            aria_label: "Share diagnostics",
-                                            onclick: move |_| dialog.set(Some(Dialog::ShareDiagnostics)),
-                                            Svg { icon: Icon::Activity }
-                                        }
-                                        button {
-                                            class: "control",
-                                            title: "Soundboard",
-                                            aria_label: "Soundboard",
-                                            onclick: move |_| dialog.set(Some(Dialog::Soundboard)),
-                                            Svg { icon: Icon::Music }
-                                        }
-                                        button {
-                                            class: "control",
-                                            title: "Ring a member",
-                                            aria_label: "Ring a member",
-                                            onclick: move |_| dialog.set(Some(Dialog::RingMember)),
-                                            Svg { icon: Icon::Bell }
-                                        }
-                                        span { class: "divider", aria_hidden: "true" }
-                                        button { class: "control danger", onclick: leave_click,
-                                            title: "Leave voice", aria_label: "Leave voice",
-                                            Svg { icon: Icon::PhoneOff }
+                                        div { class: "control-row", role: "group", aria_label: "Other call actions",
+                                            if mic_clipping() && !mic_muted {
+                                                crate::settings::MicClipWarning {}
+                                            }
+                                            if sharing() && let Some(muted) = share_audio_muted() {
+                                                button {
+                                                    class: if muted { "control active" } else { "control" },
+                                                    aria_pressed: muted,
+                                                    aria_label: if muted { "Unmute share audio" } else { "Mute share audio" },
+                                                    title: if muted { "Unmute share audio" } else { "Mute share audio" },
+                                                    onclick: toggle_share_audio,
+                                                    Svg { icon: if muted { Icon::SpeakerOff } else { Icon::Speaker } }
+                                                }
+                                            }
+                                            button {
+                                                class: "control",
+                                                title: "Share diagnostics",
+                                                aria_label: "Share diagnostics",
+                                                onclick: move |_| dialog.set(Some(Dialog::ShareDiagnostics)),
+                                                Svg { icon: Icon::Activity }
+                                            }
+                                            button {
+                                                class: "control",
+                                                title: "Soundboard",
+                                                aria_label: "Soundboard",
+                                                onclick: move |_| dialog.set(Some(Dialog::Soundboard)),
+                                                Svg { icon: Icon::Music }
+                                            }
+                                            button {
+                                                class: "control",
+                                                title: "Ring a member",
+                                                aria_label: "Ring a member",
+                                                onclick: move |_| dialog.set(Some(Dialog::RingMember)),
+                                                Svg { icon: Icon::Bell }
+                                            }
+                                            span { class: "divider", aria_hidden: "true" }
+                                            button { class: "control danger", onclick: leave_click,
+                                                title: "Leave voice", aria_label: "Leave voice",
+                                                Svg { icon: Icon::PhoneOff }
+                                            }
                                         }
                                     }
                                 }

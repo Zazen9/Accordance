@@ -353,7 +353,9 @@ fn UpdateSettings() -> Element {
 #[cfg(not(target_arch = "wasm32"))]
 #[component]
 fn UpdateSettings() -> Element {
-    use crate::update::{Install, Status, Updates, check_now, install, install_kind, open_page};
+    use crate::update::{
+        Install, Status, Updates, check_now, install_kind, open_page, start_install,
+    };
     use crate::version::{RELEASE, RELEASES_URL};
 
     let mut preferences = use_context::<Signal<crate::prefs::Preferences>>();
@@ -425,7 +427,7 @@ fn UpdateSettings() -> Element {
                             disabled: busy,
                             onclick: {
                                 let release = release.clone();
-                                move |_| { spawn(install(release.clone(), status)); }
+                                move |_| start_install(release.clone(), status)
                             },
                             "Update now"
                         }

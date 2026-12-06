@@ -194,8 +194,10 @@ Install the previous tagged release, then publish a newer pre-release.
   commit; the server line shows the server's tag version.
 - [ ] Within a minute of launch the notice offers the newer version; Later
   hides it until the next launch; Skip this version hides it for good.
-- [ ] Windows: Update now downloads, quits, installs silently and restarts on
-  the new version; settings and sign-in are kept.
+- [ ] Windows: exercise Update now from the banner and from Settings → About
+  on separate upgrades. Confirm the installed executable matches the new
+  release, exactly one process reopens on the new version, and settings and
+  sign-in are kept. Launch a second copy while the first is in the tray.
 - [ ] AppImage: Update now replaces the file in place and restarts on the
   new version.
 - [ ] During a call, Update now asks before leaving it.

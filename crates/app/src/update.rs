@@ -6,7 +6,8 @@
 //! SHA-256 checksum from the same release, checks it, then hands over:
 //!
 //! - Windows (installed by the installer): runs the new installer silently with
-//!   `/RELAUNCH`, and quits; the installer waits for the app to close, then starts it.
+//!   `/RELAUNCH` and the current process ID, then quits. The installer waits for
+//!   that process to exit before replacing the files and starting the new app.
 //! - Linux AppImage: writes the new AppImage beside the running one, replaces it, starts
 //!   it and quits.
 //!
@@ -306,7 +307,18 @@ fn hex(bytes: &[u8]) -> String {
 
 /// downloads, checks and starts the new version, then quits this one. Returns only on
 /// failure
-pub async fn install(release: Release, mut status: Signal<Status>) {
+async fn install(release: Release, mut status: Signal<Status>) {
+    if matches!(
+        &*status.peek(),
+        Status::Downloading { .. } | Status::Installing(_)
+    ) {
+        return;
+    }
+    status.set(Status::Downloading {
+        release: release.clone(),
+        done: 0,
+        total: 0,
+    });
     let failed = |error: String| {
         eprintln!("update failed: {error}");
         Status::InstallFailed(release.clone(), error)
@@ -321,6 +333,11 @@ pub async fn install(release: Release, mut status: Signal<Status>) {
         }
         Err(error) => status.set(failed(error)),
     }
+}
+
+/// Keep the handoff alive if the banner or Settings page closes mid-update.
+pub fn start_install(release: Release, status: Signal<Status>) {
+    dioxus::core::spawn_forever(install(release, status));
 }
 
 async fn download_and_start(release: &Release, mut status: Signal<Status>) -> Result<(), String> {
@@ -431,6 +448,7 @@ fn start(install: &Install, download: &std::path::Path) -> Result<(), String> {
 
             std::process::Command::new(download)
                 .args(["/S", "/RELAUNCH"])
+                .arg(format!("/WAITPID={}", std::process::id()))
                 .creation_flags(DETACHED_PROCESS)
                 .spawn()
                 .map_err(|error| format!("could not start the installer: {error}"))?;
@@ -445,6 +463,7 @@ fn start(install: &Install, download: &std::path::Path) -> Result<(), String> {
             std::fs::rename(download, path)
                 .map_err(|error| format!("could not replace {}: {error}", path.display()))?;
             std::process::Command::new(path)
+                .arg("--wait-for-previous-instance")
                 .spawn()
                 .map_err(|error| format!("could not start the new AppImage: {error}"))?;
             Ok(())
@@ -458,9 +477,9 @@ fn start(install: &Install, download: &std::path::Path) -> Result<(), String> {
 
 /// quits the app the way the tray's Quit does
 fn quit() {
-    #[cfg(feature = "native")]
+    #[cfg(all(feature = "native", any(target_os = "linux", windows)))]
     blitz_shell::send_tray_command(blitz_shell::TrayCommand::Quit);
-    #[cfg(not(feature = "native"))]
+    #[cfg(not(all(feature = "native", any(target_os = "linux", windows))))]
     std::process::exit(0);
 }
 
@@ -517,7 +536,7 @@ pub fn UpdateNotice(in_call: bool) -> Element {
                                         confirming.set(true);
                                     } else {
                                         confirming.set(false);
-                                        spawn(install(release.clone(), status));
+                                        start_install(release.clone(), status);
                                     }
                                 }
                             },
@@ -584,7 +603,7 @@ pub fn UpdateNotice(in_call: bool) -> Element {
                         button {
                             onclick: {
                                 let release = release.clone();
-                                move |_| { spawn(install(release.clone(), status)); }
+                                move |_| start_install(release.clone(), status)
                             },
                             "Try again"
                         }

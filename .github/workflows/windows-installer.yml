@@ -81,14 +81,51 @@ jobs:
         run: |
           $setup = "$env:RUNNER_TEMP\installer\accordance-windows-x64-setup.exe"
           $folder = "$env:LOCALAPPDATA\Programs\Accordance"
-          # twice, since the second is an upgrade
-          foreach ($run in 1..2) {
-            $process = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
-            if ($process.ExitCode) { throw "Install failed: $($process.ExitCode)" }
-          }
+          $exe = "$folder\accordance.exe"
+          $process = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
+          if ($process.ExitCode) { throw "Install failed: $($process.ExitCode)" }
           if (-not (Test-Path "$folder\accordance.exe")) { throw 'The program was not installed' }
           if (-not (Test-Path "$folder\avcodec-63.dll")) { throw 'FFmpeg was not installed' }
           if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Accordance.lnk")) { throw 'No Start menu entry' }
+          $license = "$folder\FFmpeg-LICENSE.txt"
+          $licenseHash = (Get-FileHash $license).Hash
+          # Exercise both the current handoff and the /RELAUNCH used by older apps.
+          foreach ($passProcessId in @($true, $false)) {
+            Set-Content $license 'Previous install marker'
+            $running = Start-Process $exe -PassThru
+            try {
+              Start-Sleep -Seconds 2
+              if ($running.HasExited) { throw 'Accordance exited on startup' }
+              $duplicate = Start-Process $exe -PassThru
+              if (-not $duplicate.WaitForExit(5000)) {
+                Stop-Process -Id $duplicate.Id -Force
+                throw 'A second Accordance instance stayed open'
+              }
+              if ($duplicate.ExitCode) { throw "Duplicate launch crashed: $($duplicate.ExitCode)" }
+
+              $arguments = @('/S', '/RELAUNCH')
+              if ($passProcessId) { $arguments += "/WAITPID=$($running.Id)" }
+              $updater = Start-Process $setup -ArgumentList $arguments -PassThru
+              if ($updater.WaitForExit(2000)) { throw 'Installer exited while Accordance was still running' }
+              Stop-Process -Id $running.Id -Force
+              if (-not $updater.WaitForExit(30000)) { throw 'Installer did not finish after Accordance exited' }
+              if ($updater.ExitCode) { throw "Update failed: $($updater.ExitCode)" }
+              if ((Get-FileHash $exe).Hash -ne (Get-FileHash "$PWD\target\$env:TARGET\release\accordance.exe").Hash) {
+                throw 'Installed executable differs from the release build'
+              }
+              if ((Get-FileHash $license).Hash -ne $licenseHash) {
+                throw 'The installer did not replace the previous payload'
+              }
+              Start-Sleep -Seconds 2
+              $relaunched = @(Get-Process accordance -ErrorAction SilentlyContinue | Where-Object Path -eq $exe)
+              if ($relaunched.Count -ne 1 -or $relaunched[0].Id -eq $running.Id) {
+                throw 'The installer did not reopen exactly one Accordance instance'
+              }
+            } finally {
+              Get-Process accordance -ErrorAction SilentlyContinue |
+                Where-Object Path -eq $exe | Stop-Process -Force -PassThru | Wait-Process -Timeout 10
+            }
+          }
           # _? keeps the uninstaller in place so that -Wait sees it finish
           Start-Process "$folder\uninstall.exe" -ArgumentList '/S', "_?=$folder" -Wait
           if (Test-Path "$folder\accordance.exe") { throw 'The program was not removed' }

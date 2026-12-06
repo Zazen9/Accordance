@@ -46,8 +46,10 @@ call checks are pending. [Record](PLAN-NOTES.md#microphone-dynamics-and-soundboa
 features 6), migration 0046. Needs the CHECKLIST call check on desktop and
 web. [Record](PLAN-NOTES.md#commander)
 
-**Waiting on the user:** a Windows log for the microphone that went fuzzy
-and cut out (CLEANUP, High; the command is there).
+**Current operator report:** v0.2.0 is running successfully in Docker and
+the Windows microphone dropout is resolved. Windows microphone quality,
+the deployment's restore rehearsal and packaged video streaming still
+need confirmation. [Record](PLAN-NOTES.md#v020-operator-status)
 
 **Built this session, unchecked live:** the update notice waits for the
 platform's files ([Updates](PLAN-NOTES.md#updates-and-about)); Escape closes
