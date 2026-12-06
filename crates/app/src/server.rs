@@ -1431,8 +1431,15 @@ pub fn ServerView(
         Icon::Headphones
     };
     let mute_disabled = sound_muted || (server_muted && mic_muted);
+    let share_action = if share_cleanup_pending() {
+        "Retry stopping share"
+    } else if sharing() {
+        "Stop sharing"
+    } else {
+        "Share screen"
+    };
     let share_title = if SCREEN_SHARE_SUPPORTED {
-        ""
+        share_action
     } else {
         "This desktop build cannot share the screen (build with the vaapi feature on Linux)"
     };
@@ -1812,22 +1819,25 @@ pub fn ServerView(
                                 h1 { "{name}" }
                                 if remote_screen_count > 0 {
                                     button {
-                                        class: if stacked_shares { "quiet active" } else { "quiet" },
+                                        class: if stacked_shares { "quiet icon-button active" } else { "quiet icon-button" },
+                                        title: "Stack shares",
+                                        aria_label: "Stack shares",
                                         aria_pressed: stacked_shares,
                                         onclick: move |_| {
                                             let mut prefs = preferences.write();
                                             prefs.stacked_shares = !prefs.stacked_shares;
                                             prefs.save();
                                         },
-                                        "Stack shares"
+                                        Svg { icon: Icon::StackedShares }
                                     }
                                 }
                                 button {
-                                    class: if voice_chat_open() { "quiet active" } else { "quiet" },
+                                    class: if voice_chat_open() { "quiet icon-button active" } else { "quiet icon-button" },
+                                    title: "Voice chat",
+                                    aria_label: "Toggle voice chat",
                                     aria_pressed: voice_chat_open(),
                                     onclick: move |_| voice_chat_open.toggle(),
                                     Svg { icon: Icon::Chat }
-                                    "Chat"
                                 }
                             }
                             div { class: if voice_chat_open() { "voice-view with-chat" } else { "voice-view" },
@@ -1872,10 +1882,10 @@ pub fn ServerView(
                                             class: if mic_muted { "control active" } else { "control" },
                                             aria_pressed: mic_muted,
                                             disabled: mute_disabled,
-                                            title: if server_muted { "Muted by a moderator" } else { "" },
+                                            aria_label: if mic_muted { "Unmute microphone" } else { "Mute microphone" },
+                                            title: if server_muted { "Muted by a moderator" } else if mic_muted { "Unmute microphone" } else { "Mute microphone" },
                                             onclick: toggle_mute,
                                             Svg { icon: mic_icon }
-                                            "{mic_label}"
                                         }
                                         if mic_clipping() && !mic_muted {
                                             crate::settings::MicClipWarning {}
@@ -1883,22 +1893,25 @@ pub fn ServerView(
                                         button {
                                             class: if sound_muted { "control active" } else { "control" },
                                             aria_pressed: sound_muted,
+                                            aria_label: sound_label,
+                                            title: sound_label,
                                             onclick: toggle_deafen,
                                             Svg { icon: sound_icon }
-                                            "{sound_label}"
                                         }
                                         button {
                                             class: "control",
                                             disabled: true,
+                                            aria_label: "Camera (WIP)",
                                             title: "Camera sending is not available yet",
                                             Svg { icon: Icon::Camera }
-                                            "Camera"
+                                            "(WIP)"
                                         }
                                         button {
-                                            class: if sharing() { "control selected" } else { "control" },
+                                            class: if sharing() { "control share-control selected" } else { "control share-control" },
                                             aria_pressed: sharing(),
                                             disabled: share_busy() || !SCREEN_SHARE_SUPPORTED,
                                             title: share_title,
+                                            aria_label: share_action,
                                             onclick: {
                                                 let mut stop_share = stop_share;
                                                 move |_| {
@@ -1914,46 +1927,50 @@ pub fn ServerView(
                                                 }
                                             },
                                             Svg { icon: Icon::Monitor }
-                                            if share_cleanup_pending() { "Retry stopping share" }
-                                            else if sharing() { "Stop sharing" }
-                                            else { "Share screen" }
+                                            "Share"
                                         }
                                         if sharing() && let Some(muted) = share_audio_muted() {
                                             button {
                                                 class: if muted { "control active" } else { "control" },
                                                 aria_pressed: muted,
-                                                title: "The sound others hear from your share",
+                                                aria_label: if muted { "Unmute share audio" } else { "Mute share audio" },
+                                                title: if muted { "Unmute share audio" } else { "Mute share audio" },
                                                 onclick: toggle_share_audio,
                                                 Svg { icon: if muted { Icon::SpeakerOff } else { Icon::Speaker } }
-                                                if muted { "Unmute share" } else { "Mute share" }
                                             }
                                         }
                                         button {
                                             class: "control",
+                                            title: "Voice devices",
+                                            aria_label: "Voice devices",
                                             onclick: move |_| dialog.set(Some(Dialog::Devices)),
                                             Svg { icon: Icon::Sliders }
-                                            "Devices"
                                         }
                                         button {
                                             class: "control",
+                                            title: "Share diagnostics",
+                                            aria_label: "Share diagnostics",
                                             onclick: move |_| dialog.set(Some(Dialog::ShareDiagnostics)),
-                                            "Share diagnostics"
+                                            Svg { icon: Icon::Activity }
                                         }
                                         button {
                                             class: "control",
+                                            title: "Soundboard",
+                                            aria_label: "Soundboard",
                                             onclick: move |_| dialog.set(Some(Dialog::Soundboard)),
-                                            "Soundboard"
+                                            Svg { icon: Icon::Music }
                                         }
                                         button {
                                             class: "control",
+                                            title: "Ring a member",
+                                            aria_label: "Ring a member",
                                             onclick: move |_| dialog.set(Some(Dialog::RingMember)),
                                             Svg { icon: Icon::Bell }
-                                            "Ring a member"
                                         }
                                         span { class: "divider", aria_hidden: "true" }
                                         button { class: "control danger", onclick: leave_click,
+                                            title: "Leave voice", aria_label: "Leave voice",
                                             Svg { icon: Icon::PhoneOff }
-                                            "Leave"
                                         }
                                     }
                                 }

@@ -216,6 +216,16 @@ The order of remaining work after the urgent updater is open.
 16. **Portrait menu layouts.** Detect when the app viewport is taller than
     it is wide and adapt menu layout and placement so controls remain
     accessible.
+17. **Webcam calls with a private preview.** The camera button opens a
+    confirmation dialog with a camera picker and a live preview that only
+    the local user can see. Let the user switch cameras and verify the frame
+    before clicking **Turn on camera**. Create the outgoing camera stream
+    only after explicit confirmation. Without permission or a working
+    preview, show an error and keep sending disabled. Cancel, Escape, or
+    leaving the call releases the preview camera. Once sending, show the
+    feed in the participant card and provide a **Turn off camera** action
+    that releases capture. Prove the local preview and send boundary on
+    desktop and web before wiring up the full call flow.
 
 ## Decisions
 
@@ -288,7 +298,7 @@ The order of remaining work after the urgent updater is open.
 - **Client parity:** server already supports edits, pins, threads,
   search, mentions, typing; client lacks them, plus link previews and
   workspace shortcuts to Appearance, audio devices and share quality. Also:
-  webcam, Spotify server music, profile links (Steam first). (The priority
+  Spotify server music and profile links (Steam first). (The priority
   speaker is now the Commander in Requested features.)
 - **Link safety:** leaving prompt with disguised-link warnings and per-user
   trusted domains, server allow/block list, optional local threat feeds.

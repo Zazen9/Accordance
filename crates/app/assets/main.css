@@ -1616,11 +1616,19 @@ button.crown:focus-visible {
   flex-wrap: wrap;
   justify-content: center;
   align-items: center;
-  gap: 10px;
+  gap: 5px;
 }
 
 .control {
-  padding: 8px 16px;
+  box-sizing: border-box;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 6px;
+}
+
+.control.share-control {
+  gap: 6px;
+  padding-inline: 10px;
 }
 
 .control.active {
@@ -1639,9 +1647,9 @@ button.crown:focus-visible {
 
 .divider {
   width: 1px;
-  height: 28px;
+  height: 22px;
   background: var(--line);
-  margin: 0 6px;
+  margin: 0 3px;
 }
 
 /* appearance panel */
