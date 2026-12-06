@@ -142,10 +142,11 @@ The order of remaining work after the urgent updater is open.
    per-chat mutes. Native Linux and Windows DM alerts have a notification
    cooldown setting. Confirm live alerts, add mention and browser alerts, and
    add a sound toggle and picker. [Record](PLAN-NOTES.md#chat-unread-counts-and-notification-cooldown)
-3. **Ring to join.** From a voice channel, ring a member: their clients ring
-   with a sound and an Accept/Decline prompt; Accept joins that channel.
-   Needs a server event, rate limits and a timeout; respect deafen and do
-   not disturb.
+3. **Ring to join (built, untested live).** From a voice channel, ring a
+   signed-in member. Their clients ring and show Accept or Decline. Accept
+   uses the normal channel join. The prompt expires after 24 seconds. The
+   server checks channel access and limits rings. Deafen and Appear Offline
+   suppress incoming rings. [Record](PLAN-NOTES.md#voice-call-invites)
 4. **Activity under the name: game or music.** Show "Playing <game>" or
    "Listening to <title> · <artist>" under a member's name in Server members
    and on voice tiles. A game takes priority when both are playing. Desktop
@@ -179,7 +180,11 @@ The order of remaining work after the urgent updater is open.
    apply on the next join. The compressor reduces loud microphone peaks and
    the expander attenuates quiet background sound before transmission.
 9. **GIF picker.** Let users search a GIF provider such as GIPHY from the chat
-   composer and send a selected GIF inline in a text channel or DM.
+   composer and send a selected GIF inline in a text channel or DM. Tenor's
+   API is gone. GIPHY's terms require calls and media to go from the client
+   (no server proxy or caching) and "Powered By GIPHY", so it must be an
+   admin opt-in. Desktop MP4 playback in Blitz passed a spike
+   (`tools/blitz-mp4`). [Record](PLAN-NOTES.md#gif-picker-research-and-blitz-mp4-spike)
 10. **Noise cancellation (RNNoise), desktop and web together** (decided
     2026-12-04). **Desktop built, untested live:** `nnnoiseless` runs in
     WebRTC's capture processor before the noise gate, switched live by the
@@ -199,6 +204,18 @@ The order of remaining work after the urgent updater is open.
     remove short WAV clips in Settings. A room can play one clip at a time.
     Playback requires permission to speak. Deafen silences clips from other
     members. Your own clip is previewed locally once, including while deafened.
+13. **Collapsible sidebar sections.** Let members collapse and expand the
+    Direct Messages, Text Channels, and Voice Channels lists from their
+    headers.
+14. **Vertical call layout.** Add a layout with chat below the stream or
+    voice tiles.
+15. **Chat autoscroll (built, pending live verification).** Follow the
+    latest message in text channels and DMs while at the bottom. Hold the
+    reader's place while scrolled up and resume following when they return
+    to the bottom. [Record](PLAN-NOTES.md#chat-follows-new-messages-at-the-bottom)
+16. **Portrait menu layouts.** Detect when the app viewport is taller than
+    it is wide and adapt menu layout and placement so controls remain
+    accessible.
 
 ## Decisions
 
@@ -248,7 +265,9 @@ The order of remaining work after the urgent updater is open.
 ## Built client features
 
 - **Chat:** channels, DMs, live history, attachments (preview, delete), local
-  timestamps, day separators, member sidebar with presence. The plain-text
+  timestamps, day separators, member sidebar with presence. Automatic
+  presence uses desktop session input where supported, with Accordance input
+  as the fallback and on web. The plain-text
   composer wraps and grows to three lines. Authors can edit their own
   messages in place with pencil and save icons. The trash icon opens the
   existing delete confirmation. [Handover](PLAN-NOTES.md#inline-message-editing)
@@ -291,6 +310,11 @@ From the 2026-12-02 review; an answer becomes a decision.
 
 ## Status log
 
+- 2026-12-04: GIF picker research: Tenor's API is gone, and GIPHY's terms
+  forbid proxying or caching, so the client calls GIPHY directly. Spike
+  `tools/blitz-mp4` played looping H.264 MP4s in Blitz with FFmpeg: 4
+  clips at 30 fps for 27 % of one core, with flat memory. Linux only so far.
+  [Record](PLAN-NOTES.md#gif-picker-research-and-blitz-mp4-spike)
 - 2026-12-04: Built RNNoise noise cancellation on the desktop (renamed
   switch, applies live): removes low rumble almost entirely in a synthetic
   test, keeps about 60 % of plain white noise. Not heard on a real
@@ -316,8 +340,4 @@ From the 2026-12-02 review; an answer becomes a decision.
   every 5 min for an hour. Escape now closes Settings and the newest open
   dialog (window-wide, since Blitz only focuses text fields). Neither run in a
   release yet. [Record](PLAN-NOTES.md#updates-and-about)
-- 2026-12-04: Built the voice Commander (Requested features 6) in a
-  worktree while Codex edited `dev`, then merged it (migrations 0045 and
-  0046 both kept). Server, desktop and web checks pass; not tried in a call.
-  [Record](PLAN-NOTES.md#commander)
 Older: [PLAN-NOTES](PLAN-NOTES.md#earlier-status).

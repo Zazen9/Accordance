@@ -13,3 +13,11 @@ mod windows;
 pub(crate) use windows::nvenc_available;
 #[cfg(target_os = "windows")]
 pub(crate) use windows::{Encode, capture, sources};
+
+use std::sync::{Arc, Mutex, atomic::AtomicBool};
+
+pub(crate) struct CaptureStatus<'a> {
+    pub stop: &'a AtomicBool,
+    pub live: &'a Arc<AtomicBool>,
+    pub report: &'a Mutex<Option<String>>,
+}

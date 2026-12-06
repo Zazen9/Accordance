@@ -148,6 +148,7 @@ pub(crate) async fn test_state() -> AppState {
 /// queue, so the server can close a user's connections (`disconnectUser`)
 #[derive(Default)]
 pub struct Presence {
+    voice_ring_limits: Mutex<HashMap<(i64, bool), Instant>>,
     sockets: Mutex<HashMap<i64, HashMap<u64, Connection>>>,
     voice_transitions: [tokio::sync::Mutex<()>; 32],
 }
@@ -511,6 +512,20 @@ impl Presence {
         self.sockets.lock().unwrap().keys().copied().collect()
     }
 
+    pub fn allow_voice_ring(&self, caller: i64, recipient: i64, now: Instant) -> bool {
+        let mut limits = self.voice_ring_limits.lock().unwrap();
+        limits.retain(|_, until| *until > now);
+        let send = (caller, false);
+        let receive = (recipient, true);
+        if limits.len() >= 8192 || limits.contains_key(&send) || limits.contains_key(&receive) {
+            return false;
+        }
+        let until = now + Duration::from_secs(30);
+        limits.insert(send, until);
+        limits.insert(receive, until);
+        true
+    }
+
     pub fn is_online(&self, user_id: i64) -> bool {
         self.sockets.lock().unwrap().contains_key(&user_id)
     }
@@ -519,6 +534,17 @@ impl Presence {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn voice_rings_limit_both_members_and_expire() {
+        let presence = Presence::default();
+        let now = Instant::now();
+        assert!(presence.allow_voice_ring(1, 2, now));
+        assert!(!presence.allow_voice_ring(1, 3, now));
+        assert!(!presence.allow_voice_ring(3, 2, now));
+        assert!(presence.allow_voice_ring(2, 1, now));
+        assert!(presence.allow_voice_ring(3, 2, now + Duration::from_secs(30)));
+    }
 
     #[tokio::test]
     async fn voice_handoff_serializes_device_joins_and_ignores_old_disconnect() {
@@ -772,6 +798,7 @@ pub mod events {
     pub const VOICE_REMOVE_EXTERNAL_STREAM: &str = "voiceRemoveExternalStream";
     pub const VOICE_NEW_PRODUCER: &str = "voiceNewProducer";
     pub const VOICE_PRODUCER_CLOSED: &str = "voiceProducerClosed";
+    pub const VOICE_RING: &str = "voiceRing";
     pub const VOICE_SOUNDBOARD: &str = "voiceSoundboard";
     pub const VOICE_COMMANDER_UPDATE: &str = "voiceCommanderUpdate";
     pub const EMOJI_CREATE: &str = "emojiCreate";

@@ -125,6 +125,61 @@ pub(super) async fn current_runtime(session: &Session) -> Result<(Arc<VoiceRunti
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RingInput {
+    user_id: i64,
+}
+
+pub async fn ring(session: &Session, input: RingInput) -> Result<()> {
+    let (runtime, channel_id) = current_runtime(session).await?;
+    let state = session.state();
+    let caller = session.user.id;
+    let recipient = input.user_id;
+    invariant(caller != recipient, "BAD_REQUEST", "Choose another member.")?;
+    permissions::assert_channel_access(state, channel_id, caller).await?;
+
+    // A ring is a notification only. It conveys no permission to enter a room.
+    // Use one response for the recipient's private presence and access state.
+    let unavailable = || TrpcError::new("BAD_REQUEST", "This member is unavailable to ring.");
+    let visible_presence: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM users WHERE id = ? AND presence_mode <> 'offline')",
+    )
+    .bind(recipient)
+    .fetch_one(&state.pool)
+    .await?;
+    if !visible_presence
+        || !state.presence.is_online(recipient)
+        || !permissions::user_can(&state.pool, recipient, "JOIN_VOICE_CHANNELS").await?
+        || !channel_can(state, channel_id, recipient, "VIEW_CHANNEL").await?
+        || !channel_can(state, channel_id, recipient, "JOIN").await?
+    {
+        return Err(unavailable());
+    }
+    let members = runtime.user_ids();
+    invariant(
+        session.voice_channel() == Some(channel_id) && members.contains(&caller),
+        "BAD_REQUEST",
+        "You left the voice channel.",
+    )?;
+    if members.contains(&recipient) {
+        return Err(unavailable());
+    }
+    invariant(
+        state
+            .presence
+            .allow_voice_ring(caller, recipient, std::time::Instant::now()),
+        "TOO_MANY_REQUESTS",
+        "Please wait before ringing again.",
+    )?;
+    state.pubsub.publish_for(
+        vec![recipient],
+        events::VOICE_RING,
+        json!({ "channelId": channel_id, "callerId": caller }),
+    );
+    Ok(())
+}
+
+#[derive(Deserialize)]
 pub struct SoundboardInput {
     clip: String,
 }

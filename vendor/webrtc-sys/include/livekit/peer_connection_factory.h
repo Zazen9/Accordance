@@ -111,6 +111,7 @@ class PeerConnectionFactory {
   void set_microphone_gate(float power) const;
   void set_microphone_denoise(bool enabled) const;
   float microphone_input_power() const;
+  bool take_microphone_clip() const;
 
  private:
   // Declaration order matters: rtc_runtime_ must be declared before

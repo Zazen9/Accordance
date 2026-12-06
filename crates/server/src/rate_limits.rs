@@ -162,7 +162,7 @@ impl RateLimitSettings {
             "messages.send" | "messages.edit" => limits.send_message,
             "messages.search" => limits.search,
             "messages.signalTyping" => limits.signal_typing,
-            "voice.join" => limits.join_voice_channel,
+            "voice.join" | "voice.ring" => limits.join_voice_channel,
             "voice.sendReaction" => limits.voice_reaction,
             "voice.updateState" | "voice.closeProducer" => limits.voice_state,
             "voice.produce"

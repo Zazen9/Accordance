@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "tools/web-voice-check", "tools/blitz-video"]
+members = ["crates/*", "tools/web-voice-check", "tools/blitz-video", "tools/blitz-mp4"]
 # patched third-party crates, used through [patch.crates-io] below
 exclude = ["vendor/*"]
 

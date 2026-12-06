@@ -138,6 +138,7 @@ pub struct BaseDocument {
     pub(crate) active_node_id: Option<usize>,
     /// The node which recieved a mousedown event (if any)
     pub(crate) mousedown_node_id: Option<usize>,
+    pub(crate) editor_selection_drag: Option<usize>,
     pub(crate) editor_scroll_drag: Option<(usize, f64)>,
 
     /// Whether there are active CSS animations/transitions (so we should re-render every frame)
@@ -275,6 +276,7 @@ impl BaseDocument {
             focus_node_id: None,
             active_node_id: None,
             mousedown_node_id: None,
+            editor_selection_drag: None,
             editor_scroll_drag: None,
             has_active_animations: false,
             has_canvas: false,

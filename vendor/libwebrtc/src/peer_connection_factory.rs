@@ -146,6 +146,11 @@ impl PeerConnectionFactory {
         self.handle.microphone_input_power()
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn take_microphone_clip(&self) -> bool {
+        self.handle.take_microphone_clip()
+    }
+
     pub fn create_peer_connection(
         &self,
         config: RtcConfiguration,

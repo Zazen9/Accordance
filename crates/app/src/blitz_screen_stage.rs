@@ -17,20 +17,23 @@ use std::{
 use voice_engine::{VideoFrame, Voice};
 
 #[derive(Clone)]
-struct ScreenSurface {
+struct PictureSurface {
     source: u64,
     frame: Rc<RefCell<Option<Arc<VideoFrame>>>>,
     /// the theme's frame around the picture, read by the paint source
     border: Rc<Cell<Border>>,
+}
+
+#[derive(Clone)]
+struct ScreenSurface {
+    pictures: [PictureSurface; 2],
     /// whose share is collapsed; kept while other channels are open
     collapsed: Signal<Option<i64>>,
     /// whose share was chosen, kept the same way
     watching: Signal<Option<i64>>,
 }
 
-/// Register one paint source per app window. Repeated joins and shares reuse its
-/// texture instead of registering a new one each time a tile is mounted.
-pub fn use_screen_surface() {
+fn use_picture_surface() -> PictureSurface {
     let frame = use_hook(|| Rc::new(RefCell::new(None::<Arc<VideoFrame>>)));
     let latest = Rc::downgrade(&frame);
     let border = use_hook(|| Rc::new(Cell::new(Border::default())));
@@ -45,12 +48,22 @@ pub fn use_screen_surface() {
             )
         }
     });
-    let collapsed = use_signal(|| None);
-    let watching = use_signal(|| None);
-    use_context_provider(|| ScreenSurface {
+    PictureSurface {
         source,
         frame,
         border,
+    }
+}
+
+/// Register two reusable paint sources per window. A share uploads only
+/// when its canvas is mounted and receives a new frame.
+pub fn use_screen_surface() {
+    let primary = use_picture_surface();
+    let secondary = use_picture_surface();
+    let collapsed = use_signal(|| None);
+    let watching = use_signal(|| None);
+    use_context_provider(|| ScreenSurface {
+        pictures: [primary, secondary],
         collapsed,
         watching,
     });
@@ -64,7 +77,11 @@ fn pick(watching: Option<i64>, sharers: &[i64]) -> Option<i64> {
 }
 
 #[component]
-pub fn ScreenStage(voice: Signal<Option<Rc<Voice>>>, members: crate::settings::Members) -> Element {
+pub fn ScreenStage(
+    voice: Signal<Option<Rc<Voice>>>,
+    members: crate::settings::Members,
+    stacked: bool,
+) -> Element {
     let mut sharers = use_signal(Vec::<i64>::new);
     let surface = use_context::<ScreenSurface>();
     let (mut collapsed, mut watching) = (surface.collapsed, surface.watching);
@@ -103,9 +120,21 @@ pub fn ScreenStage(voice: Signal<Option<Rc<Voice>>>, members: crate::settings::M
         .map(|user_id| (user_id, sharer_name(members, user_id)))
         .collect::<Vec<_>>();
 
+    let full = use_context::<ShareFullscreen>().0;
+    let primary = watching().filter(|user_id| sharers.read().contains(user_id));
+    let secondary = if stacked && !full() {
+        primary.and_then(|primary| names.iter().find(|(id, _)| *id != primary).cloned())
+    } else {
+        None
+    };
+    let compact = secondary.is_some();
+
     rsx! {
-        if let Some(user_id) = watching().filter(|user_id| sharers.read().contains(user_id)) {
-            ScreenTile { user_id, voice, names }
+        if let Some(user_id) = primary {
+            ScreenTile { user_id, voice, names, slot: 0, compact }
+        }
+        if let Some((user_id, name)) = secondary {
+            ScreenTile { user_id, voice, names: vec![(user_id, name)], slot: 1, compact }
         }
     }
 }
@@ -116,6 +145,8 @@ fn ScreenTile(
     user_id: i64,
     voice: Signal<Option<Rc<Voice>>>,
     names: Vec<(i64, String)>,
+    slot: usize,
+    compact: bool,
 ) -> Element {
     let surface = use_context::<ScreenSurface>();
     let (mut collapsed, mut watching) = (surface.collapsed, surface.watching);
@@ -127,6 +158,9 @@ fn ScreenTile(
             full.set(false);
             fullscreen::leave();
         } else {
+            if slot == 1 {
+                watching.set(Some(user_id));
+            }
             full.set(true);
             fullscreen::enter();
         }
@@ -134,6 +168,9 @@ fn ScreenTile(
 
     // Escape, and the desktop ending full screen by itself
     use_future(move || async move {
+        if slot != 0 {
+            return;
+        }
         let mut entered = false;
         loop {
             if *full.peek() {
@@ -152,7 +189,7 @@ fn ScreenTile(
 
     // the share ended, or the call did
     use_drop(move || {
-        if *full.peek() {
+        if slot == 0 && *full.peek() {
             full.set(false);
             fullscreen::leave();
         }
@@ -214,6 +251,8 @@ fn ScreenTile(
                     user_id,
                     voice,
                     full: full(),
+                    slot,
+                    compact,
                     on_double_click: move |()| toggle_full.call(()),
                 }
             }
@@ -226,11 +265,13 @@ fn ScreenPicture(
     user_id: i64,
     voice: Signal<Option<Rc<Voice>>>,
     full: bool,
+    slot: usize,
+    compact: bool,
     on_double_click: EventHandler<()>,
 ) -> Element {
     // Blitz sends no double-click events
     let mut last_click = use_signal(|| None::<Instant>);
-    let surface = use_context::<ScreenSurface>();
+    let surface = use_context::<ScreenSurface>().pictures[slot].clone();
     let mut redraw = use_signal(|| 0u64);
     // the received frame's width and height: the canvas takes its shape, so a share
     // is not drawn inside a wider box with black either side
@@ -303,6 +344,8 @@ fn ScreenPicture(
     // the pane's width (then narrower than tall, with bars above and below instead)
     let height = if full {
         "calc(100vh - 40px)"
+    } else if compact {
+        "min(44vw, 34vh)"
     } else {
         "min(56vw, 48vh)"
     };

@@ -6,7 +6,12 @@ const wasm = new WebAssembly.Module(fs.readFileSync(process.argv[2] ?? new URL('
 assert.equal(WebAssembly.Module.imports(wasm).length, 0);
 const processors = {};
 const context = {
-  AudioWorkletProcessor: class {},
+  AudioWorkletProcessor: class {
+    port = {
+      messages: [],
+      postMessage(value) { this.messages.push(value); },
+    };
+  },
   WebAssembly, Float32Array, Math, sampleRate: 48000,
   registerProcessor: (name, implementation) => { processors[name] = implementation; },
 };
@@ -53,6 +58,20 @@ assert(level(true, false, 0.05) > 0.049);
 assert(level(false, true, 0.001) < 0.00065);
 assert(level(false, true, 0.05) > 0.049);
 assert(Math.abs(level(false, false, 0.8) - 0.8) < 1e-6);
+const clipping = new Microphone({ processorOptions: { compressor: true } });
+const openGate = { threshold: [0], denoise: [0] };
+input.fill(0.8);
+clipping.process([[input]], [[output]], openGate);
+assert.equal(clipping.port.messages.length, 0);
+input[0] = -1;
+clipping.process([[input]], [[output]], openGate);
+assert.equal(clipping.port.messages.length, 1);
+assert(Math.abs(output[0]) < 1);
+clipping.process([[input]], [[output]], openGate);
+assert.equal(clipping.port.messages.length, 1);
+clipping.port.onmessage();
+clipping.process([[input]], [[output]], openGate);
+assert.equal(clipping.port.messages.length, 2);
 console.log('RNNoise, gate, and outgoing microphone dynamics passed.');
 
 class AudioNode {

@@ -15,7 +15,7 @@ use accordance_api::{
     types::{
         Category, Channel, ChannelType, DELETED_USER_NAME, DirectMessage, MemberActivity,
         MemberStatus, Message, OWNER_ROLE_ID, PresenceMode, PublicUser, StreamKind, UserDeleted,
-        UserLeftVoice, UserVoiceState, VoiceStateUpdate, VoiceUserState,
+        UserLeftVoice, UserVoiceState, VoiceRing, VoiceStateUpdate, VoiceUserState,
     },
 };
 use dioxus::prelude::*;
@@ -68,7 +68,9 @@ impl View {
 enum Dialog {
     Share,
     Devices,
+    ShareDiagnostics,
     Soundboard,
+    RingMember,
     Profile,
 }
 
@@ -289,14 +291,57 @@ pub fn ServerView(
     let call_cues = use_hook(Rc::<CallCuePlayer>::default);
     let mut voice = use_signal(|| None::<Rc<Voice>>);
     let mut current_channel = use_signal(|| None::<i64>);
+    let mut incoming_ring = use_signal(|| None::<VoiceRing>);
     let mut voice_attempt = use_signal(|| 0_u64);
     let mut speaking = use_signal(HashSet::<i64>::new);
+    let mut mic_clipping = use_signal(|| false);
     let mut busy = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
     let mut test_tone = use_signal(|| false);
     // the mic state to put back on undeafen when deafening muted it, as the React client does
     let mut restore_mic = use_signal(|| None::<bool>);
     // `None` is the system default; used from the next join and kept between runs
+    use_future({
+        let session = connection.session.clone();
+        let call_cues = call_cues.clone();
+        move || {
+            let session = session.clone();
+            let call_cues = call_cues.clone();
+            async move {
+                let Ok(mut events) = session.on_voice_ring() else {
+                    return;
+                };
+                while let Some(event) = events.next_as::<VoiceRing>().await {
+                    let Ok(ring) = event else {
+                        continue;
+                    };
+                    if *current_channel.peek() == Some(ring.channel_id)
+                        || voice.peek().as_ref().is_some_and(|call| call.is_deafened())
+                    {
+                        continue;
+                    }
+                    incoming_ring.set(Some(ring));
+                    for pulse in 0..6 {
+                        if incoming_ring.peek().is_none() {
+                            break;
+                        }
+                        if *current_channel.peek() == Some(ring.channel_id)
+                            || voice.peek().as_ref().is_some_and(|call| call.is_deafened())
+                        {
+                            break;
+                        }
+                        if pulse < 4 {
+                            call_cues.play(Cue::Ring);
+                        }
+                        sleep(Duration::from_secs(4)).await;
+                    }
+                    if incoming_ring.peek().is_some() {
+                        incoming_ring.set(None);
+                    }
+                }
+            }
+        }
+    });
     let mut preferences = use_context::<Signal<crate::prefs::Preferences>>();
     let mut devices = use_resource(audio_devices);
     let first_text = {
@@ -784,6 +829,8 @@ pub fn ServerView(
         // readings left before each user's dot goes out
         let mut hold: HashMap<i64, u8> = HashMap::new();
         let mut ticks: u32 = 0;
+        // Clip peaks are latched by capture and read about every 90 ms.
+        let mut clip_hold = 0_u8;
         #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
         let timing = std::env::var_os("ACCORDANCE_DEBUG_LIGHT").is_some();
         #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
@@ -804,6 +851,18 @@ pub fn ServerView(
             }
 
             ticks = ticks.wrapping_add(1);
+
+            if ticks.is_multiple_of(3) {
+                clip_hold = match voice.peek().as_ref() {
+                    Some(joined) if joined.take_microphone_clip() => 17, // about 1.5 seconds
+                    Some(_) => clip_hold.saturating_sub(1),
+                    None => 0,
+                };
+                let clipping = clip_hold > 0;
+                if clipping != *mic_clipping.peek() {
+                    mic_clipping.set(clipping);
+                }
+            }
 
             // the engine's state on the console every 5 s while in voice, for debugging
             // devices and connections
@@ -987,6 +1046,11 @@ pub fn ServerView(
     let session = connection.session.clone();
     let leave_for_join = leave.clone();
     let scope_for_join = notification_scope.clone();
+
+    #[cfg(target_arch = "wasm32")]
+    let ring_cues = call_cues.clone();
+    #[cfg(target_arch = "wasm32")]
+    let keyboard_ring_cues = call_cues.clone();
 
     let join = move |channel_id: i64, state: JoinState, resume_only: bool| {
         let session = session.clone();
@@ -1217,7 +1281,7 @@ pub fn ServerView(
                         match joined.send_screen_audio().await {
                             Ok(true) => share_audio_muted.set(Some(false)),
                             Ok(false) => error.set(Some(
-                                "Sharing without sound: none was chosen in the picker, or your browser does not offer it.".into(),
+                                "Sharing without sound. On the web, choose a separate browser tab with tab audio enabled.".into(),
                             )),
                             Err(failure) => error.set(Some(format!(
                                 "Sharing without sound: {failure}"
@@ -1327,15 +1391,25 @@ pub fn ServerView(
     };
     let current_name = current_channel().map(channel_name);
     let connected = current_channel().is_some();
-    let remote_screen_active = crate::voice::IN_APP_SCREEN_PLAYBACK
-        && current_channel().is_some_and(|channel| {
-            presence.read().get(&channel).is_some_and(|participants| {
-                participants
-                    .iter()
-                    .any(|(&id, state)| id != own_id && state.sharing_screen)
+    let remote_screen_count = if crate::voice::IN_APP_SCREEN_PLAYBACK {
+        current_channel()
+            .and_then(|channel| {
+                presence.read().get(&channel).map(|participants| {
+                    participants
+                        .iter()
+                        .filter(|(id, state)| **id != own_id && state.sharing_screen)
+                        .count()
+                })
             })
-        });
-    let voice_main_class = if remote_screen_active {
+            .unwrap_or_default()
+    } else {
+        0
+    };
+    let stacked_shares = preferences.read().stacked_shares;
+    let show_stacked = stacked_shares && remote_screen_count >= 2;
+    let voice_main_class = if show_stacked {
+        "voice-main with-screen stacked-shares"
+    } else if remote_screen_count > 0 {
         "voice-main with-screen"
     } else {
         "voice-main"
@@ -1405,7 +1479,20 @@ pub fn ServerView(
 
     rsx! {
         div { class: "workspace",
-            onkeydown: { let activity = member_activity.clone(); move |_| activity.set(true) },
+            onclick: move |_| {
+                #[cfg(target_arch = "wasm32")]
+                ring_cues.prepare();
+            },
+            onkeydown: {
+                let activity = member_activity.clone();
+                #[cfg(target_arch = "wasm32")]
+                let ring_cues = keyboard_ring_cues.clone();
+                move |_| {
+                    activity.set(true);
+                    #[cfg(target_arch = "wasm32")]
+                    ring_cues.prepare();
+                }
+            },
             onmousemove: { let activity = member_activity.clone(); move |_| activity.set(true) },
             onmousedown: { let activity = member_activity.clone(); move |_| activity.set(true) },
             ontouchstart: { let activity = member_activity.clone(); move |_| activity.set(true) },
@@ -1669,6 +1756,7 @@ pub fn ServerView(
                             categories,
                             page,
                             voice,
+                            mic_clipping: mic_clipping() && !mic_muted,
                             devices,
                             on_page: move |page| view.set(View::Settings(page)),
                             branding: branding.read().clone(),
@@ -1722,6 +1810,18 @@ pub fn ServerView(
                             header { class: "toolbar",
                                 span { class: "accent", Svg { icon: Icon::Voice, size: 22 } }
                                 h1 { "{name}" }
+                                if remote_screen_count > 0 {
+                                    button {
+                                        class: if stacked_shares { "quiet active" } else { "quiet" },
+                                        aria_pressed: stacked_shares,
+                                        onclick: move |_| {
+                                            let mut prefs = preferences.write();
+                                            prefs.stacked_shares = !prefs.stacked_shares;
+                                            prefs.save();
+                                        },
+                                        "Stack shares"
+                                    }
+                                }
                                 button {
                                     class: if voice_chat_open() { "quiet active" } else { "quiet" },
                                     aria_pressed: voice_chat_open(),
@@ -1732,35 +1832,40 @@ pub fn ServerView(
                             }
                             div { class: if voice_chat_open() { "voice-view with-chat" } else { "voice-view" },
                                 div { class: voice_main_class,
-                                    crate::voice::ScreenShareStage {
-                                        voice,
-                                        members,
-                                    }
-                                    crate::voice::VoiceGrid {
-                                        participants: crate::voice::participants(
-                                            &presence.read().get(&channel_id).cloned().unwrap_or_default(),
-                                            &speaking.read(),
-                                            own_id,
-                                            commanders.read().get(&channel_id).copied(),
-                                            |user_id| {
-                                                let member = members.read().get(&user_id).cloned();
-                                                let url = |file: Option<&accordance_api::types::MessageFile>| {
-                                                    file.map(|file| connection.session.message_file_url(file))
-                                                };
-                                                crate::voice::Profile {
-                                                    name: name_of(user_id),
-                                                    avatar_url: url(member.as_ref().and_then(|m| m.avatar.as_ref())),
-                                                    banner_url: url(member.as_ref().and_then(|m| m.banner.as_ref())),
-                                                }
+                                    div { class: "call-media",
+                                        div { class: "call-shares",
+                                            crate::voice::ScreenShareStage {
+                                                voice,
+                                                members,
+                                                stacked: show_stacked,
+                                            }
+                                        }
+                                        crate::voice::VoiceGrid {
+                                            participants: crate::voice::participants(
+                                                &presence.read().get(&channel_id).cloned().unwrap_or_default(),
+                                                &speaking.read(),
+                                                own_id,
+                                                commanders.read().get(&channel_id).copied(),
+                                                |user_id| {
+                                                    let member = members.read().get(&user_id).cloned();
+                                                    let url = |file: Option<&accordance_api::types::MessageFile>| {
+                                                        file.map(|file| connection.session.message_file_url(file))
+                                                    };
+                                                    crate::voice::Profile {
+                                                        name: name_of(user_id),
+                                                        avatar_url: url(member.as_ref().and_then(|m| m.avatar.as_ref())),
+                                                        banner_url: url(member.as_ref().and_then(|m| m.banner.as_ref())),
+                                                    }
+                                                },
+                                            ),
+                                            volume_scope: notification_scope.clone(),
+                                            voice,
+                                            can_command,
+                                            on_commander: {
+                                                let set_commander = set_commander.clone();
+                                                move |commander| set_commander(channel_id, commander)
                                             },
-                                        ),
-                                        volume_scope: notification_scope.clone(),
-                                        voice,
-                                        can_command,
-                                        on_commander: {
-                                            let set_commander = set_commander.clone();
-                                            move |commander| set_commander(channel_id, commander)
-                                        },
+                                        }
                                     }
                                     div { class: "controls", role: "toolbar", aria_label: "Call controls",
                                         button {
@@ -1771,6 +1876,9 @@ pub fn ServerView(
                                             onclick: toggle_mute,
                                             Svg { icon: mic_icon }
                                             "{mic_label}"
+                                        }
+                                        if mic_clipping() && !mic_muted {
+                                            crate::settings::MicClipWarning {}
                                         }
                                         button {
                                             class: if sound_muted { "control active" } else { "control" },
@@ -1828,8 +1936,19 @@ pub fn ServerView(
                                         }
                                         button {
                                             class: "control",
+                                            onclick: move |_| dialog.set(Some(Dialog::ShareDiagnostics)),
+                                            "Share diagnostics"
+                                        }
+                                        button {
+                                            class: "control",
                                             onclick: move |_| dialog.set(Some(Dialog::Soundboard)),
                                             "Soundboard"
+                                        }
+                                        button {
+                                            class: "control",
+                                            onclick: move |_| dialog.set(Some(Dialog::RingMember)),
+                                            Svg { icon: Icon::Bell }
+                                            "Ring a member"
                                         }
                                         span { class: "divider", aria_hidden: "true" }
                                         button { class: "control danger", onclick: leave_click,
@@ -1938,10 +2057,23 @@ pub fn ServerView(
                         rsx! {}
                     }
                 },
+                Some(Dialog::RingMember) if connected => rsx! {
+                    RingMember {
+                        connection: connection.clone(),
+                        members,
+                        in_channel: current_channel().and_then(|channel| presence.read().get(&channel).cloned()).unwrap_or_default(),
+                        on_close: move |_| dialog.set(None),
+                    }
+                },
+                Some(Dialog::RingMember) => rsx! {},
                 Some(Dialog::Soundboard) if connected => rsx! {
                     Soundboard { connection: connection.clone(), on_close: move |_| dialog.set(None) }
                 },
                 Some(Dialog::Soundboard) => rsx! {},
+                Some(Dialog::ShareDiagnostics) if connected => rsx! {
+                    ShareDiagnostics { voice, on_close: move |_| dialog.set(None) }
+                },
+                Some(Dialog::ShareDiagnostics) => rsx! {},
                 Some(Dialog::Devices) => rsx! {
                     Modal { title: "Voice devices", on_close: move |_| dialog.set(None),
                         p { class: "secondary",
@@ -1983,6 +2115,27 @@ pub fn ServerView(
                 },
                 None => rsx! {},
             }
+            if let Some(ring) = incoming_ring().filter(|ring| current_channel() != Some(ring.channel_id)) {
+                Modal { title: "Incoming call invite", on_close: move |_| incoming_ring.set(None),
+                    p { "{name_of(ring.caller_id)} is inviting you to {channel_name(ring.channel_id)}." }
+                    div { class: "dialog-actions",
+                        button { class: "quiet", onclick: move |_| incoming_ring.set(None), "Decline" }
+                        button {
+                            class: "primary",
+                            disabled: busy(),
+                            onclick: {
+                                let join = join.clone();
+                                move |_| {
+                                    incoming_ring.set(None);
+                                    restore_mic.set(None);
+                                    spawn(join(ring.channel_id, JoinState::default(), false));
+                                }
+                            },
+                            "Accept"
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -1993,6 +2146,134 @@ fn presence_mode_label(mode: PresenceMode) -> &'static str {
         PresenceMode::Away => "Away",
         PresenceMode::Offline => "Appear offline",
         PresenceMode::Dynamic => "Dynamic",
+    }
+}
+
+#[component]
+fn ShareDiagnostics(voice: Signal<Option<Rc<Voice>>>, on_close: EventHandler<()>) -> Element {
+    let mut report = use_signal(|| None::<String>);
+    let mut copied = use_signal(|| None::<bool>);
+    use_future(move || async move {
+        loop {
+            let joined = voice.peek().clone();
+            let Some(joined) = joined else { break };
+            let sample = joined.screen_share_diagnostics().await;
+            let platform = if cfg!(target_arch = "wasm32") {
+                "web"
+            } else {
+                std::env::consts::OS
+            };
+            let next = format!(
+                "Accordance {} ({platform})\n{sample}",
+                crate::version::VERSION
+            );
+            if report.peek().as_ref() != Some(&next) {
+                report.set(Some(next));
+            }
+            sleep(Duration::from_secs(2)).await;
+        }
+    });
+
+    rsx! {
+        Modal { title: "Screen share diagnostics", on_close,
+            if let Some(text) = report() {
+                textarea {
+                    class: "share-diagnostics-report",
+                    aria_label: "Screen share diagnostics report",
+                    readonly: true,
+                    rows: 10,
+                    value: "{text}",
+                }
+            } else {
+                p { role: "status", class: "secondary", "Collecting diagnostics…" }
+            }
+            div { class: "dialog-actions",
+                span { role: "status",
+                    match copied() {
+                        Some(true) => "Copied.",
+                        Some(false) => "Could not copy. The report can be selected above.",
+                        None => "",
+                    }
+                }
+                button {
+                    class: "primary",
+                    disabled: report.read().is_none(),
+                    onclick: move |_| {
+                        let Some(text) = report() else { return };
+                        crate::clipboard_text::copy(text, move |ok| copied.set(Some(ok)));
+                    },
+                    "Copy diagnostics"
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn RingMember(
+    connection: Connection,
+    members: ReadSignal<BTreeMap<i64, PublicUser>>,
+    in_channel: BTreeMap<i64, VoiceUserState>,
+    on_close: EventHandler<()>,
+) -> Element {
+    let mut busy = use_signal(|| false);
+    let mut error = use_signal(|| None::<String>);
+    let mut sent = use_signal(|| None::<String>);
+    let mut recipients: Vec<_> = members
+        .read()
+        .values()
+        .filter(|member| {
+            member.id != connection.server.own_user_id
+                && member.name != DELETED_USER_NAME
+                && !member.is_system_account()
+                && !in_channel.contains_key(&member.id)
+        })
+        .map(|member| (member.name.clone(), member.id))
+        .collect();
+    recipients.sort_unstable_by_key(|(name, _)| name.to_lowercase());
+    let session = connection.session.clone();
+    rsx! {
+        Modal { title: "Ring a member", on_close,
+            if recipients.is_empty() {
+                p { class: "secondary", "No other members to invite." }
+            }
+            if let Some(name) = sent() {
+                p { role: "status", "Ring sent to {name}." }
+            }
+            if let Some(message) = error() {
+                p { class: "error", role: "alert", "{message}" }
+            }
+            for (name, id) in recipients {
+                button {
+                    key: "{id}",
+                    class: "row",
+                    disabled: busy(),
+                    onclick: {
+                        let session = session.clone();
+                        let name = name.clone();
+                        move |_| {
+                            if *busy.peek() {
+                                return;
+                            }
+                            busy.set(true);
+                            error.set(None);
+                            sent.set(None);
+                            let session = session.clone();
+                            let name = name.clone();
+                            spawn(async move {
+                                match session.ring_voice_member(id).await {
+                                    Ok(()) => sent.set(Some(name)),
+                                    Err(failure) => error.set(Some(failure.to_string())),
+                                }
+                                busy.set(false);
+                            });
+                        }
+                    },
+                    Svg { icon: Icon::Bell, size: 16 }
+                    span { "{name}" }
+                }
+            }
+        }
     }
 }
 
@@ -2097,8 +2378,11 @@ fn MemberSidebar(
         let session = session.clone();
         let activity = activity.clone();
         async move {
+            let mut idle_monitor = crate::member_idle::Monitor::new().await;
+            let mut retry_input = false;
             loop {
-                let had_input = activity.replace(false);
+                let desktop_input = idle_monitor.recent_input().await;
+                let had_input = desktop_input.unwrap_or(activity.replace(false)) || retry_input;
                 let generation = *change_generation.peek();
                 let local = if *mode.peek() == PresenceMode::Dynamic {
                     crate::member_activity::detect().await
@@ -2107,6 +2391,7 @@ fn MemberSidebar(
                 };
                 match session.member_activity(had_input, local, None).await {
                     Ok(snapshot) => {
+                        retry_input = false;
                         if generation == *change_generation.peek() && !*changing.peek() {
                             if *mode.peek() != snapshot.mode {
                                 mode.set(snapshot.mode);
@@ -2124,15 +2409,19 @@ fn MemberSidebar(
                         if error.code_name() == Some("NOT_FOUND") =>
                     {
                         match session.member_presence(had_input).await {
-                            Ok(snapshot) if *statuses.peek() != snapshot => statuses.set(snapshot),
+                            Ok(snapshot) => {
+                                retry_input = false;
+                                if *statuses.peek() != snapshot {
+                                    statuses.set(snapshot);
+                                }
+                            }
                             Err(accordance_api::Error::Closed { .. }) => break,
-                            _ => {}
+                            Err(_) => retry_input = had_input,
                         }
                     }
-                    Err(_) if had_input => activity.set(true),
-                    Err(_) => {}
+                    Err(_) => retry_input = had_input,
                 }
-                sleep(Duration::from_secs(15)).await;
+                sleep(crate::member_idle::POLL_INTERVAL).await;
             }
         }
     });
@@ -2488,7 +2777,7 @@ fn ShareDialog(
                     current: chosen().audio.to_string(),
                     choices: vec![
                         ("false".to_owned(), "No sound".to_owned()),
-                        ("true".to_owned(), "Share computer sound".to_owned()),
+                        ("true".to_owned(), if cfg!(target_arch = "wasm32") { "Share tab sound" } else { "Share computer sound" }.to_owned()),
                     ],
                     on_change: move |value: String| chosen.write().audio = value == "true",
                 }

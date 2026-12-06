@@ -532,6 +532,10 @@ Rotated-out status entries. Older history:
 `git show 01886e4ada6c0caffbaddb49b29a810df523a666:docs/PLAN.md`; 2026-12-02
 review in [archive](archive/2026-12-02-suggestions.md).
 
+- 2026-12-04: Built the voice Commander (Requested features 6) in a
+  worktree while Codex edited `dev`, then merged it (migrations 0045 and
+  0046 both kept). Server, desktop and web checks pass; not tried in a call.
+  [Record](#commander)
 - 2026-12-04: Released the updater and About page in `v0.1.5`: tag
   versions for client and server, GitHub check every 6 h, notice with Update
   now, Later and Skip, SHA-256-checked install for the Windows installer and
@@ -872,6 +876,66 @@ resulting work.
   strict server Clippy, and native and WebAssembly app checks. The packaged
   history and private-channel thumbnail checks remain in [CHECKLIST](../CHECKLIST.md).
 
+## GIF picker research and Blitz MP4 spike
+
+Requested features item 9. Researched 2026-12-04:
+
+- **Provider.** Google shut the Tenor API down for third parties on
+  2026-06-30, so GIPHY is the remaining choice. GIPHY keys start as beta
+  keys (100 calls an hour, at most 50 results per search). A production key
+  needs an application, and GIPHY sets its price by email. No price is
+  published.
+- **GIPHY's terms shape the design** (developers.giphy.com/docs/api,
+  "Prohibited Integration Practices"). No proxying of API calls or media,
+  no caching or storing of responses or media, no changing media URLs, no
+  reordering or filtering of results, and no mixing with another provider
+  in one grid. Search and trending must be called from the client, and
+  "Powered By GIPHY" must be shown. So the server cannot hide the key or
+  members' IP addresses: GIPHY should be an admin opt-in that says so. The
+  existing media proxy for pasted GIPHY links may conflict with these terms.
+  A server-hosted GIF library, like custom emojis, avoids all of this.
+- **Playback.** GIPHY recommends MP4. The web plays it natively. The Blitz
+  desktop builds had no video playback (`chat.rs` enables video previews
+  only for the web build and the webview desktop build).
+
+**Spike `tools/blitz-mp4`** (`cargo run --release -p blitz-mp4 --features
+spike -- CLIP.mp4 [--count N] [--headless S] [--unpaced]`; Linux, FFmpeg
+development files). libavformat demuxes and libavcodec decodes on one
+thread per clip. Each picture is packed as I420, only the newest frame is
+kept, and `blitz-screen`'s GPU path draws it. Timestamps pace playback, and
+it seeks back to the start at the end. The binary needs the `spike`
+feature, so CI's workspace checks skip it.
+
+Measured on an i7-10850H (12 threads) with FFmpeg 7.1 on Hyprland. The test
+clips are H.264 High, yuv420p, 30 fps, 3 s, generated with `testsrc2`, not
+a real GIPHY download.
+
+| Run | CPU (one core = 100 %) | Decode + pack per frame |
+| --- | --- | --- |
+| 4 × 480×270, no window | 6 % | 0.5 ms |
+| 16 × 480×270, no window | 29 % | 0.4–0.8 ms |
+| 4 × 1280×720, no window | 33 % | 2.7 ms |
+| 1 × 480×270, unpaced | 100 % (3,250 fps) | 0.31 ms |
+| 4 × 480×270 in a Blitz window | 27 % | 0.7 ms |
+| 8 × 480×270 in a Blitz window | 33–42 % | 0.6–0.8 ms |
+
+Every clip held 30 fps and looped on time (8 loops in 6 s for 4 × 3 s
+clips). A screenshot showed the frames drawn in the Blitz window. Resident
+memory with 8 clips in the window was 209.6 MB at 4 s, 210.4 MB at 14 s and
+210.4 MB at 24 s. Most of the window's extra CPU over decoding alone is
+Blitz repainting, which the spike triggers by polling every 4 ms.
+
+Conclusion: muted, looping MP4 playback in Blitz is viable with the FFmpeg
+the release builds already link. Not covered:
+
+- Windows, which loads FFmpeg through `ffmpeg_dll.rs` and would need the
+  libavformat entry points and DLL;
+- how the AppImage bundles FFmpeg;
+- pixel formats other than 4:2:0 (would need libswscale);
+- playing from memory instead of a file (a custom AVIO context);
+- pausing off-screen clips and capping how many play at once;
+- a real GIPHY clip;
+- audio.
 
 ## Voice transport cleanup during replacement
 
@@ -892,3 +956,166 @@ resulting work.
 - The platform audio proxy preserves a successfully selected endpoint when
   WebRTC initializes voice with its default communications-device request.
   The two-microphone Yeti GX check is in [CHECKLIST](../CHECKLIST.md).
+
+## Audio routing isolation
+
+- Linux screen-audio capture excludes marked cue helpers as well as
+  Accordance streams and streams without a known process. Browser audio
+  sharing accepts only a separate, identifiable browser tab and stops
+  capture when its handle changes to an Accordance call.
+- Linux screen audio filtering and playout tests, native and WebAssembly
+  app checks, and `node tools/web-voice-check/check-worklets.mjs` passed.
+  The [routing diagram](AUDIO-ROUTING.md) records the paths. Live mixer,
+  browser-picker and cross-device checks remain in the release checklist.
+
+## Exact microphone selection
+
+- The local speaking indicator reads the outgoing track, independently
+  of the other members’ playback meters. A selected microphone can
+  nevertheless expose an OS loopback or virtual mixer as its input.
+- Web now requests the exact selected browser device ID. Native and web
+  report unavailable explicit selections instead of substituting the
+  default input. System default still follows the OS or browser default.
+
+## Windows Steam activity fallback
+
+- Windows still prefers Steam's running app ID. If it cannot resolve a
+  title, the detector checks executables in the current Windows session
+  and matches install directories under `steamapps/common` to their local
+  manifests. This also covers secondary libraries.
+- `cargo check --locked -p app --target wasm32-unknown-unknown --no-default-features --features web`
+  passed. A standalone `cargo check --target x86_64-pc-windows-msvc` of
+  the activity module passed. The full Windows app cross-check on Linux
+  stopped in native dependencies that require the Windows C/C++ toolchain.
+  Windows Steam launch, exit and remote member-list display remain unverified.
+- `cargo test --locked -p app --bin accordance --no-default-features --features native member_activity`
+  passed all three activity tests on Linux, including secondary-library
+  executable matching. The default desktop test build could not link
+  because this host lacks libxdo.
+
+## Desktop session activity for presence
+
+- Desktop clients use Windows last-input time, macOS Quartz idle time,
+  Wayland idle notifications, GNOME's idle counter, or X11 Screen Saver
+  idle time. Web and desktop sessions without a usable idle source use
+  input inside Accordance. Wayland uses input-only notifications where
+  available. Version 1 also respects compositor idle inhibitors.
+- Only the existing activity boolean leaves the client. No input hooks,
+  app names, event details or OS idle timestamps are sent. The server keeps
+  its five-minute timeout, per-connection tracking and manual status modes.
+- `cargo check --locked -p app --no-default-features --features native`
+  and `cargo check --locked -p app --target wasm32-unknown-unknown --no-default-features --features web`
+  passed. A standalone locked Windows-target check of the idle module
+  passed. The macOS build and two-client presence checks are pending.
+- A standalone run of the idle monitor against the live Wayland session
+  reported the initial active state and then an idle state after 17 seconds.
+  X11, GNOME and Windows live idle transitions were not exercised.
+
+## Chat photo paste
+
+- The shared channel and DM composer stages pasted photos in its existing
+  attachment slot. Pasting does not upload anything. Send uses the existing
+  attachment route and supports a photo with or without text.
+- Browsers read the image file supplied by the paste event. Desktop reads
+  clipboard images on a blocking worker and encodes PNG within the upload
+  limit. Blitz leaves selected draft text alone when the clipboard supplies
+  no text. Clipboard reads require a paste in the composer and attachment
+  permission. No clipboard data is sent until the user submits the message.
+- `cargo test --locked -p app --bin accordance --no-default-features --features native clipboard_photo`
+  passed the PNG and upload-limit regression. `cargo check --locked -p app`
+  and `cargo check --locked -p app --target wasm32-unknown-unknown --no-default-features --features web`
+  passed. Live desktop and browser send checks remain in the checklist.
+
+## Chat follows new messages at the bottom
+
+- Channel and DM timelines begin at the latest message. Browser timelines
+  watch the message list and viewport for size changes. Blitz checks the
+  previous scroll extent during layout. Both follow when within two pixels
+  of the bottom and preserve the scroll position while reading higher up.
+- `cargo test --locked -p blitz-dom --lib timeline_follows_growth_only_at_the_bottom`
+  passed. A headless Chromium fixture using the production CSS and script
+  passed initial positioning, live growth, holding position, resuming, and
+  observer teardown. The two-account chat check remains in the checklist.
+
+## Voice call invites
+
+- Ring a member in the call controls sends a targeted event for the caller's
+  current room. The server checks that the recipient is online and can view
+  and join the room, and limits both caller and recipient to one ring per
+  30 seconds. Joining still requires the normal voice permissions.
+- The client rings for an incoming prompt. Accept uses the existing join
+  path, while Decline or the 24-second timeout dismisses it. Appear Offline
+  and deafen suppress incoming rings. Browsers need an interaction to unlock
+  playback before they can ring.
+- `cargo test --locked -p server ring` passed recipient targeting and
+  cooldown tests. Locked Linux native and web WASM checks passed. Live
+  ringing, playback and acceptance remain in the checklist.
+
+## Landscape voice cards
+
+- Widened participant cards and put mute, slider and level on one row to
+  keep the card landscape. Screen-share tiles retain their own sizing.
+- A headless Chromium fixture using the app stylesheet passed the landscape
+  and slider fit checks in regular, narrow and screen-sharing layouts.
+  Live Blitz appearance remains unverified.
+
+## Microphone clipping warning
+
+- Desktop latches full-scale samples from the platform audio device before
+  WebRTC capture processing. Web checks the input to Accordance's worklet
+  before its effects and falls back to a raw-track analyser. Input already
+  attenuated by the device, OS or browser can hide an earlier clipped peak.
+- The warning appears in call controls and at the Settings audio meter for
+  about 1.5 seconds. Capture keeps a single flag, with at most one browser
+  worklet notification outstanding. The UI polls at about 90 ms and updates
+  only when the warning becomes visible or clears. The flag stays local.
+- Locked Linux native and web WASM app checks passed.
+  `node tools/web-voice-check/check-worklets.mjs` passed, including peak
+  detection before compression and notification coalescing. Live
+  microphone checks, including on Windows and macOS, remain on the checklist.
+- `cargo test --locked -p voice-engine --lib capture_dynamics` passed the
+  native microphone dynamics regression.
+
+## Copyable screen-share diagnostics
+
+- The call controls open a report containing the app version, recent
+  capture and encoder figures where available, and WebRTC screen-track
+  send and receive stats. It uses an allowlist of fields and omits user
+  names, capture titles, addresses and credentials.
+- Desktop capture keeps one sample per share and replaces it each second.
+  The pane polls WebRTC at most once every two seconds while open. Copy
+  writes the visible report to the clipboard.
+- `cargo check --locked -p app --no-default-features --features native,vaapi`
+  and `cargo check --locked -p app --target wasm32-unknown-unknown --no-default-features --features web`
+  passed. The packaged Windows build and live sender/viewer copy checks
+  remain pending.
+
+## Optional stacked screen shares
+
+- Stack shares is a saved local layout choice in the voice toolbar. With
+  two shares, the participant cards move to the left in wide windows and
+  remain below the videos in narrow windows. Blitz uses two bounded paint
+  sources and keeps the existing selected-share audio behavior.
+- The locked native VA-API and web app checks passed. A Chromium fixture
+  verified the wide and narrow layouts. The native selected-share test
+  passed. Live simultaneous playback, full screen and share teardown
+  remain on the checklist.
+
+## Message copy and text selection
+
+- Copy is available for messages in both channels and DMs on desktop and
+  web. It shares the clipboard writer with the screen-share report.
+- Blitz tracks a primary-button selection from the field where the drag
+  began, including when the pointer moves outside that field. Shift+click
+  extends the selection. Copy leaves the text and selection in place.
+- `cargo test --locked -p blitz-dom --lib` passed all nine tests,
+  including a selection that extends outside the field. Live clipboard
+  checks remain on the checklist.
+
+## Call invite ringtone
+
+- The invite now plays a 750 ms rising three-note bell with a quieter echo.
+  The four-second ring cadence is unchanged.
+- `cargo test --locked -p app --bin accordance --no-default-features --features native call_cues`
+  passed all four cue tests. The locked web WASM check passed. Live
+  playback remains unverified.

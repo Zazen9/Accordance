@@ -133,6 +133,7 @@ pub fn SettingsView(
     categories: Categories,
     page: SettingsPage,
     voice: Signal<Option<Rc<voice_engine::Voice>>>,
+    mic_clipping: bool,
     /// the microphones and speakers, as the voice controls list them
     devices: Resource<voice_engine::Result<voice_engine::AudioDevices>>,
     on_page: EventHandler<SettingsPage>,
@@ -219,7 +220,7 @@ pub fn SettingsView(
                         ProfilePage { connection: connection.clone(), members, on_edit_profile }
                     },
                     SettingsPage::Appearance => rsx! { crate::appearance::AppearancePage {} },
-                    SettingsPage::Audio => rsx! { AudioPage { voice, devices } },
+                    SettingsPage::Audio => rsx! { AudioPage { voice, devices, mic_clipping } },
                     SettingsPage::Notifications => rsx! { NotificationsPage {} },
                     SettingsPage::About => rsx! { AboutPage { connection: connection.clone() } },
                     SettingsPage::Overview => rsx! {
@@ -472,6 +473,7 @@ fn UpdateSettings() -> Element {
 #[component]
 fn AudioPage(
     voice: Signal<Option<Rc<voice_engine::Voice>>>,
+    mic_clipping: bool,
     devices: Resource<voice_engine::Result<voice_engine::AudioDevices>>,
 ) -> Element {
     let mut preferences = use_context::<Signal<crate::prefs::Preferences>>();
@@ -548,7 +550,9 @@ fn AudioPage(
                     },
                 }
                 if supported.noise_gate {
-                    NoiseGateThreshold { voice }
+                    NoiseGateThreshold { voice, mic_clipping }
+                } else if mic_clipping {
+                    div { class: "card-body", MicClipWarning {} }
                 }
                 Switch {
                     label: "Acoustic echo cancellation",
@@ -610,7 +614,10 @@ fn AudioPage(
 }
 
 #[component]
-fn NoiseGateThreshold(voice: Signal<Option<Rc<voice_engine::Voice>>>) -> Element {
+fn NoiseGateThreshold(
+    voice: Signal<Option<Rc<voice_engine::Voice>>>,
+    mic_clipping: bool,
+) -> Element {
     use dioxus::html::input_data::MouseButton;
     use voice_engine::{MAX_GATE_DBFS, MIN_GATE_DBFS};
 
@@ -705,7 +712,17 @@ fn NoiseGateThreshold(voice: Signal<Option<Rc<voice_engine::Voice>>>) -> Element
                 }
                 span { "{MAX_GATE_DBFS}" }
             }
+            if mic_clipping {
+                MicClipWarning {}
+            }
         }
+    }
+}
+
+#[component]
+pub(crate) fn MicClipWarning() -> Element {
+    rsx! {
+        span { class: "mic-clip-warning", role: "status", "Mic clipping. Lower input gain." }
     }
 }
 

@@ -629,6 +629,7 @@ pub struct ShareFullscreen(pub Signal<bool>);
 pub fn ScreenShareStage(
     voice: Signal<Option<std::rc::Rc<voice_engine::Voice>>>,
     members: crate::settings::Members,
+    stacked: bool,
 ) -> Element {
     #[cfg(target_arch = "wasm32")]
     {
@@ -647,7 +648,7 @@ pub fn ScreenShareStage(
         });
 
         rsx! {
-            for (user_id, stream) in screens() {
+            for (user_id, stream) in screens().into_iter().take(if stacked { 2 } else { usize::MAX }) {
                 ScreenShare {
                     key: "{stream.id()}",
                     stream,
@@ -665,7 +666,7 @@ pub fn ScreenShareStage(
         not(target_arch = "wasm32")
     ))]
     rsx! {
-        crate::blitz_screen_stage::ScreenStage { voice, members }
+        crate::blitz_screen_stage::ScreenStage { voice, members, stacked }
     }
 
     #[cfg(not(any(
@@ -677,7 +678,7 @@ pub fn ScreenShareStage(
         )
     )))]
     {
-        let _ = (voice, members);
+        let _ = (voice, members, stacked);
         rsx! {}
     }
 }

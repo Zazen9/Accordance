@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -100,6 +101,10 @@ class AdmProxy : public webrtc::AudioDeviceModule {
   ~AdmProxy() override;
 
   // Only called before the platform ADM is acquired.
+  bool take_microphone_clip() const {
+    return microphone_clipped_.exchange(false, std::memory_order_relaxed);
+  }
+
   bool set_playout_processor(rust::Box<PlayoutProcessor> processor);
 
   // ===========================================================================
@@ -307,6 +312,7 @@ class AdmProxy : public webrtc::AudioDeviceModule {
   webrtc::AudioTransport* audio_transport_ RTC_GUARDED_BY(worker_thread_) =
       nullptr;
 
+  mutable std::atomic<bool> microphone_clipped_{false};
   std::unique_ptr<ProcessedAudioTransport> processed_transport_ RTC_GUARDED_BY(worker_thread_);
 
   // State tracking

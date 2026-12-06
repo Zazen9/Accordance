@@ -108,19 +108,17 @@ impl Drop for Recording {
 
 /// the streams in `pactl`'s list that are not process `own`'s
 fn others(list: &serde_json::Value, own: u32) -> HashSet<u64> {
-    let own = own.to_string();
-
     list.as_array()
         .into_iter()
         .flatten()
         .filter(|stream| {
-            let pid = &stream["properties"]["application.process.id"];
-            // a stream that does not say whose it is could be ours
-            match (pid.as_str(), pid.as_u64()) {
-                (Some(pid), _) => pid != own,
-                (None, Some(pid)) => pid.to_string() != own,
-                (None, None) => false,
-            }
+            let properties = &stream["properties"];
+            let pid = &properties["application.process.id"];
+            let pid = pid.as_u64().or_else(|| pid.as_str()?.parse().ok());
+            pid.is_some_and(|pid| pid != 0 && pid != u64::from(own))
+                && properties["application.id"].as_str() != Some(crate::LINUX_CALL_CUE_APP_ID)
+                && properties["application.process.binary"].as_str() != Some("accordance")
+                && properties["media.name"].as_str() != Some("Accordance call cue")
         })
         .filter_map(|stream| stream["index"].as_u64())
         .collect()
@@ -179,7 +177,10 @@ pub(crate) fn capture(
                 std::thread::spawn(move || {
                     match playing() {
                         Ok(streams) => *found.lock().unwrap() = Some(streams),
-                        Err(error) => tracing::warn!(%error, "could not list what is playing"),
+                        Err(error) => {
+                            *found.lock().unwrap() = Some(HashSet::new());
+                            tracing::warn!(%error, "could not list what is playing");
+                        }
                     }
                     scanning.store(false, Ordering::Relaxed);
                 });
@@ -238,6 +239,10 @@ mod tests {
             {"index": 1, "properties": {"application.process.id": "100"}},
             {"index": 2, "properties": {"application.process.id": "200"}},
             {"index": 3, "properties": {}},
+            {"index": 4, "properties": {"application.process.id": "201", "application.id": crate::LINUX_CALL_CUE_APP_ID}},
+            {"index": 5, "properties": {"application.process.id": "202", "media.name": "Accordance call cue"}},
+            {"index": 6, "properties": {"application.process.id": "203", "application.process.binary": "accordance"}},
+            {"index": 7, "properties": {"application.process.id": "unknown"}},
         ]);
         assert_eq!(others(&list, 100), HashSet::from([2]));
     }

@@ -17,6 +17,7 @@ pub struct Preferences {
     #[serde(alias = "playbackDynamics")]
     pub microphone_dynamics: voice_engine::MicrophoneDynamics,
     pub screen: ScreenShareSettings,
+    pub stacked_shares: bool,
     pub theme: Theme,
     pub chat_font: ChatFont,
     pub chat_text_size: ChatTextSize,

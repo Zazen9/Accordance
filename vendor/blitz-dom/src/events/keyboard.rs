@@ -103,6 +103,7 @@ fn apply_keypress_event(
                     if let Some(text) = driver.editor.selected_text() {
                         let _ = shell_provider.set_clipboard_text(text.to_owned());
                     }
+                    return None;
                 }
                 "x" => {
                     if let Some(text) = driver.editor.selected_text() {
@@ -111,7 +112,12 @@ fn apply_keypress_event(
                     }
                 }
                 "v" => {
-                    let text = shell_provider.get_clipboard_text().unwrap_or_default();
+                    let Ok(text) = shell_provider.get_clipboard_text() else {
+                        return None;
+                    };
+                    if text.is_empty() {
+                        return None;
+                    }
                     driver.insert_or_replace_selection(&text)
                 }
                 _ => unreachable!(),

@@ -37,8 +37,11 @@ namespace livekit_ffi {
 // changing devices cannot make two callbacks share the DSP state.
 class ProcessedAudioTransport final : public webrtc::AudioTransport {
  public:
-  explicit ProcessedAudioTransport(rust::Box<PlayoutProcessor> processor)
-      : processor_(std::move(processor)) {}
+  explicit ProcessedAudioTransport(
+      std::atomic<bool>& microphone_clipped,
+      std::optional<rust::Box<PlayoutProcessor>> processor = std::nullopt)
+      : microphone_clipped_(microphone_clipped),
+        processor_(std::move(processor)) {}
 
   void SetTarget(webrtc::AudioTransport* target) {
     target_.store(target, std::memory_order_release);
@@ -53,6 +56,7 @@ class ProcessedAudioTransport final : public webrtc::AudioTransport {
       new_level = level;
       return -1;
     }
+    ObserveMicrophone(data, frames, bytes, channels);
     return target->RecordedDataIsAvailable(data, frames, bytes, channels, rate,
                                            delay, drift, level, key, new_level);
   }
@@ -66,6 +70,7 @@ class ProcessedAudioTransport final : public webrtc::AudioTransport {
       new_level = level;
       return -1;
     }
+    ObserveMicrophone(data, frames, bytes, channels);
     return target->RecordedDataIsAvailable(data, frames, bytes, channels, rate,
                                            delay, drift, level, key, new_level,
                                            timestamp);
@@ -101,10 +106,28 @@ class ProcessedAudioTransport final : public webrtc::AudioTransport {
   }
 
  private:
+  void ObserveMicrophone(const void* data, size_t frames, size_t bytes,
+                         size_t channels) {
+    // Observe the platform PCM before WebRTC processes it. Keep one flag
+    // until the UI takes it, without copying audio or blocking capture.
+    if (!data || !frames || frames > 8192 || !channels || channels > 2 ||
+        (bytes != sizeof(int16_t) && bytes != sizeof(int16_t) * channels) ||
+        microphone_clipped_.load(std::memory_order_relaxed)) {
+      return;
+    }
+    const auto* samples = static_cast<const int16_t*>(data);
+    for (size_t i = 0; i < frames * channels; ++i) {
+      if (samples[i] == INT16_MIN || samples[i] == INT16_MAX) {
+        microphone_clipped_.store(true, std::memory_order_relaxed);
+        return;
+      }
+    }
+  }
+
   void Process(void* data, size_t frames, size_t channels, uint32_t rate) {
-    if (data && frames && frames <= 8192 && rate &&
+    if (processor_ && data && frames && frames <= 8192 && rate &&
         !processing_.test_and_set(std::memory_order_acquire)) {
-      processor_->process(
+      (*processor_)->process(
           rate, channels,
           rust::Slice<int16_t>(static_cast<int16_t*>(data), frames * channels));
       processing_.clear(std::memory_order_release);
@@ -113,7 +136,8 @@ class ProcessedAudioTransport final : public webrtc::AudioTransport {
 
   std::atomic<webrtc::AudioTransport*> target_{nullptr};
   std::atomic_flag processing_ = ATOMIC_FLAG_INIT;
-  rust::Box<PlayoutProcessor> processor_;
+  std::atomic<bool>& microphone_clipped_;
+  std::optional<rust::Box<PlayoutProcessor>> processor_;
 };
 
 bool AdmProxy::set_playout_processor(rust::Box<PlayoutProcessor> processor) {
@@ -122,7 +146,8 @@ bool AdmProxy::set_playout_processor(rust::Box<PlayoutProcessor> processor) {
       return false;
     }
     processed_transport_ =
-        std::make_unique<ProcessedAudioTransport>(std::move(processor));
+        std::make_unique<ProcessedAudioTransport>(microphone_clipped_,
+                                                  std::move(processor));
     return true;
   });
 }
@@ -229,6 +254,11 @@ bool AdmProxy::EnsurePlatformAdmCreated() {
     RTC_LOG(LS_ERROR) << "AdmProxy: Platform ADM Init() failed with error=" << init_result;
     platform_adm_ = nullptr;
     return false;
+  }
+
+  if (!processed_transport_) {
+    processed_transport_ =
+        std::make_unique<ProcessedAudioTransport>(microphone_clipped_);
   }
 
   // WebRTC registered its audio transport before the ADM existed,

@@ -426,6 +426,10 @@ float PeerConnectionFactory::microphone_input_power() const {
                           : 0.0f;
 }
 
+bool PeerConnectionFactory::take_microphone_clip() const {
+  return adm_proxy_ && adm_proxy_->take_microphone_clip();
+}
+
 std::shared_ptr<PeerConnectionFactory>
 create_peer_connection_factory_with_microphone(
     bool echo_cancellation,
