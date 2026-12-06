@@ -135,8 +135,7 @@ mod linux {
                 .collect(),
         );
 
-        if let Some(seconds) = argument("--headless").and_then(|value| value.parse::<u64>().ok())
-        {
+        if let Some(seconds) = argument("--headless").and_then(|value| value.parse::<u64>().ok()) {
             let mut meter = Meter::new();
             for _ in 0..seconds {
                 std::thread::sleep(Duration::from_secs(1));
