@@ -1111,3 +1111,11 @@ the release builds already link. Not covered:
 - `cargo test --locked -p blitz-dom --lib` passed all nine tests,
   including a selection that extends outside the field. Live clipboard
   checks remain on the checklist.
+
+## Call invite ringtone
+
+- The invite now plays a 750 ms rising three-note bell with a quieter echo.
+  The four-second ring cadence is unchanged.
+- `cargo test --locked -p app --bin accordance --no-default-features --features native call_cues`
+  passed all four cue tests. The locked web WASM check passed. Live
+  playback remains unverified.

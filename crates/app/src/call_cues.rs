@@ -1,11 +1,12 @@
 //! Local call earcons and soundboard previews, independent of voice capture.
-//! The call cues share a soft bell timbre and reverse the interval.
+//! Join and leave reverse a soft bell interval. The invite has its own motif.
 
 use accordance_api::types::SoundboardClip;
 use std::f32::consts::TAU;
 
 const RATE: u32 = 48_000;
 const SAMPLES: usize = 11_520; // 240 ms
+const RING_SAMPLES: usize = 36_000; // 750 ms
 
 pub(crate) enum Cue {
     Join,
@@ -18,7 +19,7 @@ pub(crate) enum Cue {
 fn sample_count(cue: &Cue) -> usize {
     match cue {
         Cue::Join | Cue::Leave => SAMPLES,
-        Cue::Ring => SAMPLES * 2,
+        Cue::Ring => RING_SAMPLES,
         Cue::Soundboard(_) => (voice_engine::SOUNDBOARD_SECONDS * RATE as f32) as usize,
         Cue::Recording(samples) => samples.len(),
     }
@@ -30,15 +31,23 @@ fn samples(cue: Cue) -> impl Iterator<Item = f32> {
         let (first, second) = match &cue {
             Cue::Join => (523.25, 659.25),
             Cue::Leave => (659.25, 523.25),
-            Cue::Ring => {
-                return bell(t, 659.25, 0.17) * 0.16 + bell(t - 0.21, 880.0, 0.22) * 0.16;
-            }
+            Cue::Ring => return ring(t),
 
             Cue::Soundboard(clip) => return voice_engine::soundboard_sample(*clip, t),
             Cue::Recording(samples) => return f32::from(samples[i]) / 32768.0,
         };
         bell(t, first, 0.13) * 0.10 + bell(t - 0.085, second, 0.15) * 0.13
     })
+}
+
+fn ring(time: f32) -> f32 {
+    fn motif(time: f32) -> f32 {
+        bell(time, 587.33, 0.15) * 0.15
+            + bell(time - 0.09, 739.99, 0.16) * 0.13
+            + bell(time - 0.18, 880.00, 0.23) * 0.14
+    }
+
+    motif(time) + 0.38 * motif(time - 0.33)
 }
 
 fn bell(time: f32, frequency: f32, duration: f32) -> f32 {
@@ -341,6 +350,25 @@ mod tests {
                 *sample == voice_engine::soundboard_sample(clip, i as f32 / RATE as f32)
             }));
         }
+    }
+
+    #[test]
+    fn invite_ring_has_a_quieter_echo_and_headroom() {
+        let pcm: Vec<_> = samples(Cue::Ring).collect();
+        assert_eq!(pcm.len(), RING_SAMPLES);
+        assert_eq!(pcm[0], 0.0);
+        assert_eq!(pcm[RING_SAMPLES - 1], 0.0);
+        let peak = |start: usize, end: usize| {
+            pcm[start..end]
+                .iter()
+                .map(|sample| sample.abs())
+                .fold(0.0, f32::max)
+        };
+        let first_note = peak(0, 2_400);
+        let echoed_note = peak(15_840, 18_240);
+        assert!(first_note > 0.10);
+        assert!(echoed_note > 0.03 && echoed_note < first_note * 0.5);
+        assert!(peak(0, RING_SAMPLES) < 0.25);
     }
 
     #[test]
