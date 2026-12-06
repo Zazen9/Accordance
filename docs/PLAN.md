@@ -179,7 +179,11 @@ The order of remaining work after the urgent updater is open.
    apply on the next join. The compressor reduces loud microphone peaks and
    the expander attenuates quiet background sound before transmission.
 9. **GIF picker.** Let users search a GIF provider such as GIPHY from the chat
-   composer and send a selected GIF inline in a text channel or DM.
+   composer and send a selected GIF inline in a text channel or DM. Tenor's
+   API is gone. GIPHY's terms require calls and media to go from the client
+   (no server proxy or caching) and "Powered By GIPHY", so it must be an
+   admin opt-in. Desktop MP4 playback in Blitz passed a spike
+   (`tools/blitz-mp4`). [Record](PLAN-NOTES.md#gif-picker-research-and-blitz-mp4-spike)
 10. **Noise cancellation (RNNoise), desktop and web together** (decided
     2026-12-04). **Desktop built, untested live:** `nnnoiseless` runs in
     WebRTC's capture processor before the noise gate, switched live by the
@@ -248,7 +252,9 @@ The order of remaining work after the urgent updater is open.
 ## Built client features
 
 - **Chat:** channels, DMs, live history, attachments (preview, delete), local
-  timestamps, day separators, member sidebar with presence. The plain-text
+  timestamps, day separators, member sidebar with presence. Automatic
+  presence uses desktop session input where supported, with Accordance input
+  as the fallback and on web. The plain-text
   composer wraps and grows to three lines. Authors can edit their own
   messages in place with pencil and save icons. The trash icon opens the
   existing delete confirmation. [Handover](PLAN-NOTES.md#inline-message-editing)
@@ -291,6 +297,11 @@ From the 2026-12-02 review; an answer becomes a decision.
 
 ## Status log
 
+- 2026-12-04: GIF picker research: Tenor's API is gone, and GIPHY's terms
+  forbid proxying or caching, so the client calls GIPHY directly. Spike
+  `tools/blitz-mp4` played looping H.264 MP4s in Blitz with FFmpeg: 4
+  clips at 30 fps for 27 % of one core, with flat memory. Linux only so far.
+  [Record](PLAN-NOTES.md#gif-picker-research-and-blitz-mp4-spike)
 - 2026-12-04: Built RNNoise noise cancellation on the desktop (renamed
   switch, applies live): removes low rumble almost entirely in a synthetic
   test, keeps about 60 % of plain white noise. Not heard on a real
@@ -316,8 +327,4 @@ From the 2026-12-02 review; an answer becomes a decision.
   every 5 min for an hour. Escape now closes Settings and the newest open
   dialog (window-wide, since Blitz only focuses text fields). Neither run in a
   release yet. [Record](PLAN-NOTES.md#updates-and-about)
-- 2026-12-04: Built the voice Commander (Requested features 6) in a
-  worktree while Codex edited `dev`, then merged it (migrations 0045 and
-  0046 both kept). Server, desktop and web checks pass; not tried in a call.
-  [Record](PLAN-NOTES.md#commander)
 Older: [PLAN-NOTES](PLAN-NOTES.md#earlier-status).

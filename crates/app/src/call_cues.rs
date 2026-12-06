@@ -123,6 +123,9 @@ fn play_system(cue: Cue) {
         return;
     }
 
+    let id = voice_engine::LINUX_CALL_CUE_APP_ID;
+    let property = format!("application.id={id}");
+    let pipewire = format!("{{ application.id = \"{id}\" }}");
     let deadline = Instant::now() + Duration::from_secs(6);
     for (program, args) in [
         (
@@ -133,6 +136,8 @@ fn play_system(cue: Cue) {
                 "--channels=1",
                 "--format=s16",
                 "--media-role=Notification",
+                "--properties",
+                &pipewire,
                 "-",
             ][..],
         ),
@@ -144,6 +149,8 @@ fn play_system(cue: Cue) {
                 "--channels=1",
                 "--format=s16le",
                 "--stream-name=Accordance call cue",
+                "--property",
+                &property,
             ][..],
         ),
         (
@@ -157,6 +164,7 @@ fn play_system(cue: Cue) {
         let Ok(input) = audio.try_clone() else { return };
         let Ok(mut child) = Command::new(program)
             .args(args)
+            .env("PULSE_PROP", &property)
             .stdin(Stdio::from(input))
             .stdout(Stdio::null())
             .stderr(Stdio::null())

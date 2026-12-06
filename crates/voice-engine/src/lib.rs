@@ -22,6 +22,11 @@ pub use native::{Voice, audio_devices, screen_sources, video_devices};
 mod gpu;
 #[cfg(target_os = "linux")]
 mod share_audio;
+
+/// Identifies desktop cue playback so Linux screen sharing can exclude it.
+#[cfg(target_os = "linux")]
+pub const LINUX_CALL_CUE_APP_ID: &str = "org.accordance.CallCue";
+
 // FFmpeg loaded at run time on Windows, apart from libwebrtc's own copy
 #[cfg(all(target_os = "windows", feature = "nvenc"))]
 mod ffmpeg_dll;

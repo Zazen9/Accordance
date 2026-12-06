@@ -1,0 +1,25 @@
+[package]
+name = "blitz-mp4"
+version = "0.1.0"
+description = "Spike: muted, looping MP4 clips (GIPHY-style) decoded with FFmpeg and drawn by Dioxus's native renderer (Blitz)"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# needs FFmpeg's development files (libavformat, libavcodec), which CI's workspace
+# checks do not install, so the binary builds only with `--features spike`
+[[bin]]
+name = "blitz-mp4"
+path = "src/main.rs"
+required-features = ["spike"]
+
+[features]
+spike = ["dep:ffmpeg-sys-next", "dep:blitz-screen", "dep:dioxus", "dep:dioxus-native", "dep:tokio", "dep:voice-engine"]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+blitz-screen = { path = "../../crates/blitz-screen", optional = true }
+dioxus = { version = "0.7.10", default-features = false, features = ["native", "launch", "lib"], optional = true }
+dioxus-native = { version = "0.7.10", optional = true }
+ffmpeg-sys-next = { version = "9.1", default-features = false, features = ["avcodec", "avformat"], optional = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "time"], optional = true }
+voice-engine = { workspace = true, optional = true }

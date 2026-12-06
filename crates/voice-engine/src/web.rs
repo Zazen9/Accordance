@@ -335,8 +335,48 @@ struct SentScreen {
     _on_ended: Closure<dyn FnMut()>,
     /// the sound captured with it, when the user shared some
     audio: Option<MediaStreamTrack>,
+    _audio_guard: Option<TabAudioGuard>,
     stream_id: String,
     audio_sent: Option<ScreenProducer>,
+}
+
+// Stop sharing sound if the captured tab navigates to an Accordance call.
+struct TabAudioGuard {
+    video: MediaStreamTrack,
+    callback: Closure<dyn FnMut()>,
+}
+
+impl TabAudioGuard {
+    fn new(video: &MediaStreamTrack, audio: &MediaStreamTrack) -> Result<Self> {
+        let guard = Self {
+            video: Clone::clone(video),
+            callback: {
+                let video = Clone::clone(video);
+                let audio = Clone::clone(audio);
+                Closure::new(move || {
+                    if !is_external_tab(&video) {
+                        audio.stop();
+                    }
+                })
+            },
+        };
+        video
+            .add_event_listener_with_callback(
+                "capturehandlechange",
+                guard.callback.as_ref().unchecked_ref(),
+            )
+            .map_err(webrtc)?;
+        Ok(guard)
+    }
+}
+
+impl Drop for TabAudioGuard {
+    fn drop(&mut self) {
+        let _ = self.video.remove_event_listener_with_callback(
+            "capturehandlechange",
+            self.callback.as_ref().unchecked_ref(),
+        );
+    }
 }
 
 struct ScreenProducer {
@@ -424,6 +464,12 @@ impl Voice {
     /// Call it from a user gesture (a click), or the browser may keep audio suspended and
     /// refuse the microphone prompt.
     pub async fn join(session: &Session, channel_id: i64, options: VoiceOptions) -> Result<Self> {
+        if let Some(window) = web_sys::window()
+            && let Ok(devices) = window.navigator().media_devices()
+        {
+            mark_call_tab(&window, &devices);
+        }
+
         let context_options = web_sys::AudioContextOptions::new();
         context_options.set_sample_rate(48_000.0);
         let context = AudioContext::new_with_context_options(&context_options)
@@ -1396,16 +1442,18 @@ async fn send_screen(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
     )
     .map_err(webrtc)?;
 
-    if options.audio {
-        // Chrome offers the whole computer's sound next to a tab's
-        Reflect::set(&constraints, &"systemAudio".into(), &"include".into()).map_err(webrtc)?;
+    for hint in [
+        "systemAudio",
+        "windowAudio",
+        "selfBrowserSurface",
+        "surfaceSwitching",
+    ] {
+        Reflect::set(&constraints, &hint.into(), &"exclude".into()).map_err(webrtc)?;
     }
 
-    let devices = web_sys::window()
-        .ok_or_else(|| Error::WebRtc("no window".into()))?
-        .navigator()
-        .media_devices()
-        .map_err(webrtc)?;
+    let window = web_sys::window().ok_or_else(|| Error::WebRtc("no window".into()))?;
+    let devices = window.navigator().media_devices().map_err(webrtc)?;
+    let can_identify_own_tab = mark_call_tab(&window, &devices);
     let get_display_media = Reflect::get(&devices, &"getDisplayMedia".into())
         .ok()
         .and_then(|value| value.dyn_into::<js_sys::Function>().ok())
@@ -1419,8 +1467,23 @@ async fn send_screen(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
         .get(0)
         .dyn_into()
         .map_err(|_| Error::WebRtc("the screen share has no video".into()))?;
-    // the user may leave sound out in the picker, and some browsers never offer it
+    // Whole-desktop and window tracks may include call playback. The picker
+    // hints are advisory, so verify the returned source before sending sound.
     let audio: Option<MediaStreamTrack> = stream.get_audio_tracks().get(0).dyn_into().ok();
+    let (audio, audio_guard) = if let Some(audio) = audio {
+        if options.audio
+            && can_identify_own_tab
+            && is_external_tab(&track)
+            && let Ok(guard) = TabAudioGuard::new(&track, &audio)
+        {
+            (Some(audio), Some(guard))
+        } else {
+            audio.stop();
+            (None, None)
+        }
+    } else {
+        (None, None)
+    };
 
     // Chrome scales and drops frames for "motion" and keeps detail for text otherwise
     let _ = Reflect::set(&track, &"contentHint".into(), &"detail".into());
@@ -1518,6 +1581,7 @@ async fn send_screen(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
                 ended,
                 _on_ended: on_ended,
                 audio,
+                _audio_guard: audio_guard,
                 stream_id: stream.id(),
                 audio_sent: None,
             });
@@ -1591,6 +1655,50 @@ async fn stop_sending(
         producer.removal = ScreenRemoval::Detached;
     }
     Ok(())
+}
+
+const CALL_TAB_HANDLE: &str = "accordance-call";
+
+fn mark_call_tab(window: &web_sys::Window, devices: &web_sys::MediaDevices) -> bool {
+    let configure = || -> std::result::Result<(), JsValue> {
+        let method: js_sys::Function =
+            Reflect::get(devices, &"setCaptureHandleConfig".into())?.dyn_into()?;
+        let config = js_sys::Object::new();
+        Reflect::set(&config, &"handle".into(), &CALL_TAB_HANDLE.into())?;
+        let origin = window.location().origin()?;
+        Reflect::set(
+            &config,
+            &"permittedOrigins".into(),
+            &Array::of1(&origin.into()),
+        )?;
+        method.call1(devices, &config)?;
+        Ok(())
+    };
+    configure().is_ok()
+}
+
+fn is_external_tab(track: &MediaStreamTrack) -> bool {
+    let surface = Reflect::get(&track.get_settings(), &"displaySurface".into())
+        .ok()
+        .and_then(|value| value.as_string());
+    if surface.as_deref() != Some("browser") {
+        return false;
+    }
+    let handle = || -> std::result::Result<JsValue, JsValue> {
+        let method: js_sys::Function =
+            Reflect::get(track, &"getCaptureHandle".into())?.dyn_into()?;
+        let capture = method.call0(track)?;
+        if capture.is_null() {
+            return Ok(JsValue::NULL);
+        }
+        Reflect::get(&capture, &"handle".into())
+    };
+    handle().is_ok_and(|handle| {
+        handle.is_null()
+            || handle
+                .as_string()
+                .is_some_and(|value| value != CALL_TAB_HANDLE)
+    })
 }
 
 /// what `getDisplayMedia` is asked for: the sound as it is, without the processing meant

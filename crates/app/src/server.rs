@@ -1217,7 +1217,7 @@ pub fn ServerView(
                         match joined.send_screen_audio().await {
                             Ok(true) => share_audio_muted.set(Some(false)),
                             Ok(false) => error.set(Some(
-                                "Sharing without sound: none was chosen in the picker, or your browser does not offer it.".into(),
+                                "Sharing without sound. On the web, choose a separate browser tab with tab audio enabled.".into(),
                             )),
                             Err(failure) => error.set(Some(format!(
                                 "Sharing without sound: {failure}"
@@ -2097,8 +2097,11 @@ fn MemberSidebar(
         let session = session.clone();
         let activity = activity.clone();
         async move {
+            let mut idle_monitor = crate::member_idle::Monitor::new().await;
+            let mut retry_input = false;
             loop {
-                let had_input = activity.replace(false);
+                let desktop_input = idle_monitor.recent_input().await;
+                let had_input = desktop_input.unwrap_or(activity.replace(false)) || retry_input;
                 let generation = *change_generation.peek();
                 let local = if *mode.peek() == PresenceMode::Dynamic {
                     crate::member_activity::detect().await
@@ -2107,6 +2110,7 @@ fn MemberSidebar(
                 };
                 match session.member_activity(had_input, local, None).await {
                     Ok(snapshot) => {
+                        retry_input = false;
                         if generation == *change_generation.peek() && !*changing.peek() {
                             if *mode.peek() != snapshot.mode {
                                 mode.set(snapshot.mode);
@@ -2124,15 +2128,19 @@ fn MemberSidebar(
                         if error.code_name() == Some("NOT_FOUND") =>
                     {
                         match session.member_presence(had_input).await {
-                            Ok(snapshot) if *statuses.peek() != snapshot => statuses.set(snapshot),
+                            Ok(snapshot) => {
+                                retry_input = false;
+                                if *statuses.peek() != snapshot {
+                                    statuses.set(snapshot);
+                                }
+                            }
                             Err(accordance_api::Error::Closed { .. }) => break,
-                            _ => {}
+                            Err(_) => retry_input = had_input,
                         }
                     }
-                    Err(_) if had_input => activity.set(true),
-                    Err(_) => {}
+                    Err(_) => retry_input = had_input,
                 }
-                sleep(Duration::from_secs(15)).await;
+                sleep(crate::member_idle::POLL_INTERVAL).await;
             }
         }
     });
@@ -2488,7 +2496,7 @@ fn ShareDialog(
                     current: chosen().audio.to_string(),
                     choices: vec![
                         ("false".to_owned(), "No sound".to_owned()),
-                        ("true".to_owned(), "Share computer sound".to_owned()),
+                        ("true".to_owned(), if cfg!(target_arch = "wasm32") { "Share tab sound" } else { "Share computer sound" }.to_owned()),
                     ],
                     on_change: move |value: String| chosen.write().audio = value == "true",
                 }

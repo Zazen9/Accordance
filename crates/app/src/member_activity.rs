@@ -230,14 +230,19 @@ fn reads_secondary_steam_libraries() {
 fn steam_name(library: &std::path::Path, app_id: u32) -> Option<String> {
     let manifest =
         std::fs::read_to_string(library.join(format!("appmanifest_{app_id}.acf"))).ok()?;
+    manifest_value(&manifest, "\"name\"")
+        .filter(|name| !name.trim().is_empty())
+        .map(str::to_owned)
+}
+
+#[cfg(any(target_os = "linux", windows))]
+fn manifest_value<'a>(manifest: &'a str, key: &str) -> Option<&'a str> {
     manifest.lines().find_map(|line| {
-        let name = line
-            .trim()
-            .strip_prefix("\"name\"")?
+        line.trim()
+            .strip_prefix(key)?
             .trim()
             .strip_prefix('"')?
-            .strip_suffix('"')?;
-        (!name.trim().is_empty()).then(|| name.to_owned())
+            .strip_suffix('"')
     })
 }
 
@@ -256,10 +261,73 @@ fn known_game(executable: &str) -> Option<String> {
     .map(str::to_owned)
 }
 
+#[cfg(any(windows, all(test, target_os = "linux")))]
+use std::path::Path;
+
+#[cfg(any(windows, all(test, target_os = "linux")))]
+fn steam_install(image: &Path) -> Option<(&Path, &str)> {
+    image.ancestors().skip(1).find_map(|dir| {
+        let common = dir.parent()?;
+        let library = common.parent()?;
+        (common.file_name()?.to_str()?.eq_ignore_ascii_case("common")
+            && library
+                .file_name()?
+                .to_str()?
+                .eq_ignore_ascii_case("steamapps"))
+        .then_some((library, dir.file_name()?.to_str()?))
+    })
+}
+
+#[cfg(any(windows, all(test, target_os = "linux")))]
+fn installed_steam_title(library: &Path, install_dir: &str) -> Option<String> {
+    std::fs::read_dir(library)
+        .ok()?
+        .take(4096)
+        .flatten()
+        .find_map(|entry| {
+            let filename = entry.file_name();
+            filename
+                .to_str()?
+                .strip_prefix("appmanifest_")?
+                .strip_suffix(".acf")?
+                .parse::<u32>()
+                .ok()?;
+            let manifest = std::fs::read_to_string(entry.path()).ok()?;
+            let installed = manifest_value(&manifest, "\"installdir\"")?;
+            if !installed.eq_ignore_ascii_case(install_dir) {
+                return None;
+            }
+            let title = manifest_value(&manifest, "\"name\"")?;
+            (!title.trim().is_empty()).then(|| title.to_owned())
+        })
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn resolves_executable_in_secondary_steam_library() {
+    let root = tempfile::tempdir().unwrap();
+    let library = root.path().join("steamapps");
+    std::fs::create_dir(&library).unwrap();
+    std::fs::write(
+        library.join("appmanifest_42.acf"),
+        "\"name\" \"Example Game\"\n\"installdir\" \"ExampleGame\"",
+    )
+    .unwrap();
+    let image = library.join("common/examplegame/bin/example.exe");
+    let (detected_library, install_dir) = steam_install(&image).unwrap();
+    assert_eq!(detected_library, library);
+    assert_eq!(
+        installed_steam_title(detected_library, install_dir).as_deref(),
+        Some("Example Game")
+    );
+    assert!(installed_steam_title(detected_library, "OtherGame").is_none());
+    assert!(steam_install(&root.path().join("common/examplegame/example.exe")).is_none());
+}
+
 #[cfg(windows)]
 mod windows_activity {
-    use super::{MemberActivity, steam_name};
-    use std::path::PathBuf;
+    use super::{MemberActivity, installed_steam_title, steam_install, steam_name};
+    use std::{os::windows::ffi::OsStringExt, path::PathBuf};
     use windows::{
         Media::Control::{
             GlobalSystemMediaTransportControlsSessionManager as Manager,
@@ -273,16 +341,17 @@ mod windows_activity {
             },
             Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW},
             RemoteDesktop::ProcessIdToSessionId,
-            Threading::GetCurrentProcessId,
+            Threading::{
+                GetCurrentProcessId, OpenProcess, PROCESS_NAME_WIN32,
+                PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+            },
             WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize},
         },
-        core::w,
+        core::{PWSTR, w},
     };
 
     pub(super) fn detect() -> MemberActivity {
-        let game = steam_game()
-            .map(|name| (name, true))
-            .or_else(|| running_game().map(|name| (name, false)));
+        let game = steam_game().map(|name| (name, true)).or_else(running_game);
         if let Some((game, game_on_steam)) = game {
             return MemberActivity {
                 game: Some(game),
@@ -304,7 +373,7 @@ mod windows_activity {
         }
     }
 
-    fn running_game() -> Option<String> {
+    fn running_game() -> Option<(String, bool)> {
         let mut own_session = 0;
         // Restrict detection to processes from the current interactive session.
         unsafe { ProcessIdToSessionId(GetCurrentProcessId(), &mut own_session) }.ok()?;
@@ -315,24 +384,53 @@ mod windows_activity {
                 ..Default::default()
             };
             unsafe { Process32FirstW(snapshot, &mut entry) }.ok()?;
+            let mut known_game = None;
+            let mut steam_titles = std::collections::HashMap::new();
+            let mut image = vec![0_u16; 32_768];
             for _ in 0..4096 {
-                let name = String::from_utf16_lossy(&entry.szExeFile);
-                if let Some(game) = super::known_game(name.trim_end_matches('\0')) {
-                    let mut session = 0;
-                    if unsafe { ProcessIdToSessionId(entry.th32ProcessID, &mut session) }.is_ok()
-                        && session == own_session
-                    {
-                        return Some(game);
+                let mut session = 0;
+                if unsafe { ProcessIdToSessionId(entry.th32ProcessID, &mut session) }.is_ok()
+                    && session == own_session
+                {
+                    if let Some(path) = process_image(entry.th32ProcessID, &mut image) {
+                        if let Some((library, install_dir)) = steam_install(&path) {
+                            let title = steam_titles
+                                .entry((library.to_owned(), install_dir.to_owned()))
+                                .or_insert_with(|| installed_steam_title(library, install_dir));
+                            if let Some(title) = title {
+                                return Some((title.clone(), true));
+                            }
+                        }
+                    }
+                    if known_game.is_none() {
+                        let name = String::from_utf16_lossy(&entry.szExeFile);
+                        known_game = super::known_game(name.trim_end_matches('\0'));
                     }
                 }
                 if unsafe { Process32NextW(snapshot, &mut entry) }.is_err() {
                     break;
                 }
             }
-            None
+            known_game.map(|name| (name, false))
         })();
         let _ = unsafe { CloseHandle(snapshot) };
         result
+    }
+
+    fn process_image(pid: u32, buffer: &mut [u16]) -> Option<PathBuf> {
+        let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+        let mut length = buffer.len() as u32;
+        let result = unsafe {
+            QueryFullProcessImageNameW(
+                process,
+                PROCESS_NAME_WIN32,
+                PWSTR(buffer.as_mut_ptr()),
+                &mut length,
+            )
+        };
+        let _ = unsafe { CloseHandle(process) };
+        result.ok()?;
+        Some(std::ffi::OsString::from_wide(&buffer[..length as usize]).into())
     }
 
     fn spotify() -> windows::core::Result<Option<String>> {

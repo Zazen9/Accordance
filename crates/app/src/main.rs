@@ -25,6 +25,7 @@ mod icons;
 mod local_time;
 mod login;
 mod member_activity;
+mod member_idle;
 mod notifications;
 mod prefs;
 mod saved_sign_in;

@@ -52,6 +52,11 @@ then Firefox. Repeat the smoke test on ARM64 when hardware is available.
   chatting while in voice.
 - [ ] Two-way audio, mute, deafen, device choice and repeated join/leave.
   Rejoin after a proxy drop, a graceful close, and with two sessions open.
+- [ ] Verify audio isolation with two accounts and headphones. Mute the
+  sharing client's mic and confirm a third-party tab or Linux program is
+  audible, while received voices, call cues and the local soundboard
+  preview stay out of Screen Audio. On web, also try sharing the Accordance
+  tab or an entire screen and confirm no share audio is sent.
 - [ ] Sign in with the same account on desktop and web. Join voice on
   desktop, then join the same room on web. Verify the desktop shows
   “Voice moved to another device” and can still chat. Repeat across rooms,
@@ -74,8 +79,11 @@ then Firefox. Repeat the smoke test on ARM64 when hardware is available.
 - [ ] Delete a disposable account while another client watches shared chat
   and their DM. The account, its messages, uploads and DM disappear live.
 - [ ] Two accounts: the member sidebar, opening a DM from it, and the narrow
-  window's members drawer. Idle five minutes, resume, disconnect: yellow,
-  green, gray within one presence refresh (15 s).
+  window's members drawer. On desktop, use another app for more than five
+  minutes and check that the dot stays green. Stop using the computer for
+  five minutes, resume in the other app, then disconnect: yellow, green,
+  gray within one presence refresh (15 s). On web, repeat using the Accordance
+  tab for the input checks.
 - [ ] Member list updates live on join, leave and rename.
 - [ ] Dynamic activity: sign in to the same server on desktop and web.
   Play Spotify on desktop and watch the track appear in the web member list.

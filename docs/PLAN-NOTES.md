@@ -532,6 +532,10 @@ Rotated-out status entries. Older history:
 `git show 01886e4ada6c0caffbaddb49b29a810df523a666:docs/PLAN.md`; 2026-12-02
 review in [archive](archive/2026-12-02-suggestions.md).
 
+- 2026-12-04: Built the voice Commander (Requested features 6) in a
+  worktree while Codex edited `dev`, then merged it (migrations 0045 and
+  0046 both kept). Server, desktop and web checks pass; not tried in a call.
+  [Record](#commander)
 - 2026-12-04: Released the updater and About page in `v0.1.5`: tag
   versions for client and server, GitHub check every 6 h, notice with Update
   now, Later and Skip, SHA-256-checked install for the Windows installer and
@@ -872,6 +876,66 @@ resulting work.
   strict server Clippy, and native and WebAssembly app checks. The packaged
   history and private-channel thumbnail checks remain in [CHECKLIST](../CHECKLIST.md).
 
+## GIF picker research and Blitz MP4 spike
+
+Requested features item 9. Researched 2026-12-04:
+
+- **Provider.** Google shut the Tenor API down for third parties on
+  2026-06-30, so GIPHY is the remaining choice. GIPHY keys start as beta
+  keys (100 calls an hour, at most 50 results per search). A production key
+  needs an application, and GIPHY sets its price by email. No price is
+  published.
+- **GIPHY's terms shape the design** (developers.giphy.com/docs/api,
+  "Prohibited Integration Practices"). No proxying of API calls or media,
+  no caching or storing of responses or media, no changing media URLs, no
+  reordering or filtering of results, and no mixing with another provider
+  in one grid. Search and trending must be called from the client, and
+  "Powered By GIPHY" must be shown. So the server cannot hide the key or
+  members' IP addresses: GIPHY should be an admin opt-in that says so. The
+  existing media proxy for pasted GIPHY links may conflict with these terms.
+  A server-hosted GIF library, like custom emojis, avoids all of this.
+- **Playback.** GIPHY recommends MP4. The web plays it natively. The Blitz
+  desktop builds had no video playback (`chat.rs` enables video previews
+  only for the web build and the webview desktop build).
+
+**Spike `tools/blitz-mp4`** (`cargo run --release -p blitz-mp4 --features
+spike -- CLIP.mp4 [--count N] [--headless S] [--unpaced]`; Linux, FFmpeg
+development files). libavformat demuxes and libavcodec decodes on one
+thread per clip. Each picture is packed as I420, only the newest frame is
+kept, and `blitz-screen`'s GPU path draws it. Timestamps pace playback, and
+it seeks back to the start at the end. The binary needs the `spike`
+feature, so CI's workspace checks skip it.
+
+Measured on an i7-10850H (12 threads) with FFmpeg 7.1 on Hyprland. The test
+clips are H.264 High, yuv420p, 30 fps, 3 s, generated with `testsrc2`, not
+a real GIPHY download.
+
+| Run | CPU (one core = 100 %) | Decode + pack per frame |
+| --- | --- | --- |
+| 4 × 480×270, no window | 6 % | 0.5 ms |
+| 16 × 480×270, no window | 29 % | 0.4–0.8 ms |
+| 4 × 1280×720, no window | 33 % | 2.7 ms |
+| 1 × 480×270, unpaced | 100 % (3,250 fps) | 0.31 ms |
+| 4 × 480×270 in a Blitz window | 27 % | 0.7 ms |
+| 8 × 480×270 in a Blitz window | 33–42 % | 0.6–0.8 ms |
+
+Every clip held 30 fps and looped on time (8 loops in 6 s for 4 × 3 s
+clips). A screenshot showed the frames drawn in the Blitz window. Resident
+memory with 8 clips in the window was 209.6 MB at 4 s, 210.4 MB at 14 s and
+210.4 MB at 24 s. Most of the window's extra CPU over decoding alone is
+Blitz repainting, which the spike triggers by polling every 4 ms.
+
+Conclusion: muted, looping MP4 playback in Blitz is viable with the FFmpeg
+the release builds already link. Not covered:
+
+- Windows, which loads FFmpeg through `ffmpeg_dll.rs` and would need the
+  libavformat entry points and DLL;
+- how the AppImage bundles FFmpeg;
+- pixel formats other than 4:2:0 (would need libswscale);
+- playing from memory instead of a file (a custom AVIO context);
+- pausing off-screen clips and capping how many play at once;
+- a real GIPHY clip;
+- audio.
 
 ## Voice transport cleanup during replacement
 
@@ -893,6 +957,17 @@ resulting work.
   WebRTC initializes voice with its default communications-device request.
   The two-microphone Yeti GX check is in [CHECKLIST](../CHECKLIST.md).
 
+## Audio routing isolation
+
+- Linux screen-audio capture excludes marked cue helpers as well as
+  Accordance streams and streams without a known process. Browser audio
+  sharing accepts only a separate, identifiable browser tab and stops
+  capture when its handle changes to an Accordance call.
+- Linux screen audio filtering and playout tests, native and WebAssembly
+  app checks, and `node tools/web-voice-check/check-worklets.mjs` passed.
+  The [routing diagram](AUDIO-ROUTING.md) records the paths. Live mixer,
+  browser-picker and cross-device checks remain in the release checklist.
+
 ## Exact microphone selection
 
 - The local speaking indicator reads the outgoing track, independently
@@ -901,3 +976,37 @@ resulting work.
 - Web now requests the exact selected browser device ID. Native and web
   report unavailable explicit selections instead of substituting the
   default input. System default still follows the OS or browser default.
+
+## Windows Steam activity fallback
+
+- Windows still prefers Steam's running app ID. If it cannot resolve a
+  title, the detector checks executables in the current Windows session
+  and matches install directories under `steamapps/common` to their local
+  manifests. This also covers secondary libraries.
+- `cargo check --locked -p app --target wasm32-unknown-unknown --no-default-features --features web`
+  passed. A standalone `cargo check --target x86_64-pc-windows-msvc` of
+  the activity module passed. The full Windows app cross-check on Linux
+  stopped in native dependencies that require the Windows C/C++ toolchain.
+  Windows Steam launch, exit and remote member-list display remain unverified.
+- `cargo test --locked -p app --bin accordance --no-default-features --features native member_activity`
+  passed all three activity tests on Linux, including secondary-library
+  executable matching. The default desktop test build could not link
+  because this host lacks libxdo.
+
+## Desktop session activity for presence
+
+- Desktop clients use Windows last-input time, macOS Quartz idle time,
+  Wayland idle notifications, GNOME's idle counter, or X11 Screen Saver
+  idle time. Web and desktop sessions without a usable idle source use
+  input inside Accordance. Wayland uses input-only notifications where
+  available. Version 1 also respects compositor idle inhibitors.
+- Only the existing activity boolean leaves the client. No input hooks,
+  app names, event details or OS idle timestamps are sent. The server keeps
+  its five-minute timeout, per-connection tracking and manual status modes.
+- `cargo check --locked -p app --no-default-features --features native`
+  and `cargo check --locked -p app --target wasm32-unknown-unknown --no-default-features --features web`
+  passed. A standalone locked Windows-target check of the idle module
+  passed. The macOS build and two-client presence checks are pending.
+- A standalone run of the idle monitor against the live Wayland session
+  reported the initial active state and then an idle state after 17 seconds.
+  X11, GNOME and Windows live idle transitions were not exercised.

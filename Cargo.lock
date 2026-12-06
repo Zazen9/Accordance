@@ -343,9 +343,12 @@ dependencies = [
  "tokio",
  "voice-engine",
  "wasm-bindgen",
+ "wayland-client",
+ "wayland-protocols",
  "web-sys",
  "windows 0.61.3",
  "windows-sys 0.61.2",
+ "x11rb",
  "zbus",
 ]
 
@@ -1135,6 +1138,18 @@ dependencies = [
  "blitz-traits",
  "html5ever 0.35.0",
  "xml5ever",
+]
+
+[[package]]
+name = "blitz-mp4"
+version = "0.1.0"
+dependencies = [
+ "blitz-screen",
+ "dioxus",
+ "dioxus-native",
+ "ffmpeg-sys-next",
+ "tokio",
+ "voice-engine",
 ]
 
 [[package]]
