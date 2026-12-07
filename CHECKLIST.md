@@ -117,7 +117,8 @@ then Firefox. Repeat the smoke test on ARM64 when hardware is available.
   timeout leaves them where they are. Check deafen, Appear offline, a private
   channel the recipient cannot join, and repeated rings during the cooldown.
 - [ ] Call cues: joining gives a rising chime and leaving gives a falling
-  chime on desktop and browser. Other members in the call hear each cue once.
+  chime on desktop and browser. Other members hear a quieter, higher
+  variation of each cue once.
   A state change, activity in another room, or a deafened listener stays quiet.
 - [ ] Soundboard: play each clip in a mixed desktop/browser call. Only the
   current room hears it, deafening stops incoming clips, and a second click

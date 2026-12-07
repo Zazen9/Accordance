@@ -148,6 +148,10 @@ implemented work that still needs acceptance checks.
     as a WASM module in an AudioWorklet before the gate. Not speech isolation:
     voices near the mic still come through.
     [Record](PLAN-NOTES.md#rnnoise-noise-cancellation)
+    Follow-up: add an Audio selector for RNNoise and DeepFilterNet once
+    DeepFilterNet can process voice within the desktop and browser audio
+    budgets. Compare speech clarity and transient suppression before shipping.
+    [Feasibility record](PLAN-NOTES.md#deepfilternet-selector-feasibility)
 11. **Appear offline.** Implemented as an account presence mode. Verify
     cross-device visibility and ring suppression on the packaged clients.
 12. **Voice soundboard (built, untested live).** The call controls list the

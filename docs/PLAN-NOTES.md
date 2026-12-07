@@ -1230,3 +1230,38 @@ the release builds already link. Not covered:
   verified that a valid user mention survives sanitization without
   activating escaped markup. Live desktop and browser delivery and the
   Windows build remain open.
+
+## DeepFilterNet selector feasibility
+
+- Accordance runs RNNoise on native WebRTC capture and the web AudioWorklet.
+  A model selector needs a second real-time processor. Keep RNNoise as the
+  default and fallback. Applying a selection at the next join would allow
+  model initialization before the call rather than on the capture thread.
+- The official DeepFilterNet v0.5.6 Linux x64 release processed its public
+  `noisy_snr0.wav` sample (10.60 s, mono 48 kHz PCM) in 2.49 s wall time
+  including setup and file I/O on this Intel i7-10850H Linux host. Command:
+  `time deep-filter -o native noisy.wav`. This is file processing evidence.
+- In Node, a temporary harness fed the same clip into the Accordance RNNoise
+  worklet and the `@lofcz/deepfilternet-web@0.1.0` worklet using 128-sample
+  callbacks at 48 kHz. The callback budget at that rate is 2.67 ms.
+  See `/tmp/accordance-deepfilter.9YX9Uy/worklet-probe.mjs`.
+  `node worklet-probe.mjs rnnoise <rnnoise_worklet.wasm>` measured
+  0.35 ms p99, 1 of 3,973 callbacks over budget, and 69 MiB peak process RSS.
+  `node worklet-probe.mjs deepfilternet` measured 2.56 ms p99,
+  25 of 3,973 callbacks over budget, and 196 MiB peak process RSS.
+  The Wasm binaries were 0.45 MiB and 32.6 MiB respectively. These timings
+  do not measure actual underruns, added latency, or speech quality.
+- A direct swap into the browser render callback needs more headroom.
+  Evaluate bounded worker or lighter model execution and a matched
+  speech-plus-transient comparison before introducing the selector.
+  Packaged desktop, browser and live microphone testing remain open.
+
+## Member join and leave chimes
+
+- Other members joining or leaving the current call use the same rising
+  and falling intervals as the local cues, shifted up two semitones and
+  played at 70% gain. The existing deafen check and cue queue apply.
+- `cargo test --locked -p app --bin accordance --no-default-features --features native cues`
+  passed five tests, including direct leave, channel moves and pitch checks.
+  `cargo check --locked -p app --target wasm32-unknown-unknown --no-default-features --features web`
+  passed. Live two-account playback remains unverified.

@@ -11,6 +11,8 @@ const RING_SAMPLES: usize = 148_800; // 3.10 seconds
 pub(crate) enum Cue {
     Join,
     Leave,
+    MemberJoin,
+    MemberLeave,
     Ring,
     Soundboard(SoundboardClip),
     Recording(std::sync::Arc<[i16]>),
@@ -18,7 +20,7 @@ pub(crate) enum Cue {
 
 fn sample_count(cue: &Cue) -> usize {
     match cue {
-        Cue::Join | Cue::Leave => SAMPLES,
+        Cue::Join | Cue::Leave | Cue::MemberJoin | Cue::MemberLeave => SAMPLES,
         Cue::Ring => RING_SAMPLES,
         Cue::Soundboard(_) => (voice_engine::SOUNDBOARD_SECONDS * RATE as f32) as usize,
         Cue::Recording(samples) => samples.len(),
@@ -28,15 +30,17 @@ fn sample_count(cue: &Cue) -> usize {
 fn samples(cue: Cue) -> impl Iterator<Item = f32> {
     (0..sample_count(&cue)).map(move |i| {
         let t = i as f32 / RATE as f32;
-        let (first, second) = match &cue {
-            Cue::Join => (523.25, 659.25),
-            Cue::Leave => (659.25, 523.25),
+        let (first, second, gain) = match &cue {
+            Cue::Join => (523.25, 659.25, 1.0),
+            Cue::Leave => (659.25, 523.25, 1.0),
+            Cue::MemberJoin => (587.33, 739.99, 0.7),
+            Cue::MemberLeave => (739.99, 587.33, 0.7),
             Cue::Ring => return ring(t),
 
             Cue::Soundboard(clip) => return voice_engine::soundboard_sample(*clip, t),
             Cue::Recording(samples) => return f32::from(samples[i]) / 32768.0,
         };
-        bell(t, first, 0.13) * 0.10 + bell(t - 0.085, second, 0.15) * 0.13
+        (bell(t, first, 0.13) * 0.10 + bell(t - 0.085, second, 0.15) * 0.13) * gain
     })
 }
 
@@ -332,7 +336,12 @@ impl Player {
         };
         let now = context.current_time();
         let start = now.max(self.queued_until.get());
-        if start - now > 0.48 && matches!(cue, Cue::Join | Cue::Leave | Cue::Ring) {
+        if start - now > 0.48
+            && matches!(
+                cue,
+                Cue::Join | Cue::Leave | Cue::MemberJoin | Cue::MemberLeave | Cue::Ring
+            )
+        {
             return;
         }
 
@@ -431,12 +440,17 @@ mod tests {
             sin.hypot(cos)
         }
 
-        for (cue, first, second) in [(Cue::Join, 523.25, 659.25), (Cue::Leave, 659.25, 523.25)] {
+        for (cue, first, second, max_peak) in [
+            (Cue::Join, 523.25, 659.25, 0.25),
+            (Cue::Leave, 659.25, 523.25, 0.25),
+            (Cue::MemberJoin, 587.33, 739.99, 0.09),
+            (Cue::MemberLeave, 739.99, 587.33, 0.09),
+        ] {
             let pcm: Vec<_> = samples(cue).collect();
             assert_eq!(pcm.len(), SAMPLES);
             assert_eq!(pcm[0], 0.0);
             assert_eq!(pcm[SAMPLES - 1], 0.0);
-            assert!(pcm.iter().all(|sample| sample.abs() < 0.25));
+            assert!(pcm.iter().all(|sample| sample.abs() < max_peak));
             assert!(
                 fundamental_strength(&pcm, 480, first)
                     > 3.0 * fundamental_strength(&pcm, 480, second)

@@ -207,7 +207,7 @@ fn apply_presence_event(
                     && users.remove(&event.user_id).is_some()
                     && Some(*channel) == local_channel
                 {
-                    cue = Some(Cue::Leave);
+                    cue = Some(Cue::MemberLeave);
                 }
             }
             let previous = presence
@@ -215,7 +215,7 @@ fn apply_presence_event(
                 .or_default()
                 .insert(event.user_id, event.state);
             if joining && previous.is_none() && Some(event.channel_id) == local_channel {
-                cue = Some(Cue::Join);
+                cue = Some(Cue::MemberJoin);
             }
             if event.user_id == own_id { None } else { cue }
         }
@@ -225,7 +225,7 @@ fn apply_presence_event(
                 .and_then(|users| users.remove(&event.user_id))
                 .is_some();
             (removed && Some(event.channel_id) == local_channel && event.user_id != own_id)
-                .then_some(Cue::Leave)
+                .then_some(Cue::MemberLeave)
         }
     }
 }
@@ -254,17 +254,26 @@ fn presence_cues_only_for_other_members_entering_or_leaving_the_current_call() {
     assert!(apply_presence_event(&mut presence, state(2, 11, true), channel, 1).is_none());
     assert!(matches!(
         apply_presence_event(&mut presence, state(2, 10, true), channel, 1),
-        Some(Cue::Join)
+        Some(Cue::MemberJoin)
     ));
     assert!(apply_presence_event(&mut presence, state(2, 10, true), channel, 1).is_none());
     assert!(apply_presence_event(&mut presence, state(2, 10, false), channel, 1).is_none());
     assert!(matches!(
         apply_presence_event(&mut presence, state(2, 11, true), channel, 1),
-        Some(Cue::Leave)
+        Some(Cue::MemberLeave)
     ));
     assert!(apply_presence_event(&mut presence, left(2, 10), channel, 1).is_none());
     assert!(apply_presence_event(&mut presence, left(2, 11), channel, 1).is_none());
     assert!(apply_presence_event(&mut presence, left(1, 10), channel, 1).is_none());
+    assert!(matches!(
+        apply_presence_event(&mut presence, state(3, 10, true), channel, 1),
+        Some(Cue::MemberJoin)
+    ));
+    assert!(matches!(
+        apply_presence_event(&mut presence, left(3, 10), channel, 1),
+        Some(Cue::MemberLeave)
+    ));
+    assert!(apply_presence_event(&mut presence, left(3, 10), channel, 1).is_none());
 }
 
 #[component]
