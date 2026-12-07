@@ -102,7 +102,7 @@ async fn a_listener_hears_a_speaker_through_mediasoup() {
     };
 
     let (speaker_session, speaker_server) = signed_in(1).await;
-    let (listener_session, _) = signed_in(2).await;
+    let (listener_session, listener_server) = signed_in(2).await;
     let channel = speaker_server
         .voice_channels()
         .next()
@@ -115,7 +115,7 @@ async fn a_listener_hears_a_speaker_through_mediasoup() {
     let listener = Voice::join(&listener_session, channel, tone.clone())
         .await
         .expect("listener joins");
-    let speaker = Voice::join(&speaker_session, channel, tone)
+    let speaker = Voice::join(&speaker_session, channel, tone.clone())
         .await
         .expect("speaker joins");
 
@@ -174,6 +174,27 @@ async fn a_listener_hears_a_speaker_through_mediasoup() {
         .expect("undeafen");
     wait_for_level(&listener, speaker_id, |level| level > 0.05, "undeafened").await;
 
+    let mut speaker = speaker;
+    for _ in 0..3 {
+        speaker.leave().await.expect("speaker leaves");
+        speaker = Voice::join(&speaker_session, channel, tone.clone())
+            .await
+            .expect("speaker rejoins without waiting for the listener");
+        wait_for_level(
+            &listener,
+            speaker_id,
+            |level| level > 0.05,
+            "rejoined speaker",
+        )
+        .await;
+        wait_for_level(
+            &speaker,
+            listener_server.own_user_id,
+            |level| level > 0.05,
+            "speaker can still hear the listener",
+        )
+        .await;
+    }
     speaker.leave().await.expect("speaker leaves");
 
     // the server reports the speaker's producer closed, and the listener drops it
@@ -244,17 +265,30 @@ async fn a_screen_share_starts_stops_and_starts_again() {
         device: None,
     };
 
-    // two rounds, so stopping leaves the send side able to share again
-    for round in 1..=2 {
+    // Round two starts without waiting for the viewer to process the first
+    // close. A different size proves the viewer received the replacement.
+    for (round, (width, height)) in [(1280, 720), (960, 540), (1280, 720)]
+        .into_iter()
+        .enumerate()
+    {
         sharer
-            .send_video(share.clone())
+            .send_video(VideoSendOptions {
+                width,
+                height,
+                ..share.clone()
+            })
             .await
             .expect("share starts");
         assert_eq!(sharer.video_sending().await, [StreamKind::Screen]);
 
         let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
 
-        while screen_frames(&viewer, sharer_id).unwrap_or(0) < 30 {
+        while !viewer.video().iter().any(|stream| {
+            stream.user_id == sharer_id
+                && stream.kind == StreamKind::Screen
+                && (stream.width, stream.height) == (width, height)
+                && stream.frames >= 30
+        }) {
             assert!(
                 tokio::time::Instant::now() < deadline,
                 "round {round}: the viewer got {:?} screen frames after 15 s",
@@ -274,6 +308,9 @@ async fn a_screen_share_starts_stops_and_starts_again() {
             .expect("share stops");
         assert!(sharer.video_sending().await.is_empty());
 
+        if round == 0 {
+            continue;
+        }
         // the server closes the producer and the viewer drops its consumer
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
 

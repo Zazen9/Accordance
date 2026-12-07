@@ -501,6 +501,40 @@ pub fn open_page(url: &str) {
     }
 }
 
+/// All install and retry entry points confirm before restarting during a call.
+#[component]
+pub fn InstallButton(release: Release, in_call: bool, label: &'static str) -> Element {
+    let Updates(status) = use_context::<Updates>();
+    let mut confirming = use_signal(|| false);
+
+    if in_call && confirming() {
+        rsx! {
+            span { role: "status", "Updating restarts Accordance and ends your call." }
+            button { class: "primary",
+                onclick: move |_| {
+                    confirming.set(false);
+                    start_install(release.clone(), status);
+                },
+                "Update and leave call"
+            }
+            button { onclick: move |_| confirming.set(false), "Cancel" }
+        }
+    } else {
+        rsx! {
+            button { class: "primary",
+                onclick: move |_| {
+                    if in_call {
+                        confirming.set(true);
+                    } else {
+                        start_install(release.clone(), status);
+                    }
+                },
+                "{label}"
+            }
+        }
+    }
+}
+
 /// the workspace's notice of a new release, its download and a failed install.
 /// `in_call`: installing restarts the app, so it asks first
 #[component]
@@ -508,7 +542,6 @@ pub fn UpdateNotice(in_call: bool) -> Element {
     let mut preferences = use_context::<Signal<crate::prefs::Preferences>>();
     let Updates(status) = use_context::<Updates>();
     let Later(mut later) = use_context::<Later>();
-    let mut confirming = use_signal(|| false);
     let skipped = preferences.read().updates.skipped_version.clone();
 
     match status() {
@@ -521,55 +554,33 @@ pub fn UpdateNotice(in_call: bool) -> Element {
 
             rsx! {
                 div { class: "banner update", role: "status",
-                    if confirming() {
-                        span { "Updating restarts Accordance and ends your call." }
-                    } else {
-                        span { "Accordance {version} is available." }
-                    }
+                    span { "Accordance {version} is available." }
                     div { class: "banner-actions",
+                        InstallButton { key: "{version}", release: release.clone(), in_call, label: "Update now" }
                         button {
-                            class: "primary",
                             onclick: {
-                                let release = release.clone();
+                                let page = release.page.clone();
+                                move |_| open_page(&page)
+                            },
+                            "Release notes"
+                        }
+                        button {
+                            onclick: {
+                                let version = version.clone();
+                                move |_| later.set(Some(version.clone()))
+                            },
+                            "Later"
+                        }
+                        button {
+                            onclick: {
+                                let version = version.to_string();
                                 move |_| {
-                                    if in_call && !confirming() {
-                                        confirming.set(true);
-                                    } else {
-                                        confirming.set(false);
-                                        start_install(release.clone(), status);
-                                    }
+                                    let mut current = preferences.write();
+                                    current.updates.skipped_version = Some(version.clone());
+                                    current.save();
                                 }
                             },
-                            "Update now"
-                        }
-                        if confirming() {
-                            button { onclick: move |_| confirming.set(false), "Cancel" }
-                        } else {
-                            button {
-                                onclick: {
-                                    let page = release.page.clone();
-                                    move |_| open_page(&page)
-                                },
-                                "Release notes"
-                            }
-                            button {
-                                onclick: {
-                                    let version = version.clone();
-                                    move |_| later.set(Some(version.clone()))
-                                },
-                                "Later"
-                            }
-                            button {
-                                onclick: {
-                                    let version = version.to_string();
-                                    move |_| {
-                                        let mut current = preferences.write();
-                                        current.updates.skipped_version = Some(version.clone());
-                                        current.save();
-                                    }
-                                },
-                                "Skip this version"
-                            }
+                            "Skip this version"
                         }
                     }
                 }
@@ -600,13 +611,7 @@ pub fn UpdateNotice(in_call: bool) -> Element {
                 div { class: "banner error", role: "alert",
                     span { "Could not install Accordance {version}: {error}" }
                     div { class: "banner-actions",
-                        button {
-                            onclick: {
-                                let release = release.clone();
-                                move |_| start_install(release.clone(), status)
-                            },
-                            "Try again"
-                        }
+                        InstallButton { key: "{version}", release: release.clone(), in_call, label: "Try again" }
                         button {
                             onclick: {
                                 let page = release.page.clone();

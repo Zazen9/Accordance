@@ -1159,3 +1159,49 @@ the release builds already link. Not covered:
   payloads. The full Windows cross-check stopped in native C dependencies
   on Linux. The Windows CI smoke test and live updates from both UI entry
   points remain unrun.
+
+## Rapid voice leave and rejoin
+
+- The app used to clear the current channel before the leave request
+  completed, allowing another join to begin on the same signaling session.
+  The server dispatches both requests concurrently, and leave clears the
+  session membership after room cleanup. The client now keeps the voice
+  controls busy until leave completes and the old engine is dropped.
+- `cargo fmt --all -- --check`, `git diff --check`,
+  `cargo check --locked -p app --no-default-features --features native,vaapi`,
+  and `cargo check --locked -p app --target wasm32-unknown-unknown --no-default-features --features web`
+  passed. The live two-account desktop and browser regression remains open.
+
+## Voice receive recovery and update confirmation
+
+- Native and web voice setup wait for subscription acknowledgments before
+  fetching the producer snapshot. A remote leave drops the old consumers,
+  then checks for current streams from that member. Producer-close events
+  remove only a consumer for the stated producer ID. This uses the
+  existing signaling payloads.
+- The banner, About and retry buttons share the in-call confirmation.
+- Locked Linux native and web app checks passed. The native updater unit
+  tests passed (three local tests, one network test ignored). The
+  repeated-rejoin media test compiled with
+  `cargo test --locked -p voice-engine --test live --no-run`. The local
+  dev server was unavailable, so the media test and a live installer
+  confirmation check remain open.
+- `coredumpctl --no-pager list 'COMM=accordance'` found no local Accordance
+  dump. The newly reported crashes mostly happened on another device, and
+  crash evidence from that device is pending.
+
+## Rapid screen-share restart
+
+- If a replacement stream was announced before the old producer closed,
+  the viewer could skip the replacement while it still held the old
+  consumer. Native and web now check for a current stream of the same
+  kind after removing the old consumer. A close for an unrelated producer
+  ID leaves the current consumer alone.
+- Locked Linux native and web app checks passed. The live regression now
+  restarts a share at a different resolution before waiting for the viewer
+  to process the close. It compiled with
+  `cargo test --locked -p voice-engine --test live --no-run`;
+  live playback remains unverified.
+- `cargo test --locked -p server upgrade_takes_a_fresh_snapshot_and_restores_it`
+  passed. The Docker socket denied access, so an isolated restore of both
+  Docker volumes was not rehearsed here.

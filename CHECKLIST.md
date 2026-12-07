@@ -62,6 +62,10 @@ then Firefox. Repeat the smoke test on ARM64 when hardware is available.
   limit, and a role without attachment permission.
 - [ ] Two-way audio, mute, deafen, device choice and repeated join/leave.
   Rejoin after a proxy drop, a graceful close, and with two sessions open.
+- [ ] Keep one account speaking while another leaves and immediately
+  attempts to rejoin the same channel. Repeat on desktop and web. Wait for
+  leave to finish, then verify two-way audio resumes without either account
+  toggling mute or reconnecting.
 - [ ] Verify audio isolation with two accounts and headphones. Mute the
   sharing client's mic and confirm a third-party tab or Linux program is
   audible, while received voices, call cues and the local soundboard
@@ -200,7 +204,9 @@ Install the previous tagged release, then publish a newer pre-release.
   sign-in are kept. Launch a second copy while the first is in the tray.
 - [ ] AppImage: Update now replaces the file in place and restarts on the
   new version.
-- [ ] During a call, Update now asks before leaving it.
+- [ ] During a call, Update now in the banner and About, and Try again
+  after a failed update, all ask before leaving it. Verify Cancel keeps
+  the call active.
 - [ ] Turning off "Check automatically" stops the checks (no request to
   api.github.com after a restart).
 

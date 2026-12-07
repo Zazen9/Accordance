@@ -1418,7 +1418,17 @@ pub fn ServerView(
     let leave_click = {
         let leave = leave.clone();
         move |_| {
-            spawn(leave());
+            if *busy.peek() || voice.peek().is_none() {
+                return;
+            }
+            // A leave is scoped to the server session. Let it finish and drop
+            // the old engine before a new join can reuse that session.
+            busy.set(true);
+            let leave = leave.clone();
+            spawn(async move {
+                leave().await;
+                busy.set(false);
+            });
         }
     };
     let leave_dock = leave_click.clone();
@@ -1993,7 +2003,7 @@ pub fn ServerView(
                         _ => rsx! {
                             div { class: "empty-state",
                                 if busy() {
-                                    p { role: "status", "Joining voice…" }
+                                    p { role: "status", "Updating voice connection…" }
                                 } else {
                                     p { class: "secondary", "Pick a voice channel to join it." }
                                 }

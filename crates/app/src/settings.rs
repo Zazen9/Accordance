@@ -222,7 +222,7 @@ pub fn SettingsView(
                     SettingsPage::Appearance => rsx! { crate::appearance::AppearancePage {} },
                     SettingsPage::Audio => rsx! { AudioPage { voice, devices, mic_clipping } },
                     SettingsPage::Notifications => rsx! { NotificationsPage {} },
-                    SettingsPage::About => rsx! { AboutPage { connection: connection.clone() } },
+                    SettingsPage::About => rsx! { AboutPage { connection: connection.clone(), in_call: voice.read().is_some() } },
                     SettingsPage::Overview => rsx! {
                         OverviewPage { connection: connection.clone(), branding, on_edit_branding }
                     },
@@ -295,7 +295,7 @@ fn NotificationsPage() -> Element {
 
 /// the app's and the server's versions, and on the desktop the update settings
 #[component]
-fn AboutPage(connection: Connection) -> Element {
+fn AboutPage(connection: Connection, in_call: bool) -> Element {
     use crate::version::{COMMIT, VERSION, build_description};
 
     let platform = if cfg!(target_arch = "wasm32") {
@@ -332,7 +332,7 @@ fn AboutPage(connection: Connection) -> Element {
                 }
             }
             if !cfg!(target_arch = "wasm32") {
-                UpdateSettings {}
+                UpdateSettings { in_call }
             }
             if cfg!(windows) {
                 p { class: "secondary",
@@ -345,16 +345,17 @@ fn AboutPage(connection: Connection) -> Element {
 
 #[cfg(target_arch = "wasm32")]
 #[component]
-fn UpdateSettings() -> Element {
+fn UpdateSettings(in_call: bool) -> Element {
+    let _ = in_call;
     rsx! {}
 }
 
 /// checking for updates, installing one, and the two update settings
 #[cfg(not(target_arch = "wasm32"))]
 #[component]
-fn UpdateSettings() -> Element {
+fn UpdateSettings(in_call: bool) -> Element {
     use crate::update::{
-        Install, Status, Updates, check_now, install_kind, open_page, start_install,
+        Install, InstallButton, Status, Updates, check_now, install_kind, open_page,
     };
     use crate::version::{RELEASE, RELEASES_URL};
 
@@ -422,15 +423,7 @@ fn UpdateSettings() -> Element {
                 }
                 if let Some(release) = available {
                     if release.installable() {
-                        button {
-                            class: "primary",
-                            disabled: busy,
-                            onclick: {
-                                let release = release.clone();
-                                move |_| start_install(release.clone(), status)
-                            },
-                            "Update now"
-                        }
+                        InstallButton { key: "{release.version}", release: release.clone(), in_call, label: "Update now" }
                     }
                     button {
                         onclick: {

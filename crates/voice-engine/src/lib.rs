@@ -401,6 +401,40 @@ impl Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+async fn wait_for_voice_events(
+    new: &accordance_api::Subscription,
+    closed: &accordance_api::Subscription,
+    left: &accordance_api::Subscription,
+) -> Result<()> {
+    let (new, closed, left) = futures::join!(
+        new.wait_started(),
+        closed.wait_started(),
+        left.wait_started()
+    );
+    if new && closed && left {
+        Ok(())
+    } else {
+        Err(Error::WebRtc(
+            "voice event subscription closed during setup".into(),
+        ))
+    }
+}
+
+fn streams_for(
+    producers: &accordance_api::types::RemoteProducerIds,
+    user_id: i64,
+) -> impl Iterator<Item = accordance_api::types::StreamKind> {
+    use accordance_api::types::StreamKind;
+    [
+        (StreamKind::Audio, &producers.remote_audio_ids),
+        (StreamKind::Video, &producers.remote_video_ids),
+        (StreamKind::Screen, &producers.remote_screen_ids),
+        (StreamKind::ScreenAudio, &producers.remote_screen_audio_ids),
+    ]
+    .into_iter()
+    .filter_map(move |(kind, ids)| ids.contains(&user_id).then_some(kind))
+}
+
 /// the server's send codec with this MIME type, as `produce({ codec })` takes it
 pub(crate) fn send_codec(
     device: &mediasoup_signaling::Device,
