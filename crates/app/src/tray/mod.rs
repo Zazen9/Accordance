@@ -17,11 +17,11 @@ pub use platform::{minimize_on_close, start};
 
 /// whether the tray shows the icon; without it a hidden window could not come back
 static REGISTERED: AtomicBool = AtomicBool::new(false);
-use crate::notifications::{is_focused, set_focused};
+use crate::notifications::{AlertKind, is_focused, set_focused};
 
-pub fn notify_direct_message() {
+pub fn notify_chat(kind: AlertKind) {
     if !is_focused() {
-        platform::notify();
+        platform::notify(kind);
     }
 }
 

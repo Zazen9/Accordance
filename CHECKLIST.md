@@ -48,6 +48,15 @@ remove an item once it passes and the plan's status log links its record.
 Linux x64 on native Wayland and a browser, then one client outside the LAN,
 then Firefox. Repeat the smoke test on ARM64 when hardware is available.
 
+- [ ] Two accounts with distinct names: type `@` in a channel and choose
+  the recipient. Confirm the recipient sees the mention after reloading.
+  With the recipient's app unfocused, verify a generic native alert or
+  enable browser notifications in Settings and verify the browser alert.
+  Repeat with a muted channel, with the cooldown active, and with browser
+  permission denied. Verify plain text, self-mentions and unrelated accounts
+  produce no alert. Check that a private channel's mentions are delivered
+  only to authorized members.
+
 - [ ] Sign in, chat with history paging, send an attachment and a DM, keep
   chatting while in voice.
 - [ ] In a channel and a DM, receive a new message at the bottom and while

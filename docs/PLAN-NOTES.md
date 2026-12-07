@@ -1114,11 +1114,14 @@ the release builds already link. Not covered:
 
 ## Call invite ringtone
 
-- The invite now plays a 750 ms rising three-note bell with a quieter echo.
-  The four-second ring cadence is unchanged.
+- The invite plays a 3.10 s synth-pop hook in C major with an octave bass
+  pattern, offbeat chord stabs and a short delay. It repeats every four
+  seconds.
 - `cargo test --locked -p app --bin accordance --no-default-features --features native call_cues`
-  passed all four cue tests. The locked web WASM check passed. Live
-  playback remains unverified.
+  passed all four cue tests.
+  `cargo check --locked -p app --target wasm32-unknown-unknown --no-default-features --features web`
+  passed. The exported 48 kHz PCM preview peaked at 0.160 full scale.
+  Live incoming-call playback remains unverified.
 
 ## Call control rows
 
@@ -1205,3 +1208,25 @@ the release builds already link. Not covered:
 - `cargo test --locked -p server upgrade_takes_a_fresh_snapshot_and_restores_it`
   passed. The Docker socket denied access, so an isolated restore of both
   Docker volumes was not rehearsed here.
+
+## User mentions and browser notifications
+
+- Channel composers suggest up to six uniquely named members after `@`.
+  Messages use the existing escaped mention span and member ID. Duplicate
+  display names stay plain text. Editing preserves recognized mention IDs
+  already in the message. The recipient sees a highlight in chat history.
+- Linux and Windows use the tray for unfocused mention and DM alerts.
+  Browsers can opt in through Settings → Notifications on a secure
+  origin that supports the Notification API. Browser alerts require an
+  open Accordance tab. Both paths honor per-chat mutes and the cooldown.
+- The server continues to authorize access before delivering a message
+  event. The client only alerts for its own member ID on an incoming
+  channel message. Mention tags carry escaped text and alerts include
+  no sender, channel, or message content.
+- `cargo check --locked -p app --no-default-features --features native,vaapi`
+  and `cargo check --locked -p app --target wasm32-unknown-unknown --no-default-features --features web`
+  passed. The client's `mentions::tests` passed, and
+  `cargo test --locked -p server preserves_client_user_mention_through_message_sanitizer`
+  verified that a valid user mention survives sanitization without
+  activating escaped markup. Live desktop and browser delivery and the
+  Windows build remain open.

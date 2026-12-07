@@ -6,7 +6,7 @@ use std::f32::consts::TAU;
 
 const RATE: u32 = 48_000;
 const SAMPLES: usize = 11_520; // 240 ms
-const RING_SAMPLES: usize = 36_000; // 750 ms
+const RING_SAMPLES: usize = 148_800; // 3.10 seconds
 
 pub(crate) enum Cue {
     Join,
@@ -41,13 +41,59 @@ fn samples(cue: Cue) -> impl Iterator<Item = f32> {
 }
 
 fn ring(time: f32) -> f32 {
-    fn motif(time: f32) -> f32 {
-        bell(time, 587.33, 0.15) * 0.15
-            + bell(time - 0.09, 739.99, 0.16) * 0.13
-            + bell(time - 0.18, 880.00, 0.23) * 0.14
+    const STEP: f32 = 0.18;
+    // Two bars in C major. The lead climbs in the second phrase and
+    // resolves on the last beat.
+    const LEAD: &[(u8, f32, f32)] = &[
+        (0, 659.25, 0.16),
+        (1, 783.99, 0.16),
+        (2, 880.00, 0.28),
+        (4, 783.99, 0.16),
+        (5, 587.33, 0.16),
+        (6, 659.25, 0.29),
+        (8, 659.25, 0.16),
+        (9, 880.00, 0.16),
+        (10, 1046.50, 0.28),
+        (12, 987.77, 0.16),
+        (13, 783.99, 0.16),
+        (14, 523.25, 0.40),
+    ];
+    let lead = |time| {
+        LEAD.iter()
+            .map(|&(step, hz, length)| ring_note(time - f32::from(step) * STEP, hz, length))
+            .sum::<f32>()
+    };
+    let mut backing = 0.0;
+    for (step, root, chord) in [
+        (0, 130.81, [261.63, 329.63, 392.00]),
+        (4, 98.00, [246.94, 293.66, 392.00]),
+        (8, 110.00, [261.63, 329.63, 440.00]),
+        (12, 87.31, [261.63, 349.23, 440.00]),
+    ] {
+        let t = time - step as f32 * STEP;
+        for hz in chord {
+            backing += 0.012 * ring_note(t - STEP, hz, 0.46);
+        }
+        backing += 0.048 * ring_note(t, root * 2.0, 0.16);
+        backing += 0.040 * ring_note(t - 2.0 * STEP, root, 0.19);
+        backing += 0.032 * ring_note(t - 3.0 * STEP, root * 2.0, 0.15);
     }
 
-    motif(time) + 0.38 * motif(time - 0.33)
+    0.132 * lead(time) + 0.038 * lead(time - 0.135) + backing
+}
+
+fn ring_note(time: f32, frequency: f32, duration: f32) -> f32 {
+    if !(0.0..duration).contains(&time) {
+        return 0.0;
+    }
+
+    let phase = TAU * frequency * time;
+    let attack = (time / 0.006).min(1.0);
+    let tail = (1.0 - time / duration).powi(2);
+    // Band-limited pulse harmonics and a slightly detuned second oscillator.
+    let brightness = (-13.0 * time).exp();
+    let pulse = (phase * 3.0).sin() / 3.0 + (phase * 5.0).sin() / 5.0;
+    (phase.sin() * 0.76 + (phase * 1.007).sin() * 0.24 + pulse * brightness) * attack * tail
 }
 
 fn bell(time: f32, frequency: f32, duration: f32) -> f32 {
@@ -353,7 +399,7 @@ mod tests {
     }
 
     #[test]
-    fn invite_ring_has_a_quieter_echo_and_headroom() {
+    fn invite_ring_has_a_full_hook_a_quiet_delay_and_headroom() {
         let pcm: Vec<_> = samples(Cue::Ring).collect();
         assert_eq!(pcm.len(), RING_SAMPLES);
         assert_eq!(pcm[0], 0.0);
@@ -364,10 +410,11 @@ mod tests {
                 .map(|sample| sample.abs())
                 .fold(0.0, f32::max)
         };
-        let first_note = peak(0, 2_400);
-        let echoed_note = peak(15_840, 18_240);
-        assert!(first_note > 0.10);
-        assert!(echoed_note > 0.03 && echoed_note < first_note * 0.5);
+        assert!(peak(0, 2_400) > 0.08);
+        assert!(peak(69_120, 76_800) > 0.08);
+        assert!(peak(120_960, 127_680) > 0.08);
+        let delayed_tail = peak(139_680, 145_440);
+        assert!(delayed_tail > 0.001 && delayed_tail < 0.035);
         assert!(peak(0, RING_SAMPLES) < 0.25);
     }
 

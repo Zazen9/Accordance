@@ -1118,6 +1118,16 @@ button.members-toggle {
   height: 40px;
 }
 
+.message.mentioned .message-body {
+  border-inline-start: 2px solid var(--accent);
+  padding-inline-start: 8px;
+}
+
+.mention-marker {
+  color: var(--accent);
+  font-size: 0.8rem;
+}
+
 .message-body {
   display: flex;
   flex-direction: column;
@@ -1315,6 +1325,16 @@ button.members-toggle {
 .composer-editor {
   position: relative;
   min-width: 0;
+}
+
+.mention-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.mention-suggestions button {
+  overflow-wrap: anywhere;
 }
 
 .composer-editor textarea,

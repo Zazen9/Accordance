@@ -559,4 +559,12 @@ mod tests {
         assert_eq!(mentions(Some(html)), (vec![3], vec![2]));
         assert_eq!(mentions(None), (vec![], vec![]));
     }
+
+    #[test]
+    fn preserves_client_user_mention_through_message_sanitizer() {
+        let html = r#"<p>Hi <span class="mention" data-type="mention" data-user-id="42">@Ada &amp; Co</span> &lt;span data-type="mention" data-user-id="9"&gt;</p>"#;
+        let sanitized = crate::sanitize::sanitize_message_html(html);
+        assert!(sanitized.contains("@Ada &amp; Co"));
+        assert_eq!(mentions(Some(&sanitized)), (vec![42], vec![]));
+    }
 }

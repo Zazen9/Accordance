@@ -15,13 +15,13 @@ const MENU_PATH: &str = "/TrayMenu";
 const WATCHER: &str = "org.kde.StatusNotifierWatcher";
 const WATCHER_PATH: &str = "/StatusNotifierWatcher";
 
-static NOTIFICATIONS: OnceLock<Mutex<mpsc::Sender<()>>> = OnceLock::new();
+static NOTIFICATIONS: OnceLock<Mutex<mpsc::Sender<super::AlertKind>>> = OnceLock::new();
 
-pub(super) fn notify() {
+pub(super) fn notify(kind: super::AlertKind) {
     if let Some(sender) = NOTIFICATIONS.get()
         && let Ok(mut sender) = sender.lock()
     {
-        let _ = sender.try_send(());
+        let _ = sender.try_send(kind);
     }
 }
 
@@ -280,7 +280,7 @@ async fn register(watcher: &Proxy<'_>) {
     set_registered(registered);
 }
 
-async fn notifications(connection: &Connection, mut messages: mpsc::Receiver<()>) {
+async fn notifications(connection: &Connection, mut messages: mpsc::Receiver<super::AlertKind>) {
     let Ok(service) = Proxy::new(
         connection,
         "org.freedesktop.Notifications",
@@ -292,7 +292,7 @@ async fn notifications(connection: &Connection, mut messages: mpsc::Receiver<()>
         return;
     };
     let mut id = 0u32;
-    while messages.next().await.is_some() {
+    while let Some(kind) = messages.next().await {
         if is_focused() {
             continue;
         }
@@ -304,7 +304,7 @@ async fn notifications(connection: &Connection, mut messages: mpsc::Receiver<()>
                     "Accordance",
                     id,
                     "accordance",
-                    "New direct message",
+                    kind.title(),
                     "Open Accordance to read it.",
                     Vec::<&str>::new(),
                     hints,

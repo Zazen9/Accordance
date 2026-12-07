@@ -274,7 +274,7 @@ fn NotificationsPage() -> Element {
     rsx! {
         header { class: "settings-header", h2 { "Notifications" } }
         section { class: "settings-card",
-            if cfg!(all(feature = "native", any(target_os = "linux", windows))) {
+            if cfg!(any(target_arch = "wasm32", all(feature = "native", any(target_os = "linux", windows)))) {
                 SettingPicker {
                     label: "Notification cooldown",
                     current: current.to_string(),
@@ -286,7 +286,17 @@ fn NotificationsPage() -> Element {
                         }
                     },
                 }
-                p { class: "secondary", "Minimum time between desktop alerts. Unread counts still update as messages arrive." }
+                p { class: "secondary", "Minimum time between alerts. Unread counts still update as messages arrive." }
+            }
+            {
+                #[cfg(target_arch = "wasm32")]
+                {
+                    rsx! { crate::notifications::BrowserNotificationSetting {} }
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    rsx! {}
+                }
             }
             p { class: "secondary", "Use the bell in a chat header to mute or unmute that conversation." }
         }

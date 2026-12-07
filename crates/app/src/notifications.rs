@@ -58,7 +58,11 @@ impl NotificationPreferences {
         }
     }
 
-    #[cfg(any(test, all(feature = "native", any(target_os = "linux", windows))))]
+    #[cfg(any(
+        test,
+        target_arch = "wasm32",
+        all(feature = "native", any(target_os = "linux", windows))
+    ))]
     fn can_alert(&self, last_alert: Option<Duration>) -> bool {
         last_alert.is_none_or(|elapsed| {
             elapsed >= Duration::from_secs(u64::from(self.cooldown_minutes.min(5)) * 60)
@@ -66,32 +70,127 @@ impl NotificationPreferences {
     }
 }
 
-#[derive(Default)]
-pub struct DesktopAlerts {
-    #[cfg(all(feature = "native", any(target_os = "linux", windows)))]
-    last_alert: Option<std::time::Instant>,
+#[derive(Clone, Copy)]
+pub enum AlertKind {
+    DirectMessage,
+    Mention,
 }
 
-impl DesktopAlerts {
-    pub fn direct_message(&mut self, preferences: Signal<Preferences>, scope: &str, user_id: i64) {
-        #[cfg(all(feature = "native", any(target_os = "linux", windows)))]
+impl AlertKind {
+    #[cfg(any(
+        target_arch = "wasm32",
+        all(feature = "native", any(target_os = "linux", windows))
+    ))]
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::DirectMessage => "New direct message",
+            Self::Mention => "You were mentioned",
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct ChatAlerts {
+    #[cfg(all(feature = "native", any(target_os = "linux", windows)))]
+    last_alert: Option<std::time::Instant>,
+    #[cfg(target_arch = "wasm32")]
+    last_alert: Option<i64>,
+}
+
+impl ChatAlerts {
+    pub fn show(
+        &mut self,
+        preferences: Signal<Preferences>,
+        scope: &str,
+        conversation: Conversation,
+        kind: AlertKind,
+    ) {
+        #[cfg(any(
+            target_arch = "wasm32",
+            all(feature = "native", any(target_os = "linux", windows))
+        ))]
         {
+            if is_focused() {
+                return;
+            }
+            #[cfg(all(feature = "native", any(target_os = "linux", windows)))]
+            let elapsed = self.last_alert.map(|at| at.elapsed());
+            #[cfg(target_arch = "wasm32")]
+            let elapsed = self.last_alert.map(|at| {
+                Duration::from_millis(crate::now_millis().saturating_sub(at).max(0) as u64)
+            });
             let allowed = {
                 let preferences = preferences.peek();
-                !preferences
-                    .notifications
-                    .is_muted(scope, Conversation::DirectMessage(user_id))
-                    && preferences
-                        .notifications
-                        .can_alert(self.last_alert.map(|at| at.elapsed()))
+                !preferences.notifications.is_muted(scope, conversation)
+                    && preferences.notifications.can_alert(elapsed)
             };
-            if allowed && !is_focused() {
-                crate::tray::notify_direct_message();
+            if !allowed {
+                return;
+            }
+            #[cfg(all(feature = "native", any(target_os = "linux", windows)))]
+            {
+                crate::tray::notify_chat(kind);
                 self.last_alert = Some(std::time::Instant::now());
             }
+            #[cfg(target_arch = "wasm32")]
+            if browser_notifications_supported()
+                && web_sys::Notification::permission() == web_sys::NotificationPermission::Granted
+            {
+                let options = web_sys::NotificationOptions::new();
+                options.set_tag("accordance-chat");
+                if web_sys::Notification::new_with_options(kind.title(), &options).is_ok() {
+                    self.last_alert = Some(crate::now_millis());
+                }
+            }
         }
-        #[cfg(not(all(feature = "native", any(target_os = "linux", windows))))]
-        let _ = (preferences, scope, user_id);
+        #[cfg(not(any(
+            target_arch = "wasm32",
+            all(feature = "native", any(target_os = "linux", windows))
+        )))]
+        let _ = (preferences, scope, conversation, kind);
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn browser_notifications_supported() -> bool {
+    web_sys::window().is_some_and(|window| {
+        window.is_secure_context()
+            && js_sys::Reflect::has(&window, &"Notification".into()).unwrap_or(false)
+    })
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+pub fn BrowserNotificationSetting() -> Element {
+    use web_sys::{Notification, NotificationPermission};
+
+    let supported = browser_notifications_supported();
+    let mut permission = use_signal(|| supported.then(Notification::permission));
+    if !supported {
+        return rsx! { p { class: "secondary", "Browser notifications are unavailable here." } };
+    }
+    rsx! {
+        match permission() {
+            Some(NotificationPermission::Granted) => rsx! {
+                p { class: "secondary", "Browser notifications are enabled. You can revoke access in your browser’s site settings." }
+            },
+            Some(NotificationPermission::Denied) => rsx! {
+                p { class: "secondary", "Notifications are blocked in your browser’s site settings." }
+            },
+            _ => rsx! {
+                button { r#type: "button",
+                    onclick: move |_| {
+                        if let Ok(request) = Notification::request_permission() {
+                            spawn(async move {
+                                let _ = wasm_bindgen_futures::JsFuture::from(request).await;
+                                permission.set(Some(Notification::permission()));
+                            });
+                        }
+                    },
+                    "Enable browser notifications"
+                }
+            },
+        }
     }
 }
 

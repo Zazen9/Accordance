@@ -6,7 +6,7 @@ use crate::{
     Connection,
     call_cues::{Cue, Player as CallCuePlayer},
     icons::{Icon, Svg},
-    notifications::{self, ChatIndicator, Conversation, MuteChat},
+    notifications::{self, AlertKind, ChatIndicator, Conversation, MuteChat},
     prefs::ScreenShareSettings,
     sleep,
 };
@@ -551,7 +551,7 @@ pub fn ServerView(
                     events = futures::stream::select(events, updates.map(|value| (true, value)))
                         .boxed_local();
                 }
-                let mut alerts = notifications::DesktopAlerts::default();
+                let mut alerts = notifications::ChatAlerts::default();
                 // Separate subscriptions can deliver the first DM before its conversation.
                 let mut pending = BTreeMap::<i64, i64>::new();
                 while let Some((is_update, result)) = events.next().await {
@@ -562,7 +562,12 @@ pub fn ServerView(
                         };
                         if let Some(received_at) = pending.remove(&dm.channel_id) {
                             dm.last_message_at = dm.last_message_at.max(received_at);
-                            alerts.direct_message(preferences, &notification_scope, dm.user_id);
+                            alerts.show(
+                                preferences,
+                                &notification_scope,
+                                Conversation::DirectMessage(dm.user_id),
+                                AlertKind::DirectMessage,
+                            );
                         }
                         if let Some(previous) = conversations.peek().get(&dm.channel_id) {
                             dm.last_message_at = dm.last_message_at.max(previous.last_message_at);
@@ -586,6 +591,18 @@ pub fn ServerView(
                         let count = counts.entry(id).or_default();
                         *count = count.saturating_add(1);
                     }
+                    if incoming
+                        && dm_user.is_none()
+                        && channel_is_dm == Some(false)
+                        && crate::mentions::mentions_user(&message.content, own_id)
+                    {
+                        alerts.show(
+                            preferences,
+                            &notification_scope,
+                            Conversation::Channel(id),
+                            AlertKind::Mention,
+                        );
+                    }
                     if !dms_enabled {
                         continue;
                     }
@@ -594,7 +611,12 @@ pub fn ServerView(
                             dm.last_message_at = dm.last_message_at.max(message.created_at);
                         }
                         if incoming {
-                            alerts.direct_message(preferences, &notification_scope, user_id);
+                            alerts.show(
+                                preferences,
+                                &notification_scope,
+                                Conversation::DirectMessage(user_id),
+                                AlertKind::DirectMessage,
+                            );
                         }
                     } else if incoming && channel_is_dm != Some(false) {
                         if pending.len() >= 32 && !pending.contains_key(&id) {

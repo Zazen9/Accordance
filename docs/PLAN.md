@@ -1,6 +1,6 @@
 # Accordance in Rust
 
-Last updated 2026-12-04
+Last updated 2026-12-07
 
 Goal, next steps, decisions. Checks: [CHECKLIST.md](../CHECKLIST.md).
 Defects: [CLEANUP.md](../CLEANUP.md). Evidence: [PLAN-NOTES.md](PLAN-NOTES.md).
@@ -22,40 +22,32 @@ without the TypeScript project.
 
 | Target | State | Still needed |
 | --- | --- | --- |
-| Web | WASM served by the server/Docker. Local chat, voice, sharing passed. | Deployed HTTPS/WSS; two-way media across browsers and networks. |
-| Linux x64/ARM64 | Blitz AppImage in `v0.1.2`. H.264 per GPU: NVENC (NVIDIA), VA-API (AMD/Intel), libx264 fallback. | Packaged voice and sharing, native Wayland close/restore, ARM64 run. |
-| Windows x64 | Unsigned NSIS installer in `v0.1.2`; joins voice on Win 11; tray scripted checks pass. Screen shares: NVENC through FFmpeg (`nvenc` feature, on `windows`), libwebrtc software H.264 otherwise. | Two-way audio and sharing, NVENC on a real share, clean-machine install, signing. |
+| Web | WASM served by the server/Docker. Local chat, voice, sharing passed. | Packaged cross-browser calls and shares, including Firefox. |
+| Linux x64/ARM64 | Blitz AppImage. H.264 per GPU: NVENC (NVIDIA), VA-API (AMD/Intel), libx264 fallback. | Packaged voice and sharing, native Wayland close/restore, ARM64 run. |
+| Windows x64 | Unsigned NSIS installer; Windows 11 calls are in use. Screen shares: NVENC through FFmpeg (`nvenc` feature, on `windows`), libwebrtc software H.264 otherwise. | Mic quality, intermittent crash diagnosis, real NVENC and fallback shares, live updater, signing. |
 | macOS | Supported target, not built yet. | Build, capture/permissions, packaging, signing, notarization. |
-| Docker amd64/ARM64 | `v0.1.2` runs on Unraid; install/restart/upgrade/rollback rehearsed. | Unraid proxy and media checks, real clients. |
+| Docker amd64/ARM64 | Operator reports v0.2.0 in use, including calls across networks. An earlier Unraid upgrade and rollback was rehearsed. | Isolated Appdata and Storage restore on the current deployment, plus remaining proxy and deployment checks. |
 | iOS, Android, Xbox | Deferred. | [Mobile roadmap](MOBILE_ROADMAP.md). |
 
 ## Immediate next steps
 
-**Handover (2026-12-04, end of session).** Work is on `dev`, 8 commits ahead
-of `origin/dev`, **not pushed**; nothing since `v0.1.6` is released.
-`v0.1.6` (`c8e418d`) is the latest pre-release; `main` CI is green, `linux`
-is merged and Windows NVENC ships in the installer. None of the items below
-has been heard or seen in a running client: every one needs a live check.
+1. **Restore the current Docker deployment into fresh volumes.** Recover
+   Appdata and Storage together, then verify sign-in, chat history and an
+   attachment after a restart. The SQLite snapshot and recovery test passed.
+   [Server checklist](../CHECKLIST.md#server-and-docker)
+2. **Run packaged release candidates on Windows and the affected device.**
+   Check mic quality, repeated voice rejoins, screen-share restarts, NVENC
+   and its fallback, and update from both UI entry points. Capture fault
+   details on the device if it crashes again. Repeat the shared media checks
+   on Linux and web. [Windows checklist](../CHECKLIST.md#windows-x64)
+3. **Verify mentions on desktop and web.** Check suggestions, recipient
+   highlighting, mutes, cooldown and opt-in browser alerts. Search and
+   pins are the next proposed chat features, followed by private webcam
+   preview. [Mention checklist](../CHECKLIST.md#web-and-linux-clients)
 
-**RNNoise and microphone dynamics:** browser RNNoise runs in a 48 kHz
-AudioWorklet before the compressor, expander and noise gate. The compressor
-and expander process outgoing microphone audio on desktop and web. Live
-call checks are pending. [Record](PLAN-NOTES.md#microphone-dynamics-and-soundboard-management)
-
-**Merged into `dev`, unchecked live:** the voice Commander (Requested
-features 6), migration 0046. Needs the CHECKLIST call check on desktop and
-web. [Record](PLAN-NOTES.md#commander)
-
-**Current operator report:** v0.2.0 is running successfully in Docker and
-the Windows microphone dropout is resolved. Windows microphone quality,
-the deployment's restore rehearsal and packaged video streaming still
-need confirmation. [Record](PLAN-NOTES.md#v020-operator-status)
-
-**Built this session, unchecked live:** the update notice waits for the
-platform's files ([Updates](PLAN-NOTES.md#updates-and-about)); Escape closes
-Settings and dialogs; device pickers in Settings → Audio; per-member volume
-by right-click ([Record](PLAN-NOTES.md#per-member-volume)); screen shares
-sized to the frame (no side bars); left sidebar 250 px.
+The operator reports that the v0.2.0 Windows microphone dropout is resolved.
+Close any High items in [CLEANUP](../CLEANUP.md) before promotion.
+[Operator report](PLAN-NOTES.md#v020-operator-status)
 
 ## Next distribution task
 
@@ -71,28 +63,6 @@ and a backup and upgrade on each platform with disposable data.
   questions, metadata, and render tests. Follow the catalog maintainers'
   instructions for the pull request. [Request process](https://apps.truenas.com/getting-started/contributing-to-apps/) · [Catalog contribution guide](https://github.com/truenas/apps/blob/master/CONTRIBUTIONS.md)
 
-**Other release work, in order:**
-
-1. Push `dev`, let CI build Windows (first Windows build of both
-   `vendor/webrtc-sys` patches), and tag a pre-release for live checks:
-   AppImage-to-AppImage update with the Wayland fix, the Windows update.
-2. Live checks for browser RNNoise, desktop and browser microphone dynamics, and the voice soundboard.
-3. Address the remaining high-priority items in [CLEANUP](../CLEANUP.md). The pre-upgrade snapshot fix passed [migration and recovery tests](PLAN-NOTES.md#pre-upgrade-snapshots-and-recovery).
-4. Appear offline (item 11), then music, then game activity (item 4).
-5. Live checks: Unraid routes, Linux/web/Windows clients, the packaged
-   1080p30 baseline. [Server](../CHECKLIST.md#server-and-docker),
-   [clients](../CHECKLIST.md#web-and-linux-clients),
-   [Windows](../CHECKLIST.md#windows-x64)
-6. Windows NVENC on a real share (`ACCORDANCE_DEBUG_ENCODE=1`, expect
-   `h264_nvenc, CUDA scaling`) and the fallback without NVIDIA.
-   [Record](PLAN-NOTES.md#windows-nvenc)
-
-**Urgent updater status:** released in `v0.1.5`. Open: a clean
-AppImage handoff from a build with the Wayland fix, the Windows update, a
-tray notice and web reload. See [Updates and About](#updates-and-about-urgent).
-
-Close CLEANUP's High items before promoting out of pre-release.
-
 ## Screen-share performance follow-up
 
 1. Packaged 1080p30 baseline: per-stage source/OS/hardware/codec/resolution/
@@ -105,61 +75,44 @@ Close CLEANUP's High items before promoting out of pre-release.
 3. Measure 1440p60 on the Radeon 780M, then 4K30. GPU-resident frames or
    hardware decode only if measurements justify them.
 
-## Updates and About (urgent)
+## Updates and About
 
-Requested 2026-12-04; replaces "in-app update checks deferred". The checker
-contacts GitHub Releases, an outside service the user asked for; give it a
-setting to turn it off.
+Settings → About shows the app version, commit, build and connected server
+version. Desktop checks GitHub Releases unless disabled. It offers an
+in-app notice after the platform files arrive, verifies the asset checksum
+and relaunches through the Windows installer or Linux AppImage. Desktop
+uses a per-user single-instance lock, and all update entry points confirm
+before ending a call.
 
-- **About page** (Settings): client version and commit (from the build),
-  connected server's version, platform and build (AppImage, installer, web),
-  licences (FFmpeg LGPL on Windows), links to Releases.
-- **Checker and notifier:** at launch and every few hours, read the latest
-  release from GitHub's API (pre-releases only if opted in); compare
-  versions; show a notice in the app and in the tray, once per version, with
-  "Update now", "Later" and "Skip this version".
-- **Updater:** download the release asset and its `SHA256SUMS`, verify, then
-  Windows: run the installer silently and restart (the installer already
-  waits for the app to quit); Linux AppImage: replace `$APPIMAGE` next to
-  itself and relaunch; web: reload when the server reports a newer bundle.
-  Never update during a call without asking. Unsigned installers mean the
-  checksum comes from the same release; signing (open) closes that gap.
-- **Server version:** the About page also tells the admin when the server is
-  older than the client expects; the server is updated by its Docker image.
-
-Built so far: `crates/app/src/update.rs` and `version.rs`; the About page and
-update settings in Settings → About; installer `/RELAUNCH`. Release workflows
-pass the tag as `ACCORDANCE_VERSION`; other builds say "Development build" and
-never check. [Record](PLAN-NOTES.md#updates-and-about)
+Live checks remain for Windows and AppImage handoff, tray notices and web
+bundle reload. Windows installer signing and independent update
+verification remain open.
+[Update checklist](../CHECKLIST.md#updates)
+[Implementation notes](PLAN-NOTES.md#single-desktop-instance-and-windows-updates)
 
 ## Requested features (2026-12-04)
 
-The order of remaining work after the urgent updater is open.
+The immediate steps above set the current order. Items here include
+implemented work that still needs acceptance checks.
 
 1. **Screen-share bitrate from size and frame rate.** Auto scales the
    ceiling from the existing 6 Mb/s at 1080p30. Manual overrides retain the
    existing presets. Calibrate for readable text and fast motion with
    `motion_latency` and real shares. [Record](PLAN-NOTES.md#automatic-screen-share-bitrate)
-2. **Notifications and sound.** Text channels and DMs have unread badges and
-   per-chat mutes. Native Linux and Windows DM alerts have a notification
-   cooldown setting. Confirm live alerts, add mention and browser alerts, and
-   add a sound toggle and picker. [Record](PLAN-NOTES.md#chat-unread-counts-and-notification-cooldown)
+2. **Notifications and sound.** Built: unread badges, per-chat mutes,
+   desktop DM and user-mention alerts, and opt-in browser DM and mention
+   alerts. In the composer, type `@` to pick a uniquely named member.
+   Verify on packaged desktop and deployed web. Sound toggle and picker
+   remain open. [Record](PLAN-NOTES.md#user-mentions-and-browser-notifications)
 3. **Ring to join (built, untested live).** From a voice channel, ring a
    signed-in member. Their clients ring and show Accept or Decline. Accept
    uses the normal channel join. The prompt expires after 24 seconds. The
    server checks channel access and limits rings. Deafen and Appear Offline
    suppress incoming rings. [Record](PLAN-NOTES.md#voice-call-invites)
-4. **Activity under the name: game or music.** Show "Playing <game>" or
-   "Listening to <title> · <artist>" under a member's name in Server members
-   and on voice tiles. A game takes priority when both are playing. Desktop
-   only detects when Dynamic is selected:
-   games from process names against a game list or Steam's running app id;
-   music from the OS media session (Linux MPRIS over D-Bus, Windows
-   GlobalSystemMediaTransportControls), so Spotify, browsers and players
-   work with no outside service. Sent to the server, held in memory, cleared
-   on exit or disconnect. Wire: `users.memberPresence` answers a map of
-   status strings that the TypeScript client reads, so activities need a new
-   route or an optional field, not a changed answer.
+4. **Activity under the name: game or music.** Desktop detection is
+   implemented for Dynamic presence, including Steam and OS media sessions.
+   Verify launch, exit and remote member-list display on Windows and Linux.
+   [Record](PLAN-NOTES.md#windows-steam-activity-fallback)
 5. **Full profiles with top 5 games.** Profile page with avatar, banner, bio
    and links, plus the five most-played games. Source to decide: playtime
    recorded from game status (no outside service) or the Steam Web API
@@ -195,12 +148,8 @@ The order of remaining work after the urgent updater is open.
     as a WASM module in an AudioWorklet before the gate. Not speech isolation:
     voices near the mic still come through.
     [Record](PLAN-NOTES.md#rnnoise-noise-cancellation)
-11. **Appear offline.** A status choice (Online / Appear offline) by the
-    member's avatar: others see them as Offline and with no activity;
-    they still see themselves, marked "Invisible". Server: a per-account flag
-    (a new migration, so every device agrees) that `member_statuses`
-    honours for everyone but the member. Joining voice, typing and sending
-    messages still show they are there, as in other chat apps.
+11. **Appear offline.** Implemented as an account presence mode. Verify
+    cross-device visibility and ring suppression on the packaged clients.
 12. **Voice soundboard (built, untested live).** The call controls list the
     server's soundboard. Roles with Manage soundboard can add, replace and
     remove short WAV clips in Settings. A room can play one clip at a time.
@@ -248,8 +197,8 @@ The order of remaining work after the urgent updater is open.
   same names), with libwebrtc's software H.264 when NVENC won't open. AMD/Intel
   (`h264_amf`, `h264_qsv`) later.
 - **Server deployment:** web bundle at `/`. Preserve non-root PUID/PGID, the
-  Unraid template, optional uploads volume, `/healthz`, the 45 SQL
-  migrations, `tools/fixtures/migration-ledger.json` and the
+  Unraid template, optional uploads volume, `/healthz`, the SQL migrations,
+  `tools/fixtures/migration-ledger.json` and the
   `/home/bun/.config/accordance` volume path. In-process replacement of a dead
   mediasoup worker is planned (clients rejoin); container restart is the
   fallback.
@@ -297,11 +246,10 @@ The order of remaining work after the urgent updater is open.
 
 ## Deferred product work
 
-- **Client parity:** server already supports edits, pins, threads,
-  search, mentions, typing; client lacks them, plus link previews and
-  workspace shortcuts to Appearance, audio devices and share quality. Also:
-  Spotify server music and profile links (Steam first). (The priority
-  speaker is now the Commander in Requested features.)
+- **Client parity:** add message search, pins, threads, typing indicators
+  and link previews. Other open items include workspace shortcuts to
+  Appearance, audio devices and share quality, Spotify server music and
+  profile links (Steam first).
 - **Link safety:** leaving prompt with disguised-link warnings and per-user
   trusted domains, server allow/block list, optional local threat feeds.
 - **Server extensions:** build features in the server first; WASM plugin host

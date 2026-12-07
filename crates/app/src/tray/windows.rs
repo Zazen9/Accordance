@@ -33,7 +33,7 @@ const ICON_ID: u32 = 1;
 /// the app icon's resource number, from `build.rs`
 const ICON_RESOURCE: usize = 1;
 const TRAY_EVENT: u32 = WM_APP + 1;
-const DIRECT_MESSAGE: u32 = WM_APP + 2;
+const CHAT_ALERT: u32 = WM_APP + 2;
 /// not in windows-sys: `NIN_SELECT` by keyboard
 const NIN_KEYSELECT: u32 = NIN_SELECT + 1;
 const SHOW: usize = 1;
@@ -53,11 +53,18 @@ pub fn minimize_on_close(window: &Window) -> bool {
     true
 }
 
-pub(super) fn notify() {
+pub(super) fn notify(kind: super::AlertKind) {
     let window = WINDOW.load(Ordering::Acquire) as HWND;
     if !window.is_null() {
         // SAFETY: posting to a window that is gone only fails
-        unsafe { PostMessageW(window, DIRECT_MESSAGE, 0, 0) };
+        unsafe {
+            PostMessageW(
+                window,
+                CHAT_ALERT,
+                usize::from(matches!(kind, super::AlertKind::Mention)),
+                0,
+            )
+        };
     }
 }
 
@@ -260,12 +267,17 @@ unsafe extern "system" fn on_message(
                 }
                 0
             }
-            DIRECT_MESSAGE => {
+            CHAT_ALERT => {
                 if is_registered() && !super::is_focused() {
                     let mut data = data(window);
                     data.uFlags = NIF_INFO;
                     data.dwInfoFlags = NIIF_INFO;
-                    fill(&mut data.szInfoTitle, "New direct message");
+                    let kind = if wparam == 1 {
+                        super::AlertKind::Mention
+                    } else {
+                        super::AlertKind::DirectMessage
+                    };
+                    fill(&mut data.szInfoTitle, kind.title());
                     fill(&mut data.szInfo, "Open Accordance to read it.");
                     Shell_NotifyIconW(NIM_MODIFY, &data);
                 }

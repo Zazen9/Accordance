@@ -7,7 +7,7 @@ use crate::{
     file_picker::{ANY_FILE, FilePicker, PickedFile},
     icons::{Icon, Svg},
     local_time::LocalTime,
-    sleep,
+    mentions, sleep,
 };
 use accordance_api::types::{
     DELETED_USER_NAME, Message, MessageCursor, MessageDeleted, MessageFile, PublicUser, UserDeleted,
@@ -204,6 +204,15 @@ pub fn Chat(
             return;
         }
 
+        let content = {
+            let members = members.peek();
+            let names = if !direct_message && text.contains('@') {
+                mentions::names(&members)
+            } else {
+                BTreeMap::new()
+            };
+            mentions::message_html(&text, &names)
+        };
         sending.set(true);
         send_error.set(None);
         let session = session.clone();
@@ -219,7 +228,6 @@ pub fn Chat(
                             .map_err(|error| error.to_string())?,
                     );
                 }
-                let content = message_html(&text);
                 session
                     .send_message(channel_id, &content, &uploaded)
                     .await
@@ -307,7 +315,17 @@ pub fn Chat(
             }
             let session = session.clone();
             spawn(async move {
-                let content = message_html(&replacement);
+                let content = {
+                    let members = members.peek();
+                    let preserved = mentions::preserved_names(&original);
+                    let mut names = if !direct_message && replacement.contains('@') {
+                        mentions::names(&members)
+                    } else {
+                        BTreeMap::new()
+                    };
+                    names.extend(preserved.iter().map(|(name, id)| (name.as_str(), *id)));
+                    mentions::message_html(&replacement, &names)
+                };
                 match session.edit_message(key.1, &content).await {
                     Ok(()) => {
                         // The live update may already have supplied the server's content.
@@ -373,6 +391,8 @@ pub fn Chat(
                             .and_then(|member| member.avatar)
                             .map(|file| connection.session.message_file_url(&file));
                         let is_author = own_user_id == message.user_id;
+                        let mentioned_you = !direct_message && !is_author
+                            && mentions::mentions_user(&message.content, own_user_id);
                         let can_delete = is_author || connection.server.can("MANAGE_MESSAGES");
                         let message_id = message.id;
                         let key = (message.created_at, message_id);
@@ -389,7 +409,7 @@ pub fn Chat(
                                         span { class: "day-line" }
                                     }
                                 }
-                                article { class: "message",
+                                article { class: if mentioned_you { "message mentioned" } else { "message" },
                                     crate::voice::Avatar {
                                         user_id: message.user_id,
                                         name: author.clone(),
@@ -399,6 +419,9 @@ pub fn Chat(
                                     div { class: "message-body",
                                         div { class: "message-head",
                                             strong { "{author}" }
+                                            if mentioned_you {
+                                                span { class: "mention-marker", "Mentioned you" }
+                                            }
                                             span { class: "message-meta",
                                                 time { "{sent.label(today())}" }
                                                 if !text.trim().is_empty() {
@@ -578,6 +601,9 @@ pub fn Chat(
                                 Svg { icon: Icon::Close, size: 14 }
                             }
                         }
+                    }
+                    if !direct_message && !sending() {
+                        MentionSuggestions { draft, members }
                     }
                     div { class: "composer-editor",
                         if !cfg!(feature = "native") {
@@ -966,11 +992,35 @@ fn insert_message(history: &mut BTreeMap<(i64, i64), Message>, message: Message)
     }
 }
 
-fn message_html(text: &str) -> String {
-    format!(
-        "<p>{}</p>",
-        html_escape::encode_text(text).replace('\n', "<br>")
-    )
+#[component]
+fn MentionSuggestions(
+    mut draft: Signal<String>,
+    members: ReadSignal<BTreeMap<i64, PublicUser>>,
+) -> Element {
+    let suggestions = mentions::suggestions(&draft.read(), &members.read());
+    rsx! {
+        if !suggestions.is_empty() {
+            div { class: "mention-suggestions", role: "group", aria_label: "Mention a member",
+                for name in suggestions {
+                    button {
+                        key: "{name}", class: "quiet", r#type: "button",
+                        onclick: {
+                            let name = name.clone();
+                            move |_| {
+                                let mut text = draft.write();
+                                if let Some((offset, _)) = mentions::trailing_query(&text) {
+                                    text.truncate(offset + 1);
+                                    text.push_str(&name);
+                                    text.push(' ');
+                                }
+                            }
+                        },
+                        "@{name}"
+                    }
+                }
+            }
+        }
+    }
 }
 
 // Render server HTML as escaped Dioxus text during the first compatibility slice.
