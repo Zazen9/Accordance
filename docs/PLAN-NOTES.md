@@ -1330,3 +1330,17 @@ the release builds already link. Not covered:
   passed. `node tools/web-voice-check/check-worklets.mjs <generated rnnoise_worklet.wasm>`
   passed the transient, denoise and dynamics checks. Live speech quality,
   packaged Windows and supported-browser microphone checks remain open.
+
+## Settings navigation pointer crash
+
+- The operator saw another crash while moving between Settings sections.
+  `coredumpctl --no-pager --since '30 minutes ago' list` found no entry,
+  and the current user's journal had no matching panic or abort.
+- `cargo test --locked -p blitz-dom --lib dropping_a_pressed_control_clears_pointer_state`
+  reproduced an `invalid key` panic by removing a pressed control and
+  releasing it. The DOM mutator now clears hover, pressed, and drag state
+  belonging to removed nodes, in addition to keyboard focus.
+- `cargo test --locked -p blitz-dom --lib` passed all eleven tests with
+  the fix. `cargo check --locked -p app --no-default-features --features native,vaapi`
+  passed. The reported crash has no confirmed stack, and live Settings
+  navigation in the patched app remains unverified.

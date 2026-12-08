@@ -40,6 +40,32 @@ mod tests {
         assert!(doc.set_focus_to(new_input));
         assert_eq!(doc.get_focussed_node_id(), Some(new_input));
     }
+
+    #[test]
+    fn dropping_a_pressed_control_clears_pointer_state() {
+        let mut doc = BaseDocument::new(Default::default());
+        let (html, button) = {
+            let mut dom = doc.mutate();
+            let html = dom.create_element(qual_name!("html", html), vec![]);
+            let button = dom.create_element(qual_name!("button", html), vec![]);
+            dom.append_children(0, &[html]);
+            dom.append_children(html, &[button]);
+            (html, button)
+        };
+        doc.hover_node_id = Some(button);
+        assert!(doc.active_node());
+        doc.set_mousedown_node_id(Some(button));
+        doc.editor_selection_drag = Some(button);
+        doc.editor_scroll_drag = Some((button, 5.0));
+
+        doc.mutate().remove_and_drop_all_children(html);
+
+        assert!(!doc.unactive_node());
+        assert_eq!(doc.get_hover_node_id(), None);
+        assert_eq!(doc.mousedown_node_id, None);
+        assert_eq!(doc.editor_selection_drag, None);
+        assert_eq!(doc.editor_scroll_drag, None);
+    }
 }
 
 macro_rules! tag_and_attr {
@@ -619,9 +645,28 @@ impl<'doc> DocumentMutator<'doc> {
 
     fn process_removed_subtree(&mut self, node_id: usize) {
         self.doc.iter_subtree_mut(node_id, |node_id, doc| {
-            // Focus may still belong to an input on the outgoing page.
+            // Clear input state while the node and its ancestors still exist.
             if doc.focus_node_id == Some(node_id) {
                 doc.clear_focus();
+            }
+            if doc.hover_node_id == Some(node_id) {
+                for id in doc.node_layout_ancestors(node_id) {
+                    doc.snapshot_node_and(id, |node| node.unhover());
+                }
+                doc.hover_node_id = None;
+                doc.shell_provider.set_cursor(Default::default());
+            }
+            if doc.active_node_id == Some(node_id) {
+                doc.unactive_node();
+            }
+            if doc.mousedown_node_id == Some(node_id) {
+                doc.mousedown_node_id = None;
+            }
+            if doc.editor_selection_drag == Some(node_id) {
+                doc.editor_selection_drag = None;
+            }
+            if doc.editor_scroll_drag.is_some_and(|(id, _)| id == node_id) {
+                doc.editor_scroll_drag = None;
             }
             let node = &mut doc.nodes[node_id];
             node.flags.set(NodeFlags::IS_IN_DOCUMENT, false);
