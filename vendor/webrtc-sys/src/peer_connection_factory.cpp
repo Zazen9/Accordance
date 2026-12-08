@@ -343,7 +343,7 @@ std::shared_ptr<AudioTrack> PeerConnectionFactory::create_device_audio_track(
   // Create an audio source that uses the ADM for capture
   webrtc::AudioOptions audio_options;
   audio_options.echo_cancellation = microphone_.echo_cancellation;
-  audio_options.auto_gain_control = true;
+  audio_options.auto_gain_control = microphone_.auto_gain_control;
   audio_options.noise_suppression = microphone_.noise_suppression;
 
   webrtc::scoped_refptr<webrtc::AudioSourceInterface> audio_source =
@@ -434,12 +434,13 @@ std::shared_ptr<PeerConnectionFactory>
 create_peer_connection_factory_with_microphone(
     bool echo_cancellation,
     bool noise_suppression,
+    bool auto_gain_control,
     float gate_power,
     rust::Box<MicrophoneDenoiser> denoiser) {
   auto factory = std::make_shared<PeerConnectionFactory>(
       RtcRuntime::create(), false, false,
       MicrophoneProcessing{
-          echo_cancellation, noise_suppression, true,
+          echo_cancellation, noise_suppression, auto_gain_control, true,
           std::make_shared<rust::Box<MicrophoneDenoiser>>(std::move(denoiser))});
   factory->set_microphone_gate(gate_power);
   return factory;

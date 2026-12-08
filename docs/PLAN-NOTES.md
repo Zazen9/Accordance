@@ -1297,3 +1297,36 @@ the release builds already link. Not covered:
 - `cargo test --locked -p blitz-dom --lib` passed all ten tests after
   the fix. `cargo check --locked -p app --no-default-features --features native,vaapi`
   passed. Live Settings navigation on the affected build remains open.
+
+## Voice call button labels
+
+- The upper call toolbar shows Share beside its icon. Every button in
+  the lower row has an icon and a visible label, including share audio
+  when available.
+- `cargo check --locked -p app --no-default-features --features native,vaapi`
+  and `cargo check --locked -p app --target wasm32-unknown-unknown --no-default-features --features web`
+  passed. Live layout remains unverified.
+- Icon-only call buttons and header controls use in-app tooltips on hover
+  and focus. The microphone and deafen labels track the current action,
+  and hovering the disabled camera explains its state. The same locked
+  Linux native and web checks passed after adding the tooltips. Live
+  hover and browser keyboard focus checks remain open.
+
+## Automatic mic gain and speech-aware gate
+
+- Settings → Audio now controls automatic mic gain separately from noise
+  cancellation, through native WebRTC audio source options and browser
+  capture constraints. Automatic gain defaults on for existing profiles.
+- The opt-in speech-aware gate uses RNNoise's speech probability in
+  48 kHz capture. It opens with a short ramp, holds through brief gaps,
+  and releases gradually. Without noise cancellation, one 10 ms frame
+  of raw audio is kept to match RNNoise's output alignment and let the
+  detector see the current frame before releasing the previous one.
+  The volume-based gate remains independent. Other capture rates use
+  the existing processing fallback. The two new settings apply on rejoin.
+- `cargo test --locked -p voice-engine --lib` passed all ten tests.
+  `cargo check --locked -p app --no-default-features --features native,vaapi`
+  and `cargo check --locked -p app --target wasm32-unknown-unknown --no-default-features --features web`
+  passed. `node tools/web-voice-check/check-worklets.mjs <generated rnnoise_worklet.wasm>`
+  passed the transient, denoise and dynamics checks. Live speech quality,
+  packaged Windows and supported-browser microphone checks remain open.

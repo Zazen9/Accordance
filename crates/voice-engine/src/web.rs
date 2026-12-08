@@ -1302,6 +1302,7 @@ extern "C" {
         stream: &MediaStream,
         threshold: f32,
         denoise: bool,
+        speech_gate: bool,
         compressor: bool,
         expander: bool,
         wasm: &[u8],
@@ -1332,6 +1333,8 @@ pub fn microphone_controls() -> MicrophoneSettings {
     };
     MicrophoneSettings {
         noise_gate: devices.is_some() && supports_noise_gate(),
+        speech_gate: devices.is_some() && supports_noise_gate(),
+        automatic_gain: supports("autoGainControl"),
         echo_cancellation: supports("echoCancellation"),
         voice_isolation: supports_noise_gate()
             || supports("voiceIsolation")
@@ -1351,7 +1354,7 @@ async fn input_track(context: &AudioContext, options: &VoiceOptions) -> Result<A
             for (key, value) in [
                 ("echoCancellation", settings.echo_cancellation),
                 ("noiseSuppression", settings.voice_isolation),
-                ("autoGainControl", true),
+                ("autoGainControl", settings.automatic_gain),
             ] {
                 Reflect::set(&audio, &key.into(), &value.into()).map_err(webrtc)?;
             }
@@ -1416,6 +1419,7 @@ async fn input_track(context: &AudioContext, options: &VoiceOptions) -> Result<A
                     &stream,
                     settings.gate_power(),
                     settings.voice_isolation,
+                    settings.speech_gate,
                     options.microphone_dynamics.compressor,
                     options.microphone_dynamics.expander,
                     RNNOISE,

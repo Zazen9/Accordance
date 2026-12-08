@@ -14,6 +14,7 @@ class AccordanceNoiseGate extends AudioWorkletProcessor {
         this.port.onmessage = () => { this.clipPending = false; };
         this.index = 0;
         this.denoising = false;
+        this.speechGate = processorOptions?.speechGate ?? false;
         this.compressor = processorOptions?.compressor ?? false;
         this.expander = processorOptions?.expander ?? false;
         this.envelope = 0;
@@ -26,7 +27,7 @@ class AccordanceNoiseGate extends AudioWorkletProcessor {
                 this.rnnoise = new WebAssembly.Instance(module).exports;
                 const address = this.rnnoise.frame_buffer();
                 // Prime FFT state before the first real-time callback.
-                this.rnnoise.denoise();
+                this.rnnoise.denoise(1, 0);
                 this.frames = new Float32Array(this.rnnoise.memory.buffer, address, 960);
             } catch {
                 this.rnnoise = null;
@@ -56,13 +57,14 @@ class AccordanceNoiseGate extends AudioWorkletProcessor {
             }
         }
 
-        if (this.rnnoise && parameters.denoise[0] > 0) {
+        const suppressNoise = parameters.denoise[0] > 0;
+        if (this.rnnoise && (suppressNoise || this.speechGate)) {
             this.denoising = true;
             for (let i = 0; i < input.length; i++) {
                 this.frames[this.index] = input[i] * 32768;
                 output[i] = this.frames[480 + this.index] / 32768;
                 if (++this.index === 480) {
-                    this.rnnoise.denoise();
+                    this.rnnoise.denoise(suppressNoise ? 1 : 0, this.speechGate ? 1 : 0);
                     this.index = 0;
                 }
             }
@@ -135,7 +137,7 @@ export function supportsNoiseGate() {
 
 let compiledDenoiser;
 
-export async function gateMicrophone(context, stream, threshold, denoise, compressor, expander, wasm) {
+export async function gateMicrophone(context, stream, threshold, denoise, speechGate, compressor, expander, wasm) {
     let rnnoise;
     if (context.sampleRate === 48000) {
         compiledDenoiser ??= WebAssembly.compile(wasm).catch(() => undefined);
@@ -151,7 +153,7 @@ export async function gateMicrophone(context, stream, threshold, denoise, compre
     const source = context.createMediaStreamSource(stream);
     const createGate = (module) => new AudioWorkletNode(context, "accordance-noise-gate", {
         parameterData: { threshold, denoise },
-        processorOptions: { rnnoise: module, compressor, expander },
+        processorOptions: { rnnoise: module, speechGate, compressor, expander },
         channelCount: 1,
         channelCountMode: "explicit",
         outputChannelCount: [1],

@@ -99,6 +99,7 @@ pub mod ffi {
         fn create_peer_connection_factory_with_microphone(
             echo_cancellation: bool,
             noise_suppression: bool,
+            auto_gain_control: bool,
             gate_power: f32,
             denoiser: Box<MicrophoneDenoiser>,
         ) -> SharedPtr<PeerConnectionFactory>;

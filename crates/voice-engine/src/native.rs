@@ -64,48 +64,36 @@ const MIN_VIDEO_BITRATE_BPS: u64 = 300_000;
 /// how often the level of what is sent is read
 const MIC_LEVEL_INTERVAL: Duration = Duration::from_millis(100);
 
-/// a factory per joined channel: it owns WebRTC's threads and the audio device module.
-///
-/// Not one per process: in libwebrtc 0.4.2 the platform audio device module of a factory
-/// stops working after a session in it ends (its device list reads -1 and recording can
-/// never be initialised again), so a second join in the same factory sends no microphone
-/// audio (`examples/mic_sequence.rs`). A fresh factory per join gets a fresh module
-/// RNNoise for the microphone, run by WebRTC's capture thread on each 10 ms block (480
-/// samples at 48 kHz, which is RNNoise's frame) of up to two channels. Its states and
-/// buffer are made here, so the audio thread never allocates
-fn denoiser() -> impl FnMut(usize, &mut [f32]) + Send + 'static {
+#[path = "../../rnnoise-worklet/src/speech_gate.rs"]
+mod speech_gate;
+
+/// Process 10 ms capture blocks. Per-channel state and buffers are created
+/// before handing the callback to WebRTC.
+fn capture_processor(
+    settings: crate::MicrophoneDynamics,
+    speech_gate: bool,
+) -> impl FnMut(usize, u32, bool, &mut [f32]) + Send + 'static {
     use nnnoiseless::DenoiseState;
 
     let mut states = [DenoiseState::new(), DenoiseState::new()];
+    let mut gates = std::array::from_fn::<_, 2, _>(|_| speech_gate::SpeechGate::default());
     let mut input = [0.0f32; DenoiseState::FRAME_SIZE];
-
-    move |channel, samples| {
-        if samples.len() != DenoiseState::FRAME_SIZE {
-            return;
-        }
-        let Some(state) = states.get_mut(channel) else {
-            return;
-        };
-        input.copy_from_slice(samples);
-        state.process_frame(samples, &input);
-    }
-}
-
-fn capture_processor(
-    settings: crate::MicrophoneDynamics,
-) -> impl FnMut(usize, u32, bool, &mut [f32]) + Send + 'static {
-    let mut denoise = denoiser();
     let mut dynamics = [
         crate::capture_dynamics::Processor::new(settings),
         crate::capture_dynamics::Processor::new(settings),
     ];
     move |channel, rate, use_denoise, samples| {
-        if use_denoise {
-            denoise(channel, samples);
+        let Some(dynamics) = dynamics.get_mut(channel) else {
+            return;
+        };
+        if (use_denoise || speech_gate) && rate == 48_000 && samples.len() == input.len() {
+            input.copy_from_slice(samples);
+            let probability = states[channel].process_frame(samples, &input);
+            if speech_gate {
+                gates[channel].process(&input, samples, probability, use_denoise);
+            }
         }
-        if let Some(dynamics) = dynamics.get_mut(channel) {
-            dynamics.process(rate, samples);
-        }
+        dynamics.process(rate, samples);
     }
 }
 
@@ -529,8 +517,9 @@ impl Voice {
             AudioInput::Microphone => PeerConnectionFactory::with_microphone(
                 microphone.echo_cancellation,
                 microphone.voice_isolation,
+                microphone.automatic_gain,
                 microphone.gate_power(),
-                capture_processor(options.microphone_dynamics),
+                capture_processor(options.microphone_dynamics, microphone.speech_gate),
             ),
             AudioInput::Tone { .. } => PeerConnectionFactory::default(),
         });
@@ -2421,11 +2410,11 @@ async fn measure_mic(inner: Arc<Inner>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{denoiser, direct_level};
+    use super::{capture_processor, direct_level};
 
     #[test]
     fn the_denoiser_removes_steady_noise_and_ignores_odd_blocks() {
-        let mut denoise = denoiser();
+        let mut denoise = capture_processor(crate::MicrophoneDynamics::default(), false);
         // rumble like a fan or traffic, about -22 dBFS: white noise from a fixed linear
         // congruential generator, low-passed. RNNoise keeps over half of plain white
         // noise, whose energy reaches past its 20 kHz top band (PLAN-NOTES)
@@ -2443,7 +2432,7 @@ mod tests {
         for block in 0..200 {
             let mut samples: Vec<f32> = (0..480).map(|_| noise()).collect();
             let sent = energy(&samples);
-            denoise(0, &mut samples);
+            denoise(0, 48_000, true, &mut samples);
             // after a second, once RNNoise has learned the noise
             if block >= 100 {
                 before += sent;
@@ -2458,10 +2447,10 @@ mod tests {
 
         // a block of the wrong size, or a third channel, passes through untouched
         let mut short = vec![1_000.0; 160];
-        denoise(0, &mut short);
+        denoise(0, 48_000, true, &mut short);
         assert!(short.iter().all(|&sample| sample == 1_000.0));
         let mut third = vec![1_000.0; 480];
-        denoise(2, &mut third);
+        denoise(2, 48_000, true, &mut third);
         assert!(third.iter().all(|&sample| sample == 1_000.0));
     }
 

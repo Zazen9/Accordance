@@ -500,9 +500,9 @@ fn AudioPage(
         section { class: "appearance-settings", aria_label: "Audio",
             h2 { "Audio" }
             if cfg!(target_arch = "wasm32") {
-                p { class: "secondary", "Saved in this browser. Browser echo cancellation and microphone dynamics apply the next time you join voice." }
+                p { class: "secondary", "Saved in this browser. Automatic gain, speech-aware gating, and microphone dynamics apply the next time you join voice." }
             } else {
-                p { class: "secondary", "Saved on this device. Echo cancellation and microphone dynamics apply the next time you join voice." }
+                p { class: "secondary", "Saved on this device. Automatic gain, speech-aware gating, and microphone dynamics apply the next time you join voice." }
             }
             div { class: "settings-card",
                 h3 { class: "card-title", "Devices" }
@@ -560,13 +560,35 @@ fn AudioPage(
                     div { class: "card-body", MicClipWarning {} }
                 }
                 Switch {
+                    label: "Speech-aware gate",
+                    help: "Opens when RNNoise detects speech and holds through brief pauses. Works with or without noise cancellation. Applies on the next join.",
+                    checked: microphone.speech_gate,
+                    supported: supported.speech_gate,
+                    on_change: move |checked| {
+                        let mut current = preferences.write();
+                        current.microphone.speech_gate = checked;
+                        current.save();
+                    },
+                }
+                Switch {
                     label: "Acoustic echo cancellation",
-                    help: "Reduces sound from your speakers that feeds back into your microphone.",
+                    help: "Reduces sound from your speakers that feeds back into your microphone. Applies on the next join.",
                     checked: microphone.echo_cancellation,
                     supported: supported.echo_cancellation,
                     on_change: move |checked| {
                         let mut current = preferences.write();
                         current.microphone.echo_cancellation = checked;
+                        current.save();
+                    },
+                }
+                Switch {
+                    label: "Automatic mic gain",
+                    help: "Adjusts microphone gain as you speak. Turn it off to use the input level set on your device. Applies on the next join.",
+                    checked: microphone.automatic_gain,
+                    supported: supported.automatic_gain,
+                    on_change: move |checked| {
+                        let mut current = preferences.write();
+                        current.microphone.automatic_gain = checked;
                         current.save();
                     },
                 }

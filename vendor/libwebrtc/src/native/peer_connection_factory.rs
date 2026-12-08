@@ -107,6 +107,7 @@ impl PeerConnectionFactory {
     pub fn with_microphone(
         echo_cancellation: bool,
         noise_suppression: bool,
+        auto_gain_control: bool,
         gate_power: f32,
         denoiser: impl FnMut(usize, u32, bool, &mut [f32]) + Send + 'static,
     ) -> Self {
@@ -114,6 +115,7 @@ impl PeerConnectionFactory {
         let sys_handle = sys_pcf::ffi::create_peer_connection_factory_with_microphone(
             echo_cancellation,
             noise_suppression,
+            auto_gain_control,
             gate_power,
             Box::new(sys_pcf::MicrophoneDenoiser::new(denoiser)),
         );

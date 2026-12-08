@@ -45,6 +45,16 @@ mic.process([[input]], [[output]], { threshold: [1], denoise: [0] });
 assert(output.every((value) => value === 0));
 
 const Microphone = processors['accordance-noise-gate'];
+const speechGate = new Microphone({ processorOptions: { rnnoise: wasm, speechGate: true } });
+assert(speechGate.rnnoise);
+const speechGateOnly = { threshold: [0], denoise: [0] };
+for (let block = 0; block < 40; block++) {
+  input.fill(0);
+  if (block === 12) input[0] = 0.8;
+  speechGate.process([[input]], [[output]], speechGateOnly);
+  assert(output.every((value) => value === 0), 'a lone impulse opened the speech gate');
+}
+
 function level(compressor, expander, amplitude) {
   const worklet = new Microphone({ processorOptions: { compressor, expander } });
   input.fill(amplitude);

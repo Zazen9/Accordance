@@ -39,6 +39,7 @@ std::shared_ptr<PeerConnectionFactory>
 create_peer_connection_factory_with_microphone(
     bool echo_cancellation,
     bool noise_suppression,
+    bool auto_gain_control,
     float gate_power,
     rust::Box<MicrophoneDenoiser> denoiser);
 }  // namespace livekit_ffi
@@ -55,6 +56,7 @@ webrtc::PeerConnectionInterface::RTCConfiguration to_native_rtc_configuration(
 struct MicrophoneProcessing {
   bool echo_cancellation = true;
   bool noise_suppression = true;
+  bool auto_gain_control = true;
   bool meter = false;
   // Accordance: a Rust denoiser run on the capture thread before the gate;
   // shared only to hand it from the factory to its capture processor
