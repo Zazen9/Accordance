@@ -1278,3 +1278,22 @@ the release builds already link. Not covered:
   4.95:1, sampling the gradient stops and intermediate sRGB colors.
   A headless Chromium fixture rendered all three using the app stylesheet.
   Live switching in packaged clients remains unverified.
+- The website viewer uses matching swatches and gradient tokens for all
+  three. `python3 tools/website/package.py /tmp/accordance-website-themes.yePpt9/accordance-website.zip`
+  validated 13 guides and packaged 26 files. A headless Chromium check
+  against the extracted site selected each theme, compared the computed
+  swatch and workspace tokens to the app, and switched back to Sapphire
+  at desktop and mobile widths.
+
+## Settings navigation focus crash
+
+- No matching entry appeared in `coredumpctl --no-pager --since '15 minutes ago' list`
+  or the current user's journal after the report. The reported crash has
+  no confirmed stack trace.
+- `cargo test --locked -p blitz-dom --lib switching_pages_releases_focus_from_a_removed_input`
+  reproduced an `invalid key` panic in the renderer by focusing a field,
+  removing its page and focusing another field. The DOM mutator now
+  clears focus before removing its owning subtree.
+- `cargo test --locked -p blitz-dom --lib` passed all ten tests after
+  the fix. `cargo check --locked -p app --no-default-features --features native,vaapi`
+  passed. Live Settings navigation on the affected build remains open.

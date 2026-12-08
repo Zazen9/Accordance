@@ -154,6 +154,10 @@ then Firefox. Repeat the smoke test on ARM64 when hardware is available.
 
 ## Linux AppImage
 
+- [ ] Focus a text field in Settings, switch sections several times, and
+  focus or tab to a field on the new page. Repeat with Escape and during a
+  call. Verify the client stays open and keyboard input reaches the new field.
+
 - [ ] A real microphone: device choice, noise gate checked by a second
   listener, settings kept after relaunch. Echo cancellation and voice
   isolation apply on the next join.
