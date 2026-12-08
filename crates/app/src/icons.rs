@@ -13,6 +13,9 @@ pub enum Icon {
     PhoneOff,
     Camera,
     Monitor,
+    StackedShares,
+    Activity,
+    Music,
     Sliders,
     Speaker,
     SpeakerOff,
@@ -88,6 +91,19 @@ impl Icon {
             }
             Icon::Camera => &["M3 7h12v10H3z", "M15 10.5l6-3.5v10l-6-3.5"],
             Icon::Monitor => &["M3 4h18v12H3z", "M8 20h8", "M12 16v4"],
+            Icon::StackedShares => &[
+                "M9 3h12v7H9z",
+                "M9 14h12v7H9z",
+                "M3 6h2",
+                "M3 12h2",
+                "M3 18h2",
+            ],
+            Icon::Activity => &["M3 12h4l3-7 4 14 3-7h4"],
+            Icon::Music => &[
+                "M9 17V5l11-2v12",
+                "M9 17a3 2 0 1 1-6 0 3 2 0 0 1 6 0z",
+                "M20 15a3 2 0 1 1-6 0 3 2 0 0 1 6 0z",
+            ],
             Icon::Sliders => &[
                 "M4 7h10",
                 "M18 7h2",

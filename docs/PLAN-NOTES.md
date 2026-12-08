@@ -1114,8 +1114,186 @@ the release builds already link. Not covered:
 
 ## Call invite ringtone
 
-- The invite now plays a 750 ms rising three-note bell with a quieter echo.
-  The four-second ring cadence is unchanged.
+- The invite plays a 3.10 s synth-pop hook in C major with an octave bass
+  pattern, offbeat chord stabs and a short delay. It repeats every four
+  seconds.
 - `cargo test --locked -p app --bin accordance --no-default-features --features native call_cues`
-  passed all four cue tests. The locked web WASM check passed. Live
-  playback remains unverified.
+  passed all four cue tests.
+  `cargo check --locked -p app --target wasm32-unknown-unknown --no-default-features --features web`
+  passed. The exported 48 kHz PCM preview peaked at 0.160 full scale.
+  Live incoming-call playback remains unverified.
+
+## Call control rows
+
+- Mute, deafen, camera, screen share and devices use a single icon bar
+  above the other call actions. Camera is disabled pending implementation.
+- `cargo fmt --all -- --check`, `git diff --check`,
+  `cargo check --locked -p app --no-default-features --features native,vaapi`
+  and `cargo check --locked -p app --target wasm32-unknown-unknown --no-default-features --features web`
+  passed. Live layout and interaction checks remain pending.
+
+## v0.2.0 operator status
+
+- The operator reports v0.2.0 running successfully in Docker and the
+  Windows microphone dropout resolved. Call audio quality still needs a
+  listener check.
+- A restore rehearsal on the current deployment and packaged video
+  streaming acceptance remain open.
+
+## Single desktop instance and Windows updates
+
+- Desktop startup holds an OS file lock in the per-user Accordance config
+  directory. A duplicate launch exits before creating a window or signing
+  in. The Linux AppImage replacement has a bounded wait for the old copy.
+- Both Update now entry points use a root-scoped task, and download status
+  prevents another install from starting while that task is active.
+  Windows passes the current process ID to the installer. Installers also
+  check that the executable can be opened for writing, including when an
+  earlier version omits the process ID. Relaunch runs after install success.
+- The installer continues to run as the current user. Its process ID is
+  used only to wait for exit, and the app still verifies the downloaded
+  payload before executing it. Release signing remains open.
+- `cargo fmt --all -- --check`, `git diff --check`,
+  `cargo check --locked -p app --no-default-features --features native,vaapi`,
+  and `cargo check --locked -p app --target wasm32-unknown-unknown --no-default-features --features web`
+  passed. A standalone harness exercised duplicate rejection, the Linux
+  relaunch wait and lock release, and compiled the lock module for Windows.
+  `makensis -WX` compiled the installer with placeholder app and FFmpeg
+  payloads. The full Windows cross-check stopped in native C dependencies
+  on Linux. The Windows CI smoke test and live updates from both UI entry
+  points remain unrun.
+
+## Rapid voice leave and rejoin
+
+- The app used to clear the current channel before the leave request
+  completed, allowing another join to begin on the same signaling session.
+  The server dispatches both requests concurrently, and leave clears the
+  session membership after room cleanup. The client now keeps the voice
+  controls busy until leave completes and the old engine is dropped.
+- `cargo fmt --all -- --check`, `git diff --check`,
+  `cargo check --locked -p app --no-default-features --features native,vaapi`,
+  and `cargo check --locked -p app --target wasm32-unknown-unknown --no-default-features --features web`
+  passed. The live two-account desktop and browser regression remains open.
+
+## Voice receive recovery and update confirmation
+
+- Native and web voice setup wait for subscription acknowledgments before
+  fetching the producer snapshot. A remote leave drops the old consumers,
+  then checks for current streams from that member. Producer-close events
+  remove only a consumer for the stated producer ID. This uses the
+  existing signaling payloads.
+- The banner, About and retry buttons share the in-call confirmation.
+- Locked Linux native and web app checks passed. The native updater unit
+  tests passed (three local tests, one network test ignored). The
+  repeated-rejoin media test compiled with
+  `cargo test --locked -p voice-engine --test live --no-run`. The local
+  dev server was unavailable, so the media test and a live installer
+  confirmation check remain open.
+- `coredumpctl --no-pager list 'COMM=accordance'` found no local Accordance
+  dump. The newly reported crashes mostly happened on another device, and
+  crash evidence from that device is pending.
+
+## Rapid screen-share restart
+
+- If a replacement stream was announced before the old producer closed,
+  the viewer could skip the replacement while it still held the old
+  consumer. Native and web now check for a current stream of the same
+  kind after removing the old consumer. A close for an unrelated producer
+  ID leaves the current consumer alone.
+- Locked Linux native and web app checks passed. The live regression now
+  restarts a share at a different resolution before waiting for the viewer
+  to process the close. It compiled with
+  `cargo test --locked -p voice-engine --test live --no-run`;
+  live playback remains unverified.
+- `cargo test --locked -p server upgrade_takes_a_fresh_snapshot_and_restores_it`
+  passed. The Docker socket denied access, so an isolated restore of both
+  Docker volumes was not rehearsed here.
+
+## User mentions and browser notifications
+
+- Channel composers suggest up to six uniquely named members after `@`.
+  Messages use the existing escaped mention span and member ID. Duplicate
+  display names stay plain text. Editing preserves recognized mention IDs
+  already in the message. The recipient sees a highlight in chat history.
+- Linux and Windows use the tray for unfocused mention and DM alerts.
+  Browsers can opt in through Settings → Notifications on a secure
+  origin that supports the Notification API. Browser alerts require an
+  open Accordance tab. Both paths honor per-chat mutes and the cooldown.
+- The server continues to authorize access before delivering a message
+  event. The client only alerts for its own member ID on an incoming
+  channel message. Mention tags carry escaped text and alerts include
+  no sender, channel, or message content.
+- `cargo check --locked -p app --no-default-features --features native,vaapi`
+  and `cargo check --locked -p app --target wasm32-unknown-unknown --no-default-features --features web`
+  passed. The client's `mentions::tests` passed, and
+  `cargo test --locked -p server preserves_client_user_mention_through_message_sanitizer`
+  verified that a valid user mention survives sanitization without
+  activating escaped markup. Live desktop and browser delivery and the
+  Windows build remain open.
+
+## DeepFilterNet selector feasibility
+
+- Accordance runs RNNoise on native WebRTC capture and the web AudioWorklet.
+  A model selector needs a second real-time processor. Keep RNNoise as the
+  default and fallback. Applying a selection at the next join would allow
+  model initialization before the call rather than on the capture thread.
+- The official DeepFilterNet v0.5.6 Linux x64 release processed its public
+  `noisy_snr0.wav` sample (10.60 s, mono 48 kHz PCM) in 2.49 s wall time
+  including setup and file I/O on this Intel i7-10850H Linux host. Command:
+  `time deep-filter -o native noisy.wav`. This is file processing evidence.
+- In Node, a temporary harness fed the same clip into the Accordance RNNoise
+  worklet and the `@lofcz/deepfilternet-web@0.1.0` worklet using 128-sample
+  callbacks at 48 kHz. The callback budget at that rate is 2.67 ms.
+  See `/tmp/accordance-deepfilter.9YX9Uy/worklet-probe.mjs`.
+  `node worklet-probe.mjs rnnoise <rnnoise_worklet.wasm>` measured
+  0.35 ms p99, 1 of 3,973 callbacks over budget, and 69 MiB peak process RSS.
+  `node worklet-probe.mjs deepfilternet` measured 2.56 ms p99,
+  25 of 3,973 callbacks over budget, and 196 MiB peak process RSS.
+  The Wasm binaries were 0.45 MiB and 32.6 MiB respectively. These timings
+  do not measure actual underruns, added latency, or speech quality.
+- A direct swap into the browser render callback needs more headroom.
+  Evaluate bounded worker or lighter model execution and a matched
+  speech-plus-transient comparison before introducing the selector.
+  Packaged desktop, browser and live microphone testing remain open.
+
+## Member join and leave chimes
+
+- Other members joining or leaving the current call use the same rising
+  and falling intervals as the local cues, shifted up two semitones and
+  played at 70% gain. The existing deafen check and cue queue apply.
+- `cargo test --locked -p app --bin accordance --no-default-features --features native cues`
+  passed five tests, including direct leave, channel moves and pitch checks.
+  `cargo check --locked -p app --target wasm32-unknown-unknown --no-default-features --features web`
+  passed. Live two-account playback remains unverified.
+
+## Blue and pink gradient themes
+
+- Settings → Appearance includes Blue Hour, Neon Arcade and Cotton Candy.
+  They use the existing theme previews and saved preferences. The native
+  screen-share accent matches each stylesheet palette.
+- `cargo test --locked -p app --bin accordance --no-default-features --features native prefs::tests`
+  passed all four preference tests.
+  `cargo check --locked -p app --target wasm32-unknown-unknown --no-default-features --features web`
+  passed. The lowest checked text contrast on the three palettes was
+  4.95:1, sampling the gradient stops and intermediate sRGB colors.
+  A headless Chromium fixture rendered all three using the app stylesheet.
+  Live switching in packaged clients remains unverified.
+- The website viewer uses matching swatches and gradient tokens for all
+  three. `python3 tools/website/package.py /tmp/accordance-website-themes.yePpt9/accordance-website.zip`
+  validated 13 guides and packaged 26 files. A headless Chromium check
+  against the extracted site selected each theme, compared the computed
+  swatch and workspace tokens to the app, and switched back to Sapphire
+  at desktop and mobile widths.
+
+## Settings navigation focus crash
+
+- No matching entry appeared in `coredumpctl --no-pager --since '15 minutes ago' list`
+  or the current user's journal after the report. The reported crash has
+  no confirmed stack trace.
+- `cargo test --locked -p blitz-dom --lib switching_pages_releases_focus_from_a_removed_input`
+  reproduced an `invalid key` panic in the renderer by focusing a field,
+  removing its page and focusing another field. The DOM mutator now
+  clears focus before removing its owning subtree.
+- `cargo test --locked -p blitz-dom --lib` passed all ten tests after
+  the fix. `cargo check --locked -p app --no-default-features --features native,vaapi`
+  passed. Live Settings navigation on the affected build remains open.

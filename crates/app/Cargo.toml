@@ -68,7 +68,7 @@ gloo-timers.workspace = true
 js-sys.workspace = true
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
-web-sys = { workspace = true, features = ["AudioBuffer", "AudioBufferSourceNode", "AudioContext", "AudioDestinationNode", "AudioNode", "ClipboardEvent", "DataTransfer", "Document", "EventTarget", "File", "FileList", "HtmlAnchorElement", "HtmlVideoElement", "KeyboardEvent", "Location", "Storage", "Url", "Window"] }
+web-sys = { workspace = true, features = ["AudioBuffer", "AudioBufferSourceNode", "AudioContext", "AudioDestinationNode", "AudioNode", "ClipboardEvent", "DataTransfer", "Document", "EventTarget", "File", "FileList", "HtmlAnchorElement", "HtmlVideoElement", "KeyboardEvent", "Location", "Notification", "NotificationOptions", "NotificationPermission", "Storage", "Url", "Window"] }
 
 [features]
 # `dx serve --platform web|desktop` picks one; plain cargo builds the desktop app

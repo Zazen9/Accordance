@@ -28,12 +28,18 @@ mod local_time;
 mod login;
 mod member_activity;
 mod member_idle;
+mod mentions;
 mod notifications;
 mod prefs;
 mod saved_sign_in;
 mod server;
 mod server_picker;
 mod settings;
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(feature = "desktop", feature = "native")
+))]
+mod single_instance;
 mod soundboard_settings;
 #[cfg(all(feature = "native", any(target_os = "linux", windows)))]
 mod tray;
@@ -140,6 +146,19 @@ pub fn now_millis() -> i64 {
 }
 
 fn main() {
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        any(feature = "desktop", feature = "native")
+    ))]
+    let _instance = match single_instance::acquire() {
+        Ok(Some(lock)) => lock,
+        Ok(None) => return,
+        Err(error) => {
+            eprintln!("could not lock the Accordance desktop instance: {error}");
+            return;
+        }
+    };
+
     #[cfg(all(
         feature = "desktop",
         not(feature = "native"),

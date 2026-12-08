@@ -236,6 +236,7 @@ fn rms(samples: &[f32]) -> f32 {
 
 struct Consumer {
     local_id: String,
+    producer_id: String,
     audio: Option<ReceivedAudio>,
 }
 
@@ -653,6 +654,7 @@ impl Voice {
         // event, so the React client also drops everyone a leave event names; not channel
         // scoped, hence the channel check
         let leaves = session.on_user_leave_voice()?;
+        crate::wait_for_voice_events(&new_producers, &closed_producers, &leaves).await?;
 
         let existing = session.get_producers().await?;
 
@@ -713,21 +715,25 @@ impl Voice {
                     Event::Closed(Some(event))
                         if event.channel_id == channel_id && wanted(event.kind) =>
                     {
-                        if let Err(error) =
-                            stop_consuming(&inner, event.remote_id, event.kind).await
+                        if let Err(error) = refresh_remote_streams(
+                            &inner,
+                            event.remote_id,
+                            Some(event.kind),
+                            Some(&event.producer_id),
+                            &wanted,
+                        )
+                        .await
                         {
-                            tracing::warn!(%error, remote_id = event.remote_id, "could not stop consuming");
+                            tracing::warn!(%error, remote_id = event.remote_id, "could not refresh streams after producer close");
                         }
                     }
-                    Event::Left(Some(event)) if event.channel_id == channel_id => {
-                        for kind in [
-                            StreamKind::Audio,
-                            StreamKind::Screen,
-                            StreamKind::ScreenAudio,
-                        ] {
-                            if let Err(error) = stop_consuming(&inner, event.user_id, kind).await {
-                                tracing::warn!(%error, remote_id = event.user_id, "could not stop consuming");
-                            }
+                    Event::Left(Some(event))
+                        if event.channel_id == channel_id && Some(event.user_id) != own_user_id =>
+                    {
+                        if let Err(error) =
+                            refresh_remote_streams(&inner, event.user_id, None, None, &wanted).await
+                        {
+                            tracing::warn!(%error, remote_id = event.user_id, "could not refresh streams after leave");
                         }
                     }
                     _ => {}
@@ -1980,9 +1986,14 @@ async fn consume(inner: &Rc<Inner>, remote_id: i64, kind: StreamKind) -> Result<
         inner.screens.borrow_mut().insert(remote_id, stream);
         None
     };
-    receiving
-        .consumers
-        .insert((remote_id, kind), Consumer { local_id, audio });
+    receiving.consumers.insert(
+        (remote_id, kind),
+        Consumer {
+            local_id,
+            producer_id: consumed.producer_id,
+            audio,
+        },
+    );
 
     Ok(())
 }
@@ -2078,12 +2089,27 @@ fn start_audio(element: &HtmlAudioElement) {
     }
 }
 
-async fn stop_consuming(inner: &Rc<Inner>, remote_id: i64, kind: StreamKind) -> Result<()> {
+async fn stop_consuming(
+    inner: &Rc<Inner>,
+    remote_id: i64,
+    kind: StreamKind,
+    producer_id: Option<&str>,
+) -> Result<bool> {
     let mut receiving = inner.receiving.lock().await;
+    if let Some(id) = producer_id
+        && receiving
+            .consumers
+            .get(&(remote_id, kind))
+            .is_some_and(|consumer| consumer.producer_id != id)
+    {
+        return Ok(false);
+    }
     let Some(consumer) = receiving.consumers.remove(&(remote_id, kind)) else {
-        return Ok(());
+        return Ok(false);
     };
-    let Consumer { local_id, audio } = consumer;
+    let Consumer {
+        local_id, audio, ..
+    } = consumer;
     drop(audio);
     if kind == StreamKind::Audio {
         inner.levels.borrow_mut().remove(&remote_id);
@@ -2099,6 +2125,36 @@ async fn stop_consuming(inner: &Rc<Inner>, remote_id: i64, kind: StreamKind) -> 
 
     set_local(&receiving.pc, &answer).await?;
 
+    Ok(true)
+}
+
+async fn refresh_remote_streams(
+    inner: &Rc<Inner>,
+    remote_id: i64,
+    kind: Option<StreamKind>,
+    producer_id: Option<&str>,
+    wanted: &impl Fn(StreamKind) -> bool,
+) -> Result<()> {
+    let mut stopped = false;
+    for stream in [
+        StreamKind::Audio,
+        StreamKind::Screen,
+        StreamKind::ScreenAudio,
+    ] {
+        if kind.is_none_or(|kind| stream == kind) {
+            stopped |= stop_consuming(inner, remote_id, stream, producer_id).await?;
+        }
+    }
+    if !stopped && producer_id.is_some() {
+        return Ok(());
+    }
+    // A replacement producer event may have arrived before the close or leave.
+    let producers = inner.session.get_producers().await?;
+    for stream in crate::streams_for(&producers, remote_id) {
+        if kind.is_none_or(|kind| stream == kind) && wanted(stream) {
+            consume(inner, remote_id, stream).await?;
+        }
+    }
     Ok(())
 }
 

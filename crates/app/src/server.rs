@@ -6,7 +6,7 @@ use crate::{
     Connection,
     call_cues::{Cue, Player as CallCuePlayer},
     icons::{Icon, Svg},
-    notifications::{self, ChatIndicator, Conversation, MuteChat},
+    notifications::{self, AlertKind, ChatIndicator, Conversation, MuteChat},
     prefs::ScreenShareSettings,
     sleep,
 };
@@ -207,7 +207,7 @@ fn apply_presence_event(
                     && users.remove(&event.user_id).is_some()
                     && Some(*channel) == local_channel
                 {
-                    cue = Some(Cue::Leave);
+                    cue = Some(Cue::MemberLeave);
                 }
             }
             let previous = presence
@@ -215,7 +215,7 @@ fn apply_presence_event(
                 .or_default()
                 .insert(event.user_id, event.state);
             if joining && previous.is_none() && Some(event.channel_id) == local_channel {
-                cue = Some(Cue::Join);
+                cue = Some(Cue::MemberJoin);
             }
             if event.user_id == own_id { None } else { cue }
         }
@@ -225,7 +225,7 @@ fn apply_presence_event(
                 .and_then(|users| users.remove(&event.user_id))
                 .is_some();
             (removed && Some(event.channel_id) == local_channel && event.user_id != own_id)
-                .then_some(Cue::Leave)
+                .then_some(Cue::MemberLeave)
         }
     }
 }
@@ -254,17 +254,26 @@ fn presence_cues_only_for_other_members_entering_or_leaving_the_current_call() {
     assert!(apply_presence_event(&mut presence, state(2, 11, true), channel, 1).is_none());
     assert!(matches!(
         apply_presence_event(&mut presence, state(2, 10, true), channel, 1),
-        Some(Cue::Join)
+        Some(Cue::MemberJoin)
     ));
     assert!(apply_presence_event(&mut presence, state(2, 10, true), channel, 1).is_none());
     assert!(apply_presence_event(&mut presence, state(2, 10, false), channel, 1).is_none());
     assert!(matches!(
         apply_presence_event(&mut presence, state(2, 11, true), channel, 1),
-        Some(Cue::Leave)
+        Some(Cue::MemberLeave)
     ));
     assert!(apply_presence_event(&mut presence, left(2, 10), channel, 1).is_none());
     assert!(apply_presence_event(&mut presence, left(2, 11), channel, 1).is_none());
     assert!(apply_presence_event(&mut presence, left(1, 10), channel, 1).is_none());
+    assert!(matches!(
+        apply_presence_event(&mut presence, state(3, 10, true), channel, 1),
+        Some(Cue::MemberJoin)
+    ));
+    assert!(matches!(
+        apply_presence_event(&mut presence, left(3, 10), channel, 1),
+        Some(Cue::MemberLeave)
+    ));
+    assert!(apply_presence_event(&mut presence, left(3, 10), channel, 1).is_none());
 }
 
 #[component]
@@ -551,7 +560,7 @@ pub fn ServerView(
                     events = futures::stream::select(events, updates.map(|value| (true, value)))
                         .boxed_local();
                 }
-                let mut alerts = notifications::DesktopAlerts::default();
+                let mut alerts = notifications::ChatAlerts::default();
                 // Separate subscriptions can deliver the first DM before its conversation.
                 let mut pending = BTreeMap::<i64, i64>::new();
                 while let Some((is_update, result)) = events.next().await {
@@ -562,7 +571,12 @@ pub fn ServerView(
                         };
                         if let Some(received_at) = pending.remove(&dm.channel_id) {
                             dm.last_message_at = dm.last_message_at.max(received_at);
-                            alerts.direct_message(preferences, &notification_scope, dm.user_id);
+                            alerts.show(
+                                preferences,
+                                &notification_scope,
+                                Conversation::DirectMessage(dm.user_id),
+                                AlertKind::DirectMessage,
+                            );
                         }
                         if let Some(previous) = conversations.peek().get(&dm.channel_id) {
                             dm.last_message_at = dm.last_message_at.max(previous.last_message_at);
@@ -586,6 +600,18 @@ pub fn ServerView(
                         let count = counts.entry(id).or_default();
                         *count = count.saturating_add(1);
                     }
+                    if incoming
+                        && dm_user.is_none()
+                        && channel_is_dm == Some(false)
+                        && crate::mentions::mentions_user(&message.content, own_id)
+                    {
+                        alerts.show(
+                            preferences,
+                            &notification_scope,
+                            Conversation::Channel(id),
+                            AlertKind::Mention,
+                        );
+                    }
                     if !dms_enabled {
                         continue;
                     }
@@ -594,7 +620,12 @@ pub fn ServerView(
                             dm.last_message_at = dm.last_message_at.max(message.created_at);
                         }
                         if incoming {
-                            alerts.direct_message(preferences, &notification_scope, user_id);
+                            alerts.show(
+                                preferences,
+                                &notification_scope,
+                                Conversation::DirectMessage(user_id),
+                                AlertKind::DirectMessage,
+                            );
                         }
                     } else if incoming && channel_is_dm != Some(false) {
                         if pending.len() >= 32 && !pending.contains_key(&id) {
@@ -1418,7 +1449,17 @@ pub fn ServerView(
     let leave_click = {
         let leave = leave.clone();
         move |_| {
-            spawn(leave());
+            if *busy.peek() || voice.peek().is_none() {
+                return;
+            }
+            // A leave is scoped to the server session. Let it finish and drop
+            // the old engine before a new join can reuse that session.
+            busy.set(true);
+            let leave = leave.clone();
+            spawn(async move {
+                leave().await;
+                busy.set(false);
+            });
         }
     };
     let leave_dock = leave_click.clone();
@@ -1431,8 +1472,15 @@ pub fn ServerView(
         Icon::Headphones
     };
     let mute_disabled = sound_muted || (server_muted && mic_muted);
+    let share_action = if share_cleanup_pending() {
+        "Retry stopping share"
+    } else if sharing() {
+        "Stop sharing"
+    } else {
+        "Share screen"
+    };
     let share_title = if SCREEN_SHARE_SUPPORTED {
-        ""
+        share_action
     } else {
         "This desktop build cannot share the screen (build with the vaapi feature on Linux)"
     };
@@ -1812,22 +1860,25 @@ pub fn ServerView(
                                 h1 { "{name}" }
                                 if remote_screen_count > 0 {
                                     button {
-                                        class: if stacked_shares { "quiet active" } else { "quiet" },
+                                        class: if stacked_shares { "quiet icon-button active" } else { "quiet icon-button" },
+                                        title: "Stack shares",
+                                        aria_label: "Stack shares",
                                         aria_pressed: stacked_shares,
                                         onclick: move |_| {
                                             let mut prefs = preferences.write();
                                             prefs.stacked_shares = !prefs.stacked_shares;
                                             prefs.save();
                                         },
-                                        "Stack shares"
+                                        Svg { icon: Icon::StackedShares }
                                     }
                                 }
                                 button {
-                                    class: if voice_chat_open() { "quiet active" } else { "quiet" },
+                                    class: if voice_chat_open() { "quiet icon-button active" } else { "quiet icon-button" },
+                                    title: "Voice chat",
+                                    aria_label: "Toggle voice chat",
                                     aria_pressed: voice_chat_open(),
                                     onclick: move |_| voice_chat_open.toggle(),
                                     Svg { icon: Icon::Chat }
-                                    "Chat"
                                 }
                             }
                             div { class: if voice_chat_open() { "voice-view with-chat" } else { "voice-view" },
@@ -1867,93 +1918,102 @@ pub fn ServerView(
                                             },
                                         }
                                     }
-                                    div { class: "controls", role: "toolbar", aria_label: "Call controls",
-                                        button {
-                                            class: if mic_muted { "control active" } else { "control" },
-                                            aria_pressed: mic_muted,
-                                            disabled: mute_disabled,
-                                            title: if server_muted { "Muted by a moderator" } else { "" },
-                                            onclick: toggle_mute,
-                                            Svg { icon: mic_icon }
-                                            "{mic_label}"
-                                        }
-                                        if mic_clipping() && !mic_muted {
-                                            crate::settings::MicClipWarning {}
-                                        }
-                                        button {
-                                            class: if sound_muted { "control active" } else { "control" },
-                                            aria_pressed: sound_muted,
-                                            onclick: toggle_deafen,
-                                            Svg { icon: sound_icon }
-                                            "{sound_label}"
-                                        }
-                                        button {
-                                            class: "control",
-                                            disabled: true,
-                                            title: "Camera sending is not available yet",
-                                            Svg { icon: Icon::Camera }
-                                            "Camera"
-                                        }
-                                        button {
-                                            class: if sharing() { "control selected" } else { "control" },
-                                            aria_pressed: sharing(),
-                                            disabled: share_busy() || !SCREEN_SHARE_SUPPORTED,
-                                            title: share_title,
-                                            onclick: {
-                                                let mut stop_share = stop_share;
-                                                move |_| {
-                                                    if share_busy() || !SCREEN_SHARE_SUPPORTED {
-                                                        return;
-                                                    }
-
-                                                    if sharing() || share_cleanup_pending() {
-                                                        stop_share();
-                                                    } else {
-                                                        dialog.set(Some(Dialog::Share));
-                                                    }
-                                                }
-                                            },
-                                            Svg { icon: Icon::Monitor }
-                                            if share_cleanup_pending() { "Retry stopping share" }
-                                            else if sharing() { "Stop sharing" }
-                                            else { "Share screen" }
-                                        }
-                                        if sharing() && let Some(muted) = share_audio_muted() {
+                                    div { class: "controls", aria_label: "Call controls", role: "group",
+                                        div { class: "control-row primary-controls", role: "group", aria_label: "Microphone, camera, sharing and devices",
                                             button {
-                                                class: if muted { "control active" } else { "control" },
-                                                aria_pressed: muted,
-                                                title: "The sound others hear from your share",
-                                                onclick: toggle_share_audio,
-                                                Svg { icon: if muted { Icon::SpeakerOff } else { Icon::Speaker } }
-                                                if muted { "Unmute share" } else { "Mute share" }
+                                                class: if mic_muted { "control active" } else { "control" },
+                                                aria_pressed: mic_muted,
+                                                disabled: mute_disabled,
+                                                aria_label: if mic_muted { "Unmute microphone" } else { "Mute microphone" },
+                                                title: if server_muted { "Muted by a moderator" } else if mic_muted { "Unmute microphone" } else { "Mute microphone" },
+                                                onclick: toggle_mute,
+                                                Svg { icon: mic_icon }
+                                            }
+                                            button {
+                                                class: if sound_muted { "control active" } else { "control" },
+                                                aria_pressed: sound_muted,
+                                                aria_label: sound_label,
+                                                title: sound_label,
+                                                onclick: toggle_deafen,
+                                                Svg { icon: sound_icon }
+                                            }
+                                            button {
+                                                class: "control",
+                                                disabled: true,
+                                                aria_label: "Camera",
+                                                title: "Camera sending is not available yet",
+                                                Svg { icon: Icon::Camera }
+                                            }
+                                            button {
+                                                class: if sharing() { "control selected" } else { "control" },
+                                                aria_pressed: sharing(),
+                                                disabled: share_busy() || !SCREEN_SHARE_SUPPORTED,
+                                                title: share_title,
+                                                aria_label: share_action,
+                                                onclick: {
+                                                    let mut stop_share = stop_share;
+                                                    move |_| {
+                                                        if share_busy() || !SCREEN_SHARE_SUPPORTED {
+                                                            return;
+                                                        }
+
+                                                        if sharing() || share_cleanup_pending() {
+                                                            stop_share();
+                                                        } else {
+                                                            dialog.set(Some(Dialog::Share));
+                                                        }
+                                                    }
+                                                },
+                                                Svg { icon: Icon::Monitor }
+                                            }
+                                            button {
+                                                class: "control",
+                                                title: "Voice devices",
+                                                aria_label: "Voice devices",
+                                                onclick: move |_| dialog.set(Some(Dialog::Devices)),
+                                                Svg { icon: Icon::Sliders }
                                             }
                                         }
-                                        button {
-                                            class: "control",
-                                            onclick: move |_| dialog.set(Some(Dialog::Devices)),
-                                            Svg { icon: Icon::Sliders }
-                                            "Devices"
-                                        }
-                                        button {
-                                            class: "control",
-                                            onclick: move |_| dialog.set(Some(Dialog::ShareDiagnostics)),
-                                            "Share diagnostics"
-                                        }
-                                        button {
-                                            class: "control",
-                                            onclick: move |_| dialog.set(Some(Dialog::Soundboard)),
-                                            "Soundboard"
-                                        }
-                                        button {
-                                            class: "control",
-                                            onclick: move |_| dialog.set(Some(Dialog::RingMember)),
-                                            Svg { icon: Icon::Bell }
-                                            "Ring a member"
-                                        }
-                                        span { class: "divider", aria_hidden: "true" }
-                                        button { class: "control danger", onclick: leave_click,
-                                            Svg { icon: Icon::PhoneOff }
-                                            "Leave"
+                                        div { class: "control-row", role: "group", aria_label: "Other call actions",
+                                            if mic_clipping() && !mic_muted {
+                                                crate::settings::MicClipWarning {}
+                                            }
+                                            if sharing() && let Some(muted) = share_audio_muted() {
+                                                button {
+                                                    class: if muted { "control active" } else { "control" },
+                                                    aria_pressed: muted,
+                                                    aria_label: if muted { "Unmute share audio" } else { "Mute share audio" },
+                                                    title: if muted { "Unmute share audio" } else { "Mute share audio" },
+                                                    onclick: toggle_share_audio,
+                                                    Svg { icon: if muted { Icon::SpeakerOff } else { Icon::Speaker } }
+                                                }
+                                            }
+                                            button {
+                                                class: "control",
+                                                title: "Share diagnostics",
+                                                aria_label: "Share diagnostics",
+                                                onclick: move |_| dialog.set(Some(Dialog::ShareDiagnostics)),
+                                                Svg { icon: Icon::Activity }
+                                            }
+                                            button {
+                                                class: "control",
+                                                title: "Soundboard",
+                                                aria_label: "Soundboard",
+                                                onclick: move |_| dialog.set(Some(Dialog::Soundboard)),
+                                                Svg { icon: Icon::Music }
+                                            }
+                                            button {
+                                                class: "control",
+                                                title: "Ring a member",
+                                                aria_label: "Ring a member",
+                                                onclick: move |_| dialog.set(Some(Dialog::RingMember)),
+                                                Svg { icon: Icon::Bell }
+                                            }
+                                            span { class: "divider", aria_hidden: "true" }
+                                            button { class: "control danger", onclick: leave_click,
+                                                title: "Leave voice", aria_label: "Leave voice",
+                                                Svg { icon: Icon::PhoneOff }
+                                            }
                                         }
                                     }
                                 }
@@ -1974,7 +2034,7 @@ pub fn ServerView(
                         _ => rsx! {
                             div { class: "empty-state",
                                 if busy() {
-                                    p { role: "status", "Joining voice…" }
+                                    p { role: "status", "Updating voice connection…" }
                                 } else {
                                     p { class: "secondary", "Pick a voice channel to join it." }
                                 }

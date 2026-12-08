@@ -48,6 +48,15 @@ remove an item once it passes and the plan's status log links its record.
 Linux x64 on native Wayland and a browser, then one client outside the LAN,
 then Firefox. Repeat the smoke test on ARM64 when hardware is available.
 
+- [ ] Two accounts with distinct names: type `@` in a channel and choose
+  the recipient. Confirm the recipient sees the mention after reloading.
+  With the recipient's app unfocused, verify a generic native alert or
+  enable browser notifications in Settings and verify the browser alert.
+  Repeat with a muted channel, with the cooldown active, and with browser
+  permission denied. Verify plain text, self-mentions and unrelated accounts
+  produce no alert. Check that a private channel's mentions are delivered
+  only to authorized members.
+
 - [ ] Sign in, chat with history paging, send an attachment and a DM, keep
   chatting while in voice.
 - [ ] In a channel and a DM, receive a new message at the bottom and while
@@ -62,6 +71,10 @@ then Firefox. Repeat the smoke test on ARM64 when hardware is available.
   limit, and a role without attachment permission.
 - [ ] Two-way audio, mute, deafen, device choice and repeated join/leave.
   Rejoin after a proxy drop, a graceful close, and with two sessions open.
+- [ ] Keep one account speaking while another leaves and immediately
+  attempts to rejoin the same channel. Repeat on desktop and web. Wait for
+  leave to finish, then verify two-way audio resumes without either account
+  toggling mute or reconnecting.
 - [ ] Verify audio isolation with two accounts and headphones. Mute the
   sharing client's mic and confirm a third-party tab or Linux program is
   audible, while received voices, call cues and the local soundboard
@@ -104,7 +117,8 @@ then Firefox. Repeat the smoke test on ARM64 when hardware is available.
   timeout leaves them where they are. Check deafen, Appear offline, a private
   channel the recipient cannot join, and repeated rings during the cooldown.
 - [ ] Call cues: joining gives a rising chime and leaving gives a falling
-  chime on desktop and browser. Other members in the call hear each cue once.
+  chime on desktop and browser. Other members hear a quieter, higher
+  variation of each cue once.
   A state change, activity in another room, or a deafened listener stays quiet.
 - [ ] Soundboard: play each clip in a mixed desktop/browser call. Only the
   current room hears it, deafening stops incoming clips, and a second click
@@ -139,6 +153,10 @@ then Firefox. Repeat the smoke test on ARM64 when hardware is available.
   client. Members without Manage Settings are refused.
 
 ## Linux AppImage
+
+- [ ] Focus a text field in Settings, switch sections several times, and
+  focus or tab to a field on the new page. Repeat with Escape and during a
+  call. Verify the client stays open and keyboard input reaches the new field.
 
 - [ ] A real microphone: device choice, noise gate checked by a second
   listener, settings kept after relaunch. Echo cancellation and voice
@@ -194,11 +212,15 @@ Install the previous tagged release, then publish a newer pre-release.
   commit; the server line shows the server's tag version.
 - [ ] Within a minute of launch the notice offers the newer version; Later
   hides it until the next launch; Skip this version hides it for good.
-- [ ] Windows: Update now downloads, quits, installs silently and restarts on
-  the new version; settings and sign-in are kept.
+- [ ] Windows: exercise Update now from the banner and from Settings → About
+  on separate upgrades. Confirm the installed executable matches the new
+  release, exactly one process reopens on the new version, and settings and
+  sign-in are kept. Launch a second copy while the first is in the tray.
 - [ ] AppImage: Update now replaces the file in place and restarts on the
   new version.
-- [ ] During a call, Update now asks before leaving it.
+- [ ] During a call, Update now in the banner and About, and Try again
+  after a failed update, all ask before leaving it. Verify Cancel keeps
+  the call active.
 - [ ] Turning off "Check automatically" stops the checks (no request to
   api.github.com after a restart).
 

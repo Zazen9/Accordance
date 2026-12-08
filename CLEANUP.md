@@ -52,12 +52,9 @@ as of `f427faf`.
 
 ## Voice and sharing
 
-- [ ] **High — Windows microphone goes fuzzy, then cuts out.** Reported
-  2026-12-04 on the Windows app: sent audio worked for about a second,
-  sounded fuzzy, then stopped. Not reproduced. The voice diagnostics
-  (`server.rs`, every 5 s) go to stderr, which the release build has no
-  console for. Collect them by redirecting stderr, and note the
-  device, noise gate, echo cancellation and voice isolation settings.
+- [ ] **Windows microphone audio quality.** The operator reports the
+  dropout resolved on v0.2.0. Confirm how the microphone sounds to a
+  second listener and record the device and audio settings.
 - [ ] **Medium — Bound Linux share-audio helpers.** `pactl` and `parec` have
   no subprocess deadlines, and `parec --version` ignores its exit status.
   Document the host requirements.

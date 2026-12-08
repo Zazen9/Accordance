@@ -133,12 +133,15 @@ pub enum Theme {
     Abalone,
     BlackPearl,
     Dusk,
+    BlueHour,
+    NeonArcade,
+    CottonCandy,
     /// Ink or Parchment, following the system's light or dark preference
     System,
 }
 
 impl Theme {
-    pub const ALL: [Theme; 9] = [
+    pub const ALL: [Theme; 12] = [
         Theme::Sapphire,
         Theme::Ink,
         Theme::Parchment,
@@ -147,6 +150,9 @@ impl Theme {
         Theme::Abalone,
         Theme::BlackPearl,
         Theme::Dusk,
+        Theme::BlueHour,
+        Theme::NeonArcade,
+        Theme::CottonCandy,
         Theme::System,
     ];
 
@@ -160,6 +166,9 @@ impl Theme {
             Theme::Abalone => "Abalone",
             Theme::BlackPearl => "Black Pearl",
             Theme::Dusk => "Dusk",
+            Theme::BlueHour => "Blue Hour",
+            Theme::NeonArcade => "Neon Arcade",
+            Theme::CottonCandy => "Cotton Candy",
             Theme::System => "System",
         }
     }
@@ -175,6 +184,9 @@ impl Theme {
             Theme::Abalone => "abalone",
             Theme::BlackPearl => "blackpearl",
             Theme::Dusk => "dusk",
+            Theme::BlueHour => "bluehour",
+            Theme::NeonArcade => "neonarcade",
+            Theme::CottonCandy => "cottoncandy",
             Theme::System => "system",
         }
     }
@@ -200,6 +212,9 @@ impl Theme {
             Theme::Abalone => [0x8f, 0xe0, 0xd2],
             Theme::BlackPearl => [0xd5, 0xcc, 0xf2],
             Theme::Dusk => [0xff, 0xb9, 0xa3],
+            Theme::BlueHour => [0xb4, 0xc9, 0xff],
+            Theme::NeonArcade => [0x83, 0xe5, 0xff],
+            Theme::CottonCandy => [0x39, 0x4c, 0x91],
         }
     }
 }

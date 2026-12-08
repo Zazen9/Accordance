@@ -222,7 +222,7 @@ pub fn SettingsView(
                     SettingsPage::Appearance => rsx! { crate::appearance::AppearancePage {} },
                     SettingsPage::Audio => rsx! { AudioPage { voice, devices, mic_clipping } },
                     SettingsPage::Notifications => rsx! { NotificationsPage {} },
-                    SettingsPage::About => rsx! { AboutPage { connection: connection.clone() } },
+                    SettingsPage::About => rsx! { AboutPage { connection: connection.clone(), in_call: voice.read().is_some() } },
                     SettingsPage::Overview => rsx! {
                         OverviewPage { connection: connection.clone(), branding, on_edit_branding }
                     },
@@ -274,7 +274,7 @@ fn NotificationsPage() -> Element {
     rsx! {
         header { class: "settings-header", h2 { "Notifications" } }
         section { class: "settings-card",
-            if cfg!(all(feature = "native", any(target_os = "linux", windows))) {
+            if cfg!(any(target_arch = "wasm32", all(feature = "native", any(target_os = "linux", windows)))) {
                 SettingPicker {
                     label: "Notification cooldown",
                     current: current.to_string(),
@@ -286,7 +286,17 @@ fn NotificationsPage() -> Element {
                         }
                     },
                 }
-                p { class: "secondary", "Minimum time between desktop alerts. Unread counts still update as messages arrive." }
+                p { class: "secondary", "Minimum time between alerts. Unread counts still update as messages arrive." }
+            }
+            {
+                #[cfg(target_arch = "wasm32")]
+                {
+                    rsx! { crate::notifications::BrowserNotificationSetting {} }
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    rsx! {}
+                }
             }
             p { class: "secondary", "Use the bell in a chat header to mute or unmute that conversation." }
         }
@@ -295,7 +305,7 @@ fn NotificationsPage() -> Element {
 
 /// the app's and the server's versions, and on the desktop the update settings
 #[component]
-fn AboutPage(connection: Connection) -> Element {
+fn AboutPage(connection: Connection, in_call: bool) -> Element {
     use crate::version::{COMMIT, VERSION, build_description};
 
     let platform = if cfg!(target_arch = "wasm32") {
@@ -332,7 +342,7 @@ fn AboutPage(connection: Connection) -> Element {
                 }
             }
             if !cfg!(target_arch = "wasm32") {
-                UpdateSettings {}
+                UpdateSettings { in_call }
             }
             if cfg!(windows) {
                 p { class: "secondary",
@@ -345,15 +355,18 @@ fn AboutPage(connection: Connection) -> Element {
 
 #[cfg(target_arch = "wasm32")]
 #[component]
-fn UpdateSettings() -> Element {
+fn UpdateSettings(in_call: bool) -> Element {
+    let _ = in_call;
     rsx! {}
 }
 
 /// checking for updates, installing one, and the two update settings
 #[cfg(not(target_arch = "wasm32"))]
 #[component]
-fn UpdateSettings() -> Element {
-    use crate::update::{Install, Status, Updates, check_now, install, install_kind, open_page};
+fn UpdateSettings(in_call: bool) -> Element {
+    use crate::update::{
+        Install, InstallButton, Status, Updates, check_now, install_kind, open_page,
+    };
     use crate::version::{RELEASE, RELEASES_URL};
 
     let mut preferences = use_context::<Signal<crate::prefs::Preferences>>();
@@ -420,15 +433,7 @@ fn UpdateSettings() -> Element {
                 }
                 if let Some(release) = available {
                     if release.installable() {
-                        button {
-                            class: "primary",
-                            disabled: busy,
-                            onclick: {
-                                let release = release.clone();
-                                move |_| { spawn(install(release.clone(), status)); }
-                            },
-                            "Update now"
-                        }
+                        InstallButton { key: "{release.version}", release: release.clone(), in_call, label: "Update now" }
                     }
                     button {
                         onclick: {

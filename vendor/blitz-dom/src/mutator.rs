@@ -16,6 +16,32 @@ use style::Atom;
 use style::invalidation::element::restyle_hints::RestyleHint;
 use style::stylesheets::OriginSet;
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn switching_pages_releases_focus_from_a_removed_input() {
+        let mut doc = BaseDocument::new(Default::default());
+        let (page, old_input, new_input) = {
+            let mut dom = doc.mutate();
+            let html = dom.create_element(qual_name!("html", html), vec![]);
+            let page = dom.create_element(qual_name!("div", html), vec![]);
+            let old_input = dom.create_element(qual_name!("input", html), vec![]);
+            let new_input = dom.create_element(qual_name!("input", html), vec![]);
+            dom.append_children(0, &[html]);
+            dom.append_children(html, &[page, new_input]);
+            dom.append_children(page, &[old_input]);
+            (page, old_input, new_input)
+        };
+
+        assert!(doc.set_focus_to(old_input));
+        doc.mutate().remove_and_drop_node(page);
+        assert!(doc.set_focus_to(new_input));
+        assert_eq!(doc.get_focussed_node_id(), Some(new_input));
+    }
+}
+
 macro_rules! tag_and_attr {
     ($tag:tt, $attr:tt) => {
         (&local_name!($tag), &local_name!($attr))
@@ -593,6 +619,10 @@ impl<'doc> DocumentMutator<'doc> {
 
     fn process_removed_subtree(&mut self, node_id: usize) {
         self.doc.iter_subtree_mut(node_id, |node_id, doc| {
+            // Focus may still belong to an input on the outgoing page.
+            if doc.focus_node_id == Some(node_id) {
+                doc.clear_focus();
+            }
             let node = &mut doc.nodes[node_id];
             node.flags.set(NodeFlags::IS_IN_DOCUMENT, false);
 
