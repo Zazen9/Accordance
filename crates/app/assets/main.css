@@ -187,11 +187,75 @@
   --accent-sheen: linear-gradient(100deg, #ffd08a, #ffab94, #f7a3cd);
 }
 
+[data-theme="bluehour"] {
+  color-scheme: dark;
+  --canvas: #121b35;
+  --sidebar: #1a2344;
+  --panel: #232a49;
+  --selected: #3b385e;
+  --line: #596080;
+  --text: #f7f2ff;
+  --secondary: #ced2e7;
+  --accent: #b4c9ff;
+  --presence: #afdfce;
+  --danger: #ffbccc;
+  --on-accent: #17182e;
+  --brand-gold: #f3cd90;
+  --canvas-sheen: linear-gradient(145deg, #102346, #181c37 50%, #3b233c);
+  --sidebar-sheen: linear-gradient(160deg, #1a2e54, #252642 58%, #402a48);
+  --panel-sheen: linear-gradient(120deg, #26385c, #303051 65%, #48324b);
+  --selected-sheen: linear-gradient(105deg, #344b76, #443961, #593552);
+  --accent-sheen: linear-gradient(105deg, #b4c9ff, #d3b8ec 62%, #efb0d2);
+}
+
+[data-theme="neonarcade"] {
+  color-scheme: dark;
+  --canvas: #101126;
+  --sidebar: #111d39;
+  --panel: #202044;
+  --selected: #3b275d;
+  --line: #5e5785;
+  --text: #f9f3ff;
+  --secondary: #ddd2f0;
+  --accent: #83e5ff;
+  --presence: #9af3cd;
+  --danger: #ffc4d9;
+  --on-accent: #161027;
+  --brand-gold: #f7ce85;
+  --canvas-sheen: linear-gradient(135deg, #102d54, #16142c 46%, #43133d);
+  --sidebar-sheen: linear-gradient(170deg, #13335b, #1c2042 55%, #461844);
+  --panel-sheen: linear-gradient(115deg, #193b65, #262046 55%, #4c204d);
+  --selected-sheen: linear-gradient(100deg, #1c4c74, #472d66, #642859);
+  --accent-sheen: linear-gradient(100deg, #77e6ff, #a6b6ff 49%, #ff93d7);
+}
+
+[data-theme="cottoncandy"] {
+  color-scheme: light;
+  --canvas: #f5f2ff;
+  --sidebar: #e8edff;
+  --panel: #fff8fc;
+  --selected: #e9d9f0;
+  --line: #b4afd1;
+  --text: #2c2544;
+  --secondary: #524468;
+  --accent: #394c91;
+  --presence: #265747;
+  --danger: #8e2854;
+  --on-accent: #fffaff;
+  --brand-gold: #8a581e;
+  --canvas-sheen: linear-gradient(140deg, #e3edff, #f2efff 50%, #fbe4f1);
+  --sidebar-sheen: linear-gradient(158deg, #dce9ff, #ede6fc 58%, #f8ddec);
+  --panel-sheen: linear-gradient(115deg, #edf5ff, #f8f3ff 55%, #fff0f7);
+  --selected-sheen: linear-gradient(100deg, #d7e5ff, #e4d9f5, #f5d7e9);
+  --accent-sheen: linear-gradient(100deg, #394c91, #614286 56%, #8e386e);
+}
+
 /* end of the gradient themes */
 
 [data-theme="parchment"],
 [data-theme="pearl"],
-[data-theme="opal"] {
+[data-theme="opal"],
+[data-theme="cottoncandy"] {
   --chat-reaction: #78500f;
   --chat-preview: #24598a;
   --chat-edit: #684097;

@@ -1265,3 +1265,16 @@ the release builds already link. Not covered:
   passed five tests, including direct leave, channel moves and pitch checks.
   `cargo check --locked -p app --target wasm32-unknown-unknown --no-default-features --features web`
   passed. Live two-account playback remains unverified.
+
+## Blue and pink gradient themes
+
+- Settings → Appearance includes Blue Hour, Neon Arcade and Cotton Candy.
+  They use the existing theme previews and saved preferences. The native
+  screen-share accent matches each stylesheet palette.
+- `cargo test --locked -p app --bin accordance --no-default-features --features native prefs::tests`
+  passed all four preference tests.
+  `cargo check --locked -p app --target wasm32-unknown-unknown --no-default-features --features web`
+  passed. The lowest checked text contrast on the three palettes was
+  4.95:1, sampling the gradient stops and intermediate sRGB colors.
+  A headless Chromium fixture rendered all three using the app stylesheet.
+  Live switching in packaged clients remains unverified.

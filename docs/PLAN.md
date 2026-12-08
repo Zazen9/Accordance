@@ -236,7 +236,7 @@ implemented work that still needs acceptance checks.
   composer wraps and grows to three lines. Authors can edit their own
   messages in place with pencil and save icons. The trash icon opens the
   existing delete confirmation. [Handover](PLAN-NOTES.md#inline-message-editing)
-- **Settings:** personal Profile, Appearance (nine themes incl. System),
+- **Settings:** personal Profile, Appearance (twelve themes incl. System),
   Audio. Server pages (Overview, Channels, Roles, Invites, Moderation, Emojis,
   Storage) filtered by permission. Escape closes Settings, or first any dialog
   opened over it (`crates/app/src/escape.rs`). Audio also picks the
