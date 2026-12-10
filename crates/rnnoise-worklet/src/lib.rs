@@ -3,17 +3,20 @@
 #![cfg(target_arch = "wasm32")]
 
 use nnnoiseless::DenoiseState;
+mod speech_gate;
 
 const FRAME: usize = DenoiseState::FRAME_SIZE;
 
 struct Processor {
     denoiser: Box<DenoiseState<'static>>,
+    gate: speech_gate::SpeechGate,
     frame: [f32; FRAME * 2],
 }
 
 thread_local! {
     static PROCESSOR: std::cell::RefCell<Processor> = std::cell::RefCell::new(Processor {
         denoiser: DenoiseState::new(),
+        gate: speech_gate::SpeechGate::default(),
         frame: [0.0; FRAME * 2],
     });
 }
@@ -24,11 +27,18 @@ pub extern "C" fn frame_buffer() -> *mut f32 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn denoise() {
+pub extern "C" fn denoise(suppress_noise: u32, speech_gate: u32) {
     PROCESSOR.with(|processor| {
         let mut processor = processor.borrow_mut();
-        let Processor { denoiser, frame } = &mut *processor;
+        let Processor {
+            denoiser,
+            gate,
+            frame,
+        } = &mut *processor;
         let (input, output) = frame.split_at_mut(FRAME);
-        denoiser.process_frame(output, input);
+        let speech_probability = denoiser.process_frame(output, input);
+        if speech_gate != 0 {
+            gate.process(input, output, speech_probability, suppress_noise != 0);
+        }
     });
 }

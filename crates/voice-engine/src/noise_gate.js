@@ -14,6 +14,7 @@ class AccordanceNoiseGate extends AudioWorkletProcessor {
         this.port.onmessage = () => { this.clipPending = false; };
         this.index = 0;
         this.denoising = false;
+        this.speechGate = processorOptions?.speechGate ?? false;
         this.compressor = processorOptions?.compressor ?? false;
         this.expander = processorOptions?.expander ?? false;
         this.envelope = 0;
@@ -26,12 +27,13 @@ class AccordanceNoiseGate extends AudioWorkletProcessor {
                 this.rnnoise = new WebAssembly.Instance(module).exports;
                 const address = this.rnnoise.frame_buffer();
                 // Prime FFT state before the first real-time callback.
-                this.rnnoise.denoise();
+                this.rnnoise.denoise(1, 0);
                 this.frames = new Float32Array(this.rnnoise.memory.buffer, address, 960);
             } catch {
                 this.rnnoise = null;
             }
         }
+        this.port.postMessage({ rnnoise: Boolean(this.rnnoise) });
     }
 
     gain = 0;
@@ -56,13 +58,14 @@ class AccordanceNoiseGate extends AudioWorkletProcessor {
             }
         }
 
-        if (this.rnnoise && parameters.denoise[0] > 0) {
+        const suppressNoise = parameters.denoise[0] > 0;
+        if (this.rnnoise && (suppressNoise || this.speechGate)) {
             this.denoising = true;
             for (let i = 0; i < input.length; i++) {
                 this.frames[this.index] = input[i] * 32768;
                 output[i] = this.frames[480 + this.index] / 32768;
                 if (++this.index === 480) {
-                    this.rnnoise.denoise();
+                    this.rnnoise.denoise(suppressNoise ? 1 : 0, this.speechGate ? 1 : 0);
                     this.index = 0;
                 }
             }
@@ -74,6 +77,8 @@ class AccordanceNoiseGate extends AudioWorkletProcessor {
             }
             output.set(input);
         }
+
+        this.applyLevelGate(output, this.rnnoise && this.speechGate ? 0 : parameters.threshold[0]);
 
         if (this.compressor || this.expander) {
             for (let i = 0; i < output.length; i++) {
@@ -95,11 +100,14 @@ class AccordanceNoiseGate extends AudioWorkletProcessor {
             }
         }
 
-        const threshold = parameters.threshold[0];
+        return true;
+    }
+
+    applyLevelGate(output, threshold) {
         if (threshold === 0) {
             this.gain = 0;
             this.hold = 0;
-            return true;
+            return;
         }
 
         let energy = 0;
@@ -123,7 +131,6 @@ class AccordanceNoiseGate extends AudioWorkletProcessor {
             }
             output[i] *= this.gain;
         }
-        return true;
     }
 }
 registerProcessor("accordance-noise-gate", AccordanceNoiseGate);
@@ -135,7 +142,7 @@ export function supportsNoiseGate() {
 
 let compiledDenoiser;
 
-export async function gateMicrophone(context, stream, threshold, denoise, compressor, expander, wasm) {
+export async function prepareMicrophone(context, threshold, denoise, speechGate, compressor, expander, wasm) {
     let rnnoise;
     if (context.sampleRate === 48000) {
         compiledDenoiser ??= WebAssembly.compile(wasm).catch(() => undefined);
@@ -148,10 +155,9 @@ export async function gateMicrophone(context, stream, threshold, denoise, compre
         URL.revokeObjectURL(url);
     }
 
-    const source = context.createMediaStreamSource(stream);
     const createGate = (module) => new AudioWorkletNode(context, "accordance-noise-gate", {
         parameterData: { threshold, denoise },
-        processorOptions: { rnnoise: module, compressor, expander },
+        processorOptions: { rnnoise: module, speechGate, compressor, expander },
         channelCount: 1,
         channelCountMode: "explicit",
         outputChannelCount: [1],
@@ -163,6 +169,24 @@ export async function gateMicrophone(context, stream, threshold, denoise, compre
         if (!rnnoise) throw error;
         gate = createGate(undefined);
     }
+    // The constructor runs on the render thread. Wait for its result before
+    // choosing the getUserMedia suppression constraints.
+    const active = await new Promise((resolve) => {
+        const timer = setTimeout(() => resolve(null), 1000);
+        gate.port.onmessage = ({ data }) => {
+            clearTimeout(timer);
+            resolve(data.rnnoise);
+        };
+    });
+    if (active === null) {
+        gate.port.close();
+        throw new Error("Microphone processor did not start");
+    }
+    return [gate, active];
+}
+
+export function connectMicrophone(context, stream, gate) {
+    const source = context.createMediaStreamSource(stream);
     const destination = context.createMediaStreamDestination();
     destination.channelCount = 1;
     source.connect(gate).connect(destination);

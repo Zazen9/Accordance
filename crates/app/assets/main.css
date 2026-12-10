@@ -1726,9 +1726,58 @@ button.crown:focus-visible {
   padding: 6px;
 }
 
-.primary-controls .control {
+.primary-controls .control:not(.labeled) {
   width: 36px;
   justify-content: center;
+}
+
+.control.labeled {
+  padding-inline: 10px;
+  gap: 6px;
+}
+
+.call-tooltip {
+  position: relative;
+  display: inline-flex;
+}
+
+.call-tooltip-label {
+  position: absolute;
+  z-index: 2;
+  inset-block-end: calc(100% + 6px);
+  inset-inline-start: 50%;
+  transform: translateX(-50%);
+  display: none;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 0.8rem;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.call-tooltip:hover .call-tooltip-label,
+.call-tooltip:focus-within .call-tooltip-label {
+  display: block;
+}
+
+.primary-controls .call-tooltip:first-child .call-tooltip-label {
+  inset-inline-start: 0;
+  transform: none;
+}
+
+.primary-controls .call-tooltip:last-child .call-tooltip-label,
+.toolbar .call-tooltip-label {
+  inset-inline-start: auto;
+  inset-inline-end: 0;
+  transform: none;
+}
+
+.toolbar .call-tooltip-label {
+  inset-block-end: auto;
+  inset-block-start: calc(100% + 6px);
 }
 
 .control.active {

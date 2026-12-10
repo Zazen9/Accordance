@@ -792,12 +792,16 @@ impl Voice {
         self.inner.capture.send_track.enabled() && clipped
     }
 
+    pub fn microphone_processing_notice(&self) -> Option<&'static str> {
+        self.inner.capture.processing_notice
+    }
+
     pub fn set_microphone_gate(&self, settings: MicrophoneSettings) {
         if let Some(denoise) = &self.inner.capture.denoise {
             denoise.set_value(f32::from(settings.voice_isolation));
         }
         if let Some(threshold) = &self.inner.capture.gate_threshold {
-            threshold.set_value(settings.gate_power());
+            threshold.set_value(settings.level_gate_power(false));
         }
     }
 
@@ -1260,6 +1264,7 @@ struct AudioCapture {
     microphone: Option<MediaStreamTrack>,
     gate_threshold: Option<web_sys::AudioParam>,
     denoise: Option<web_sys::AudioParam>,
+    processing_notice: Option<&'static str>,
     clip_state: Option<JsValue>,
     tone: Option<OscillatorNode>,
 }
@@ -1296,15 +1301,22 @@ extern "C" {
         source: &MediaStreamAudioSourceNode,
     ) -> std::result::Result<Array, JsValue>;
 
-    #[wasm_bindgen(js_name = gateMicrophone, catch)]
-    async fn gate_microphone(
+    #[wasm_bindgen(js_name = prepareMicrophone, catch)]
+    async fn prepare_microphone(
         context: &AudioContext,
-        stream: &MediaStream,
         threshold: f32,
         denoise: bool,
+        speech_gate: bool,
         compressor: bool,
         expander: bool,
         wasm: &[u8],
+    ) -> std::result::Result<Array, JsValue>;
+
+    #[wasm_bindgen(js_name = connectMicrophone, catch)]
+    fn connect_microphone(
+        context: &AudioContext,
+        stream: &MediaStream,
+        gate: &JsValue,
     ) -> std::result::Result<Array, JsValue>;
 }
 
@@ -1332,6 +1344,8 @@ pub fn microphone_controls() -> MicrophoneSettings {
     };
     MicrophoneSettings {
         noise_gate: devices.is_some() && supports_noise_gate(),
+        speech_gate: devices.is_some() && supports_noise_gate(),
+        automatic_gain: supports("autoGainControl"),
         echo_cancellation: supports("echoCancellation"),
         voice_isolation: supports_noise_gate()
             || supports("voiceIsolation")
@@ -1346,20 +1360,56 @@ async fn input_track(context: &AudioContext, options: &VoiceOptions) -> Result<A
         AudioInput::Microphone => {
             let settings = options.microphone;
             let devices = media_devices()?;
+            const RNNOISE: &[u8] = include_bytes!(concat!(
+                env!("OUT_DIR"),
+                "/wasm32-unknown-unknown/release/rnnoise_worklet.wasm"
+            ));
+            let gate = if supports_noise_gate() {
+                match prepare_microphone(
+                    context,
+                    settings.level_gate_power(false),
+                    settings.voice_isolation,
+                    settings.speech_gate,
+                    options.microphone_dynamics.compressor,
+                    options.microphone_dynamics.expander,
+                    RNNOISE,
+                )
+                .await
+                {
+                    Ok(gate) => Some(gate),
+                    Err(error) if settings.noise_gate => return Err(webrtc(error)),
+                    Err(_) => None,
+                }
+            } else {
+                None
+            };
+            let rnnoise = gate.as_ref().is_some_and(|gate| gate.get(1).is_truthy());
+            let browser_noise = supports_constraint(&devices, "noiseSuppression");
+            let browser_isolation = supports_constraint(&devices, "voiceIsolation");
+            let fallback = !rnnoise && settings.voice_isolation;
+            let processing_notice = if !rnnoise && settings.speech_gate {
+                Some("The speech-aware gate is unavailable in this call.")
+            } else if fallback && (browser_noise || browser_isolation) {
+                Some("Using browser noise suppression. Changes apply on the next join.")
+            } else if fallback {
+                Some("Noise cancellation is unavailable in this call.")
+            } else {
+                None
+            };
             let audio = js_sys::Object::new();
 
             for (key, value) in [
                 ("echoCancellation", settings.echo_cancellation),
-                ("noiseSuppression", settings.voice_isolation),
-                ("autoGainControl", true),
+                ("noiseSuppression", fallback && browser_noise),
+                ("autoGainControl", settings.automatic_gain),
             ] {
                 Reflect::set(&audio, &key.into(), &value.into()).map_err(webrtc)?;
             }
-            if supports_constraint(&devices, "voiceIsolation") {
+            if browser_isolation {
                 Reflect::set(
                     &audio,
                     &"voiceIsolation".into(),
-                    &settings.voice_isolation.into(),
+                    &(fallback && !browser_noise).into(),
                 )
                 .map_err(webrtc)?;
             }
@@ -1403,36 +1453,22 @@ async fn input_track(context: &AudioContext, options: &VoiceOptions) -> Result<A
                 gate_threshold: None,
                 denoise: None,
                 clip_state: None,
+                processing_notice,
                 tone: None,
             };
-            if supports_noise_gate() {
-                // The capture owns the raw track even if worklet setup fails or is cancelled.
-                const RNNOISE: &[u8] = include_bytes!(concat!(
-                    env!("OUT_DIR"),
-                    "/wasm32-unknown-unknown/release/rnnoise_worklet.wasm"
-                ));
-                match gate_microphone(
-                    context,
-                    &stream,
-                    settings.gate_power(),
-                    settings.voice_isolation,
-                    options.microphone_dynamics.compressor,
-                    options.microphone_dynamics.expander,
-                    RNNOISE,
-                )
-                .await
-                {
-                    Ok(gate) => {
-                        let track = gate.get(0).dyn_into::<MediaStreamTrack>().map_err(webrtc)?;
-                        capture.gate_threshold = Some(gate.get(1).dyn_into().map_err(webrtc)?);
-                        capture.denoise = Some(gate.get(2).dyn_into().map_err(webrtc)?);
-                        capture.clip_state = Some(gate.get(3));
-                        capture.microphone =
-                            Some(std::mem::replace(&mut capture.send_track, track));
-                    }
-                    Err(error) if settings.noise_gate => return Err(webrtc(error)),
-                    Err(_) => {}
+            if let Some(gate) = gate {
+                let connected =
+                    connect_microphone(context, &stream, &gate.get(0)).map_err(webrtc)?;
+                let track = connected
+                    .get(0)
+                    .dyn_into::<MediaStreamTrack>()
+                    .map_err(webrtc)?;
+                capture.gate_threshold = Some(connected.get(1).dyn_into().map_err(webrtc)?);
+                if rnnoise {
+                    capture.denoise = Some(connected.get(2).dyn_into().map_err(webrtc)?);
                 }
+                capture.clip_state = Some(connected.get(3));
+                capture.microphone = Some(std::mem::replace(&mut capture.send_track, track));
             }
             Ok(capture)
         }
@@ -1454,6 +1490,7 @@ async fn input_track(context: &AudioContext, options: &VoiceOptions) -> Result<A
                 gate_threshold: None,
                 denoise: None,
                 clip_state: None,
+                processing_notice: None,
                 tone: Some(oscillator),
             })
         }

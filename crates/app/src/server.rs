@@ -1464,6 +1464,13 @@ pub fn ServerView(
     };
     let leave_dock = leave_click.clone();
     let mic_label = if mic_muted { "Unmute" } else { "Mute" };
+    let mic_tooltip = if server_muted {
+        "Muted by a moderator"
+    } else if mic_muted {
+        "Unmute microphone"
+    } else {
+        "Mute microphone"
+    };
     let sound_label = if sound_muted { "Undeafen" } else { "Deafen" };
     let mic_icon = if mic_muted { Icon::MicOff } else { Icon::Mic };
     let sound_icon = if sound_muted {
@@ -1859,26 +1866,28 @@ pub fn ServerView(
                                 span { class: "accent", Svg { icon: Icon::Voice, size: 22 } }
                                 h1 { "{name}" }
                                 if remote_screen_count > 0 {
-                                    button {
-                                        class: if stacked_shares { "quiet icon-button active" } else { "quiet icon-button" },
-                                        title: "Stack shares",
-                                        aria_label: "Stack shares",
-                                        aria_pressed: stacked_shares,
-                                        onclick: move |_| {
-                                            let mut prefs = preferences.write();
-                                            prefs.stacked_shares = !prefs.stacked_shares;
-                                            prefs.save();
-                                        },
-                                        Svg { icon: Icon::StackedShares }
+                                    CallTooltip { label: "Stack shares",
+                                        button {
+                                            class: if stacked_shares { "quiet icon-button active" } else { "quiet icon-button" },
+                                            aria_label: "Stack shares",
+                                            aria_pressed: stacked_shares,
+                                            onclick: move |_| {
+                                                let mut prefs = preferences.write();
+                                                prefs.stacked_shares = !prefs.stacked_shares;
+                                                prefs.save();
+                                            },
+                                            Svg { icon: Icon::StackedShares }
+                                        }
                                     }
                                 }
-                                button {
-                                    class: if voice_chat_open() { "quiet icon-button active" } else { "quiet icon-button" },
-                                    title: "Voice chat",
-                                    aria_label: "Toggle voice chat",
-                                    aria_pressed: voice_chat_open(),
-                                    onclick: move |_| voice_chat_open.toggle(),
-                                    Svg { icon: Icon::Chat }
+                                CallTooltip { label: "Voice chat",
+                                    button {
+                                        class: if voice_chat_open() { "quiet icon-button active" } else { "quiet icon-button" },
+                                        aria_label: "Toggle voice chat",
+                                        aria_pressed: voice_chat_open(),
+                                        onclick: move |_| voice_chat_open.toggle(),
+                                        Svg { icon: Icon::Chat }
+                                    }
                                 }
                             }
                             div { class: if voice_chat_open() { "voice-view with-chat" } else { "voice-view" },
@@ -1920,32 +1929,35 @@ pub fn ServerView(
                                     }
                                     div { class: "controls", aria_label: "Call controls", role: "group",
                                         div { class: "control-row primary-controls", role: "group", aria_label: "Microphone, camera, sharing and devices",
-                                            button {
-                                                class: if mic_muted { "control active" } else { "control" },
-                                                aria_pressed: mic_muted,
-                                                disabled: mute_disabled,
-                                                aria_label: if mic_muted { "Unmute microphone" } else { "Mute microphone" },
-                                                title: if server_muted { "Muted by a moderator" } else if mic_muted { "Unmute microphone" } else { "Mute microphone" },
-                                                onclick: toggle_mute,
-                                                Svg { icon: mic_icon }
+                                            CallTooltip { label: mic_tooltip,
+                                                button {
+                                                    class: if mic_muted { "control active" } else { "control" },
+                                                    aria_pressed: mic_muted,
+                                                    disabled: mute_disabled,
+                                                    aria_label: if mic_muted { "Unmute microphone" } else { "Mute microphone" },
+                                                    onclick: toggle_mute,
+                                                    Svg { icon: mic_icon }
+                                                }
+                                            }
+                                            CallTooltip { label: sound_label,
+                                                button {
+                                                    class: if sound_muted { "control active" } else { "control" },
+                                                    aria_pressed: sound_muted,
+                                                    aria_label: sound_label,
+                                                    onclick: toggle_deafen,
+                                                    Svg { icon: sound_icon }
+                                                }
+                                            }
+                                            CallTooltip { label: "Camera is unavailable",
+                                                button {
+                                                    class: "control",
+                                                    disabled: true,
+                                                    aria_label: "Camera",
+                                                    Svg { icon: Icon::Camera }
+                                                }
                                             }
                                             button {
-                                                class: if sound_muted { "control active" } else { "control" },
-                                                aria_pressed: sound_muted,
-                                                aria_label: sound_label,
-                                                title: sound_label,
-                                                onclick: toggle_deafen,
-                                                Svg { icon: sound_icon }
-                                            }
-                                            button {
-                                                class: "control",
-                                                disabled: true,
-                                                aria_label: "Camera",
-                                                title: "Camera sending is not available yet",
-                                                Svg { icon: Icon::Camera }
-                                            }
-                                            button {
-                                                class: if sharing() { "control selected" } else { "control" },
+                                                class: if sharing() { "control labeled selected" } else { "control labeled" },
                                                 aria_pressed: sharing(),
                                                 disabled: share_busy() || !SCREEN_SHARE_SUPPORTED,
                                                 title: share_title,
@@ -1965,13 +1977,15 @@ pub fn ServerView(
                                                     }
                                                 },
                                                 Svg { icon: Icon::Monitor }
+                                                "Share"
                                             }
-                                            button {
-                                                class: "control",
-                                                title: "Voice devices",
-                                                aria_label: "Voice devices",
-                                                onclick: move |_| dialog.set(Some(Dialog::Devices)),
-                                                Svg { icon: Icon::Sliders }
+                                            CallTooltip { label: "Voice devices",
+                                                button {
+                                                    class: "control",
+                                                    aria_label: "Voice devices",
+                                                    onclick: move |_| dialog.set(Some(Dialog::Devices)),
+                                                    Svg { icon: Icon::Sliders }
+                                                }
                                             }
                                         }
                                         div { class: "control-row", role: "group", aria_label: "Other call actions",
@@ -1980,39 +1994,42 @@ pub fn ServerView(
                                             }
                                             if sharing() && let Some(muted) = share_audio_muted() {
                                                 button {
-                                                    class: if muted { "control active" } else { "control" },
+                                                    class: if muted { "control labeled active" } else { "control labeled" },
                                                     aria_pressed: muted,
-                                                    aria_label: if muted { "Unmute share audio" } else { "Mute share audio" },
-                                                    title: if muted { "Unmute share audio" } else { "Mute share audio" },
                                                     onclick: toggle_share_audio,
                                                     Svg { icon: if muted { Icon::SpeakerOff } else { Icon::Speaker } }
+                                                    if muted { "Unmute share audio" } else { "Mute share audio" }
                                                 }
                                             }
                                             button {
-                                                class: "control",
+                                                class: "control labeled",
                                                 title: "Share diagnostics",
                                                 aria_label: "Share diagnostics",
                                                 onclick: move |_| dialog.set(Some(Dialog::ShareDiagnostics)),
                                                 Svg { icon: Icon::Activity }
+                                                "Share diagnostics"
                                             }
                                             button {
-                                                class: "control",
+                                                class: "control labeled",
                                                 title: "Soundboard",
                                                 aria_label: "Soundboard",
                                                 onclick: move |_| dialog.set(Some(Dialog::Soundboard)),
                                                 Svg { icon: Icon::Music }
+                                                "Soundboard"
                                             }
                                             button {
-                                                class: "control",
+                                                class: "control labeled",
                                                 title: "Ring a member",
                                                 aria_label: "Ring a member",
                                                 onclick: move |_| dialog.set(Some(Dialog::RingMember)),
                                                 Svg { icon: Icon::Bell }
+                                                "Ring a member"
                                             }
                                             span { class: "divider", aria_hidden: "true" }
-                                            button { class: "control danger", onclick: leave_click,
+                                            button { class: "control labeled danger", onclick: leave_click,
                                                 title: "Leave voice", aria_label: "Leave voice",
                                                 Svg { icon: Icon::PhoneOff }
+                                                "Leave voice"
                                             }
                                         }
                                     }
@@ -2986,6 +3003,16 @@ pub(crate) fn DevicePicker(
 }
 
 /// Blitz does not implement an HTML select. Use ordinary buttons on that renderer.
+#[component]
+fn CallTooltip(label: &'static str, children: Element) -> Element {
+    rsx! {
+        span { class: "call-tooltip",
+            {children}
+            span { class: "call-tooltip-label", aria_hidden: "true", "{label}" }
+        }
+    }
+}
+
 #[component]
 pub(crate) fn SettingPicker(
     label: &'static str,

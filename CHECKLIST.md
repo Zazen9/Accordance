@@ -120,6 +120,9 @@ then Firefox. Repeat the smoke test on ARM64 when hardware is available.
   chime on desktop and browser. Other members hear a quieter, higher
   variation of each cue once.
   A state change, activity in another room, or a deafened listener stays quiet.
+- [ ] In the voice screen, hover the icon-only call controls and header
+  buttons. Verify the labels follow mute and deafen state, and the disabled
+  camera shows its unavailable label. Check keyboard focus in the browser.
 - [ ] Soundboard: play each clip in a mixed desktop/browser call. Only the
   current room hears it, deafening stops incoming clips, and a second click
   inside the cooldown is rejected. The person who played it hears the clip
@@ -134,6 +137,11 @@ then Firefox. Repeat the smoke test on ARM64 when hardware is available.
 - [ ] Microphone dynamics: rejoin with each Audio switch enabled separately.
   A second client hears reduced loud peaks with compression and reduced
   quiet background sound with expansion. The local incoming feed stays unchanged.
+- [ ] Verify Automatic mic gain and Noise cancellation can be switched
+  independently. With the level gate and Noise cancellation off, enable
+  the Speech-aware gate, rejoin, and compare isolated keypresses with
+  normal and quiet speech. Listen for clipped first consonants on desktop
+  and in the browser.
 - [ ] Soundboard settings: a role with Manage soundboard can add a short WAV,
   replace it, and remove it. A member without the permission can play clips
   in voice but cannot modify the catalog.

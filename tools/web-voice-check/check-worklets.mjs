@@ -20,6 +20,7 @@ for (const match of source.matchAll(/const (?:processor|playbackProcessor) = `([
 }
 const mic = new processors['accordance-noise-gate']({ processorOptions: { rnnoise: wasm } });
 assert(mic.rnnoise);
+assert.equal(mic.port.messages.shift().rnnoise, true);
 const input = new Float32Array(128);
 const output = new Float32Array(128);
 let seed = 123;
@@ -45,6 +46,24 @@ mic.process([[input]], [[output]], { threshold: [1], denoise: [0] });
 assert(output.every((value) => value === 0));
 
 const Microphone = processors['accordance-noise-gate'];
+const speechGate = new Microphone({ processorOptions: { rnnoise: wasm, speechGate: true } });
+assert(speechGate.rnnoise);
+const speechGateOnly = { threshold: [1], denoise: [0] };
+// The active speech gate takes precedence over the manual threshold.
+input.fill(0.1);
+speechGate.hold = 0;
+speechGate.frames.fill(3276.8, 480);
+speechGate.process([[input]], [[output]], speechGateOnly);
+assert(output.every((value) => Math.abs(value - 0.1) < 1e-6));
+speechGate.index = 0;
+speechGate.frames.fill(0);
+for (let block = 0; block < 40; block++) {
+  input.fill(0);
+  if (block === 12) input[0] = 0.8;
+  speechGate.process([[input]], [[output]], speechGateOnly);
+  assert(output.every((value) => value === 0), 'a lone impulse opened the speech gate');
+}
+
 function level(compressor, expander, amplitude) {
   const worklet = new Microphone({ processorOptions: { compressor, expander } });
   input.fill(amplitude);
@@ -58,7 +77,14 @@ assert(level(true, false, 0.05) > 0.049);
 assert(level(false, true, 0.001) < 0.00065);
 assert(level(false, true, 0.05) > 0.049);
 assert(Math.abs(level(false, false, 0.8) - 0.8) < 1e-6);
+const gatedExpander = new Microphone({ processorOptions: { expander: true } });
+input.fill(0.002);
+for (let block = 0; block < 510; block++) {
+  gatedExpander.process([[input]], [[output]], { threshold: [0.0018 ** 2], denoise: [0] });
+}
+assert(output[127] > 0.001 && output[127] < 0.0018, 'expansion must follow the level gate');
 const clipping = new Microphone({ processorOptions: { compressor: true } });
+assert.equal(clipping.port.messages.shift().rnnoise, false);
 const openGate = { threshold: [0], denoise: [0] };
 input.fill(0.8);
 clipping.process([[input]], [[output]], openGate);
@@ -98,3 +124,28 @@ assert.equal(adjustableGain, gain);
 assert.equal(sourceNode.connections[0], gain);
 assert.equal(gain.connections[0], destination);
 console.log('Member playback retains the volume control.');
+
+class WorkletNode extends AudioNode {
+  constructor(_context, name, options) {
+    super();
+    const worklet = new processors[name](options);
+    this.port = {
+      set onmessage(handler) {
+        queueMicrotask(() => handler({ data: worklet.port.messages.shift() }));
+      },
+    };
+  }
+}
+const prepare = vm.runInNewContext(
+  source.replace(/^export /gm, '') + '\nprepareMicrophone',
+  { AudioWorkletNode: WorkletNode, Blob, URL, WebAssembly, setTimeout, clearTimeout },
+);
+const audioWorklet = { async addModule() {} };
+const bytes = fs.readFileSync(process.argv[2] ?? new URL('../../target/wasm32-unknown-unknown/release/rnnoise_worklet.wasm', import.meta.url));
+const [, active] = await prepare({ sampleRate: 48000, audioWorklet }, 0, true, false, false, false, bytes);
+assert.equal(active, true);
+
+context.sampleRate = 44100;
+const [, fallback] = await prepare({ sampleRate: 44100, audioWorklet }, 0, true, false, false, false, bytes);
+assert.equal(fallback, false);
+console.log('Microphone setup reports RNNoise readiness and the sample-rate fallback.');

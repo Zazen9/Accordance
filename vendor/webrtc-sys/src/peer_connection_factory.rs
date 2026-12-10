@@ -99,6 +99,8 @@ pub mod ffi {
         fn create_peer_connection_factory_with_microphone(
             echo_cancellation: bool,
             noise_suppression: bool,
+            auto_gain_control: bool,
+            speech_gate: bool,
             gate_power: f32,
             denoiser: Box<MicrophoneDenoiser>,
         ) -> SharedPtr<PeerConnectionFactory>;
@@ -155,7 +157,8 @@ pub mod ffi {
     extern "Rust" {
         type MicrophoneDenoiser;
 
-        fn process(self: &mut MicrophoneDenoiser, channel: usize, rate: u32, denoise: bool, samples: &mut [f32]);
+        fn process_denoise(self: &mut MicrophoneDenoiser, channel: usize, rate: u32, denoise: bool, samples: &mut [f32]);
+        fn process_dynamics(self: &mut MicrophoneDenoiser, channel: usize, rate: u32, samples: &mut [f32]);
     }
 
     extern "Rust" {
@@ -257,15 +260,19 @@ pub trait PeerConnectionObserver: Send + Sync {
 /// Accordance: cleans a microphone block in place on WebRTC's capture thread, before
 /// the noise gate: one channel at the capture rate, scaled like 16-bit PCM. It must
 /// not block, allocate per call or panic (a panic across the bridge aborts).
-pub struct MicrophoneDenoiser(Box<dyn FnMut(usize, u32, bool, &mut [f32]) + Send>);
+pub struct MicrophoneDenoiser(Box<dyn FnMut(usize, u32, bool, bool, &mut [f32]) + Send>);
 
 impl MicrophoneDenoiser {
-    pub fn new(process: impl FnMut(usize, u32, bool, &mut [f32]) + Send + 'static) -> Self {
+    pub fn new(process: impl FnMut(usize, u32, bool, bool, &mut [f32]) + Send + 'static) -> Self {
         Self(Box::new(process))
     }
 
-    fn process(&mut self, channel: usize, rate: u32, denoise: bool, samples: &mut [f32]) {
-        (self.0)(channel, rate, denoise, samples);
+    fn process_denoise(&mut self, channel: usize, rate: u32, denoise: bool, samples: &mut [f32]) {
+        (self.0)(channel, rate, denoise, false, samples);
+    }
+
+    fn process_dynamics(&mut self, channel: usize, rate: u32, samples: &mut [f32]) {
+        (self.0)(channel, rate, false, true, samples);
     }
 }
 

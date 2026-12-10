@@ -491,7 +491,7 @@ fn AudioPage(
     let microphone = preferences.read().microphone;
     let supported = voice_engine::microphone_controls();
     let isolation_help = if cfg!(target_arch = "wasm32") {
-        "Uses RNNoise to reduce background noise and your browser’s noise suppression when available."
+        "Uses RNNoise to reduce background noise. If RNNoise is unavailable, browser noise suppression applies on the next join."
     } else {
         "Removes background noise such as keyboards, fans and traffic (RNNoise). Voices near your microphone still come through."
     };
@@ -500,9 +500,9 @@ fn AudioPage(
         section { class: "appearance-settings", aria_label: "Audio",
             h2 { "Audio" }
             if cfg!(target_arch = "wasm32") {
-                p { class: "secondary", "Saved in this browser. Browser echo cancellation and microphone dynamics apply the next time you join voice." }
+                p { class: "secondary", "Saved in this browser. Automatic gain, speech-aware gating, and microphone dynamics apply the next time you join voice." }
             } else {
-                p { class: "secondary", "Saved on this device. Echo cancellation and microphone dynamics apply the next time you join voice." }
+                p { class: "secondary", "Saved on this device. Automatic gain, speech-aware gating, and microphone dynamics apply the next time you join voice." }
             }
             div { class: "settings-card",
                 h3 { class: "card-title", "Devices" }
@@ -538,9 +538,22 @@ fn AudioPage(
                 }
             }
             div { class: "settings-card switch-list",
+                {
+                    #[cfg(target_arch = "wasm32")]
+                    {
+                        let notice = voice.read().as_ref().and_then(|voice| voice.microphone_processing_notice());
+                        rsx! {
+                            if let Some(notice) = notice {
+                                p { class: "card-body secondary", "{notice}" }
+                            }
+                        }
+                    }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    { rsx! {} }
+                }
                 Switch {
                     label: "Noise gate",
-                    help: "Silences the microphone when input drops below the threshold.",
+                    help: "Silences the microphone below the threshold when the speech-aware gate is inactive.",
                     checked: microphone.noise_gate,
                     supported: supported.noise_gate,
                     on_change: move |checked| {
@@ -560,13 +573,35 @@ fn AudioPage(
                     div { class: "card-body", MicClipWarning {} }
                 }
                 Switch {
+                    label: "Speech-aware gate",
+                    help: "Opens when RNNoise detects speech and holds through brief pauses. Takes priority over the level-based noise gate. Applies on the next join.",
+                    checked: microphone.speech_gate,
+                    supported: supported.speech_gate,
+                    on_change: move |checked| {
+                        let mut current = preferences.write();
+                        current.microphone.speech_gate = checked;
+                        current.save();
+                    },
+                }
+                Switch {
                     label: "Acoustic echo cancellation",
-                    help: "Reduces sound from your speakers that feeds back into your microphone.",
+                    help: "Reduces sound from your speakers that feeds back into your microphone. Applies on the next join.",
                     checked: microphone.echo_cancellation,
                     supported: supported.echo_cancellation,
                     on_change: move |checked| {
                         let mut current = preferences.write();
                         current.microphone.echo_cancellation = checked;
+                        current.save();
+                    },
+                }
+                Switch {
+                    label: "Automatic mic gain",
+                    help: "Adjusts microphone gain as you speak. Turn it off to use the input level set on your device. Applies on the next join.",
+                    checked: microphone.automatic_gain,
+                    supported: supported.automatic_gain,
+                    on_change: move |checked| {
+                        let mut current = preferences.write();
+                        current.microphone.automatic_gain = checked;
                         current.save();
                     },
                 }
@@ -581,7 +616,7 @@ fn AudioPage(
                         current.save();
                         let settings = current.microphone;
                         drop(current);
-                        // RNNoise switches live. Built-in suppression applies on join.
+                        // RNNoise switches live. The browser fallback applies on join.
                         if let Some(voice) = voice.peek().as_ref() {
                             voice.set_microphone_gate(settings);
                         }

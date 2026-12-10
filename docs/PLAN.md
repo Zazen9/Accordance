@@ -142,12 +142,14 @@ implemented work that still needs acceptance checks.
    (`tools/blitz-mp4`). [Record](PLAN-NOTES.md#gif-picker-research-and-blitz-mp4-spike)
 10. **Noise cancellation (RNNoise), desktop and web together** (decided
     2026-12-04). **Desktop built, untested live:** `nnnoiseless` runs in
-    WebRTC's capture processor before the noise gate, switched live by the
-    renamed "Noise cancellation" switch (which also keeps WebRTC's
-    suppression, from the next join). **Browser built, untested live:** the same crate runs
-    as a WASM module in an AudioWorklet before the gate. Not speech isolation:
-    voices near the mic still come through.
+    WebRTC's capture processor before the gate and follows the "Noise
+    cancellation" switch live. **Browser built, untested live:** the same
+    crate runs in an AudioWorklet, with browser suppression as a fallback
+    when RNNoise is unavailable. The speech-aware gate takes priority over
+    the level gate. Voices near the mic still come through.
     [Record](PLAN-NOTES.md#rnnoise-noise-cancellation)
+    Native capture now adapts WebRTC's 16 and 32 kHz blocks for RNNoise
+    and the speech-aware gate. [Capture-rate probe](PLAN-NOTES.md#native-microphone-capture-rates)
     Follow-up: add an Audio selector for RNNoise and DeepFilterNet once
     DeepFilterNet can process voice within the desktop and browser audio
     budgets. Compare speech clarity and transient suppression before shipping.

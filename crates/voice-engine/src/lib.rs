@@ -69,6 +69,7 @@ pub fn member_volume(volume: f32) -> f32 {
 pub fn microphone_controls() -> MicrophoneSettings {
     MicrophoneSettings {
         noise_gate: true,
+        speech_gate: true,
         echo_cancellation: true,
         voice_isolation: true,
         ..MicrophoneSettings::default()
@@ -158,10 +159,11 @@ pub const MAX_GATE_DBFS: i32 = 0;
 #[serde(default, rename_all = "camelCase")]
 pub struct MicrophoneSettings {
     pub noise_gate: bool,
+    pub speech_gate: bool,
     pub gate_threshold_dbfs: i32,
     pub echo_cancellation: bool,
-    /// "Noise cancellation" in Settings (the saved name predates it): WebRTC's or the
-    /// browser's noise suppression and RNNoise, which follows live
+    pub automatic_gain: bool,
+    /// "Noise cancellation" in Settings: RNNoise, with browser suppression as a fallback.
     pub voice_isolation: bool,
 }
 
@@ -169,16 +171,18 @@ impl Default for MicrophoneSettings {
     fn default() -> Self {
         Self {
             noise_gate: false,
+            speech_gate: false,
             gate_threshold_dbfs: -48,
             echo_cancellation: true,
+            automatic_gain: true,
             voice_isolation: true,
         }
     }
 }
 
 impl MicrophoneSettings {
-    fn gate_power(self) -> f32 {
-        if self.noise_gate {
+    fn level_gate_power(self, speech_gate_active: bool) -> f32 {
+        if self.noise_gate && !speech_gate_active {
             10.0_f32
                 .powf(self.gate_threshold_dbfs.clamp(MIN_GATE_DBFS, MAX_GATE_DBFS) as f32 / 10.0)
         } else {
