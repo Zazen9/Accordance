@@ -40,6 +40,7 @@ create_peer_connection_factory_with_microphone(
     bool echo_cancellation,
     bool noise_suppression,
     bool auto_gain_control,
+    bool speech_gate,
     float gate_power,
     rust::Box<MicrophoneDenoiser> denoiser);
 }  // namespace livekit_ffi
@@ -58,6 +59,7 @@ struct MicrophoneProcessing {
   bool noise_suppression = true;
   bool auto_gain_control = true;
   bool meter = false;
+  bool speech_gate = false;
   // Accordance: a Rust denoiser run on the capture thread before the gate;
   // shared only to hand it from the factory to its capture processor
   std::shared_ptr<rust::Box<MicrophoneDenoiser>> denoiser;

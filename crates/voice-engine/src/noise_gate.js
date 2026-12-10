@@ -33,6 +33,7 @@ class AccordanceNoiseGate extends AudioWorkletProcessor {
                 this.rnnoise = null;
             }
         }
+        this.port.postMessage({ rnnoise: Boolean(this.rnnoise) });
     }
 
     gain = 0;
@@ -77,6 +78,8 @@ class AccordanceNoiseGate extends AudioWorkletProcessor {
             output.set(input);
         }
 
+        this.applyLevelGate(output, this.rnnoise && this.speechGate ? 0 : parameters.threshold[0]);
+
         if (this.compressor || this.expander) {
             for (let i = 0; i < output.length; i++) {
                 const peak = Math.abs(output[i]);
@@ -97,11 +100,14 @@ class AccordanceNoiseGate extends AudioWorkletProcessor {
             }
         }
 
-        const threshold = parameters.threshold[0];
+        return true;
+    }
+
+    applyLevelGate(output, threshold) {
         if (threshold === 0) {
             this.gain = 0;
             this.hold = 0;
-            return true;
+            return;
         }
 
         let energy = 0;
@@ -125,7 +131,6 @@ class AccordanceNoiseGate extends AudioWorkletProcessor {
             }
             output[i] *= this.gain;
         }
-        return true;
     }
 }
 registerProcessor("accordance-noise-gate", AccordanceNoiseGate);
@@ -137,7 +142,7 @@ export function supportsNoiseGate() {
 
 let compiledDenoiser;
 
-export async function gateMicrophone(context, stream, threshold, denoise, speechGate, compressor, expander, wasm) {
+export async function prepareMicrophone(context, threshold, denoise, speechGate, compressor, expander, wasm) {
     let rnnoise;
     if (context.sampleRate === 48000) {
         compiledDenoiser ??= WebAssembly.compile(wasm).catch(() => undefined);
@@ -150,7 +155,6 @@ export async function gateMicrophone(context, stream, threshold, denoise, speech
         URL.revokeObjectURL(url);
     }
 
-    const source = context.createMediaStreamSource(stream);
     const createGate = (module) => new AudioWorkletNode(context, "accordance-noise-gate", {
         parameterData: { threshold, denoise },
         processorOptions: { rnnoise: module, speechGate, compressor, expander },
@@ -165,6 +169,24 @@ export async function gateMicrophone(context, stream, threshold, denoise, speech
         if (!rnnoise) throw error;
         gate = createGate(undefined);
     }
+    // The constructor runs on the render thread. Wait for its result before
+    // choosing the getUserMedia suppression constraints.
+    const active = await new Promise((resolve) => {
+        const timer = setTimeout(() => resolve(null), 1000);
+        gate.port.onmessage = ({ data }) => {
+            clearTimeout(timer);
+            resolve(data.rnnoise);
+        };
+    });
+    if (active === null) {
+        gate.port.close();
+        throw new Error("Microphone processor did not start");
+    }
+    return [gate, active];
+}
+
+export function connectMicrophone(context, stream, gate) {
+    const source = context.createMediaStreamSource(stream);
     const destination = context.createMediaStreamDestination();
     destination.channelCount = 1;
     source.connect(gate).connect(destination);

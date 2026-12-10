@@ -163,8 +163,7 @@ pub struct MicrophoneSettings {
     pub gate_threshold_dbfs: i32,
     pub echo_cancellation: bool,
     pub automatic_gain: bool,
-    /// "Noise cancellation" in Settings (the saved name predates it): WebRTC's or the
-    /// browser's noise suppression and RNNoise, which follows live
+    /// "Noise cancellation" in Settings: RNNoise, with browser suppression as a fallback.
     pub voice_isolation: bool,
 }
 
@@ -182,8 +181,8 @@ impl Default for MicrophoneSettings {
 }
 
 impl MicrophoneSettings {
-    fn gate_power(self) -> f32 {
-        if self.noise_gate {
+    fn level_gate_power(self, speech_gate_active: bool) -> f32 {
+        if self.noise_gate && !speech_gate_active {
             10.0_f32
                 .powf(self.gate_threshold_dbfs.clamp(MIN_GATE_DBFS, MAX_GATE_DBFS) as f32 / 10.0)
         } else {

@@ -72,7 +72,7 @@ mod speech_gate;
 fn capture_processor(
     settings: crate::MicrophoneDynamics,
     speech_gate: bool,
-) -> impl FnMut(usize, u32, bool, &mut [f32]) + Send + 'static {
+) -> impl FnMut(usize, u32, bool, bool, &mut [f32]) + Send + 'static {
     use nnnoiseless::DenoiseState;
 
     let mut states = [DenoiseState::new(), DenoiseState::new()];
@@ -82,10 +82,14 @@ fn capture_processor(
         crate::capture_dynamics::Processor::new(settings),
         crate::capture_dynamics::Processor::new(settings),
     ];
-    move |channel, rate, use_denoise, samples| {
+    move |channel, rate, use_denoise, post_gate, samples| {
         let Some(dynamics) = dynamics.get_mut(channel) else {
             return;
         };
+        if post_gate {
+            dynamics.process(rate, samples);
+            return;
+        }
         if (use_denoise || speech_gate) && rate == 48_000 && samples.len() == input.len() {
             input.copy_from_slice(samples);
             let probability = states[channel].process_frame(samples, &input);
@@ -93,7 +97,6 @@ fn capture_processor(
                 gates[channel].process(&input, samples, probability, use_denoise);
             }
         }
-        dynamics.process(rate, samples);
     }
 }
 
@@ -442,6 +445,7 @@ struct Inner {
     mic_level: Mutex<f32>,
     /// the noise gate's threshold power; 0 when it is off
     gate_power: Mutex<f32>,
+    speech_gate: bool,
     /// deafened: received audio is not played
     sound_muted: AtomicBool,
     soundboard: Arc<crate::playout::SoundboardOutput>,
@@ -516,9 +520,10 @@ impl Voice {
         let factory = Arc::new(match options.input {
             AudioInput::Microphone => PeerConnectionFactory::with_microphone(
                 microphone.echo_cancellation,
-                microphone.voice_isolation,
+                false, // RNNoise is the microphone noise suppressor.
                 microphone.automatic_gain,
-                microphone.gate_power(),
+                microphone.speech_gate,
+                microphone.level_gate_power(microphone.speech_gate),
                 capture_processor(options.microphone_dynamics, microphone.speech_gate),
             ),
             AudioInput::Tone { .. } => PeerConnectionFactory::default(),
@@ -641,7 +646,12 @@ impl Voice {
             receive_screens: options.receive_screens,
             video_errors: Arc::new(Mutex::new(Vec::new())),
             mic_level: Mutex::new(0.0),
-            gate_power: Mutex::new(options.microphone.gate_power()),
+            gate_power: Mutex::new(
+                options
+                    .microphone
+                    .level_gate_power(options.microphone.speech_gate),
+            ),
+            speech_gate: options.microphone.speech_gate,
             sound_muted: AtomicBool::new(options.sound_muted),
             soundboard,
             muted_shares: Mutex::new(HashSet::new()),
@@ -930,12 +940,11 @@ impl Voice {
     }
 
     /// applies the microphone settings that change live: the noise gate and RNNoise
-    /// noise cancellation (echo cancellation and WebRTC's suppression wait for a rejoin)
+    /// noise cancellation.
     pub fn set_microphone_gate(&self, settings: crate::MicrophoneSettings) {
-        *self.inner.gate_power.lock().unwrap() = settings.gate_power();
-        self.inner
-            .factory
-            .set_microphone_gate(settings.gate_power());
+        let power = settings.level_gate_power(self.inner.speech_gate);
+        *self.inner.gate_power.lock().unwrap() = power;
+        self.inner.factory.set_microphone_gate(power);
         self.inner
             .factory
             .set_microphone_denoise(settings.voice_isolation);
@@ -2432,7 +2441,7 @@ mod tests {
         for block in 0..200 {
             let mut samples: Vec<f32> = (0..480).map(|_| noise()).collect();
             let sent = energy(&samples);
-            denoise(0, 48_000, true, &mut samples);
+            denoise(0, 48_000, true, false, &mut samples);
             // after a second, once RNNoise has learned the noise
             if block >= 100 {
                 before += sent;
@@ -2447,10 +2456,10 @@ mod tests {
 
         // a block of the wrong size, or a third channel, passes through untouched
         let mut short = vec![1_000.0; 160];
-        denoise(0, 48_000, true, &mut short);
+        denoise(0, 48_000, true, false, &mut short);
         assert!(short.iter().all(|&sample| sample == 1_000.0));
         let mut third = vec![1_000.0; 480];
-        denoise(2, 48_000, true, &mut third);
+        denoise(2, 48_000, true, false, &mut third);
         assert!(third.iter().all(|&sample| sample == 1_000.0));
     }
 

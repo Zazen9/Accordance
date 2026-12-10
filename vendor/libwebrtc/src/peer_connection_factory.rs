@@ -118,14 +118,16 @@ impl PeerConnectionFactory {
         echo_cancellation: bool,
         noise_suppression: bool,
         auto_gain_control: bool,
+        speech_gate: bool,
         gate_power: f32,
-        denoiser: impl FnMut(usize, u32, bool, &mut [f32]) + Send + 'static,
+        denoiser: impl FnMut(usize, u32, bool, bool, &mut [f32]) + Send + 'static,
     ) -> Self {
         Self {
             handle: imp_pcf::PeerConnectionFactory::with_microphone(
                 echo_cancellation,
                 noise_suppression,
                 auto_gain_control,
+                speech_gate,
                 gate_power,
                 denoiser,
             ),

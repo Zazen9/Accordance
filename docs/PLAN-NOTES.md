@@ -1344,3 +1344,62 @@ the release builds already link. Not covered:
   the fix. `cargo check --locked -p app --no-default-features --features native,vaapi`
   passed. The reported crash has no confirmed stack, and live Settings
   navigation in the patched app remains unverified.
+
+## Native microphone capture rates
+
+- The bundled libwebrtc APM can emit 32 kHz when called directly with
+  44.1 kHz input and output. The recording transport probe with a 48 kHz
+  Opus sender configuration narrowed the actual bypass to 16 and 32 kHz:
+  those rates reach the capture postprocessor unchanged, while 44.1 and
+  48 kHz arrive at 48 kHz. Raising the APM rate cap did not fix the bypass.
+- When noise cancellation or the speech-aware gate is on, the postprocessor
+  uses WebRTC's floating-point sinc resamplers to adapt 16 and 32 kHz blocks
+  to RNNoise's 480-sample blocks, then returns them at the original rate.
+  Resamplers are set up during postprocessor initialization and reused.
+  No additional frames are queued. The two filters add about 1.3 ms at
+  16 kHz or 0.8 ms at 32 kHz, using WebRTC's filter delay formula.
+- `/tmp/accordance-capture-probe` exercised the production postprocessor
+  through the bundled recording transport using 5,000 mono 10 ms blocks
+  of a synthesized 1 kHz tone per configuration, on Linux x86-64 with an
+  Intel i7-10850H. Both cancellation alone and speech gating alone received
+  480 samples at 48 kHz at every tested input rate. With both off, the
+  callback retained its original block size. The probe stubbed the Rust
+  processor. Mean callback time rose from 15.4 to 23.4 µs at 16 kHz and
+  24.6 to 35.2 µs at 32 kHz with adaptation enabled. Process peak RSS was
+  15.7 MiB. The probe did not encode audio or measure device drops.
+- `cargo test --locked -p voice-engine --lib` passed ten tests, including
+  steady noise reduction and speech-gate behavior. `cargo check --locked
+  -p voice-engine --target wasm32-unknown-unknown` passed.
+  `node tools/web-voice-check/check-worklets.mjs <generated rnnoise_worklet.wasm>`
+  passed using the current web build artifact. Live speech quality,
+  repeated call cycles, and Windows, macOS and browser device tests
+  remain open.
+
+## Microphone processing order and browser fallback
+
+- Echo cancellation and optional automatic gain remain in the native
+  WebRTC or browser capture stage. RNNoise provides desktop suppression
+  and takes priority in browsers. The browser checks the worklet's
+  initialization result before requesting the microphone. If RNNoise is
+  unavailable, the browser uses noise suppression or voice isolation,
+  depending on supported constraints. Settings shows the fallback or an
+  unavailable effect during the call.
+- The speech-aware gate takes priority when active. The level gate is
+  available if the speech detector could not start. Compression and
+  expansion follow the selected gate, so expansion cannot lower the
+  signal that drives the level gate. Existing preferences still store
+  both settings. Desktop adapts 8, 16 and 32 kHz APM blocks when needed.
+- `cargo test --locked -p voice-engine --lib` passed ten tests.
+  `cargo check --locked -p app --target wasm32-unknown-unknown --no-default-features --features web`
+  and `cargo check --locked -p app --no-default-features --features native,vaapi`
+  passed. The Node worklet fixture passed readiness, fallback, gate
+  priority and dynamics order checks. The local Chromium smoke test
+  `node /tmp/accordance-audio-browser.mjs <generated rnnoise_worklet.wasm>`
+  initialized RNNoise at 48 kHz and connected a fallback worklet at
+  44.1 kHz with a generated input. Live calls, repeated joins, real
+  microphone listening comparisons, and packaged Windows and macOS
+  checks remain open.
+- The updated `/tmp/accordance-capture-probe` passed with WebRTC's own
+  suppression and echo cancellation off. Across 8, 16, 32, 44.1 and 48 kHz
+  inputs, the denoiser callback received 480 samples when needed and the
+  dynamics callback received the already-gated samples.
