@@ -158,5 +158,6 @@ Section Uninstall
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\Accordance.lnk"
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Accordance"
   DeleteRegKey HKCU "${KEY}"
 SectionEnd

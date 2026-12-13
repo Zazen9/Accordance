@@ -22,6 +22,8 @@ pub struct Preferences {
     pub chat_font: ChatFont,
     pub chat_text_size: ChatTextSize,
     pub updates: UpdatePreferences,
+    #[cfg(any(target_os = "linux", windows))]
+    pub startup_initialized: bool,
     pub notifications: crate::notifications::NotificationPreferences,
     /// members' voice volumes in percent (100 unchanged; absent is 100), by
     /// `notifications::scope` (server and own account) and member user id

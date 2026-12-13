@@ -41,9 +41,11 @@ without the TypeScript project.
    details on the device if it crashes again. Repeat the shared media checks
    on Linux and web. [Windows checklist](../CHECKLIST.md#windows-x64)
 3. **Verify mentions on desktop and web.** Check suggestions, recipient
-   highlighting, mutes, cooldown and opt-in browser alerts. Search and
-   pins are the next proposed chat features, followed by private webcam
-   preview. [Mention checklist](../CHECKLIST.md#web-and-linux-clients)
+   highlighting, mutes, cooldown and opt-in browser alerts.
+   [Mention checklist](../CHECKLIST.md#web-and-linux-clients)
+
+**Next feature:** the private mic test in Settings → Audio. Message search
+and pins are next for chat.
 
 The operator reports that the v0.2.0 Windows microphone dropout is resolved.
 Close any High items in [CLEANUP](../CLEANUP.md) before promotion.
@@ -134,8 +136,12 @@ implemented work that still needs acceptance checks.
 8. **Microphone compressor and expander (built, untested live).** Changes
    apply on the next join. The compressor reduces loud microphone peaks and
    the expander attenuates quiet background sound before transmission.
-9. **GIF picker.** Let users search a GIF provider such as GIPHY from the chat
-   composer and send a selected GIF inline in a text channel or DM. Tenor's
+9. **GIF playback and picker.** Start with pasted or uploaded GIF files.
+   Play three times when the animation first comes into view for each
+   viewer, then freeze on the last frame and offer **Replay**. Scrolling
+   back to the message does not reset playback. Extend the player to
+   direct GIF links through the existing opt-in media proxy. Later, let
+   users search a GIF provider such as GIPHY from the composer. Tenor's
    API is gone. GIPHY's terms require calls and media to go from the client
    (no server proxy or caching) and "Powered By GIPHY", so it must be an
    admin opt-in. Desktop MP4 playback in Blitz passed a spike
@@ -183,6 +189,18 @@ implemented work that still needs acceptance checks.
     feed in the participant card and provide a **Turn off camera** action
     that releases capture. Prove the local preview and send boundary on
     desktop and web before wiring up the full call flow.
+18. **Private mic test.** In Settings → Audio, record up to five seconds
+    and play back raw mic audio and the same clip with the selected
+    processing. Keep the recording local and release it when the test
+    closes. Verify that it uses the selected input and that playback
+    stays private during a call.
+19. **Push-to-talk.** Add an optional hold-to-speak binding. Keep the mic
+    closed until the key is held, and close it on release, focus loss
+    where key-up cannot be captured, or leaving the call.
+20. **Message search and pins.** Expose the existing server routes in the
+    desktop and web clients. Let users search chat history, jump to a
+    result, and open pinned messages. Keep pinning and unpinning subject
+    to channel permissions.
 
 ## Decisions
 
@@ -246,14 +264,16 @@ implemented work that still needs acceptance checks.
 - **Saved servers:** desktop keeps one active connection, stores sign-ins in
   the OS credential store, asks before switching mid-call. Web needs a
   cross-origin policy first.
+- **Launch at sign-in:** packaged Linux and Windows clients register
+  startup on first launch. The setting in Settings → About can disable it.
 - **Voice and sharing:** mute, deafen, device choice, noise gate. Web uses the
   browser picker. Blitz: share selection, full screen, collapse, audio from
   the selected share only. Linux can share system sound excluding Accordance.
 
 ## Deferred product work
 
-- **Client parity:** add message search, pins, threads, typing indicators
-  and link previews. Other open items include workspace shortcuts to
+- **Client parity:** add threads, typing indicators and link previews.
+  Other open items include workspace shortcuts to
   Appearance, audio devices and share quality, Spotify server music and
   profile links (Steam first).
 - **Link safety:** leaving prompt with disguised-link warnings and per-user

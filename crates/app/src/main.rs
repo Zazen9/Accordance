@@ -8,6 +8,8 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod appearance;
+#[cfg(any(target_os = "linux", windows))]
+mod autostart;
 #[cfg(all(
     feature = "native",
     not(feature = "desktop"),
@@ -334,7 +336,13 @@ fn App() -> Element {
 
     // one copy of the saved preferences for every view, so a save never writes back
     // another view's stale copy
-    let preferences = use_context_provider(|| Signal::new(prefs::Preferences::load()));
+    let preferences = use_context_provider(|| {
+        #[allow(unused_mut)]
+        let mut preferences = prefs::Preferences::load();
+        #[cfg(any(target_os = "linux", windows))]
+        autostart::initialize(&mut preferences);
+        Signal::new(preferences)
+    });
 
     // release builds look for a newer release now and then (Settings → About)
     #[cfg(not(target_arch = "wasm32"))]

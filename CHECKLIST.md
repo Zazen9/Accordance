@@ -162,6 +162,11 @@ then Firefox. Repeat the smoke test on ARM64 when hardware is available.
 
 ## Linux AppImage
 
+- [ ] On a clean desktop profile, open the AppImage once and verify
+  Settings → About shows Launch at sign-in on. Sign out and back in.
+  Turn the setting off, open Accordance manually, and verify it stays off
+  across another sign-in. Repeat with the Windows installer.
+
 - [ ] Focus a text field in Settings, switch sections several times, and
   focus or tab to a field on the new page. Repeat with Escape and during a
   call. Verify the client stays open and keyboard input reaches the new field.

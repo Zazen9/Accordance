@@ -1345,6 +1345,23 @@ the release builds already link. Not covered:
   passed. The reported crash has no confirmed stack, and live Settings
   navigation in the patched app remains unverified.
 
+## Launch at sign-in
+
+- The Linux AppImage and installed Windows app register per-user sign-in
+  startup on their first launch. Settings → About can remove that entry.
+  A local initialization marker prevents later launches from undoing an
+  opt-out. The startup entry uses the outer AppImage or installed executable
+  path, and the Windows uninstaller removes its Run value.
+- `cargo test --locked -p app --bin accordance --no-default-features --features native autostart`
+  passed both isolated Linux tests. `desktop-file-validate` accepted the
+  XDG fixture. `systemd-xdg-autostart-generator` produced a matching
+  service and startup link for a fixture executable with spaces in its path.
+- `cargo check --locked -p app --target wasm32-unknown-unknown --no-default-features --features web`
+  passed. A standalone `cargo check --offline --target x86_64-pc-windows-msvc`
+  type-checked the Registry API path. `makensis -WX` compiled the installer
+  with placeholder payloads. Packaged Windows CI and actual desktop sign-in
+  checks were not run locally.
+
 ## Native microphone capture rates
 
 - The bundled libwebrtc APM can emit 32 kHz when called directly with
