@@ -532,6 +532,12 @@ Rotated-out status entries. Older history:
 `git show 01886e4ada6c0caffbaddb49b29a810df523a666:docs/PLAN.md`; 2026-12-02
 review in [archive](archive/2026-12-02-suggestions.md).
 
+- 2026-12-04: Fixed the Windows update notice offering "Download" instead of
+  "Update now": it checked in the 17 minutes before the installer reached
+  `v0.1.6`. Automatic checks now wait for this platform's files, retrying
+  every 5 min for an hour. Escape now closes Settings and the newest open
+  dialog (window-wide, since Blitz only focuses text fields). Neither run in a
+  release yet. [Record](#updates-and-about)
 - 2026-12-04: Built the voice Commander (Requested features 6) in a
   worktree while Codex edited `dev`, then merged it (migrations 0045 and
   0046 both kept). Server, desktop and web checks pass; not tried in a call.
@@ -1361,6 +1367,41 @@ the release builds already link. Not covered:
   type-checked the Registry API path. `makensis -WX` compiled the installer
   with placeholder payloads. Packaged Windows CI and actual desktop sign-in
   checks were not run locally.
+
+## Speech-aware gate tuning
+
+2026-12-13. The speech-aware gate is on by default, including once for
+stores saved before (`MicrophoneRevision` in `crates/app/src/prefs.rs`).
+With the level gate also on, both must open, replacing "speech gate takes
+priority". Gate: opens at RNNoise speech probability 0.6, stays open down
+to 0.3, holds 200 ms, closes over 80 ms, and holds audio back one extra
+10 ms frame so it is already open when a phrase starts.
+
+- **Harness:** `cargo run --release -p voice-engine --example mic_chain --
+  --snr <dB> --out <dir> <48 kHz mono WAV>...` runs the Rust half of the
+  desktop chain (`offline_capture_chain`: RNNoise, speech gate, dynamics;
+  no WebRTC echo canceller, gain control or level gate) on the clips mixed
+  with fan rumble, 100 Hz hum and keyboard clicks, writes WAVs and prints
+  speech kept, noise left in pauses, and the share of each phrase's first
+  50 ms and last 150 ms that came through. Speech: the Superwhisper
+  self-check clip (16 kHz, resampled) and three ALSA test-voice clips,
+  40.6 s in all; Intel i7-10850H, Linux.
+- **Before → after**, RNNoise + gate, onset / tail / noise left:
+  15 dB SNR 81 % / 88 % / -29.9 dB → 83 % / 88 % / -29.4 dB;
+  5 dB SNR 62 % / 75 % / -29.9 dB → 64 % / 76 % / -29.7 dB.
+  Gate alone at 15 dB, onset 87 % → 94 %. RNNoise alone keeps 91 % (15 dB)
+  and 72 % (5 dB) of onsets, so RNNoise, not the gate, now limits onsets.
+  Two frames of lookahead measured the same as one with RNNoise on.
+- **Compressor:** 3:1 above -18 dBFS with no makeup gain, so it lowers
+  speech by about 5 dB on these clips. The expander costs a further
+  10–15 % of onsets.
+- **Checks:** `cargo test --locked -p voice-engine --lib` (10 passed);
+  `cargo test --locked -p app --no-default-features --features native,vaapi prefs`
+  (5 passed); `cargo check --locked -p app --target wasm32-unknown-unknown
+  --no-default-features --features web` passed;
+  `node tools/web-voice-check/check-worklets.mjs <rnnoise_worklet.wasm>`
+  passed with the rebuilt worklet. Not run: a real microphone, a live call,
+  the browser, Windows.
 
 ## Native microphone capture rates
 

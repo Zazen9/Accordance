@@ -1,6 +1,6 @@
 # Accordance in Rust
 
-Last updated 2026-12-07
+Last updated 2026-12-13
 
 Goal, next steps, decisions. Checks: [CHECKLIST.md](../CHECKLIST.md).
 Defects: [CLEANUP.md](../CLEANUP.md). Evidence: [PLAN-NOTES.md](PLAN-NOTES.md).
@@ -46,6 +46,11 @@ without the TypeScript project.
 
 **Next feature:** the private mic test in Settings → Audio. Message search
 and pins are next for chat.
+
+**In progress (2026-12-13):** speech-aware gate on by default and retuned,
+built and checked offline, uncommitted. Next: listen on a real microphone
+through a second client ([checklist](../CHECKLIST.md#web-and-linux-clients)), then decide
+whether to add DeepFilterNet on desktop.
 
 The operator reports that the v0.2.0 Windows microphone dropout is resolved.
 Close any High items in [CLEANUP](../CLEANUP.md) before promotion.
@@ -151,8 +156,9 @@ implemented work that still needs acceptance checks.
     WebRTC's capture processor before the gate and follows the "Noise
     cancellation" switch live. **Browser built, untested live:** the same
     crate runs in an AudioWorklet, with browser suppression as a fallback
-    when RNNoise is unavailable. The speech-aware gate takes priority over
-    the level gate. Voices near the mic still come through.
+    when RNNoise is unavailable. The speech-aware gate is on by default
+    (2026-12-13); with the level gate also on, both must open. Voices near
+    the mic still come through. [Gate tuning](PLAN-NOTES.md#speech-aware-gate-tuning)
     [Record](PLAN-NOTES.md#rnnoise-noise-cancellation)
     Native capture now adapts WebRTC's 16 and 32 kHz blocks for RNNoise
     and the speech-aware gate. [Capture-rate probe](PLAN-NOTES.md#native-microphone-capture-rates)
@@ -296,6 +302,13 @@ From the 2026-12-02 review; an answer becomes a decision.
 
 ## Status log
 
+- 2026-12-13: Speech-aware gate on by default (and once for older saved
+  settings); with the level gate on too, both must open. Retuned the gate
+  (0.6 to open, 0.3 to stay, 200 ms hold, 10 ms lookahead); first 50 ms of
+  phrases kept 81 → 83 % at 15 dB SNR, 62 → 64 % at 5 dB. RNNoise itself now
+  limits quality; next is a DeepFilterNet option on desktop, waiting for a
+  decision. Offline only; not heard on a real mic.
+  [Record](PLAN-NOTES.md#speech-aware-gate-tuning)
 - 2026-12-04: GIF picker research: Tenor's API is gone, and GIPHY's terms
   forbid proxying or caching, so the client calls GIPHY directly. Spike
   `tools/blitz-mp4` played looping H.264 MP4s in Blitz with FFmpeg: 4
@@ -320,10 +333,4 @@ From the 2026-12-02 review; an answer becomes a decision.
   at the user's request: per-member volume and a compressor (Requested
   features 7–8). A Windows mic that went fuzzy and cut out is in CLEANUP,
   waiting for a log.
-- 2026-12-04: Fixed the Windows update notice offering "Download" instead of
-  "Update now": it checked in the 17 minutes before the installer reached
-  `v0.1.6`. Automatic checks now wait for this platform's files, retrying
-  every 5 min for an hour. Escape now closes Settings and the newest open
-  dialog (window-wide, since Blitz only focuses text fields). Neither run in a
-  release yet. [Record](PLAN-NOTES.md#updates-and-about)
 Older: [PLAN-NOTES](PLAN-NOTES.md#earlier-status).

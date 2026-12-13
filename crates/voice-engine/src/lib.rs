@@ -16,7 +16,7 @@ mod soundboard;
 pub use soundboard::{SECONDS as SOUNDBOARD_SECONDS, sample as soundboard_sample};
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use native::{Voice, audio_devices, screen_sources, video_devices};
+pub use native::{Voice, audio_devices, offline_capture_chain, screen_sources, video_devices};
 
 #[cfg(all(target_os = "linux", feature = "vaapi"))]
 mod gpu;
@@ -171,7 +171,7 @@ impl Default for MicrophoneSettings {
     fn default() -> Self {
         Self {
             noise_gate: false,
-            speech_gate: false,
+            speech_gate: true,
             gate_threshold_dbfs: -48,
             echo_cancellation: true,
             automatic_gain: true,
@@ -181,8 +181,11 @@ impl Default for MicrophoneSettings {
 }
 
 impl MicrophoneSettings {
-    fn level_gate_power(self, speech_gate_active: bool) -> f32 {
-        if self.noise_gate && !speech_gate_active {
+    /// the level gate's threshold power, 0 when it is off. With the speech-aware gate
+    /// also on, both must open: speech that is too quiet (a TV, someone across the room)
+    /// stays out.
+    fn level_gate_power(self) -> f32 {
+        if self.noise_gate {
             10.0_f32
                 .powf(self.gate_threshold_dbfs.clamp(MIN_GATE_DBFS, MAX_GATE_DBFS) as f32 / 10.0)
         } else {

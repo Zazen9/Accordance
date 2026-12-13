@@ -801,7 +801,7 @@ impl Voice {
             denoise.set_value(f32::from(settings.voice_isolation));
         }
         if let Some(threshold) = &self.inner.capture.gate_threshold {
-            threshold.set_value(settings.level_gate_power(false));
+            threshold.set_value(settings.level_gate_power());
         }
     }
 
@@ -1367,7 +1367,7 @@ async fn input_track(context: &AudioContext, options: &VoiceOptions) -> Result<A
             let gate = if supports_noise_gate() {
                 match prepare_microphone(
                     context,
-                    settings.level_gate_power(false),
+                    settings.level_gate_power(),
                     settings.voice_isolation,
                     settings.speech_gate,
                     options.microphone_dynamics.compressor,

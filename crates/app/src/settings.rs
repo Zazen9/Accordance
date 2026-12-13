@@ -603,7 +603,7 @@ fn AudioPage(
                 }
                 Switch {
                     label: "Noise gate",
-                    help: "Silences the microphone below the threshold when the speech-aware gate is inactive.",
+                    help: "Silences the microphone below the threshold. With the speech-aware gate on, both must open, which keeps out quieter voices such as a TV or someone across the room.",
                     checked: microphone.noise_gate,
                     supported: supported.noise_gate,
                     on_change: move |checked| {
@@ -624,7 +624,7 @@ fn AudioPage(
                 }
                 Switch {
                     label: "Speech-aware gate",
-                    help: "Opens when RNNoise detects speech and holds through brief pauses. Takes priority over the level-based noise gate. Applies on the next join.",
+                    help: "Sends your microphone only while RNNoise hears speech, holding through brief pauses, so keyboards, clicks and other sounds between sentences stay out. Applies on the next join.",
                     checked: microphone.speech_gate,
                     supported: supported.speech_gate,
                     on_change: move |checked| {

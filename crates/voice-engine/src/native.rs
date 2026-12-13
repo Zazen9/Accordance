@@ -100,6 +100,23 @@ fn capture_processor(
     }
 }
 
+/// The Rust half of the desktop capture chain on 10 ms, 48 kHz mono blocks in the
+/// 16-bit PCM scale: RNNoise, the speech-aware gate, then dynamics. WebRTC's echo
+/// canceller, gain control and level gate are not included. For offline listening
+/// checks (`examples/mic_chain.rs`) only.
+#[doc(hidden)]
+pub fn offline_capture_chain(
+    dynamics: crate::MicrophoneDynamics,
+    speech_gate: bool,
+    denoise: bool,
+) -> impl FnMut(&mut [f32]) {
+    let mut process = capture_processor(dynamics, speech_gate);
+    move |samples| {
+        process(0, 48_000, denoise, false, samples);
+        process(0, 48_000, denoise, true, samples);
+    }
+}
+
 /// the microphones and speakers WebRTC's audio device module sees, from a factory of its
 /// own (as the capability probes are), on a blocking thread since opening the module talks
 /// to the sound server. An id is the device's GUID, or its name where Linux has only
@@ -445,7 +462,6 @@ struct Inner {
     mic_level: Mutex<f32>,
     /// the noise gate's threshold power; 0 when it is off
     gate_power: Mutex<f32>,
-    speech_gate: bool,
     /// deafened: received audio is not played
     sound_muted: AtomicBool,
     soundboard: Arc<crate::playout::SoundboardOutput>,
@@ -523,7 +539,7 @@ impl Voice {
                 false, // RNNoise is the microphone noise suppressor.
                 microphone.automatic_gain,
                 microphone.speech_gate,
-                microphone.level_gate_power(microphone.speech_gate),
+                microphone.level_gate_power(),
                 capture_processor(options.microphone_dynamics, microphone.speech_gate),
             ),
             AudioInput::Tone { .. } => PeerConnectionFactory::default(),
@@ -646,12 +662,7 @@ impl Voice {
             receive_screens: options.receive_screens,
             video_errors: Arc::new(Mutex::new(Vec::new())),
             mic_level: Mutex::new(0.0),
-            gate_power: Mutex::new(
-                options
-                    .microphone
-                    .level_gate_power(options.microphone.speech_gate),
-            ),
-            speech_gate: options.microphone.speech_gate,
+            gate_power: Mutex::new(options.microphone.level_gate_power()),
             sound_muted: AtomicBool::new(options.sound_muted),
             soundboard,
             muted_shares: Mutex::new(HashSet::new()),
@@ -942,7 +953,7 @@ impl Voice {
     /// applies the microphone settings that change live: the noise gate and RNNoise
     /// noise cancellation.
     pub fn set_microphone_gate(&self, settings: crate::MicrophoneSettings) {
-        let power = settings.level_gate_power(self.inner.speech_gate);
+        let power = settings.level_gate_power();
         *self.inner.gate_power.lock().unwrap() = power;
         self.inner.factory.set_microphone_gate(power);
         self.inner
