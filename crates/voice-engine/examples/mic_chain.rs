@@ -9,6 +9,10 @@
 //! with pauses of 0.3 to 2 s, then mixed with a fan, mains hum and keyboard clicks
 //! (`--snr <dB>`, default 10) and, with `--noise <wav>`, a looped recording. The
 //! output directory gets `clean.wav`, `noisy.wav` and one WAV per configuration.
+//! `--recording <wav>` instead processes a real microphone recording (48 kHz mono
+//! 16-bit) with each configuration and writes the WAVs, without scores.
+//! `--score <name>=<wav>` adds another processor's output for the same `noisy.wav`
+//! (the same arguments make the same mix) to the table.
 //! WebRTC's echo canceller, gain control and level gate are not part of the chain.
 
 use std::path::{Path, PathBuf};
@@ -91,11 +95,32 @@ fn db(ratio: f64) -> f64 {
     10.0 * ratio.max(1e-12).log10()
 }
 
+/// Processes a real microphone recording with each configuration, for listening;
+/// without clean speech there is nothing to score.
+fn process_recording(noisy: &[f32], out: &Path) {
+    let noisy = &noisy[..noisy.len() / BLOCK * BLOCK];
+    for (name, denoise, gate) in [
+        ("rnnoise", true, false),
+        ("gate", false, true),
+        ("rnnoise+gate", true, true),
+    ] {
+        let mut chain = offline_capture_chain(MicrophoneDynamics::default(), gate, denoise);
+        let mut processed = noisy.to_vec();
+        for block in processed.as_chunks_mut::<BLOCK>().0 {
+            chain(block);
+        }
+        write_wav(&out.join(format!("{name}.wav")), &processed);
+    }
+    println!("wrote {}", out.display());
+}
+
 fn main() {
     let mut out = None;
     let mut snr = 10.0f32;
     let mut noise_file = None;
+    let mut recording = None;
     let mut speech = Vec::new();
+    let mut scored = Vec::new();
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -107,12 +132,22 @@ fn main() {
                     .expect("--snr <dB>")
             }
             "--noise" => noise_file = args.next().map(PathBuf::from),
+            "--recording" => recording = args.next().map(PathBuf::from),
+            "--score" => {
+                let arg = args.next().expect("--score <name>=<wav>");
+                let (name, path) = arg.split_once('=').expect("--score <name>=<wav>");
+                scored.push((name.to_owned(), read_wav(Path::new(path))));
+            }
             _ => speech.push(read_wav(Path::new(&arg))),
         }
     }
     let out = out.expect("--out <dir>");
-    assert!(!speech.is_empty(), "give at least one speech WAV");
     std::fs::create_dir_all(&out).unwrap();
+    if let Some(path) = recording {
+        process_recording(&read_wav(&path), &out);
+        return;
+    }
+    assert!(!speech.is_empty(), "give at least one speech WAV");
 
     // clean speech: each clip three times, separated by pauses of varied length
     let pauses = [0.3, 2.0, 0.6, 1.2, 0.4, 1.6];
@@ -182,8 +217,8 @@ fn main() {
         clean.len() as f32 / RATE as f32
     );
     println!(
-        "{:<28} {:>11} {:>11} {:>8} {:>8}",
-        "configuration", "speech dB", "noise dB", "onset", "tail"
+        "{:<28} {:>11} {:>11} {:>8} {:>8} {:>9}",
+        "configuration", "speech dB", "noise dB", "onset", "tail", "SI-SDR dB"
     );
     let configurations = [
         ("rnnoise", true, false, MicrophoneDynamics::default()),
@@ -199,15 +234,24 @@ fn main() {
             },
         ),
     ];
+    let mut outputs = vec![("noisy (unprocessed)".to_owned(), noisy.clone(), false)];
     for (name, denoise, gate, dynamics) in configurations {
         let mut chain = offline_capture_chain(dynamics, gate, denoise);
         let mut processed = noisy.clone();
         for block in processed.as_chunks_mut::<BLOCK>().0 {
             chain(block);
         }
-        // the chain is a block or more late (RNNoise, the gate's lookahead): align
-        // the output with the clean speech
-        let delay = (0..8 * BLOCK)
+        outputs.push((name.to_owned(), processed, true));
+    }
+    // other processors' output for the same noisy.wav, e.g. tools/deepfilter-trial
+    for (name, mut processed) in scored {
+        processed.resize(noisy.len(), 0.0);
+        outputs.push((name, processed, false));
+    }
+    for (name, mut processed, write) in outputs {
+        // processing is a block or more late (RNNoise, the gate's lookahead, other
+        // models): align the output with the clean speech
+        let delay = (0..12 * BLOCK)
             .step_by(BLOCK)
             .max_by(|&a, &b| {
                 let correlation = |d: usize| -> f64 {
@@ -222,7 +266,9 @@ fn main() {
             .unwrap();
         processed.drain(..delay);
         processed.extend(std::iter::repeat_n(0.0, delay));
-        write_wav(&out.join(format!("{name}.wav")), &processed);
+        if write {
+            write_wav(&out.join(format!("{name}.wav")), &processed);
+        }
 
         let (mut speech_in, mut speech_out, mut noise_in, mut noise_out) = (0.0, 0.0, 0.0, 0.0);
         for (i, active) in active.iter().enumerate() {
@@ -261,12 +307,26 @@ fn main() {
             }
             i += 1;
         }
+        // scale-invariant signal-to-distortion ratio over the whole clip: residual
+        // noise and speech distortion together, higher is better
+        let dot: f64 = clean
+            .iter()
+            .zip(&processed)
+            .map(|(&c, &p)| f64::from(c) * f64::from(p))
+            .sum();
+        let scale = dot / energy(&clean);
+        let error: f64 = clean
+            .iter()
+            .zip(&processed)
+            .map(|(&c, &p)| (scale * f64::from(c) - f64::from(p)).powi(2))
+            .sum();
         println!(
-            "{name:<28} {:>11.1} {:>11.1} {:>7.0}% {:>7.0}%",
+            "{name:<28} {:>11.1} {:>11.1} {:>7.0}% {:>7.0}% {:>9.1}",
             db(speech_out / speech_in),
             db(noise_out / noise_in),
             onset.1 / onset.0 * 100.0,
             tail.1 / tail.0 * 100.0,
+            db(scale * scale * energy(&clean) / error),
         );
     }
     println!("wrote {}", out.display());

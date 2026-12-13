@@ -1,0 +1,19 @@
+# Offline trial of DeepFilterNet3 against RNNoise (docs/PLAN-NOTES.md,
+# "DeepFilterNet desktop trial"). Its own workspace and lockfile, so the
+# app's dependencies are unchanged.
+[package]
+name = "deepfilter-trial"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace]
+
+[dependencies]
+deep_filter = { git = "https://github.com/Rikorose/DeepFilterNet", tag = "v0.5.6", default-features = false, features = ["tract"] }
+ndarray = "0.15"
+nnnoiseless = { version = "0.5.2", default-features = false }
+
+[profile.release]
+debug = false

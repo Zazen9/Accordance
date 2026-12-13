@@ -532,6 +532,10 @@ Rotated-out status entries. Older history:
 `git show 01886e4ada6c0caffbaddb49b29a810df523a666:docs/PLAN.md`; 2026-12-02
 review in [archive](archive/2026-12-02-suggestions.md).
 
+- 2026-12-04: Settings → Audio picks the microphone and speakers. Planned,
+  at the user's request: per-member volume and a compressor (Requested
+  features 7–8). A Windows mic that went fuzzy and cut out is in CLEANUP,
+  waiting for a log.
 - 2026-12-04: Fixed the Windows update notice offering "Download" instead of
   "Update now": it checked in the 17 minutes before the installer reached
   `v0.1.6`. Automatic checks now wait for this platform's files, retrying
@@ -1261,6 +1265,51 @@ the release builds already link. Not covered:
   Evaluate bounded worker or lighter model execution and a matched
   speech-plus-transient comparison before introducing the selector.
   Packaged desktop, browser and live microphone testing remain open.
+
+## DeepFilterNet desktop trial
+
+2026-12-13, offline only. `tools/deepfilter-trial` (own workspace and
+lockfile, not linked into the app) runs the official `deep_filter` crate
+(git tag v0.5.6, `tract` feature, tract 0.19) frame by frame on 10 ms
+hops, as the capture thread would, on the `mic_chain` mix. Scores come
+from `mic_chain --score`; SI-SDR covers residual noise and speech
+distortion together. Same speech clips and machine as
+[Speech-aware gate tuning](#speech-aware-gate-tuning).
+
+| 15 dB SNR / 5 dB SNR | noise left dB | onset kept | SI-SDR dB |
+| --- | --- | --- | --- |
+| unprocessed | 0 / 0 | – | 12.3 / 2.3 |
+| RNNoise | -28.6 / -29.5 | 91 / 72 % | 15.4 / 11.8 |
+| RNNoise + gate (shipping) | -29.4 / -29.7 | 83 / 64 % | 14.2 / 11.0 |
+| DFN3 | -37.3 / -42.6 | 65 / 84 % | 10.8 / 14.9 |
+| DFN3 low latency | -36.2 / -46.9 | 87 / 74 % | 17.4 / 15.6 |
+| DFN3 low latency + gate | -36.5 / -47.1 | 79 / 64 % | 15.6 / 13.6 |
+
+| Model | archive | init | per 10 ms frame p50 / p99 / max | one core | delay |
+| --- | --- | --- | --- | --- | --- |
+| DFN3 | 8.0 MB | 120 ms | 0.22 / 1.1 / 1.4 ms | 4.5 % | 30 ms |
+| DFN3 low latency | 36.4 MB | 480 ms | 0.6 / 3.9 / 4.7 ms | 16 % | 10 ms |
+
+RNNoise adds 10 ms, and the gate's lookahead another 10 ms.
+
+- **Reading:** DFN3 low latency is better than the shipping chain on every
+  measure, at no more delay: about 7 dB less noise at 15 dB SNR and 17 dB
+  less at 5 dB, more of each phrase's start, and 3–5 dB higher SI-SDR.
+  Standard DFN3 cuts phrase starts at 15 dB SNR and scores below the
+  unprocessed mix there. The speech gate on top of DFN removes almost no
+  extra noise and costs onsets, so with DFN it should stay for rejecting
+  sound between phrases only if listening shows a need.
+- **Costs:** 36 MB more in the download for the model. About a sixth of
+  one core on an i7-10850H, with p99 3.9 ms against a 10 ms budget on
+  WebRTC's capture thread, so slower Windows laptops need measuring. 26
+  MB trial binary. tract 0.19 is from 2023; the crate is MIT/Apache-2.0.
+- **Limits:** synthetic fan, hum and keyboard noise; four short clips,
+  one resampled from 16 kHz; SI-SDR is not a listening test. The browser
+  stays on RNNoise: DFN missed the worklet budget
+  ([feasibility](#deepfilternet-selector-feasibility)).
+- **Commands:** `cargo build --release` in `tools/deepfilter-trial`
+  (built with Rust 1.100); then the steps in its README at `--snr 15`
+  and `--snr 5`.
 
 ## Member join and leave chimes
 

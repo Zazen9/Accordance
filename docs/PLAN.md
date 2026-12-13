@@ -47,10 +47,11 @@ without the TypeScript project.
 **Next feature:** the private mic test in Settings → Audio. Message search
 and pins are next for chat.
 
-**In progress (2026-12-13):** speech-aware gate on by default and retuned,
-built and checked offline, uncommitted. Next: listen on a real microphone
-through a second client ([checklist](../CHECKLIST.md#web-and-linux-clients)), then decide
-whether to add DeepFilterNet on desktop.
+**In progress (2026-12-13):** the speech-aware gate default and tuning
+are committed. A DeepFilterNet trial (`tools/deepfilter-trial`) is built
+and measured offline, uncommitted. Next: record a real microphone and
+compare by ear (trial README), then decide whether to add DeepFilterNet3
+low latency to the desktop capture path.
 
 The operator reports that the v0.2.0 Windows microphone dropout is resolved.
 Close any High items in [CLEANUP](../CLEANUP.md) before promotion.
@@ -162,10 +163,11 @@ implemented work that still needs acceptance checks.
     [Record](PLAN-NOTES.md#rnnoise-noise-cancellation)
     Native capture now adapts WebRTC's 16 and 32 kHz blocks for RNNoise
     and the speech-aware gate. [Capture-rate probe](PLAN-NOTES.md#native-microphone-capture-rates)
-    Follow-up: add an Audio selector for RNNoise and DeepFilterNet once
-    DeepFilterNet can process voice within the desktop and browser audio
-    budgets. Compare speech clarity and transient suppression before shipping.
-    [Feasibility record](PLAN-NOTES.md#deepfilternet-selector-feasibility)
+    Follow-up: DeepFilterNet3 low latency on desktop. An offline trial
+    beat the shipping chain on noise, phrase starts and distortion at the
+    same 10 ms delay, for about 16 % of a core and a 36 MB model. The
+    browser stays on RNNoise. Listen on a real microphone before deciding.
+    [Trial](PLAN-NOTES.md#deepfilternet-desktop-trial)
 11. **Appear offline.** Implemented as an account presence mode. Verify
     cross-device visibility and ring suppression on the packaged clients.
 12. **Voice soundboard (built, untested live).** The call controls list the
@@ -302,6 +304,11 @@ From the 2026-12-02 review; an answer becomes a decision.
 
 ## Status log
 
+- 2026-12-13: DeepFilterNet trial, offline: DFN3 low latency beat RNNoise
+  plus the gate at both noise levels (SI-SDR 17.4 vs 14.2 dB at 15 dB SNR,
+  15.6 vs 11.0 at 5 dB; 7–17 dB less noise) with the same 10 ms delay, at
+  about 16 % of a core and a 36 MB model. Not heard on a real mic yet.
+  [Record](PLAN-NOTES.md#deepfilternet-desktop-trial)
 - 2026-12-13: Speech-aware gate on by default (and once for older saved
   settings); with the level gate on too, both must open. Retuned the gate
   (0.6 to open, 0.3 to stay, 200 ms hold, 10 ms lookahead); first 50 ms of
@@ -329,8 +336,4 @@ From the 2026-12-02 review; an answer becomes a decision.
   0–200 % slider (0–100 % on the web), saved per server. Needs a live check
   that the gain is heard, especially above 100 %.
   [Record](PLAN-NOTES.md#per-member-volume)
-- 2026-12-04: Settings → Audio picks the microphone and speakers. Planned,
-  at the user's request: per-member volume and a compressor (Requested
-  features 7–8). A Windows mic that went fuzzy and cut out is in CLEANUP,
-  waiting for a log.
 Older: [PLAN-NOTES](PLAN-NOTES.md#earlier-status).
