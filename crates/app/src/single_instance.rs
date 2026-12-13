@@ -18,9 +18,9 @@ pub fn acquire() -> io::Result<Option<File>> {
         .open(directory.join("instance.lock"))?;
 
     // An AppImage starts its replacement before quitting so spawn errors can
-    // still be shown in the old window.
-    let updating = cfg!(target_os = "linux")
-        && std::env::args_os().any(|arg| arg == "--wait-for-previous-instance");
+    // still be shown in the old window. The Windows installer starts the new
+    // version once the old one has exited, but its lock may linger a moment.
+    let updating = std::env::args_os().any(|arg| arg == "--wait-for-previous-instance");
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         match lock.try_lock() {

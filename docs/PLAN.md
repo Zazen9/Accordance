@@ -47,11 +47,12 @@ without the TypeScript project.
 **Next feature:** the private mic test in Settings → Audio. Message search
 and pins are next for chat.
 
-**In progress (2026-12-13):** the speech-aware gate default and tuning
-are committed. A DeepFilterNet trial (`tools/deepfilter-trial`) is built
-and measured offline, uncommitted. Next: record a real microphone and
-compare by ear (trial README), then decide whether to add DeepFilterNet3
-low latency to the desktop capture path.
+**In progress (2026-12-13):** Windows update shutdown hardening is built,
+compiled and committed; next, a release candidate exercising the
+[update checks](../CHECKLIST.md#updates) on Windows, including an update
+from the previous release. Also open: record a real microphone and compare
+RNNoise with DeepFilterNet3 by ear (`tools/deepfilter-trial`), then decide
+on DeepFilterNet for desktop.
 
 The operator reports that the v0.2.0 Windows microphone dropout is resolved.
 Close any High items in [CLEANUP](../CLEANUP.md) before promotion.
@@ -304,6 +305,12 @@ From the 2026-12-02 review; an answer becomes a decision.
 
 ## Status log
 
+- 2026-12-13: Windows updates now make sure no Accordance runs before
+  copying: the app ends itself 5 s after quitting starts, and the installer
+  ends a stuck updater after 15 s, asks other copies to quit, then ends
+  any still running from the install folder. A second launch shows the
+  running window. Built and compiled; not run on Windows.
+  [Record](PLAN-NOTES.md#single-desktop-instance-and-windows-updates)
 - 2026-12-13: DeepFilterNet trial, offline: DFN3 low latency beat RNNoise
   plus the gate at both noise levels (SI-SDR 17.4 vs 14.2 dB at 15 dB SNR,
   15.6 vs 11.0 at 5 dB; 7–17 dB less noise) with the same 10 ms delay, at
@@ -332,8 +339,4 @@ From the 2026-12-02 review; an answer becomes a decision.
   both clients but is WebRTC's stationary noise suppression (fans, hiss),
   not speech isolation; it also applies only from the next join. An ML
   denoiser is Requested features item 10, waiting for a decision.
-- 2026-12-04: Built per-member volume: right-click a member in voice for a
-  0–200 % slider (0–100 % on the web), saved per server. Needs a live check
-  that the gain is heard, especially above 100 %.
-  [Record](PLAN-NOTES.md#per-member-volume)
 Older: [PLAN-NOTES](PLAN-NOTES.md#earlier-status).

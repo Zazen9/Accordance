@@ -22,6 +22,8 @@ mod chat;
 mod clipboard_photo;
 mod clipboard_text;
 mod escape;
+#[cfg(not(target_arch = "wasm32"))]
+mod exit;
 mod file_picker;
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
 mod fullscreen;
@@ -154,7 +156,12 @@ fn main() {
     ))]
     let _instance = match single_instance::acquire() {
         Ok(Some(lock)) => lock,
-        Ok(None) => return,
+        Ok(None) => {
+            // already running, perhaps hidden in the tray: show that window instead
+            #[cfg(all(feature = "native", windows))]
+            tray::show_running_instance();
+            return;
+        }
         Err(error) => {
             eprintln!("could not lock the Accordance desktop instance: {error}");
             return;
@@ -287,7 +294,12 @@ fn main() {
 
                     window_state::on_close((logical.width, logical.height), window.is_maximized());
                     #[cfg(any(target_os = "linux", windows))]
-                    return tray::minimize_on_close(window);
+                    if tray::minimize_on_close(window) {
+                        return true;
+                    }
+                    // no tray: closing the window quits
+                    #[cfg(any(target_os = "linux", windows))]
+                    exit::arm_watchdog();
                 }
                 WindowEvent::Focused(focused) => notifications::set_focused(*focused),
                 _ => {}
@@ -305,6 +317,8 @@ fn main() {
                 vec![Box::new(Config::new().with_window_attributes(window))],
             );
         });
+        // the event loop has ended; what remains is teardown
+        exit::arm_watchdog();
     }
 
     #[cfg(any(

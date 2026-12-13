@@ -234,7 +234,15 @@ Install the previous tagged release, then publish a newer pre-release.
 - [ ] Windows: exercise Update now from the banner and from Settings → About
   on separate upgrades. Confirm the installed executable matches the new
   release, exactly one process reopens on the new version, and settings and
-  sign-in are kept. Launch a second copy while the first is in the tray.
+  sign-in are kept. Launch a second copy while the first is in the tray:
+  the first copy's window comes forward and no second process stays.
+- [ ] Windows: Update now during a call and with a screen share running.
+  Task Manager shows no `accordance.exe` left from the old version, and the
+  new version opens within about 20 s. Repeat from the previous release
+  (which ignores the installer's quit request) to check the forced close.
+- [ ] Windows: run the installer by hand while Accordance is in the tray.
+  It offers to close Accordance; OK installs, Cancel leaves it running.
+  Uninstall while it runs behaves the same.
 - [ ] AppImage: Update now replaces the file in place and restarts on the
   new version.
 - [ ] During a call, Update now in the banner and About, and Try again

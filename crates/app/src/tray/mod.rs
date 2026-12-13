@@ -13,6 +13,8 @@ use linux as platform;
 #[cfg(windows)]
 use windows as platform;
 
+#[cfg(windows)]
+pub use platform::show_running_instance;
 pub use platform::{minimize_on_close, start};
 
 /// whether the tray shows the icon; without it a hidden window could not come back

@@ -166,7 +166,7 @@ impl TrayMenu {
     fn event(&self, id: i32, event_id: &str, _data: Value<'_>, _timestamp: u32) {
         match (id, event_id) {
             (SHOW, "clicked") => send_tray_command(TrayCommand::Show),
-            (QUIT, "clicked") => send_tray_command(TrayCommand::Quit),
+            (QUIT, "clicked") => crate::exit::quit(),
             _ => {}
         }
     }

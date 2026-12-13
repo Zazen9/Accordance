@@ -19,12 +19,12 @@ use windows_sys::Win32::{
             NOTIFYICONDATAW, Shell_NotifyIconW,
         },
         WindowsAndMessaging::{
-            AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-            DispatchMessageW, GetCursorPos, GetMessageW, GetSystemMetrics, HICON, IDI_APPLICATION,
-            IMAGE_ICON, LR_SHARED, LoadIconW, LoadImageW, MF_STRING, MSG, PostMessageW,
-            RegisterClassW, RegisterWindowMessageW, SM_CXSMICON, SM_CYSMICON, SetForegroundWindow,
-            TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP,
-            WM_CONTEXTMENU, WM_NULL, WNDCLASSW, WS_POPUP,
+            ASFW_ANY, AllowSetForegroundWindow, AppendMenuW, CreatePopupMenu, CreateWindowExW,
+            DefWindowProcW, DestroyMenu, DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW,
+            GetSystemMetrics, HICON, IDI_APPLICATION, IMAGE_ICON, LR_SHARED, LoadIconW, LoadImageW,
+            MF_STRING, MSG, PostMessageW, RegisterClassW, RegisterWindowMessageW, SM_CXSMICON,
+            SM_CYSMICON, SetForegroundWindow, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+            TrackPopupMenu, TranslateMessage, WM_APP, WM_CONTEXTMENU, WM_NULL, WNDCLASSW, WS_POPUP,
         },
     },
 };
@@ -34,6 +34,12 @@ const ICON_ID: u32 = 1;
 const ICON_RESOURCE: usize = 1;
 const TRAY_EVENT: u32 = WM_APP + 1;
 const CHAT_ALERT: u32 = WM_APP + 2;
+/// From another process: show the window (a second launch) or quit (the installer,
+/// before replacing the files; `packaging/windows/accordance.nsi` posts 0x8004).
+/// Fixed numbers, since the window class name is what identifies Accordance.
+const SHOW_REQUEST: u32 = WM_APP + 3;
+const QUIT_REQUEST: u32 = WM_APP + 4;
+const CLASS: &str = "AccordanceTray";
 /// not in windows-sys: `NIN_SELECT` by keyboard
 const NIN_KEYSELECT: u32 = NIN_SELECT + 1;
 const SHOW: usize = 1;
@@ -68,6 +74,22 @@ pub(super) fn notify(kind: super::AlertKind) {
     }
 }
 
+/// Asks the Accordance already running for this user to show its window.
+pub fn show_running_instance() {
+    let class = wide(CLASS);
+    // SAFETY: the string outlives the call; posting to a window that is gone only fails
+    unsafe {
+        let window = FindWindowW(class.as_ptr(), null());
+        if window.is_null() {
+            eprintln!("Accordance is already running but has no tray window");
+        } else {
+            // this launch may bring a window forward; pass that right on
+            AllowSetForegroundWindow(ASFW_ANY);
+            PostMessageW(window, SHOW_REQUEST, 0, 0);
+        }
+    }
+}
+
 pub fn start() {
     if let Err(error) = std::thread::Builder::new()
         .name("accordance-tray".to_owned())
@@ -99,7 +121,7 @@ fn fill(target: &mut [u16], text: &str) {
 
 /// serves the icon until the thread's message loop ends; false if it could not start
 fn run() -> bool {
-    let class = wide("AccordanceTray");
+    let class = wide(CLASS);
     let taskbar_created = wide("TaskbarCreated");
 
     // SAFETY: the strings outlive the calls, and the window stays on this thread
@@ -230,14 +252,16 @@ unsafe fn show_menu(window: HWND, x: i32, y: i32) {
 
         match chosen as usize {
             SHOW => send_tray_command(TrayCommand::Show),
-            QUIT => {
-                // else the icon stays until the pointer passes over it
-                Shell_NotifyIconW(NIM_DELETE, &data(window));
-                send_tray_command(TrayCommand::Quit);
-            }
+            QUIT => quit(window),
             _ => {}
         }
     }
+}
+
+unsafe fn quit(window: HWND) {
+    // else the icon stays until the pointer passes over it
+    unsafe { Shell_NotifyIconW(NIM_DELETE, &data(window)) };
+    crate::exit::quit();
 }
 
 unsafe extern "system" fn on_message(
@@ -265,6 +289,14 @@ unsafe extern "system" fn on_message(
                     }
                     _ => {}
                 }
+                0
+            }
+            SHOW_REQUEST => {
+                send_tray_command(TrayCommand::Show);
+                0
+            }
+            QUIT_REQUEST => {
+                quit(window);
                 0
             }
             CHAT_ALERT => {

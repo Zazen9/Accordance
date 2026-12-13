@@ -532,6 +532,10 @@ Rotated-out status entries. Older history:
 `git show 01886e4ada6c0caffbaddb49b29a810df523a666:docs/PLAN.md`; 2026-12-02
 review in [archive](archive/2026-12-02-suggestions.md).
 
+- 2026-12-04: Built per-member volume: right-click a member in voice for a
+  0–200 % slider (0–100 % on the web), saved per server. Needs a live check
+  that the gain is heard, especially above 100 %.
+  [Record](#per-member-volume)
 - 2026-12-04: Settings → Audio picks the microphone and speakers. Planned,
   at the user's request: per-member volume and a compressor (Requested
   features 7–8). A Windows mic that went fuzzy and cut out is in CLEANUP,
@@ -1172,6 +1176,36 @@ the release builds already link. Not covered:
   payloads. The full Windows cross-check stopped in native C dependencies
   on Linux. The Windows CI smoke test and live updates from both UI entry
   points remain unrun.
+
+- **Update closes every instance (2026-12-13).** Reports: after an update
+  the old copy did not close, the update failed, or more than one copy
+  seemed to run. Likely cause: Quit drops the window, any voice session
+  (libwebrtc threads) and Tokio's blocking tasks; a hang there leaves a
+  process with no window or tray icon that keeps the single-instance lock
+  (so opening Accordance silently does nothing) and `accordance.exe` open
+  (so the installer gives up after 30 s). Changes:
+  - `crates/app/src/exit.rs`: once quitting starts (tray Quit, Update now,
+    closing without a tray, or the event loop ending), the process ends
+    after 5 s regardless, with `TerminateProcess` on Windows.
+  - The installer waits 15 s for the updating process, then ends it. It
+    then asks every copy to quit through its tray window (`WM_APP + 4`,
+    up to 8 s), ends any process still running this installation's
+    `accordance.exe` (PowerShell `Stop-Process`, path matched through an
+    environment variable), and continues only once the executable can be
+    opened for writing; up to three rounds in 30 s. A manual install or
+    uninstall asks first. The relaunched app gets
+    `--wait-for-previous-instance`, now also honored on Windows.
+  - A second launch posts `WM_APP + 3` to the running copy's tray window,
+    which shows its window, instead of exiting with nothing shown.
+  - Checks: `cargo clippy` and `cargo test` for `app` (native, 47 passed),
+    `cargo clippy` for the default WebView and featureless builds (no new
+    warnings), the wasm check, `cargo fmt --all -- --check`. A standalone crate
+    type-checked the new Windows calls for `x86_64-pc-windows-msvc` with the
+    app's `windows`/`windows-sys` versions (the full cross-check stops in C
+    build scripts on Linux). `makensis -WX` 3.11 (Debian container)
+    compiled the installer with and without FFmpeg, using placeholder
+    payloads. Not run: the installer on Windows, a real hang, an update
+    from the previous release.
 
 ## Rapid voice leave and rejoin
 
