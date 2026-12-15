@@ -532,6 +532,26 @@ Rotated-out status entries. Older history:
 `git show 01886e4ada6c0caffbaddb49b29a810df523a666:docs/PLAN.md`; 2026-12-02
 review in [archive](archive/2026-12-02-suggestions.md).
 
+- 2026-12-04: Screen shares no longer sit in a wider black box: the Blitz
+  canvas takes the frame's shape, and the web `<video>` sizes itself (the
+  sender never padded). Unchecked live. Voice isolation is wired through on
+  both clients but is WebRTC's stationary noise suppression (fans, hiss),
+  not speech isolation; it also applies only from the next join. An ML
+  denoiser is Requested features item 10, waiting for a decision.
+- 2026-12-04: Built per-member volume: right-click a member in voice for a
+  0–200 % slider (0–100 % on the web), saved per server. Needs a live check
+  that the gain is heard, especially above 100 %.
+  [Record](#per-member-volume)
+- 2026-12-04: Settings → Audio picks the microphone and speakers. Planned,
+  at the user's request: per-member volume and a compressor (Requested
+  features 7–8). A Windows mic that went fuzzy and cut out is in CLEANUP,
+  waiting for a log.
+- 2026-12-04: Fixed the Windows update notice offering "Download" instead of
+  "Update now": it checked in the 17 minutes before the installer reached
+  `v0.1.6`. Automatic checks now wait for this platform's files, retrying
+  every 5 min for an hour. Escape now closes Settings and the newest open
+  dialog (window-wide, since Blitz only focuses text fields). Neither run in a
+  release yet. [Record](#updates-and-about)
 - 2026-12-04: Built the voice Commander (Requested features 6) in a
   worktree while Codex edited `dev`, then merged it (migrations 0045 and
   0046 both kept). Server, desktop and web checks pass; not tried in a call.
@@ -1163,6 +1183,36 @@ the release builds already link. Not covered:
   on Linux. The Windows CI smoke test and live updates from both UI entry
   points remain unrun.
 
+- **Update closes every instance (2026-12-13).** Reports: after an update
+  the old copy did not close, the update failed, or more than one copy
+  seemed to run. Likely cause: Quit drops the window, any voice session
+  (libwebrtc threads) and Tokio's blocking tasks; a hang there leaves a
+  process with no window or tray icon that keeps the single-instance lock
+  (so opening Accordance silently does nothing) and `accordance.exe` open
+  (so the installer gives up after 30 s). Changes:
+  - `crates/app/src/exit.rs`: once quitting starts (tray Quit, Update now,
+    closing without a tray, or the event loop ending), the process ends
+    after 5 s regardless, with `TerminateProcess` on Windows.
+  - The installer waits 15 s for the updating process, then ends it. It
+    then asks every copy to quit through its tray window (`WM_APP + 4`,
+    up to 8 s), ends any process still running this installation's
+    `accordance.exe` (PowerShell `Stop-Process`, path matched through an
+    environment variable), and continues only once the executable can be
+    opened for writing; up to three rounds in 30 s. A manual install or
+    uninstall asks first. The relaunched app gets
+    `--wait-for-previous-instance`, now also honored on Windows.
+  - A second launch posts `WM_APP + 3` to the running copy's tray window,
+    which shows its window, instead of exiting with nothing shown.
+  - Checks: `cargo clippy` and `cargo test` for `app` (native, 47 passed),
+    `cargo clippy` for the default WebView and featureless builds (no new
+    warnings), the wasm check, `cargo fmt --all -- --check`. A standalone crate
+    type-checked the new Windows calls for `x86_64-pc-windows-msvc` with the
+    app's `windows`/`windows-sys` versions (the full cross-check stops in C
+    build scripts on Linux). `makensis -WX` 3.11 (Debian container)
+    compiled the installer with and without FFmpeg, using placeholder
+    payloads. Not run: the installer on Windows, a real hang, an update
+    from the previous release.
+
 ## Rapid voice leave and rejoin
 
 - The app used to clear the current channel before the leave request
@@ -1256,6 +1306,51 @@ the release builds already link. Not covered:
   speech-plus-transient comparison before introducing the selector.
   Packaged desktop, browser and live microphone testing remain open.
 
+## DeepFilterNet desktop trial
+
+2026-12-13, offline only. `tools/deepfilter-trial` (own workspace and
+lockfile, not linked into the app) runs the official `deep_filter` crate
+(git tag v0.5.6, `tract` feature, tract 0.19) frame by frame on 10 ms
+hops, as the capture thread would, on the `mic_chain` mix. Scores come
+from `mic_chain --score`; SI-SDR covers residual noise and speech
+distortion together. Same speech clips and machine as
+[Speech-aware gate tuning](#speech-aware-gate-tuning).
+
+| 15 dB SNR / 5 dB SNR | noise left dB | onset kept | SI-SDR dB |
+| --- | --- | --- | --- |
+| unprocessed | 0 / 0 | – | 12.3 / 2.3 |
+| RNNoise | -28.6 / -29.5 | 91 / 72 % | 15.4 / 11.8 |
+| RNNoise + gate (shipping) | -29.4 / -29.7 | 83 / 64 % | 14.2 / 11.0 |
+| DFN3 | -37.3 / -42.6 | 65 / 84 % | 10.8 / 14.9 |
+| DFN3 low latency | -36.2 / -46.9 | 87 / 74 % | 17.4 / 15.6 |
+| DFN3 low latency + gate | -36.5 / -47.1 | 79 / 64 % | 15.6 / 13.6 |
+
+| Model | archive | init | per 10 ms frame p50 / p99 / max | one core | delay |
+| --- | --- | --- | --- | --- | --- |
+| DFN3 | 8.0 MB | 120 ms | 0.22 / 1.1 / 1.4 ms | 4.5 % | 30 ms |
+| DFN3 low latency | 36.4 MB | 480 ms | 0.6 / 3.9 / 4.7 ms | 16 % | 10 ms |
+
+RNNoise adds 10 ms, and the gate's lookahead another 10 ms.
+
+- **Reading:** DFN3 low latency is better than the shipping chain on every
+  measure, at no more delay: about 7 dB less noise at 15 dB SNR and 17 dB
+  less at 5 dB, more of each phrase's start, and 3–5 dB higher SI-SDR.
+  Standard DFN3 cuts phrase starts at 15 dB SNR and scores below the
+  unprocessed mix there. The speech gate on top of DFN removes almost no
+  extra noise and costs onsets, so with DFN it should stay for rejecting
+  sound between phrases only if listening shows a need.
+- **Costs:** 36 MB more in the download for the model. About a sixth of
+  one core on an i7-10850H, with p99 3.9 ms against a 10 ms budget on
+  WebRTC's capture thread, so slower Windows laptops need measuring. 26
+  MB trial binary. tract 0.19 is from 2023; the crate is MIT/Apache-2.0.
+- **Limits:** synthetic fan, hum and keyboard noise; four short clips,
+  one resampled from 16 kHz; SI-SDR is not a listening test. The browser
+  stays on RNNoise: DFN missed the worklet budget
+  ([feasibility](#deepfilternet-selector-feasibility)).
+- **Commands:** `cargo build --release` in `tools/deepfilter-trial`
+  (built with Rust 1.100); then the steps in its README at `--snr 15`
+  and `--snr 5`.
+
 ## Member join and leave chimes
 
 - Other members joining or leaving the current call use the same rising
@@ -1344,6 +1439,83 @@ the release builds already link. Not covered:
   the fix. `cargo check --locked -p app --no-default-features --features native,vaapi`
   passed. The reported crash has no confirmed stack, and live Settings
   navigation in the patched app remains unverified.
+
+## Launch at sign-in
+
+- The Linux AppImage and installed Windows app register per-user sign-in
+  startup on their first launch. Settings → About can remove that entry.
+  A local initialization marker prevents later launches from undoing an
+  opt-out. The startup entry uses the outer AppImage or installed executable
+  path, and the Windows uninstaller removes its Run value.
+- `cargo test --locked -p app --bin accordance --no-default-features --features native autostart`
+  passed both isolated Linux tests. `desktop-file-validate` accepted the
+  XDG fixture. `systemd-xdg-autostart-generator` produced a matching
+  service and startup link for a fixture executable with spaces in its path.
+- `cargo check --locked -p app --target wasm32-unknown-unknown --no-default-features --features web`
+  passed. A standalone `cargo check --offline --target x86_64-pc-windows-msvc`
+  type-checked the Registry API path. `makensis -WX` compiled the installer
+  with placeholder payloads. Packaged Windows CI and actual desktop sign-in
+  checks were not run locally.
+
+## Speech-aware gate tuning
+
+2026-12-13. The speech-aware gate is on by default, including once for
+stores saved before (`MicrophoneRevision` in `crates/app/src/prefs.rs`).
+With the level gate also on, both must open, replacing "speech gate takes
+priority". Gate: opens at RNNoise speech probability 0.6, stays open down
+to 0.3, holds 200 ms, closes over 80 ms, and holds audio back one extra
+10 ms frame so it is already open when a phrase starts.
+
+- **Harness:** `cargo run --release -p voice-engine --example mic_chain --
+  --snr <dB> --out <dir> <48 kHz mono WAV>...` runs the Rust half of the
+  desktop chain (`offline_capture_chain`: RNNoise, speech gate, dynamics;
+  no WebRTC echo canceller, gain control or level gate) on the clips mixed
+  with fan rumble, 100 Hz hum and keyboard clicks, writes WAVs and prints
+  speech kept, noise left in pauses, and the share of each phrase's first
+  50 ms and last 150 ms that came through. Speech: the Superwhisper
+  self-check clip (16 kHz, resampled) and three ALSA test-voice clips,
+  40.6 s in all; Intel i7-10850H, Linux.
+- **Before → after**, RNNoise + gate, onset / tail / noise left:
+  15 dB SNR 81 % / 88 % / -29.9 dB → 83 % / 88 % / -29.4 dB;
+  5 dB SNR 62 % / 75 % / -29.9 dB → 64 % / 76 % / -29.7 dB.
+  Gate alone at 15 dB, onset 87 % → 94 %. RNNoise alone keeps 91 % (15 dB)
+  and 72 % (5 dB) of onsets, so RNNoise, not the gate, now limits onsets.
+  Two frames of lookahead measured the same as one with RNNoise on.
+- **Compressor:** 3:1 above -18 dBFS with no makeup gain, so it lowers
+  speech by about 5 dB on these clips. The expander costs a further
+  10–15 % of onsets.
+- **Checks:** `cargo test --locked -p voice-engine --lib` (10 passed);
+  `cargo test --locked -p app --no-default-features --features native,vaapi prefs`
+  (5 passed); `cargo check --locked -p app --target wasm32-unknown-unknown
+  --no-default-features --features web` passed;
+  `node tools/web-voice-check/check-worklets.mjs <rnnoise_worklet.wasm>`
+  passed with the rebuilt worklet. Not run: a real microphone, a live call,
+  the browser, Windows.
+
+## Enhanced voice isolation
+
+2026-12-15. `crates/rustyedge-ultra` is our own Rust engine for the GigaEdge
+Enhance `quality48` model (MIT, 9 MB, embedded in the desktop app). It started in a
+separate folder; the crate here is now the one to change.
+
+- **Chain:** `capture_processor` in `crates/voice-engine/src/native.rs` runs
+  RNNoise on every block for its speech probability, then the engine on the
+  same input when "Enhanced voice isolation" and "Noise cancellation" are on,
+  then the speech-aware gate. The engine's output is 30 ms late, against 20 ms
+  for RNNoise and the gate's lookahead, so the gate needs no more delay.
+- **Switching in a call:** the engine stops while off, so after it is switched on
+  RNNoise's audio is used for 200 ms until the engine's older audio is gone.
+- **Offline scores**, `mic_chain` on the eight ALSA test-voice clips (60.6 s),
+  onset / tail / noise left / SI-SDR, RNNoise + gate → isolation + gate:
+  0 dB SNR 39 % / 77 % / -30.7 / 6.6 → 72 % / 97 % / -30.8 / 10.7;
+  5 dB 55 % / 89 % / -31.4 / 9.5 → 83 % / 96 % / -29.8 / 13.6;
+  15 dB 74 % / 93 % / -29.3 / 12.8 → 93 % / 98 % / -30.1 / 17.5.
+  Without the gate the engine scores higher SI-SDR (16.1 at 5 dB) but leaves
+  about 4 dB more noise. A different clip set from the DeepFilterNet trial, so
+  those numbers do not compare directly.
+- **CPU:** 0.48 ms per 16 ms hop, 3 % of a core, on this aarch64 machine, when
+  measured in the engine's own folder; RNNoise runs as well. x86 builds use SSE2 only and have not been timed.
+- **Not checked:** a real microphone, a live call, Windows, x86.
 
 ## Native microphone capture rates
 

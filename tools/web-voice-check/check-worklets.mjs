@@ -48,13 +48,17 @@ assert(output.every((value) => value === 0));
 const Microphone = processors['accordance-noise-gate'];
 const speechGate = new Microphone({ processorOptions: { rnnoise: wasm, speechGate: true } });
 assert(speechGate.rnnoise);
-const speechGateOnly = { threshold: [1], denoise: [0] };
-// The active speech gate takes precedence over the manual threshold.
+const speechGateOnly = { threshold: [0], denoise: [0] };
+// With the speech gate active, the level threshold still applies: both must open.
 input.fill(0.1);
 speechGate.hold = 0;
 speechGate.frames.fill(3276.8, 480);
 speechGate.process([[input]], [[output]], speechGateOnly);
 assert(output.every((value) => Math.abs(value - 0.1) < 1e-6));
+speechGate.index = 0;
+speechGate.frames.fill(3276.8, 480);
+speechGate.process([[input]], [[output]], { threshold: [1], denoise: [0] });
+assert(output.every((value) => value === 0), 'the level gate was skipped');
 speechGate.index = 0;
 speechGate.frames.fill(0);
 for (let block = 0; block < 40; block++) {

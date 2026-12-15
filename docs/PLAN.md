@@ -1,6 +1,6 @@
 # Accordance in Rust
 
-Last updated 2026-12-07
+Last updated 2026-12-13
 
 Goal, next steps, decisions. Checks: [CHECKLIST.md](../CHECKLIST.md).
 Defects: [CLEANUP.md](../CLEANUP.md). Evidence: [PLAN-NOTES.md](PLAN-NOTES.md).
@@ -41,9 +41,22 @@ without the TypeScript project.
    details on the device if it crashes again. Repeat the shared media checks
    on Linux and web. [Windows checklist](../CHECKLIST.md#windows-x64)
 3. **Verify mentions on desktop and web.** Check suggestions, recipient
-   highlighting, mutes, cooldown and opt-in browser alerts. Search and
-   pins are the next proposed chat features, followed by private webcam
-   preview. [Mention checklist](../CHECKLIST.md#web-and-linux-clients)
+   highlighting, mutes, cooldown and opt-in browser alerts.
+   [Mention checklist](../CHECKLIST.md#web-and-linux-clients)
+
+**Next feature:** the private mic test in Settings → Audio. Message search
+and pins are next for chat.
+
+**In progress (2026-12-13):** Windows update shutdown hardening is built,
+compiled and committed; next, a release candidate exercising the
+[update checks](../CHECKLIST.md#updates) on Windows, including an update
+from the previous release.
+
+**In progress (2026-12-15):** "Enhanced voice isolation" (GigaEdge Enhance,
+our own Rust engine) is built into the desktop microphone chain, on by
+default and uncommitted. Next: compare it with RNNoise in a live call by
+switching it in Settings → Audio ([checks](../CHECKLIST.md)), and check CPU
+on an x86 machine. If it wins, plan the browser half; otherwise default it off.
 
 The operator reports that the v0.2.0 Windows microphone dropout is resolved.
 Close any High items in [CLEANUP](../CLEANUP.md) before promotion.
@@ -134,8 +147,12 @@ implemented work that still needs acceptance checks.
 8. **Microphone compressor and expander (built, untested live).** Changes
    apply on the next join. The compressor reduces loud microphone peaks and
    the expander attenuates quiet background sound before transmission.
-9. **GIF picker.** Let users search a GIF provider such as GIPHY from the chat
-   composer and send a selected GIF inline in a text channel or DM. Tenor's
+9. **GIF playback and picker.** Start with pasted or uploaded GIF files.
+   Play three times when the animation first comes into view for each
+   viewer, then freeze on the last frame and offer **Replay**. Scrolling
+   back to the message does not reset playback. Extend the player to
+   direct GIF links through the existing opt-in media proxy. Later, let
+   users search a GIF provider such as GIPHY from the composer. Tenor's
    API is gone. GIPHY's terms require calls and media to go from the client
    (no server proxy or caching) and "Powered By GIPHY", so it must be an
    admin opt-in. Desktop MP4 playback in Blitz passed a spike
@@ -145,15 +162,19 @@ implemented work that still needs acceptance checks.
     WebRTC's capture processor before the gate and follows the "Noise
     cancellation" switch live. **Browser built, untested live:** the same
     crate runs in an AudioWorklet, with browser suppression as a fallback
-    when RNNoise is unavailable. The speech-aware gate takes priority over
-    the level gate. Voices near the mic still come through.
+    when RNNoise is unavailable. The speech-aware gate is on by default
+    (2026-12-13); with the level gate also on, both must open. Voices near
+    the mic still come through. [Gate tuning](PLAN-NOTES.md#speech-aware-gate-tuning)
     [Record](PLAN-NOTES.md#rnnoise-noise-cancellation)
     Native capture now adapts WebRTC's 16 and 32 kHz blocks for RNNoise
     and the speech-aware gate. [Capture-rate probe](PLAN-NOTES.md#native-microphone-capture-rates)
-    Follow-up: add an Audio selector for RNNoise and DeepFilterNet once
-    DeepFilterNet can process voice within the desktop and browser audio
-    budgets. Compare speech clarity and transient suppression before shipping.
-    [Feasibility record](PLAN-NOTES.md#deepfilternet-selector-feasibility)
+    **Enhanced voice isolation, desktop, built, untested live** (decided
+    2026-12-15, instead of DeepFilterNet3): `crates/rustyedge-ultra` cleans
+    the voice and the speech-aware gate handles the pauses. RNNoise still
+    runs, to tell the gate when someone speaks, and takes over when the
+    switch is off. The browser stays on RNNoise: the model would be a 9 MB
+    download. [Record](PLAN-NOTES.md#enhanced-voice-isolation)
+    [DeepFilterNet trial](PLAN-NOTES.md#deepfilternet-desktop-trial)
 11. **Appear offline.** Implemented as an account presence mode. Verify
     cross-device visibility and ring suppression on the packaged clients.
 12. **Voice soundboard (built, untested live).** The call controls list the
@@ -183,6 +204,18 @@ implemented work that still needs acceptance checks.
     feed in the participant card and provide a **Turn off camera** action
     that releases capture. Prove the local preview and send boundary on
     desktop and web before wiring up the full call flow.
+18. **Private mic test.** In Settings → Audio, record up to five seconds
+    and play back raw mic audio and the same clip with the selected
+    processing. Keep the recording local and release it when the test
+    closes. Verify that it uses the selected input and that playback
+    stays private during a call.
+19. **Push-to-talk.** Add an optional hold-to-speak binding. Keep the mic
+    closed until the key is held, and close it on release, focus loss
+    where key-up cannot be captured, or leaving the call.
+20. **Message search and pins.** Expose the existing server routes in the
+    desktop and web clients. Let users search chat history, jump to a
+    result, and open pinned messages. Keep pinning and unpinning subject
+    to channel permissions.
 
 ## Decisions
 
@@ -246,14 +279,16 @@ implemented work that still needs acceptance checks.
 - **Saved servers:** desktop keeps one active connection, stores sign-ins in
   the OS credential store, asks before switching mid-call. Web needs a
   cross-origin policy first.
+- **Launch at sign-in:** packaged Linux and Windows clients register
+  startup on first launch. The setting in Settings → About can disable it.
 - **Voice and sharing:** mute, deafen, device choice, noise gate. Web uses the
   browser picker. Blitz: share selection, full screen, collapse, audio from
   the selected share only. Linux can share system sound excluding Accordance.
 
 ## Deferred product work
 
-- **Client parity:** add message search, pins, threads, typing indicators
-  and link previews. Other open items include workspace shortcuts to
+- **Client parity:** add threads, typing indicators and link previews.
+  Other open items include workspace shortcuts to
   Appearance, audio devices and share quality, Spotify server music and
   profile links (Steam first).
 - **Link safety:** leaving prompt with disguised-link warnings and per-user
@@ -276,6 +311,31 @@ From the 2026-12-02 review; an answer becomes a decision.
 
 ## Status log
 
+- 2026-12-15: Built "Enhanced voice isolation" on the desktop: our Rust
+  engine for GigaEdge Enhance replaces RNNoise's audio, with a live switch.
+  Offline with the speech-aware gate at 5 dB SNR: SI-SDR 13.6 vs 9.5 dB and
+  first 50 ms of phrases 83 vs 55 % against RNNoise plus the gate, with
+  similar noise in pauses. 10 ms more delay. Not heard on a real mic, and
+  x86 speed is unmeasured.
+  [Record](PLAN-NOTES.md#enhanced-voice-isolation)
+- 2026-12-13: Windows updates now make sure no Accordance runs before
+  copying: the app ends itself 5 s after quitting starts, and the installer
+  ends a stuck updater after 15 s, asks other copies to quit, then ends
+  any still running from the install folder. A second launch shows the
+  running window. Built and compiled; not run on Windows.
+  [Record](PLAN-NOTES.md#single-desktop-instance-and-windows-updates)
+- 2026-12-13: DeepFilterNet trial, offline: DFN3 low latency beat RNNoise
+  plus the gate at both noise levels (SI-SDR 17.4 vs 14.2 dB at 15 dB SNR,
+  15.6 vs 11.0 at 5 dB; 7–17 dB less noise) with the same 10 ms delay, at
+  about 16 % of a core and a 36 MB model. Not heard on a real mic yet.
+  [Record](PLAN-NOTES.md#deepfilternet-desktop-trial)
+- 2026-12-13: Speech-aware gate on by default (and once for older saved
+  settings); with the level gate on too, both must open. Retuned the gate
+  (0.6 to open, 0.3 to stay, 200 ms hold, 10 ms lookahead); first 50 ms of
+  phrases kept 81 → 83 % at 15 dB SNR, 62 → 64 % at 5 dB. RNNoise itself now
+  limits quality; next is a DeepFilterNet option on desktop, waiting for a
+  decision. Offline only; not heard on a real mic.
+  [Record](PLAN-NOTES.md#speech-aware-gate-tuning)
 - 2026-12-04: GIF picker research: Tenor's API is gone, and GIPHY's terms
   forbid proxying or caching, so the client calls GIPHY directly. Spike
   `tools/blitz-mp4` played looping H.264 MP4s in Blitz with FFmpeg: 4
@@ -286,24 +346,4 @@ From the 2026-12-02 review; an answer becomes a decision.
   test, keeps about 60 % of plain white noise. Not heard on a real
   microphone yet; web half next. Compressor decided: on playback.
   [Record](PLAN-NOTES.md#rnnoise-noise-cancellation)
-- 2026-12-04: Screen shares no longer sit in a wider black box: the Blitz
-  canvas takes the frame's shape, and the web `<video>` sizes itself (the
-  sender never padded). Unchecked live. Voice isolation is wired through on
-  both clients but is WebRTC's stationary noise suppression (fans, hiss),
-  not speech isolation; it also applies only from the next join. An ML
-  denoiser is Requested features item 10, waiting for a decision.
-- 2026-12-04: Built per-member volume: right-click a member in voice for a
-  0–200 % slider (0–100 % on the web), saved per server. Needs a live check
-  that the gain is heard, especially above 100 %.
-  [Record](PLAN-NOTES.md#per-member-volume)
-- 2026-12-04: Settings → Audio picks the microphone and speakers. Planned,
-  at the user's request: per-member volume and a compressor (Requested
-  features 7–8). A Windows mic that went fuzzy and cut out is in CLEANUP,
-  waiting for a log.
-- 2026-12-04: Fixed the Windows update notice offering "Download" instead of
-  "Update now": it checked in the 17 minutes before the installer reached
-  `v0.1.6`. Automatic checks now wait for this platform's files, retrying
-  every 5 min for an hour. Escape now closes Settings and the newest open
-  dialog (window-wide, since Blitz only focuses text fields). Neither run in a
-  release yet. [Record](PLAN-NOTES.md#updates-and-about)
 Older: [PLAN-NOTES](PLAN-NOTES.md#earlier-status).

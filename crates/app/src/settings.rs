@@ -341,6 +341,16 @@ fn AboutPage(connection: Connection, in_call: bool) -> Element {
                     }
                 }
             }
+            {
+                #[cfg(any(target_os = "linux", windows))]
+                {
+                    rsx! { StartupSettings {} }
+                }
+                #[cfg(not(any(target_os = "linux", windows)))]
+                {
+                    rsx! {}
+                }
+            }
             if !cfg!(target_arch = "wasm32") {
                 UpdateSettings { in_call }
             }
@@ -348,6 +358,46 @@ fn AboutPage(connection: Connection, in_call: bool) -> Element {
                 p { class: "secondary",
                     "Screen sharing uses FFmpeg (LGPL 2.1 or later), whose licence is in the app's folder."
                 }
+            }
+        }
+    }
+}
+
+#[cfg(any(target_os = "linux", windows))]
+#[component]
+fn StartupSettings() -> Element {
+    use crate::autostart;
+
+    let Some(executable) = autostart::executable() else {
+        return rsx! {};
+    };
+    let mut preferences = use_context::<Signal<crate::prefs::Preferences>>();
+    let initial = use_hook(|| autostart::is_registered().map_err(|error| error.to_string()));
+    let mut enabled = use_signal(|| initial.as_ref().copied().unwrap_or(false));
+    let mut error = use_signal(|| initial.err());
+
+    rsx! {
+        div { class: "settings-card switch-list",
+            Switch {
+                label: "Launch at sign-in",
+                help: "Open Accordance when you sign in to this computer.",
+                checked: enabled(),
+                supported: true,
+                on_change: move |checked: bool| {
+                    match autostart::set_registered(checked.then(|| executable.clone())) {
+                        Ok(()) => {
+                            enabled.set(checked);
+                            error.set(None);
+                            let mut current = preferences.write();
+                            current.startup_initialized = true;
+                            current.save();
+                        }
+                        Err(failure) => error.set(Some(failure.to_string())),
+                    }
+                },
+            }
+            if let Some(message) = error() {
+                p { class: "card-body error", role: "alert", "Could not configure sign-in startup. {message}" }
             }
         }
     }
@@ -493,7 +543,7 @@ fn AudioPage(
     let isolation_help = if cfg!(target_arch = "wasm32") {
         "Uses RNNoise to reduce background noise. If RNNoise is unavailable, browser noise suppression applies on the next join."
     } else {
-        "Removes background noise such as keyboards, fans and traffic (RNNoise). Voices near your microphone still come through."
+        "Removes background noise such as keyboards, fans and traffic. Voices near your microphone still come through."
     };
 
     rsx! {
@@ -553,7 +603,7 @@ fn AudioPage(
                 }
                 Switch {
                     label: "Noise gate",
-                    help: "Silences the microphone below the threshold when the speech-aware gate is inactive.",
+                    help: "Silences the microphone below the threshold. With the speech-aware gate on, both must open, which keeps out quieter voices such as a TV or someone across the room.",
                     checked: microphone.noise_gate,
                     supported: supported.noise_gate,
                     on_change: move |checked| {
@@ -574,7 +624,7 @@ fn AudioPage(
                 }
                 Switch {
                     label: "Speech-aware gate",
-                    help: "Opens when RNNoise detects speech and holds through brief pauses. Takes priority over the level-based noise gate. Applies on the next join.",
+                    help: "Sends your microphone only while RNNoise hears speech, holding through brief pauses, so keyboards, clicks and other sounds between sentences stay out. Applies on the next join.",
                     checked: microphone.speech_gate,
                     supported: supported.speech_gate,
                     on_change: move |checked| {
@@ -621,6 +671,24 @@ fn AudioPage(
                             voice.set_microphone_gate(settings);
                         }
                     },
+                }
+                if supported.enhanced_isolation {
+                    Switch {
+                        label: "Enhanced voice isolation",
+                        help: "Noise cancellation uses a larger speech model, which keeps your voice clearer in noise. It uses more CPU and adds 10 ms of delay. Off uses RNNoise. Switches immediately, so you can compare them in a call.",
+                        checked: microphone.enhanced_isolation,
+                        supported: microphone.voice_isolation,
+                        on_change: move |checked| {
+                            let mut current = preferences.write();
+                            current.microphone.enhanced_isolation = checked;
+                            current.save();
+                            let settings = current.microphone;
+                            drop(current);
+                            if let Some(voice) = voice.peek().as_ref() {
+                                voice.set_microphone_gate(settings);
+                            }
+                        },
+                    }
                 }
             }
             div { class: "settings-card switch-list",

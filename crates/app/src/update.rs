@@ -329,7 +329,7 @@ async fn install(release: Release, mut status: Signal<Status>) {
             status.set(Status::Installing(release.clone()));
             // let the notice show before the window goes
             crate::sleep(Duration::from_millis(500)).await;
-            quit();
+            crate::exit::quit();
         }
         Err(error) => status.set(failed(error)),
     }
@@ -473,14 +473,6 @@ fn start(install: &Install, download: &std::path::Path) -> Result<(), String> {
             Err("this copy cannot update itself".into())
         }
     }
-}
-
-/// quits the app the way the tray's Quit does
-fn quit() {
-    #[cfg(all(feature = "native", any(target_os = "linux", windows)))]
-    blitz_shell::send_tray_command(blitz_shell::TrayCommand::Quit);
-    #[cfg(not(all(feature = "native", any(target_os = "linux", windows))))]
-    std::process::exit(0);
 }
 
 /// opens a page in the browser (only the project's own release pages)

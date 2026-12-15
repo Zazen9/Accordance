@@ -142,6 +142,18 @@ then Firefox. Repeat the smoke test on ARM64 when hardware is available.
   the Speech-aware gate, rejoin, and compare isolated keypresses with
   normal and quiet speech. Listen for clipped first consonants on desktop
   and in the browser.
+- [ ] Speech-aware gate on by default: on a fresh profile and on an older
+  profile that saved it off, Settings → Audio shows it on. Turn it off,
+  restart, and verify it stays off. A second listener hears no keyboard or
+  mouse clicks between sentences and no clipped first syllables or word
+  endings. With the level gate also on, a TV or a voice across the room
+  stays out while your own normal speech comes through (desktop and web).
+- [ ] Enhanced voice isolation (desktop, noise cancellation and speech-aware
+  gate on): in a call with a fan or keyboard going, switch it on and off in
+  Settings → Audio while a second listener compares voice clarity, clipped
+  syllables, noise under speech and noise in pauses. No click or repeated old
+  audio when switching. Compare CPU use, also on an x86 Windows machine, and
+  check that the choice survives a restart.
 - [ ] Soundboard settings: a role with Manage soundboard can add a short WAV,
   replace it, and remove it. A member without the permission can play clips
   in voice but cannot modify the catalog.
@@ -161,6 +173,11 @@ then Firefox. Repeat the smoke test on ARM64 when hardware is available.
   client. Members without Manage Settings are refused.
 
 ## Linux AppImage
+
+- [ ] On a clean desktop profile, open the AppImage once and verify
+  Settings → About shows Launch at sign-in on. Sign out and back in.
+  Turn the setting off, open Accordance manually, and verify it stays off
+  across another sign-in. Repeat with the Windows installer.
 
 - [ ] Focus a text field in Settings, switch sections several times, and
   focus or tab to a field on the new page. Repeat with Escape and during a
@@ -223,7 +240,15 @@ Install the previous tagged release, then publish a newer pre-release.
 - [ ] Windows: exercise Update now from the banner and from Settings → About
   on separate upgrades. Confirm the installed executable matches the new
   release, exactly one process reopens on the new version, and settings and
-  sign-in are kept. Launch a second copy while the first is in the tray.
+  sign-in are kept. Launch a second copy while the first is in the tray:
+  the first copy's window comes forward and no second process stays.
+- [ ] Windows: Update now during a call and with a screen share running.
+  Task Manager shows no `accordance.exe` left from the old version, and the
+  new version opens within about 20 s. Repeat from the previous release
+  (which ignores the installer's quit request) to check the forced close.
+- [ ] Windows: run the installer by hand while Accordance is in the tray.
+  It offers to close Accordance; OK installs, Cancel leaves it running.
+  Uninstall while it runs behaves the same.
 - [ ] AppImage: Update now replaces the file in place and restarts on the
   new version.
 - [ ] During a call, Update now in the banner and About, and Try again

@@ -78,7 +78,8 @@ class AccordanceNoiseGate extends AudioWorkletProcessor {
             output.set(input);
         }
 
-        this.applyLevelGate(output, this.rnnoise && this.speechGate ? 0 : parameters.threshold[0]);
+        // With the speech gate, both must open: quiet speech from across the room stays out.
+        this.applyLevelGate(output, parameters.threshold[0]);
 
         if (this.compressor || this.expander) {
             for (let i = 0; i < output.length; i++) {

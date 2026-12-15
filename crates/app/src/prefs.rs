@@ -14,6 +14,10 @@ pub struct Preferences {
     pub input_device: Option<String>,
     pub output_device: Option<String>,
     pub microphone: voice_engine::MicrophoneSettings,
+    /// which one-time microphone default changes this store has had; see
+    /// [`Preferences::upgrade`]. A store saved before it existed reads as 0
+    #[serde(default = "MicrophoneRevision::unrecorded")]
+    pub microphone_revision: MicrophoneRevision,
     #[serde(alias = "playbackDynamics")]
     pub microphone_dynamics: voice_engine::MicrophoneDynamics,
     pub screen: ScreenShareSettings,
@@ -22,10 +26,32 @@ pub struct Preferences {
     pub chat_font: ChatFont,
     pub chat_text_size: ChatTextSize,
     pub updates: UpdatePreferences,
+    #[cfg(any(target_os = "linux", windows))]
+    pub startup_initialized: bool,
     pub notifications: crate::notifications::NotificationPreferences,
     /// members' voice volumes in percent (100 unchanged; absent is 100), by
     /// `notifications::scope` (server and own account) and member user id
     pub member_volumes: BTreeMap<String, BTreeMap<i64, u16>>,
+}
+
+/// A new store starts at the current revision; a field missing from an older store
+/// reads as 0 (the field's own `serde(default)`, not [`Preferences::default`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct MicrophoneRevision(u8);
+
+impl MicrophoneRevision {
+    const CURRENT: Self = Self(1);
+
+    fn unrecorded() -> Self {
+        Self(0)
+    }
+}
+
+impl Default for MicrophoneRevision {
+    fn default() -> Self {
+        Self::CURRENT
+    }
 }
 
 /// how the desktop app looks for new releases (`update.rs`)
@@ -324,13 +350,26 @@ impl Preferences {
     }
 
     fn from_json(text: &str) -> Self {
-        serde_json::from_str(text).unwrap_or_default()
+        serde_json::from_str::<Self>(text)
+            .unwrap_or_default()
+            .upgrade()
     }
 
     pub fn load() -> Self {
         store::read()
             .map(|text| Self::from_json(&text))
             .unwrap_or_default()
+    }
+
+    /// Applies new defaults once to stores saved before them. Revision 1 turned the
+    /// speech-aware gate on (2026-12-13); a member who turns it off afterwards keeps
+    /// it off, since the revision is saved with the choice.
+    fn upgrade(mut self) -> Self {
+        if self.microphone_revision.0 < 1 {
+            self.microphone.speech_gate = true;
+        }
+        self.microphone_revision = MicrophoneRevision::CURRENT;
+        self
     }
 
     pub fn save(&self) {
@@ -405,6 +444,17 @@ pub fn max_member_volume() -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_speech_gate_is_on_by_default_and_turned_on_once_for_older_stores() {
+        assert!(Preferences::default().microphone.speech_gate);
+        let older = Preferences::from_json(r#"{"microphone":{"speechGate":false}}"#);
+        assert!(older.microphone.speech_gate);
+        let mut chosen = older;
+        chosen.microphone.speech_gate = false;
+        let saved = serde_json::to_string(&chosen).unwrap();
+        assert!(!Preferences::from_json(&saved).microphone.speech_gate);
+    }
 
     #[test]
     fn share_bitrate_defaults_to_auto_and_preserves_the_manual_value() {

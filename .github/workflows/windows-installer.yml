@@ -82,6 +82,7 @@ jobs:
           $setup = "$env:RUNNER_TEMP\installer\accordance-windows-x64-setup.exe"
           $folder = "$env:LOCALAPPDATA\Programs\Accordance"
           $exe = "$folder\accordance.exe"
+          $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
           $process = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
           if ($process.ExitCode) { throw "Install failed: $($process.ExitCode)" }
           if (-not (Test-Path "$folder\accordance.exe")) { throw 'The program was not installed' }
@@ -96,6 +97,8 @@ jobs:
             try {
               Start-Sleep -Seconds 2
               if ($running.HasExited) { throw 'Accordance exited on startup' }
+              $startup = Get-ItemPropertyValue $runKey -Name Accordance
+              if ($startup -ne ('"' + $exe + '"')) { throw 'The installed app did not register sign-in startup' }
               $duplicate = Start-Process $exe -PassThru
               if (-not $duplicate.WaitForExit(5000)) {
                 Stop-Process -Id $duplicate.Id -Force
@@ -130,6 +133,9 @@ jobs:
           Start-Process "$folder\uninstall.exe" -ArgumentList '/S', "_?=$folder" -Wait
           if (Test-Path "$folder\accordance.exe") { throw 'The program was not removed' }
           if (Test-Path "$folder\avcodec-63.dll") { throw 'FFmpeg was not removed' }
+          if (Get-ItemPropertyValue $runKey -Name Accordance -ErrorAction SilentlyContinue) {
+            throw 'The uninstaller left the sign-in startup entry'
+          }
 
       - name: Generate checksum
         working-directory: ${{ runner.temp }}/installer

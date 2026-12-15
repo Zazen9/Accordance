@@ -26,6 +26,7 @@ tracing = "0.1"
 libwebrtc = "0.4.2"
 # RNNoise microphone noise cancellation, without its command-line tool's dependencies
 nnnoiseless = { version = "0.5.2", default-features = false }
+rustyedge-ultra = { path = "crates/rustyedge-ultra" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 # system certificates first (self-hosted authorities, as reqwest's HTTPS uses), with
 # the bundled Mozilla list for systems whose store is empty
@@ -55,6 +56,13 @@ webrtc-sys = { path = "vendor/webrtc-sys" }
 # bindgen recurses deeply while reading FFmpeg's headers for `ffmpeg-sys-next`; unoptimized,
 # its build script overflows Windows' 1 MiB main-thread stack (the `nvenc` feature)
 [profile.dev.package.bindgen]
+opt-level = 3
+# too slow for real-time audio unoptimized
+[profile.dev.package.rustyedge-ultra]
+opt-level = 3
+[profile.dev.package.rustfft]
+opt-level = 3
+[profile.dev.package.realfft]
 opt-level = 3
 [profile.dev.package.ffmpeg-sys-next]
 opt-level = 3
