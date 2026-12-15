@@ -1575,3 +1575,10 @@ separate folder; the crate here is now the one to change.
   suppression and echo cancellation off. Across 8, 16, 32, 44.1 and 48 kHz
   inputs, the denoiser callback received 480 samples when needed and the
   dynamics callback received the already-gated samples.
+
+### Windows installer uninstall check
+
+- Ran the workflow assertion via `[scriptblock]::Create` in Windows PowerShell.
+  The local Run key without Accordance passed. Mocked `GetValueNames()`
+  results rejected both Accordance and accordance and accepted Other.
+  A missing key still raised an error. The GitHub installer run remains open.
