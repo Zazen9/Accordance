@@ -13,48 +13,36 @@
   <a href="website/docs/index.md">Documentation</a>
 </p>
 
+<p align="center">
+  <strong><a href="#install-a-client">Join a server</a> ·
+  <a href="#run-a-server-with-docker">Host with Docker</a> ·
+  <a href="#build-from-source">Build from source</a></strong>
+</p>
+
 ![Accordance text chat in the Archsage Sapphire theme](website/assets/client-chat.webp)
 
-Run Accordance on your own server with Docker. The server includes the browser
-client, and the Linux and Windows desktop clients connect to the same server.
+One Docker deployment serves the web client and stores your messages and files.
+Join from a browser or use the native Linux and Windows apps.
 
-**Release status:** Accordance is in preview. Match the desktop client and server
-to the same release when testing. This README describes the current source tree,
-which can include changes newer than the available installers.
+> **Preview** · This guide covers the current source tree. Some features may
+> arrive in a future installer. For testing, match the desktop and server releases.
 
-## Contents
-
-- [Features](#features)
-- [Install a client](#install-a-client)
-- [Use chat and voice](#use-chat-and-voice)
-- [Run a server with Docker](#run-a-server-with-docker)
-- [Manage your server](#manage-your-server)
-- [Back up, update, and restore](#back-up-update-and-restore)
-- [Troubleshooting](#troubleshooting)
-- [Build from source](#build-from-source)
-- [License](#license)
+[Features](#features) · [Chat and voice](#use-chat-and-voice) · [Administration](#manage-your-server) · [Backups and updates](#back-up-update-and-restore) · [Troubleshooting](#troubleshooting)
 
 ## Features
 
-- **Chat and files.** Text channels, direct messages, editable messages, emoji
-  reactions, custom emojis, attachments, and in-app previews.
-- **Voice.** Mute, deafen, device selection, join and leave sounds, and local
-  per-member volume from **0% to 150%**. Joining from a second device takes
-  over the call while the original device stays signed in to chat.
-- **Microphone processing.** Voice isolation (desktop), RNNoise, a noise gate,
-  a compressor for loud peaks, and an expander for quiet background sound. The
-  compressor and expander process the outgoing microphone.
-- **Screen sharing and soundboard.** Share a screen with optional audio where
-  the platform supports it. Play built-in or uploaded clips in the call and
-  hear your own clip once. Desktop builds can use hardware video encoding
-  where available.
-- **Appearance and presence.** Themes including System, chat font and size,
-  Away and Appear offline controls, and optional desktop activity in Dynamic
-  mode. A detected game takes priority over music.
-- **Administration.** Private channels, roles, invitations, session
-  management, moderation, attachment quotas, and confirmed ownership
-  transfer. Your server stores messages and files. Public deployments use
-  HTTPS/WSS for client traffic and DTLS-SRTP for call media in transit.
+- **Chat and files.** Organize conversations in channels and direct messages.
+  Mention members, edit messages, react with custom emoji, and preview attachments.
+- **Voice channels.** Ring a member, adjust individual voices, or play a
+  soundboard clip. Join from a second device to move the call there while
+  keeping chat open on the first.
+- **Screen sharing.** Share a screen with audio where supported. Desktop
+  clients can use hardware video encoding when available.
+- **Personalization.** Follow the system theme or pick your own. Adjust chat
+  typography and choose whether to show your game or music to other members.
+- **Server controls.** Manage private channels, roles, invitations, sessions,
+  and storage quotas. Public deployments use HTTPS and WSS for client traffic
+  and DTLS-SRTP for media between each client and the server.
 
 | Voice call | Settings and updates |
 | --- | --- |
@@ -64,12 +52,14 @@ which can include changes newer than the available installers.
 
 | Platform | How to start |
 | --- | --- |
-| Web | Open the HTTPS address of your Accordance server. Start with a current desktop Chromium browser for voice and sharing. Camera, microphone, and screen-capture availability can vary by browser and OS. |
-| Linux x64 or ARM64 | Download the matching `accordance-linux-x64.AppImage` or `accordance-linux-arm64.AppImage`. |
+| Web | Open the HTTPS address of your Accordance server. For voice and sharing, start with a current Chromium-based desktop browser. |
+| Linux x64 | Run `accordance-linux-x64.AppImage`. |
+| Linux ARM64 | Run `accordance-linux-arm64.AppImage`. |
 | Windows x64 | Download and run `accordance-windows-x64-setup.exe`. The preview installer is unsigned, so Windows may show a SmartScreen prompt. |
 | macOS, iOS, and Android | Use the web client where its features are supported. Native packages are on the roadmap. |
 
-Download desktop builds and their checksums from [GitHub Releases](https://github.com/Zazen9/Accordance/releases). See the [browser guide](website/docs/web/browser-support.md) for capture permissions.
+Get desktop builds and checksums from [GitHub Releases](https://github.com/Zazen9/Accordance/releases).
+See the [browser guide](website/docs/web/browser-support.md) for capture permissions.
 
 ### Linux AppImage
 
@@ -78,12 +68,13 @@ chmod +x accordance-linux-x64.AppImage
 ./accordance-linux-x64.AppImage
 ```
 
-Use the ARM64 filename on an ARM64 system. To add the AppImage to your
-application menu manually, move it to its permanent location and run the
-following from that directory. This uses `desktop-file-utils` and `xdg-utils`.
+On ARM64, substitute `accordance-linux-arm64.AppImage` in both examples.
 
 <details>
-<summary>Install the desktop entry and icon</summary>
+<summary>Optional · Add Accordance to the Linux application menu</summary>
+
+Move the AppImage to its permanent location, then run this from that directory.
+You’ll need `desktop-file-utils` and `xdg-utils`.
 
 ```bash
 appimage="$PWD/accordance-linux-x64.AppImage"
@@ -111,32 +102,59 @@ In the desktop client, enter your server’s final HTTPS address. In the browser
 open that address directly. If registration is restricted, open the full invite
 link from your administrator. Allow microphone access when joining voice.
 
-On desktop, open **Settings → About → Check for updates**. **Update now**
-appears when a newer release has an applicable installer for your platform.
-Web clients get the web bundle from their server. Use a server image update to
-upgrade that bundle.
+Desktop clients save sign-ins in the OS credential store and connect to one
+server at a time. Switching servers during a call requires confirmation.
+
+In **Settings → About**, compare the client and server versions. On desktop,
+choose **Check for updates**, then **Update now** if a compatible installer
+is available. Packaged Linux and Windows clients enable **Launch at sign-in**
+on first run. You can turn it off here. The web client updates with the server.
 
 ## Use chat and voice
 
-- Choose a text channel from the sidebar. Use the paperclip to attach a file
-  and the message actions to edit or react.
-- Choose a voice channel to join. Use **Devices** to select your microphone and
-  speakers. Adjust one member’s volume from their call card or its right-click
-  menu. The adjustment only changes what you hear.
-- Choose **Share screen**, then select a screen, window, or tab. Share audio
-  when your platform and selected source support it. If browser cleanup fails,
-  use **Retry stopping share** before starting a new share.
-- Open **Settings → Audio** for microphone processing and **Settings →
-  Appearance** for themes, chat font, and chat text size.
-- Open the status button between Settings and Sign out. Choose **Automatic**,
-  **Away**, **Appear offline**, or **Dynamic**. A desktop client signed in to
-  that server can report a detected game or Spotify track in Dynamic mode.
-  Other members can see that activity in the browser.
+### Messages and notifications
+
+Choose a text channel or direct message. Type `@` to pick a member, use the
+paperclip to attach a file, or open a message’s actions to edit or react.
+
+Desktop alerts cover direct messages and mentions. On the web, go to
+**Settings → Notifications → Enable browser notifications** and allow access.
+Mute individual chats or set a **Notification cooldown** to space out alerts.
+Unread counts still update during the cooldown.
+
+### Calls and screen sharing
+
+1. Join a voice channel and choose **Devices** to select your microphone and
+   speakers. Use **Ring a member** to invite someone to join.
+2. Adjust a member’s volume from **0% to 150%** on their call card or its
+   right-click menu. This affects only what you hear and is saved per server
+   on this device.
+3. Choose **Share screen** and pick a screen, window, or tab from the available
+   sources. Enable audio if supported. If the browser fails to stop a share,
+   choose **Retry stopping share** before starting another.
+
+Members with permission to set a **Commander** can select the crown on a
+voice tile. While the Commander speaks, other voices drop to 30% volume.
+Select the same crown again to clear the role.
+
+### Microphone and presence
+
+- **Settings → Audio** includes noise cancellation, a speech-aware gate,
+  a compressor for loud peaks, and an expander for quiet background sound.
+  On desktop, **Enhanced voice isolation** is on by default. With noise
+  cancellation enabled, switch it off during a call to compare with RNNoise.
+  The web client uses RNNoise with browser noise suppression as a fallback.
+- **Settings → Appearance** controls the theme, chat font, and text size.
+- **Status** sits between Settings and Sign out. Choose **Automatic**, **Away**,
+  **Appear offline**, or **Dynamic**. In Dynamic mode, a connected desktop
+  client can show other members your game or Spotify track. Games take priority.
 
 ## Run a server with Docker
 
 The [Docker image](https://hub.docker.com/r/zazen9/accordance) contains the server
 and browser client for amd64 and ARM64. The example uses Caddy for HTTPS.
+
+### Prepare the host
 
 1. Install Docker with the Compose plugin. Point a DNS name at your host.
 2. Download the source archive for your chosen release or clone the repository.
@@ -153,7 +171,9 @@ and browser client for amd64 and ARM64. The example uses Caddy for HTTPS.
    | 443 | UDP | Optional HTTP/3 for Caddy |
    | 40000 | TCP and UDP | Direct voice and screen-sharing media |
 
-4. From the directory that contains `docker/`, start the stack and read the
+### Start and claim the server
+
+1. From the directory that contains `docker/`, start the stack and read the
    first-start logs.
 
    ```sh
@@ -161,10 +181,12 @@ and browser client for amd64 and ARM64. The example uses Caddy for HTTPS.
    docker compose -f docker/compose.yaml logs accordance
    ```
 
-5. Open your server’s HTTPS address and sign in with the account that should
+2. Open your server’s HTTPS address and sign in with the account that should
    own it. Paste the one-time token from the logs into **Claim server** in the
    sidebar. Keep the token private. Verify sign-in, a message, an attachment,
    and a voice call with a second account.
+
+### Storage and networking
 
 | Compose volume | Container path | Contents |
 | --- | --- | --- |
@@ -192,7 +214,7 @@ permissions.
 | Roles and Invites | Permissions by role and invite links with expiry, use limits, and an optional role |
 | Moderation | Members, sessions, kicks, bans, and ownership transfer |
 | Emojis and Soundboard | Custom emojis and the server’s call clips |
-| Storage | Largest upload, member and server quotas, behaviour at quota, and signed-link lifetime |
+| Storage | Largest upload, member and server quotas, behavior at quota, and signed-link lifetime |
 
 To transfer ownership, choose **Make sole owner** for the recipient, type the
 display name shown in the dialog, and select **Transfer ownership**.
@@ -244,6 +266,8 @@ Automatic pre-migration snapshots, when enabled, are uncompressed SQLite
 files in the data volume’s `backups/` directory. Use a full backup to recover
 the database, configuration, and uploads together.
 
+### Update the server
+
 After backing up, set the desired image tag and recreate the Accordance
 container with its current volumes.
 
@@ -253,8 +277,11 @@ docker compose -f docker/compose.yaml up -d accordance
 docker compose -f docker/compose.yaml logs --tail=80 accordance
 ```
 
-Verify a recent message, attachment, and call. For a restore, use the original
-image tag and extract the verified archive into fresh volumes under a separate
+Verify a recent message, attachment, and call.
+
+### Restore from a backup
+
+Use the original image tag and extract the verified archive into fresh volumes under a separate
 Compose project. Test sign-in, an older message, and an older attachment before
 switching traffic. The [restore guide](website/docs/clients/docker.md#rehearse-a-restore-or-roll-back)
 includes commands for recovery and Unraid.
@@ -293,6 +320,7 @@ setup. From an environment with those dependencies, run the core CI checks.
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked
 cargo test --workspace --locked
+cargo clippy --locked --target wasm32-unknown-unknown -p app --no-default-features --features web
 ```
 
 See the [release checklist](CHECKLIST.md) for live checks and the
