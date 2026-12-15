@@ -148,6 +148,12 @@ then Firefox. Repeat the smoke test on ARM64 when hardware is available.
   mouse clicks between sentences and no clipped first syllables or word
   endings. With the level gate also on, a TV or a voice across the room
   stays out while your own normal speech comes through (desktop and web).
+- [ ] Enhanced voice isolation (desktop, noise cancellation and speech-aware
+  gate on): in a call with a fan or keyboard going, switch it on and off in
+  Settings → Audio while a second listener compares voice clarity, clipped
+  syllables, noise under speech and noise in pauses. No click or repeated old
+  audio when switching. Compare CPU use, also on an x86 Windows machine, and
+  check that the choice survives a restart.
 - [ ] Soundboard settings: a role with Manage soundboard can add a short WAV,
   replace it, and remove it. A member without the permission can play clips
   in voice but cannot modify the catalog.

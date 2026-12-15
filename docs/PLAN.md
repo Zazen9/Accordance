@@ -50,9 +50,13 @@ and pins are next for chat.
 **In progress (2026-12-13):** Windows update shutdown hardening is built,
 compiled and committed; next, a release candidate exercising the
 [update checks](../CHECKLIST.md#updates) on Windows, including an update
-from the previous release. Also open: record a real microphone and compare
-RNNoise with DeepFilterNet3 by ear (`tools/deepfilter-trial`), then decide
-on DeepFilterNet for desktop.
+from the previous release.
+
+**In progress (2026-12-15):** "Enhanced voice isolation" (GigaEdge Enhance,
+our own Rust engine) is built into the desktop microphone chain, on by
+default and uncommitted. Next: compare it with RNNoise in a live call by
+switching it in Settings → Audio ([checks](../CHECKLIST.md)), and check CPU
+on an x86 machine. If it wins, plan the browser half; otherwise default it off.
 
 The operator reports that the v0.2.0 Windows microphone dropout is resolved.
 Close any High items in [CLEANUP](../CLEANUP.md) before promotion.
@@ -164,11 +168,13 @@ implemented work that still needs acceptance checks.
     [Record](PLAN-NOTES.md#rnnoise-noise-cancellation)
     Native capture now adapts WebRTC's 16 and 32 kHz blocks for RNNoise
     and the speech-aware gate. [Capture-rate probe](PLAN-NOTES.md#native-microphone-capture-rates)
-    Follow-up: DeepFilterNet3 low latency on desktop. An offline trial
-    beat the shipping chain on noise, phrase starts and distortion at the
-    same 10 ms delay, for about 16 % of a core and a 36 MB model. The
-    browser stays on RNNoise. Listen on a real microphone before deciding.
-    [Trial](PLAN-NOTES.md#deepfilternet-desktop-trial)
+    **Enhanced voice isolation, desktop, built, untested live** (decided
+    2026-12-15, instead of DeepFilterNet3): `crates/rustyedge-ultra` cleans
+    the voice and the speech-aware gate handles the pauses. RNNoise still
+    runs, to tell the gate when someone speaks, and takes over when the
+    switch is off. The browser stays on RNNoise: the model would be a 9 MB
+    download. [Record](PLAN-NOTES.md#enhanced-voice-isolation)
+    [DeepFilterNet trial](PLAN-NOTES.md#deepfilternet-desktop-trial)
 11. **Appear offline.** Implemented as an account presence mode. Verify
     cross-device visibility and ring suppression on the packaged clients.
 12. **Voice soundboard (built, untested live).** The call controls list the
@@ -305,6 +311,13 @@ From the 2026-12-02 review; an answer becomes a decision.
 
 ## Status log
 
+- 2026-12-15: Built "Enhanced voice isolation" on the desktop: our Rust
+  engine for GigaEdge Enhance replaces RNNoise's audio, with a live switch.
+  Offline with the speech-aware gate at 5 dB SNR: SI-SDR 13.6 vs 9.5 dB and
+  first 50 ms of phrases 83 vs 55 % against RNNoise plus the gate, with
+  similar noise in pauses. 10 ms more delay. Not heard on a real mic, and
+  x86 speed is unmeasured.
+  [Record](PLAN-NOTES.md#enhanced-voice-isolation)
 - 2026-12-13: Windows updates now make sure no Accordance runs before
   copying: the app ends itself 5 s after quitting starts, and the installer
   ends a stuck updater after 15 s, asks other copies to quit, then ends
@@ -333,10 +346,4 @@ From the 2026-12-02 review; an answer becomes a decision.
   test, keeps about 60 % of plain white noise. Not heard on a real
   microphone yet; web half next. Compressor decided: on playback.
   [Record](PLAN-NOTES.md#rnnoise-noise-cancellation)
-- 2026-12-04: Screen shares no longer sit in a wider black box: the Blitz
-  canvas takes the frame's shape, and the web `<video>` sizes itself (the
-  sender never padded). Unchecked live. Voice isolation is wired through on
-  both clients but is WebRTC's stationary noise suppression (fans, hiss),
-  not speech isolation; it also applies only from the next join. An ML
-  denoiser is Requested features item 10, waiting for a decision.
 Older: [PLAN-NOTES](PLAN-NOTES.md#earlier-status).

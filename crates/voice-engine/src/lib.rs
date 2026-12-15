@@ -72,6 +72,7 @@ pub fn microphone_controls() -> MicrophoneSettings {
         speech_gate: true,
         echo_cancellation: true,
         voice_isolation: true,
+        enhanced_isolation: true,
         ..MicrophoneSettings::default()
     }
 }
@@ -163,8 +164,12 @@ pub struct MicrophoneSettings {
     pub gate_threshold_dbfs: i32,
     pub echo_cancellation: bool,
     pub automatic_gain: bool,
-    /// "Noise cancellation" in Settings: RNNoise, with browser suppression as a fallback.
+    /// "Noise cancellation" in Settings: RNNoise, with browser suppression as a fallback,
+    /// or the engine below.
     pub voice_isolation: bool,
+    /// "Enhanced voice isolation" in Settings: noise cancellation uses our larger speech
+    /// model instead of RNNoise. Desktop only; the browser ignores it.
+    pub enhanced_isolation: bool,
 }
 
 impl Default for MicrophoneSettings {
@@ -176,6 +181,7 @@ impl Default for MicrophoneSettings {
             echo_cancellation: true,
             automatic_gain: true,
             voice_isolation: true,
+            enhanced_isolation: true,
         }
     }
 }

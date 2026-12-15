@@ -2,7 +2,7 @@
 
 ```mermaid
 flowchart LR
-    Mic["Selected microphone"] --> DSP["Microphone processing<br/>RNNoise, dynamics, gate"]
+    Mic["Selected microphone"] --> DSP["Microphone processing<br/>voice isolation or RNNoise, gate, dynamics"]
     Tone["Test tone"] --> VoiceTX
     DSP --> VoiceTX["Voice track<br/>mic mute"]
     VoiceTX --> SFU["Server forwards separate tracks"]

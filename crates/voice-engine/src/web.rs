@@ -1350,6 +1350,7 @@ pub fn microphone_controls() -> MicrophoneSettings {
         voice_isolation: supports_noise_gate()
             || supports("voiceIsolation")
             || supports("noiseSuppression"),
+        enhanced_isolation: false,
         ..MicrophoneSettings::default()
     }
 }

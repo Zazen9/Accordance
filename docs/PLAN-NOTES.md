@@ -532,6 +532,12 @@ Rotated-out status entries. Older history:
 `git show 01886e4ada6c0caffbaddb49b29a810df523a666:docs/PLAN.md`; 2026-12-02
 review in [archive](archive/2026-12-02-suggestions.md).
 
+- 2026-12-04: Screen shares no longer sit in a wider black box: the Blitz
+  canvas takes the frame's shape, and the web `<video>` sizes itself (the
+  sender never padded). Unchecked live. Voice isolation is wired through on
+  both clients but is WebRTC's stationary noise suppression (fans, hiss),
+  not speech isolation; it also applies only from the next join. An ML
+  denoiser is Requested features item 10, waiting for a decision.
 - 2026-12-04: Built per-member volume: right-click a member in voice for a
   0–200 % slider (0–100 % on the web), saved per server. Needs a live check
   that the gain is heard, especially above 100 %.
@@ -1485,6 +1491,31 @@ to 0.3, holds 200 ms, closes over 80 ms, and holds audio back one extra
   `node tools/web-voice-check/check-worklets.mjs <rnnoise_worklet.wasm>`
   passed with the rebuilt worklet. Not run: a real microphone, a live call,
   the browser, Windows.
+
+## Enhanced voice isolation
+
+2026-12-15. `crates/rustyedge-ultra` is our own Rust engine for the GigaEdge
+Enhance `quality48` model (MIT, 9 MB, embedded in the desktop app). It started in a
+separate folder; the crate here is now the one to change.
+
+- **Chain:** `capture_processor` in `crates/voice-engine/src/native.rs` runs
+  RNNoise on every block for its speech probability, then the engine on the
+  same input when "Enhanced voice isolation" and "Noise cancellation" are on,
+  then the speech-aware gate. The engine's output is 30 ms late, against 20 ms
+  for RNNoise and the gate's lookahead, so the gate needs no more delay.
+- **Switching in a call:** the engine stops while off, so after it is switched on
+  RNNoise's audio is used for 200 ms until the engine's older audio is gone.
+- **Offline scores**, `mic_chain` on the eight ALSA test-voice clips (60.6 s),
+  onset / tail / noise left / SI-SDR, RNNoise + gate → isolation + gate:
+  0 dB SNR 39 % / 77 % / -30.7 / 6.6 → 72 % / 97 % / -30.8 / 10.7;
+  5 dB 55 % / 89 % / -31.4 / 9.5 → 83 % / 96 % / -29.8 / 13.6;
+  15 dB 74 % / 93 % / -29.3 / 12.8 → 93 % / 98 % / -30.1 / 17.5.
+  Without the gate the engine scores higher SI-SDR (16.1 at 5 dB) but leaves
+  about 4 dB more noise. A different clip set from the DeepFilterNet trial, so
+  those numbers do not compare directly.
+- **CPU:** 0.48 ms per 16 ms hop, 3 % of a core, on this aarch64 machine, when
+  measured in the engine's own folder; RNNoise runs as well. x86 builds use SSE2 only and have not been timed.
+- **Not checked:** a real microphone, a live call, Windows, x86.
 
 ## Native microphone capture rates
 

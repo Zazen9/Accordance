@@ -67,16 +67,63 @@ const MIC_LEVEL_INTERVAL: Duration = Duration::from_millis(100);
 #[path = "../../rnnoise-worklet/src/speech_gate.rs"]
 mod speech_gate;
 
+/// The voice isolation model, about 3 % of a core while in use.
+const ISOLATION_MODEL: &[u8] =
+    include_bytes!("../../rustyedge-ultra/weights/quality48.safetensors");
+
+/// Voice isolation for one channel. Its output is 30 ms late, against 20 ms for
+/// RNNoise and the speech gate's lookahead.
+struct Isolation {
+    stream: rustyedge_ultra::Stream,
+    /// blocks of input until the output no longer holds audio from before a pause in use
+    settling: u8,
+}
+
+impl Isolation {
+    const SETTLE_BLOCKS: u8 = 20;
+
+    fn new() -> Option<Self> {
+        match rustyedge_ultra::Denoiser::new(ISOLATION_MODEL) {
+            Ok(denoiser) => Some(Self {
+                stream: rustyedge_ultra::Stream::new(denoiser, SAMPLES_PER_FRAME as usize),
+                settling: Self::SETTLE_BLOCKS,
+            }),
+            Err(error) => {
+                tracing::error!("voice isolation is unavailable, using RNNoise: {error}");
+                None
+            }
+        }
+    }
+
+    /// Isolates the voice in `samples` (16-bit PCM scale) in place. False while settling,
+    /// when the output must not be used.
+    fn process(&mut self, samples: &mut [f32]) -> bool {
+        for sample in &mut *samples {
+            *sample /= 32_768.0;
+        }
+        self.stream.process(samples);
+        for sample in samples {
+            *sample *= 32_768.0;
+        }
+        self.settling = self.settling.saturating_sub(1);
+        self.settling == 0
+    }
+}
+
 /// Process 10 ms capture blocks. Per-channel state and buffers are created
-/// before handing the callback to WebRTC.
+/// before handing the callback to WebRTC. `isolate` picks the noise cancellation
+/// engine and may change at any time: our voice isolation model, or RNNoise. RNNoise
+/// runs either way, since it tells the speech gate when someone is speaking.
 fn capture_processor(
     settings: crate::MicrophoneDynamics,
     speech_gate: bool,
+    isolate: Arc<AtomicBool>,
 ) -> impl FnMut(usize, u32, bool, bool, &mut [f32]) + Send + 'static {
     use nnnoiseless::DenoiseState;
 
     let mut states = [DenoiseState::new(), DenoiseState::new()];
     let mut gates = std::array::from_fn::<_, 2, _>(|_| speech_gate::SpeechGate::default());
+    let mut isolation = [Isolation::new(), Isolation::new()];
     let mut input = [0.0f32; DenoiseState::FRAME_SIZE];
     let mut dynamics = [
         crate::capture_dynamics::Processor::new(settings),
@@ -94,14 +141,26 @@ fn capture_processor(
             input.copy_from_slice(samples);
             let probability = states[channel].process_frame(samples, &input);
             if speech_gate {
-                gates[channel].process(&input, samples, probability, use_denoise);
+                gates[channel].delay(&input, samples, use_denoise);
+            }
+            if let Some(isolation) = &mut isolation[channel] {
+                if use_denoise && isolate.load(Ordering::Relaxed) {
+                    if isolation.process(&mut input) {
+                        samples.copy_from_slice(&input);
+                    }
+                } else {
+                    isolation.settling = Isolation::SETTLE_BLOCKS;
+                }
+            }
+            if speech_gate {
+                gates[channel].apply(samples, probability);
             }
         }
     }
 }
 
 /// The Rust half of the desktop capture chain on 10 ms, 48 kHz mono blocks in the
-/// 16-bit PCM scale: RNNoise, the speech-aware gate, then dynamics. WebRTC's echo
+/// 16-bit PCM scale: noise cancellation, the speech-aware gate, then dynamics. WebRTC's echo
 /// canceller, gain control and level gate are not included. For offline listening
 /// checks (`examples/mic_chain.rs`) only.
 #[doc(hidden)]
@@ -109,8 +168,10 @@ pub fn offline_capture_chain(
     dynamics: crate::MicrophoneDynamics,
     speech_gate: bool,
     denoise: bool,
+    isolate: bool,
 ) -> impl FnMut(&mut [f32]) {
-    let mut process = capture_processor(dynamics, speech_gate);
+    let isolate = Arc::new(AtomicBool::new(isolate));
+    let mut process = capture_processor(dynamics, speech_gate, isolate);
     move |samples| {
         process(0, 48_000, denoise, false, samples);
         process(0, 48_000, denoise, true, samples);
@@ -462,6 +523,8 @@ struct Inner {
     mic_level: Mutex<f32>,
     /// the noise gate's threshold power; 0 when it is off
     gate_power: Mutex<f32>,
+    /// noise cancellation uses the voice isolation model, read by the capture callback
+    isolate: Arc<AtomicBool>,
     /// deafened: received audio is not played
     sound_muted: AtomicBool,
     soundboard: Arc<crate::playout::SoundboardOutput>,
@@ -533,14 +596,19 @@ impl Voice {
     /// joins `channel_id`, starts sending and starts receiving everyone already there
     pub async fn join(session: &Session, channel_id: i64, options: VoiceOptions) -> Result<Self> {
         let microphone = options.microphone;
+        let isolate = Arc::new(AtomicBool::new(microphone.enhanced_isolation));
         let factory = Arc::new(match options.input {
             AudioInput::Microphone => PeerConnectionFactory::with_microphone(
                 microphone.echo_cancellation,
-                false, // RNNoise is the microphone noise suppressor.
+                false, // capture_processor suppresses noise
                 microphone.automatic_gain,
                 microphone.speech_gate,
                 microphone.level_gate_power(),
-                capture_processor(options.microphone_dynamics, microphone.speech_gate),
+                capture_processor(
+                    options.microphone_dynamics,
+                    microphone.speech_gate,
+                    Arc::clone(&isolate),
+                ),
             ),
             AudioInput::Tone { .. } => PeerConnectionFactory::default(),
         });
@@ -607,6 +675,7 @@ impl Voice {
             &factory,
             uses_device_module,
             soundboard,
+            isolate,
         );
         let result = tokio::time::timeout(crate::SETUP_WAIT, set_up)
             .await
@@ -626,6 +695,7 @@ impl Voice {
     }
 
     /// everything after `voice.join`; dropping it or failing stops all it started
+    #[expect(clippy::too_many_arguments, reason = "one call, right after joining")]
     async fn set_up(
         session: &Session,
         channel_id: i64,
@@ -634,6 +704,7 @@ impl Voice {
         factory: &Arc<PeerConnectionFactory>,
         uses_device_module: bool,
         soundboard: Arc<crate::playout::SoundboardOutput>,
+        isolate: Arc<AtomicBool>,
     ) -> Result<Self> {
         let (recv_probe, send_probe) = probes().await?;
         let device = Device::load(&joined.router_rtp_capabilities, recv_probe, send_probe)?;
@@ -663,6 +734,7 @@ impl Voice {
             video_errors: Arc::new(Mutex::new(Vec::new())),
             mic_level: Mutex::new(0.0),
             gate_power: Mutex::new(options.microphone.level_gate_power()),
+            isolate,
             sound_muted: AtomicBool::new(options.sound_muted),
             soundboard,
             muted_shares: Mutex::new(HashSet::new()),
@@ -950,12 +1022,15 @@ impl Voice {
         self.inner.send_track.enabled() && clipped
     }
 
-    /// applies the microphone settings that change live: the noise gate and RNNoise
-    /// noise cancellation.
+    /// applies the microphone settings that change live: the noise gate, noise
+    /// cancellation and its engine.
     pub fn set_microphone_gate(&self, settings: crate::MicrophoneSettings) {
         let power = settings.level_gate_power();
         *self.inner.gate_power.lock().unwrap() = power;
         self.inner.factory.set_microphone_gate(power);
+        self.inner
+            .isolate
+            .store(settings.enhanced_isolation, Ordering::Relaxed);
         self.inner
             .factory
             .set_microphone_denoise(settings.voice_isolation);
@@ -2430,11 +2505,62 @@ async fn measure_mic(inner: Arc<Inner>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{capture_processor, direct_level};
+    use super::{Isolation, capture_processor, direct_level};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
 
     #[test]
-    fn the_denoiser_removes_steady_noise_and_ignores_odd_blocks() {
-        let mut denoise = capture_processor(crate::MicrophoneDynamics::default(), false);
+    fn rnnoise_removes_steady_noise_and_ignores_odd_blocks() {
+        removes_steady_noise_and_ignores_odd_blocks(false);
+    }
+
+    #[test]
+    fn voice_isolation_removes_steady_noise_and_ignores_odd_blocks() {
+        removes_steady_noise_and_ignores_odd_blocks(true);
+    }
+
+    #[test]
+    fn switching_the_engine_in_a_call_takes_over_after_settling() {
+        let run = |start: bool, switch_at: usize| {
+            let isolate = Arc::new(AtomicBool::new(start));
+            let mut process = capture_processor(
+                crate::MicrophoneDynamics::default(),
+                false,
+                Arc::clone(&isolate),
+            );
+            (0..60)
+                .map(|block| {
+                    if block == switch_at {
+                        isolate.store(!start, Ordering::Relaxed);
+                    }
+                    let mut samples: Vec<f32> = (0..480)
+                        .map(|sample| {
+                            let time = (block * 480 + sample) as f32 / 48_000.0;
+                            3_000.0 * (time * 220.0 * std::f32::consts::TAU).sin()
+                        })
+                        .collect();
+                    process(0, 48_000, true, false, &mut samples);
+                    samples
+                })
+                .collect::<Vec<_>>()
+        };
+        let rnnoise = run(false, usize::MAX);
+        let on = run(false, 30);
+        let takes_over = 30 + usize::from(Isolation::SETTLE_BLOCKS) - 1;
+        assert_eq!(on[..takes_over], rnnoise[..takes_over]);
+        assert_ne!(on[takes_over], rnnoise[takes_over]);
+        // RNNoise kept running, so it carries on at once
+        assert_eq!(run(true, 30)[30..], rnnoise[30..]);
+    }
+
+    fn removes_steady_noise_and_ignores_odd_blocks(isolate: bool) {
+        let mut denoise = capture_processor(
+            crate::MicrophoneDynamics::default(),
+            false,
+            Arc::new(AtomicBool::new(isolate)),
+        );
         // rumble like a fan or traffic, about -22 dBFS: white noise from a fixed linear
         // congruential generator, low-passed. RNNoise keeps over half of plain white
         // noise, whose energy reaches past its 20 kHz top band (PLAN-NOTES)

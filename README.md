@@ -41,9 +41,9 @@ which can include changes newer than the available installers.
 - **Voice.** Mute, deafen, device selection, join and leave sounds, and local
   per-member volume from **0% to 150%**. Joining from a second device takes
   over the call while the original device stays signed in to chat.
-- **Microphone processing.** RNNoise, a noise gate, a compressor for loud peaks,
-  and an expander for quiet background sound. The compressor and expander
-  process the outgoing microphone.
+- **Microphone processing.** Voice isolation (desktop), RNNoise, a noise gate,
+  a compressor for loud peaks, and an expander for quiet background sound. The
+  compressor and expander process the outgoing microphone.
 - **Screen sharing and soundboard.** Share a screen with optional audio where
   the platform supports it. Play built-in or uploaded clips in the call and
   hear your own clip once. Desktop builds can use hardware video encoding

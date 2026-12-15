@@ -38,7 +38,8 @@ pub extern "C" fn denoise(suppress_noise: u32, speech_gate: u32) {
         let (input, output) = frame.split_at_mut(FRAME);
         let speech_probability = denoiser.process_frame(output, input);
         if speech_gate != 0 {
-            gate.process(input, output, speech_probability, suppress_noise != 0);
+            gate.delay(input, output, suppress_noise != 0);
+            gate.apply(output, speech_probability);
         }
     });
 }

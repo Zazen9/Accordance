@@ -543,7 +543,7 @@ fn AudioPage(
     let isolation_help = if cfg!(target_arch = "wasm32") {
         "Uses RNNoise to reduce background noise. If RNNoise is unavailable, browser noise suppression applies on the next join."
     } else {
-        "Removes background noise such as keyboards, fans and traffic (RNNoise). Voices near your microphone still come through."
+        "Removes background noise such as keyboards, fans and traffic. Voices near your microphone still come through."
     };
 
     rsx! {
@@ -671,6 +671,24 @@ fn AudioPage(
                             voice.set_microphone_gate(settings);
                         }
                     },
+                }
+                if supported.enhanced_isolation {
+                    Switch {
+                        label: "Enhanced voice isolation",
+                        help: "Noise cancellation uses a larger speech model, which keeps your voice clearer in noise. It uses more CPU and adds 10 ms of delay. Off uses RNNoise. Switches immediately, so you can compare them in a call.",
+                        checked: microphone.enhanced_isolation,
+                        supported: microphone.voice_isolation,
+                        on_change: move |checked| {
+                            let mut current = preferences.write();
+                            current.microphone.enhanced_isolation = checked;
+                            current.save();
+                            let settings = current.microphone;
+                            drop(current);
+                            if let Some(voice) = voice.peek().as_ref() {
+                                voice.set_microphone_gate(settings);
+                            }
+                        },
+                    }
                 }
             }
             div { class: "settings-card switch-list",

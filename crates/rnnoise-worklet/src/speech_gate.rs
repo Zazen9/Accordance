@@ -35,13 +35,9 @@ impl Default for SpeechGate {
 }
 
 impl SpeechGate {
-    pub(crate) fn process(
-        &mut self,
-        input: &[f32],
-        output: &mut [f32],
-        speech_probability: f32,
-        denoise: bool,
-    ) {
+    /// Holds `output` back by the lookahead, or `input` by as much in all when
+    /// `denoise` is off and RNNoise only decides whether to open.
+    pub(crate) fn delay(&mut self, input: &[f32], output: &mut [f32], denoise: bool) {
         // RNNoise overlap-add outputs the preceding frame. Delay raw audio
         // equally when using the model only to decide whether to open.
         if !denoise {
@@ -52,7 +48,11 @@ impl SpeechGate {
             output.swap_with_slice(pending);
             self.next = (self.next + 1) % self.pending.len();
         }
+    }
 
+    /// Applies the gate for the newest frame's `speech_probability` to audio that is
+    /// at least 1 + [`LOOKAHEAD`] frames old.
+    pub(crate) fn apply(&mut self, output: &mut [f32], speech_probability: f32) {
         if speech_probability >= SPEECH_START
             || (self.hold > 0 && speech_probability >= SPEECH_CONTINUE)
         {
@@ -74,6 +74,13 @@ impl SpeechGate {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    impl SpeechGate {
+        fn process(&mut self, input: &[f32], output: &mut [f32], probability: f32, denoise: bool) {
+            self.delay(input, output, denoise);
+            self.apply(output, probability);
+        }
+    }
 
     #[test]
     fn speech_gate_rejects_loud_non_speech_and_opens_ahead_of_speech() {

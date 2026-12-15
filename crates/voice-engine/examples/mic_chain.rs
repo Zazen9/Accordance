@@ -99,12 +99,15 @@ fn db(ratio: f64) -> f64 {
 /// without clean speech there is nothing to score.
 fn process_recording(noisy: &[f32], out: &Path) {
     let noisy = &noisy[..noisy.len() / BLOCK * BLOCK];
-    for (name, denoise, gate) in [
-        ("rnnoise", true, false),
-        ("gate", false, true),
-        ("rnnoise+gate", true, true),
+    for (name, denoise, gate, isolate) in [
+        ("rnnoise", true, false, false),
+        ("gate", false, true, false),
+        ("rnnoise+gate", true, true, false),
+        ("isolation", true, false, true),
+        ("isolation+gate", true, true, true),
     ] {
-        let mut chain = offline_capture_chain(MicrophoneDynamics::default(), gate, denoise);
+        let mut chain =
+            offline_capture_chain(MicrophoneDynamics::default(), gate, denoise, isolate);
         let mut processed = noisy.to_vec();
         for block in processed.as_chunks_mut::<BLOCK>().0 {
             chain(block);
@@ -221,9 +224,29 @@ fn main() {
         "configuration", "speech dB", "noise dB", "onset", "tail", "SI-SDR dB"
     );
     let configurations = [
-        ("rnnoise", true, false, MicrophoneDynamics::default()),
-        ("gate", false, true, MicrophoneDynamics::default()),
-        ("rnnoise+gate", true, true, MicrophoneDynamics::default()),
+        ("rnnoise", true, false, MicrophoneDynamics::default(), false),
+        ("gate", false, true, MicrophoneDynamics::default(), false),
+        (
+            "rnnoise+gate",
+            true,
+            true,
+            MicrophoneDynamics::default(),
+            false,
+        ),
+        (
+            "isolation",
+            true,
+            false,
+            MicrophoneDynamics::default(),
+            true,
+        ),
+        (
+            "isolation+gate",
+            true,
+            true,
+            MicrophoneDynamics::default(),
+            true,
+        ),
         (
             "rnnoise+gate+dynamics",
             true,
@@ -232,11 +255,12 @@ fn main() {
                 compressor: true,
                 expander: true,
             },
+            false,
         ),
     ];
     let mut outputs = vec![("noisy (unprocessed)".to_owned(), noisy.clone(), false)];
-    for (name, denoise, gate, dynamics) in configurations {
-        let mut chain = offline_capture_chain(dynamics, gate, denoise);
+    for (name, denoise, gate, dynamics, isolate) in configurations {
+        let mut chain = offline_capture_chain(dynamics, gate, denoise, isolate);
         let mut processed = noisy.clone();
         for block in processed.as_chunks_mut::<BLOCK>().0 {
             chain(block);
