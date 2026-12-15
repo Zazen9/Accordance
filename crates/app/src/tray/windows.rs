@@ -226,16 +226,16 @@ unsafe fn add(window: HWND) {
 }
 
 unsafe fn show_menu(window: HWND, x: i32, y: i32) {
-    let show = wide("Show Accordance");
-    let quit = wide("Quit Accordance");
+    let show_label = wide("Show Accordance");
+    let quit_label = wide("Quit Accordance");
 
     unsafe {
         let menu = CreatePopupMenu();
         if menu.is_null() {
             return;
         }
-        AppendMenuW(menu, MF_STRING, SHOW, show.as_ptr());
-        AppendMenuW(menu, MF_STRING, QUIT, quit.as_ptr());
+        AppendMenuW(menu, MF_STRING, SHOW, show_label.as_ptr());
+        AppendMenuW(menu, MF_STRING, QUIT, quit_label.as_ptr());
         // in front, so that clicking elsewhere closes the menu
         SetForegroundWindow(window);
         let chosen = TrackPopupMenu(
