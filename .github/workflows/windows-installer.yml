@@ -133,7 +133,7 @@ jobs:
           Start-Process "$folder\uninstall.exe" -ArgumentList '/S', "_?=$folder" -Wait
           if (Test-Path "$folder\accordance.exe") { throw 'The program was not removed' }
           if (Test-Path "$folder\avcodec-63.dll") { throw 'FFmpeg was not removed' }
-          if (Get-ItemPropertyValue $runKey -Name Accordance -ErrorAction SilentlyContinue) {
+          if ((Get-Item -LiteralPath $runKey -ErrorAction Stop).GetValueNames() -contains 'Accordance') {
             throw 'The uninstaller left the sign-in startup entry'
           }
 
