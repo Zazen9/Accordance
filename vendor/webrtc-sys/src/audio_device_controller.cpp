@@ -228,7 +228,7 @@ bool AudioDeviceController::recording_is_initialized() const {
 }
 
 bool AudioDeviceController::stop_playout() const {
-  return adm_proxy_->StopPlayout() == 0;
+  return adm_proxy_->StopPlayoutDevice() == 0;
 }
 
 bool AudioDeviceController::init_playout() const {

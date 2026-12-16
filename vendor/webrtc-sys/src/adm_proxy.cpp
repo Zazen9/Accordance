@@ -22,6 +22,7 @@
 #include "api/audio/audio_device.h"
 #include "api/audio/create_audio_device_module.h"
 #include "api/make_ref_counted.h"
+#include "modules/audio_mixer/audio_mixer_impl.h"
 #include "rtc_base/checks.h"
 #include "rtc_base/logging.h"
 
@@ -33,15 +34,58 @@
 
 namespace livekit_ffi {
 
-// Wrap only the platform ADM. The synthetic ADM keeps its original callback;
-// changing devices cannot make two callbacks share the DSP state.
+namespace {
+
+// Set while the platform device is asking WebRTC for speaker audio.
+thread_local bool rendering_to_speakers = false;
+
+class RenderingToSpeakers {
+ public:
+  RenderingToSpeakers() { rendering_to_speakers = true; }
+  ~RenderingToSpeakers() { rendering_to_speakers = false; }
+};
+
+}  // namespace
+
+// Accordance: runs the playout processor (soundboard clips) on WebRTC's mix. The echo
+// canceller copies the mix right after this, so it can remove the clips from the
+// microphone. Audio added later, in the device callback, came back as echo.
+// The synthetic ADM's mix is left alone, so clips don't advance while nothing plays.
+class PlayoutMixer : public webrtc::AudioMixer {
+ public:
+  void SetProcessor(rust::Box<PlayoutProcessor> processor) {
+    processor_ = std::move(processor);
+  }
+  bool has_processor() const { return processor_.has_value(); }
+
+  bool AddSource(Source* source) override { return mixer_->AddSource(source); }
+  void RemoveSource(Source* source) override { mixer_->RemoveSource(source); }
+
+  void Mix(size_t channels, webrtc::AudioFrame* frame) override {
+    mixer_->Mix(channels, frame);
+    const size_t samples = frame->samples_per_channel() * frame->num_channels();
+    if (!processor_ || !rendering_to_speakers || !samples ||
+        frame->num_channels() > 2 || frame->sample_rate_hz() <= 0) {
+      return;
+    }
+    // mutable_data() also turns a muted frame into zeros.
+    (*processor_)->process(
+        static_cast<uint32_t>(frame->sample_rate_hz()), frame->num_channels(),
+        rust::Slice<int16_t>(frame->mutable_data(), samples));
+  }
+
+ private:
+  const webrtc::scoped_refptr<webrtc::AudioMixer> mixer_ =
+      webrtc::AudioMixerImpl::Create();
+  // Set before the platform ADM exists, then used only by its playout thread.
+  std::optional<rust::Box<PlayoutProcessor>> processor_;
+};
+
+// Wrap only the platform ADM. The synthetic ADM keeps its original callback.
 class ProcessedAudioTransport final : public webrtc::AudioTransport {
  public:
-  explicit ProcessedAudioTransport(
-      std::atomic<bool>& microphone_clipped,
-      std::optional<rust::Box<PlayoutProcessor>> processor = std::nullopt)
-      : microphone_clipped_(microphone_clipped),
-        processor_(std::move(processor)) {}
+  explicit ProcessedAudioTransport(std::atomic<bool>& microphone_clipped)
+      : microphone_clipped_(microphone_clipped) {}
 
   void SetTarget(webrtc::AudioTransport* target) {
     target_.store(target, std::memory_order_release);
@@ -84,13 +128,9 @@ class ProcessedAudioTransport final : public webrtc::AudioTransport {
       written = 0;
       return -1;
     }
-    auto result = target->NeedMorePlayData(frames, bytes, channels, rate, data,
-                                          written, elapsed, ntp);
-    if (result == 0 && written >= frames && channels > 0 && channels <= 2 &&
-        (bytes == sizeof(int16_t) || bytes == sizeof(int16_t) * channels)) {
-      Process(data, frames, channels, rate);
-    }
-    return result;
+    RenderingToSpeakers rendering;
+    return target->NeedMorePlayData(frames, bytes, channels, rate, data,
+                                    written, elapsed, ntp);
   }
 
   void PullRenderData(int bits, int rate, size_t channels, size_t frames,
@@ -99,10 +139,8 @@ class ProcessedAudioTransport final : public webrtc::AudioTransport {
     if (!target) {
       return;
     }
+    RenderingToSpeakers rendering;
     target->PullRenderData(bits, rate, channels, frames, data, elapsed, ntp);
-    if (bits == 16 && rate > 0 && channels > 0 && channels <= 2) {
-      Process(data, frames, channels, static_cast<uint32_t>(rate));
-    }
   }
 
  private:
@@ -124,37 +162,28 @@ class ProcessedAudioTransport final : public webrtc::AudioTransport {
     }
   }
 
-  void Process(void* data, size_t frames, size_t channels, uint32_t rate) {
-    if (processor_ && data && frames && frames <= 8192 && rate &&
-        !processing_.test_and_set(std::memory_order_acquire)) {
-      (*processor_)->process(
-          rate, channels,
-          rust::Slice<int16_t>(static_cast<int16_t*>(data), frames * channels));
-      processing_.clear(std::memory_order_release);
-    }
-  }
-
   std::atomic<webrtc::AudioTransport*> target_{nullptr};
-  std::atomic_flag processing_ = ATOMIC_FLAG_INIT;
   std::atomic<bool>& microphone_clipped_;
-  std::optional<rust::Box<PlayoutProcessor>> processor_;
 };
 
 bool AdmProxy::set_playout_processor(rust::Box<PlayoutProcessor> processor) {
   return RunOnWorker([this, &processor] {
-    if (platform_adm_ || processed_transport_) {
+    if (platform_adm_ || playout_mixer_->has_processor()) {
       return false;
     }
-    processed_transport_ =
-        std::make_unique<ProcessedAudioTransport>(microphone_clipped_,
-                                                  std::move(processor));
+    playout_mixer_->SetProcessor(std::move(processor));
     return true;
   });
 }
 
+webrtc::scoped_refptr<webrtc::AudioMixer> AdmProxy::audio_mixer() const {
+  return playout_mixer_;
+}
+
 AdmProxy::AdmProxy(const webrtc::Environment& env, webrtc::Thread* worker_thread)
     : env_(env),
-      worker_thread_(worker_thread) {
+      worker_thread_(worker_thread),
+      playout_mixer_(webrtc::make_ref_counted<PlayoutMixer>()) {
   RTC_DCHECK(worker_thread_);
   // The proxy must be constructed on the worker thread so the synthetic ADM
   // created below binds to it.
@@ -470,6 +499,12 @@ int32_t AdmProxy::RegisterAudioCallback(webrtc::AudioTransport* transport) {
     RTC_DCHECK_RUN_ON(worker_thread_);
     audio_transport_ = transport;
 
+    // WebRTC is shutting down and frees the transport next, so end any playout that
+    // StopPlayout() kept open before the device thread can call it again.
+    if (!transport) {
+      StopPlayoutDevice();
+    }
+
     // Register with both ADMs so they're ready when we switch modes
     if (synthetic_adm_) {
       synthetic_adm_->RegisterAudioCallback(transport);
@@ -696,6 +731,21 @@ int32_t AdmProxy::StartPlayout() {
 int32_t AdmProxy::StopPlayout() {
   return RunOnWorker([this] {
     RTC_DCHECK_RUN_ON(worker_thread_);
+    // Accordance: WebRTC calls this when the last remote stream goes. Keep the speakers
+    // open, playing silence: reopening them changes their delay, and the next person to
+    // join hears echo until the canceller finds it again. Speakers close when platform
+    // playout is turned off, in StopPlayoutDevice(), and when WebRTC shuts down.
+    // `playing_` stays set to match Playing(), which WebRTC checks before starting.
+    if (IsPlatformPlayoutActive()) {
+      return 0;
+    }
+    return StopPlayoutDevice();
+  });
+}
+
+int32_t AdmProxy::StopPlayoutDevice() {
+  return RunOnWorker([this] {
+    RTC_DCHECK_RUN_ON(worker_thread_);
     playing_ = false;
 
     // Stop both ADMs
@@ -889,10 +939,10 @@ int32_t AdmProxy::MicrophoneMuteIsAvailable(bool* available) {
   });
 }
 
-int32_t AdmProxy::SetMicrophoneMute(bool enable) {
-  return WithPlatformAdm<int32_t>(-1, [enable](webrtc::AudioDeviceModule& adm) {
-    return adm.SetMicrophoneMute(enable);
-  });
+// Accordance: WebRTC calls this when every sent track is muted. The tracks already send
+// silence, and forwarding it would mute the system microphone for other programs too.
+int32_t AdmProxy::SetMicrophoneMute(bool) {
+  return 0;
 }
 
 int32_t AdmProxy::MicrophoneMute(bool* enabled) const {

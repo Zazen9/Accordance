@@ -525,6 +525,9 @@ struct Inner {
     gate_power: Mutex<f32>,
     /// noise cancellation uses the voice isolation model, read by the capture callback
     isolate: Arc<AtomicBool>,
+    /// what a screen share's sound has to ask for, see [`screen_audio_options`]
+    #[cfg(target_os = "linux")]
+    microphone: crate::MicrophoneSettings,
     /// deafened: received audio is not played
     sound_muted: AtomicBool,
     soundboard: Arc<crate::playout::SoundboardOutput>,
@@ -735,6 +738,8 @@ impl Voice {
             mic_level: Mutex::new(0.0),
             gate_power: Mutex::new(options.microphone.level_gate_power()),
             isolate,
+            #[cfg(target_os = "linux")]
+            microphone: options.microphone,
             sound_muted: AtomicBool::new(options.sound_muted),
             soundboard,
             muted_shares: Mutex::new(HashSet::new()),
@@ -1837,6 +1842,19 @@ async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
     Ok(())
 }
 
+/// The processing a screen share's source asks for: what the microphone was given at the
+/// join. libwebrtc applies a started sender's options to the one processor every track
+/// shares, so asking for none here would turn the microphone's echo cancellation and gain
+/// control off. The share itself is never processed: only the device module's capture is.
+#[cfg(target_os = "linux")]
+fn screen_audio_options(microphone: crate::MicrophoneSettings) -> AudioSourceOptions {
+    AudioSourceOptions {
+        echo_cancellation: microphone.echo_cancellation,
+        noise_suppression: false, // capture_processor suppresses noise
+        auto_gain_control: microphone.automatic_gain,
+    }
+}
+
 /// the computer's sound as a second audio producer, live while the screen share is
 #[cfg(target_os = "linux")]
 async fn send_screen_audio(inner: &Inner) -> Result<bool> {
@@ -1864,7 +1882,7 @@ async fn send_screen_audio(inner: &Inner) -> Result<bool> {
     }
 
     let source = NativeAudioSource::new(
-        AudioSourceOptions::default(),
+        screen_audio_options(inner.microphone),
         crate::share_audio::RATE,
         crate::share_audio::CHANNELS,
         100,
@@ -2519,6 +2537,21 @@ mod tests {
     #[test]
     fn voice_isolation_removes_steady_noise_and_ignores_odd_blocks() {
         removes_steady_noise_and_ignores_odd_blocks(true);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn sharing_sound_keeps_the_microphone_processing() {
+        for (echo_cancellation, automatic_gain) in [(true, false), (false, true)] {
+            let options = super::screen_audio_options(crate::MicrophoneSettings {
+                echo_cancellation,
+                automatic_gain,
+                ..Default::default()
+            });
+            assert_eq!(options.echo_cancellation, echo_cancellation);
+            assert_eq!(options.auto_gain_control, automatic_gain);
+            assert!(!options.noise_suppression);
+        }
     }
 
     #[test]

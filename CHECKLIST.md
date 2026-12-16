@@ -186,6 +186,13 @@ then Firefox. Repeat the smoke test on ARM64 when hardware is available.
 - [ ] A real microphone: device choice, noise gate checked by a second
   listener, settings kept after relaunch. Echo cancellation and voice
   isolation apply on the next join.
+- [ ] Echo cancellation on speakers, with a second listener, on Linux and on
+  Windows: an ordinary call, right after unmuting, after the other person
+  leaves and rejoins, and during a soundboard clip, which must still be heard
+  locally. Repeat on wireless speakers. On Linux also before, during and after a share with
+  sound, without muting in between.
+- [ ] Muted microphone: the other side hears nothing, and other programs can
+  still use the microphone.
 - [ ] Real portal sharing with full screen, collapse, multiple shares, and the
   accent frame in each theme. Software fallback with VA-API unavailable.
 - [ ] Share audio on PulseAudio and PipeWire: capture, mute, stop and restart.

@@ -55,6 +55,9 @@ as of `f427faf`.
 - [ ] **Windows microphone audio quality.** The operator reports the
   dropout resolved on v0.2.0. Confirm how the microphone sounds to a
   second listener and record the device and audio settings.
+- [ ] **Low — Echo after platform playout is turned off and on.** Reopening the
+  speakers gives about 3 s of echo
+  ([record](docs/PLAN-NOTES.md#echo-in-every-call)).
 - [ ] **Medium — Bound Linux share-audio helpers.** `pactl` and `parec` have
   no subprocess deadlines, and `parec --version` ignores its exit status.
   Document the host requirements.

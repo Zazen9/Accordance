@@ -205,6 +205,19 @@ class EnableWarpFieldTrials final : public webrtc::FieldTrialsView {
   }
 };
 
+// Accordance: keep the whole microphone chain running while muted. By default WebRTC stops
+// removing echo one frame before the mute's fade-out, so muting sends a short burst of echo.
+class KeepProcessingWhileMutedFieldTrials final : public webrtc::FieldTrialsView {
+ public:
+  std::string Lookup(absl::string_view key) const override {
+    return key == "WebRTC-MutedStateKillSwitch" ? "Enabled" : "";
+  }
+
+  std::unique_ptr<webrtc::FieldTrialsView> CreateCopy() const override {
+    return std::make_unique<KeepProcessingWhileMutedFieldTrials>();
+  }
+};
+
 // An Environment accepts a single FieldTrialsView, so to enable several
 // independent trial groups (e.g. zero-playout-delay AND WARP) we combine their
 // views into one: Lookup delegates to each sub-view and returns the first
@@ -243,6 +256,7 @@ class CompositeFieldTrials final : public webrtc::FieldTrialsView {
 webrtc::Environment CreateEnvironment(bool zero_playout_delay,
                                       bool enable_warp) {
   std::vector<std::unique_ptr<webrtc::FieldTrialsView>> views;
+  views.push_back(std::make_unique<KeepProcessingWhileMutedFieldTrials>());
   if (zero_playout_delay) {
     views.push_back(std::make_unique<ZeroPlayoutDelayFieldTrials>());
   }
@@ -250,9 +264,6 @@ webrtc::Environment CreateEnvironment(bool zero_playout_delay,
     views.push_back(std::make_unique<EnableWarpFieldTrials>());
   }
 
-  if (views.empty()) {
-    return webrtc::CreateEnvironment();
-  }
   return webrtc::CreateEnvironment(
       std::make_unique<CompositeFieldTrials>(std::move(views)));
 }
@@ -306,6 +317,7 @@ PeerConnectionFactory::PeerConnectionFactory(
       std::make_shared<AudioDeviceController>(rtc_runtime_, adm_proxy_);
 
   dependencies.adm = adm_proxy_;
+  dependencies.audio_mixer = adm_proxy_->audio_mixer();
 
   auto video_encoder_factory =
       std::make_unique<livekit_ffi::VideoEncoderFactory>();
@@ -316,6 +328,14 @@ PeerConnectionFactory::PeerConnectionFactory(
   dependencies.audio_encoder_factory = webrtc::CreateBuiltinAudioEncoderFactory();
   dependencies.audio_decoder_factory = webrtc::CreateBuiltinAudioDecoderFactory();
   auto audio_processing = std::make_unique<webrtc::BuiltinAudioProcessingBuilder>();
+  // Accordance: the default 5 filters find the speaker sound up to about 0.5 s later in
+  // the microphone, and nothing is cancelled past that. 11 reach 1 s, for wireless speakers.
+  webrtc::EchoCanceller3Config echo;
+  auto multichannel_echo =
+      webrtc::EchoCanceller3Config::CreateDefaultMultichannelConfig();
+  echo.delay.num_filters = 11;
+  multichannel_echo.delay.num_filters = 11;
+  audio_processing->SetEchoCancellerConfig(echo, multichannel_echo);
   if (microphone_.meter) {
     microphone_gate_ = std::make_shared<MicrophoneGateState>();
     audio_processing->SetCapturePostProcessing(
@@ -379,6 +399,9 @@ std::shared_ptr<AudioTrack> PeerConnectionFactory::create_device_audio_track(
   // Create an audio source that uses the ADM for capture
   webrtc::AudioOptions audio_options;
   audio_options.echo_cancellation = microphone_.echo_cancellation;
+  // Automatic mode would let Windows' built-in canceller replace WebRTC's own and
+  // capture at 16 kHz. Linux only has WebRTC's.
+  audio_options.echo_cancellation_mode = webrtc::AudioProcessingMode::kSoftware;
   audio_options.auto_gain_control = microphone_.auto_gain_control;
   audio_options.noise_suppression = microphone_.noise_suppression;
 

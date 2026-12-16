@@ -532,6 +532,11 @@ Rotated-out status entries. Older history:
 `git show 01886e4ada6c0caffbaddb49b29a810df523a666:docs/PLAN.md`; 2026-12-02
 review in [archive](archive/2026-12-02-suggestions.md).
 
+- 2026-12-04: Built RNNoise noise cancellation on the desktop (renamed
+  switch, applies live): removes low rumble almost entirely in a synthetic
+  test, keeps about 60 % of plain white noise. Not heard on a real
+  microphone yet; web half next. Compressor decided: on playback.
+  [Record](#rnnoise-noise-cancellation)
 - 2026-12-04: Screen shares no longer sit in a wider black box: the Blitz
   canvas takes the frame's shape, and the web `<video>` sizes itself (the
   sender never padded). Unchecked live. Voice isolation is wired through on
@@ -1516,6 +1521,84 @@ separate folder; the crate here is now the one to change.
 - **CPU:** 0.48 ms per 16 ms hop, 3 % of a core, on this aarch64 machine, when
   measured in the engine's own folder; RNNoise runs as well. x86 builds use SSE2 only and have not been timed.
 - **Not checked:** a real microphone, a live call, Windows, x86.
+- **Ideas, not decided**, most useful first: (1) the gate costs speech: onset
+  without it is 85 / 91 / 98 % at 0 / 5 / 15 dB, so drive it from the engine's
+  output or turn pauses down less, which may also make RNNoise unnecessary on
+  desktop; (2) time x86 and use AVX2/FMA where available; (3) tune on real
+  microphone recordings; (4) the browser. The engine is not made to remove
+  other people's voices.
+
+## Echo cancellation and shared sound
+
+2026-12-15, after a report that echo cancellation no longer works.
+
+- **Cause found, Linux only:** libwebrtc applies a started sender's audio
+  options to the one processor all tracks share. The screen share's sound
+  source asked for no processing, which turned the microphone's echo
+  cancellation and automatic gain off. Unmuting the microphone turned them
+  back on.
+- **Evidence:** a local two-peer probe against the linked libwebrtc, reading
+  its `ApplyConfig` log: echo canceller on with the first track, off after a
+  share track with default options, on throughout when the share asks for the
+  same as the microphone.
+- **Fix:** `screen_audio_options` in `native.rs` copies the microphone's
+  settings. The share itself is not processed.
+- Soundboard clips were a third cause, fixed [below](#echo-in-every-call).
+
+### Echo in every call
+
+Reported on Linux, 2026-12-15. Measured with two local peers and a private
+PipeWire loop that returns the speaker sound to the microphone, 0.15 s late.
+Levels are what the far end hears of itself.
+
+- **Cause found:** muting closed the microphone (WebRTC's default), and
+  reopening it lost the echo canceller's alignment.
+- **Fix:** in `vendor/webrtc-sys`, `AdmProxy` turns stop-on-mute off and ignores
+  WebRTC's request to mute the system microphone. `WebRTC-MutedStateKillSwitch`
+  keeps the processing running while muted; without it, muting let out about
+  20 ms of raw echo.
+
+| | Before | After |
+|---|---|---|
+| No echo cancellation, for scale | -23 dBFS | |
+| Steady call | -85 to -93 | same |
+| Moment of muting | no burst | no burst |
+| While muted | silent | silent |
+| First 2 s after unmuting | -16 to -24 | -73 or lower |
+
+- **Cost:** while muted, the microphone stays open (the system shows it in use,
+  and a Bluetooth headset probably stays in headset mode) and isolation keeps
+  using CPU. Muted tracks still send silence.
+- **Not explained:** echo that never stops. Nothing measured here causes it
+  except an output delay over 1 s (about 0.5 s before the change below).
+- **Ruled out:** enhanced isolation, RNNoise, the gate, deafening, and software
+  echo cancellation being off on Linux.
+- **Windows:** `create_device_audio_track` now asks for WebRTC's canceller;
+  "automatic" prefers the built-in Windows one. From the m144 sources, not
+  built or run.
+
+Three more changes the same day, same setup but 0.05 s late unless stated:
+
+| | Before | After |
+|---|---|---|
+| Soundboard clip | -18 to -30 dBFS | -87 to -94 |
+| Last person leaves, then one rejoins | -31 for 0.5 s | -87 |
+| Output delay 0.6, 0.8 or 1.0 s | about -24 throughout | about -91, after 3 to 6 s |
+
+- **Soundboard:** `PlayoutMixer` runs the clips inside WebRTC's mix, before
+  the canceller copies it. The device callback no longer adds audio.
+- **Leaving:** `AdmProxy::StopPlayout` keeps the speakers open, playing silence,
+  while platform playout is on. They then stay open while someone is alone in
+  a call. Turning playout off and on still restarts them, and still gives
+  about 3 s of echo. Audio returned after such a restart both with nobody in the
+  call and after a rejoin, and dropping the engine mid-call ended cleanly.
+- **Delay:** 11 delay filters instead of 5. At 0.05 to 0.45 s there was no
+  consistent difference in level or lock-on time, including with a 0.6 s
+  loop as a stand-in for a beat. It cost about 0.7 % of one core. 8 filters
+  reached 0.6 s but not 0.8 s.
+
+- **Not checked:** real speakers and room, a live call, Windows, and the full
+  app build (no GTK 3 development files on this machine).
 
 ## Native microphone capture rates
 

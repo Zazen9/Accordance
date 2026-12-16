@@ -22,6 +22,7 @@
 #include <utility>
 #include <variant>
 
+#include "api/audio/audio_mixer.h"
 #include "api/environment/environment.h"
 #include "api/scoped_refptr.h"
 #include "api/sequence_checker.h"
@@ -35,6 +36,7 @@
 namespace livekit_ffi {
 
 struct PlayoutProcessor;
+class PlayoutMixer;
 class ProcessedAudioTransport;
 
 /// ADM Proxy that manages synthetic and platform audio modes.
@@ -106,6 +108,12 @@ class AdmProxy : public webrtc::AudioDeviceModule {
   }
 
   bool set_playout_processor(rust::Box<PlayoutProcessor> processor);
+
+  // The mixer WebRTC must use for the playout processor to run.
+  webrtc::scoped_refptr<webrtc::AudioMixer> audio_mixer() const;
+
+  // Closes the speakers even while platform playout is enabled; StopPlayout() doesn't.
+  int32_t StopPlayoutDevice();
 
   // ===========================================================================
   // Platform ADM Lifecycle Management
@@ -216,6 +224,9 @@ class AdmProxy : public webrtc::AudioDeviceModule {
   int32_t SpeakerMute(bool* enabled) const override;
 
   int32_t MicrophoneMuteIsAvailable(bool* available) override;
+  // Accordance: the default stops the microphone on mute. Reopening it on unmute loses
+  // the echo canceller's alignment, and others hear about two seconds of echo.
+  bool IsStopOnMuteModeEnabled() const override { return false; }
   int32_t SetMicrophoneMute(bool enable) override;
   int32_t MicrophoneMute(bool* enabled) const override;
 
@@ -293,6 +304,7 @@ class AdmProxy : public webrtc::AudioDeviceModule {
 
   const webrtc::Environment env_;
   webrtc::Thread* const worker_thread_;
+  const webrtc::scoped_refptr<PlayoutMixer> playout_mixer_;
 
   // All mutable state below is owned by the worker thread.
 
