@@ -12,6 +12,7 @@ mod capture_dynamics;
 mod native;
 #[cfg(not(target_arch = "wasm32"))]
 mod playout;
+mod share_shutdown;
 mod soundboard;
 pub use soundboard::{SECONDS as SOUNDBOARD_SECONDS, sample as soundboard_sample};
 

@@ -6,6 +6,7 @@
 //! user, and its level is measured with a Web Audio `AnalyserNode`. Remote screen
 //! tracks stay in browser MediaStreams for display.
 
+use crate::share_shutdown::{Removal, Shutdown, server_reply};
 use crate::{
     AudioDevice, AudioDevices, AudioInput, AudioOutput, Error, MicrophoneSettings, Result,
     VideoInput, VideoSendOptions, VoiceOptions, mic_codec_options, send_codec,
@@ -384,13 +385,7 @@ impl Drop for TabAudioGuard {
 struct ScreenProducer {
     transceiver: RtcRtpTransceiver,
     mid: String,
-    removal: ScreenRemoval,
-}
-
-enum ScreenRemoval {
-    Sending,
-    AnswerPending(String),
-    Detached,
+    removal: Removal,
 }
 
 impl ScreenProducer {
@@ -398,7 +393,7 @@ impl ScreenProducer {
         Self {
             transceiver,
             mid,
-            removal: ScreenRemoval::Sending,
+            removal: Removal::Sending,
         }
     }
 }
@@ -457,6 +452,7 @@ impl Inner {
 /// a joined voice channel; dropping it without [`Voice::leave`] stops the media but does
 /// not tell the server
 pub struct Voice {
+    shutdown: Shutdown,
     inner: Rc<Inner>,
     tasks: Vec<AbortHandle>,
 }
@@ -635,6 +631,7 @@ impl Voice {
             }
         }));
         let mut voice = Self {
+            shutdown: Shutdown::default(),
             inner: Rc::clone(&inner),
             tasks: vec![mic_meter],
         };
@@ -1073,6 +1070,7 @@ impl Voice {
     /// is supported on the web for now; the size and frame rate are what the browser is
     /// asked for, which it may lower
     pub async fn send_video(&self, options: VideoSendOptions) -> Result<()> {
+        let _operation = self.shutdown.start()?;
         if options.kind != StreamKind::Screen || options.input != VideoInput::Screen {
             return Err(Error::WebRtc(
                 "only screen sharing is supported in the browser so far".into(),
@@ -1087,13 +1085,34 @@ impl Voice {
         if kind != StreamKind::Screen {
             return Ok(());
         }
+        self.shutdown.stop(self).await
+    }
 
-        stop_screen(&self.inner).await
+    pub(super) async fn stop_share_capture(&self) -> bool {
+        let (track, audio) = {
+            let sending = self.inner.sending.lock().await;
+            let Some(screen) = &sending.screen else {
+                return false;
+            };
+            screen.ended.set(true);
+            (Clone::clone(&screen.track), screen.audio.clone())
+        };
+        track.set_onended(None);
+        track.stop();
+        if let Some(audio) = audio {
+            audio.stop();
+        }
+        true
+    }
+
+    pub(super) async fn close_track(&self, kind: StreamKind) -> Result<()> {
+        stop_sending(&self.inner, kind).await
     }
 
     /// starts sending the sound the browser captured with the screen share; `false` when
     /// the user shared none
     pub async fn send_screen_audio(&self) -> Result<bool> {
+        let _operation = self.shutdown.start()?;
         send_screen_audio(&self.inner).await
     }
 
@@ -1775,62 +1794,59 @@ async fn send_screen(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
     }
 }
 
-/// stops the screen share and its sound, then `closeProducer`
-async fn stop_screen(inner: &Inner) -> Result<()> {
-    let mut sending = inner.sending.lock().await;
-    let Sending {
-        handler, screen, ..
-    } = &mut *sending;
-    let Some(active) = screen.as_mut() else {
-        return Ok(());
-    };
-
-    active.track.set_onended(None);
-    active.track.stop();
-    active.ended.set(true);
-    if let Some(audio) = &active.audio {
-        audio.stop();
+impl SentScreen {
+    fn producer(&mut self, kind: StreamKind) -> Option<&mut ScreenProducer> {
+        match kind {
+            StreamKind::ScreenAudio => self.audio_sent.as_mut(),
+            StreamKind::Screen => Some(&mut self.video_sent),
+            _ => None,
+        }
     }
-
-    if let Some(audio) = &mut active.audio_sent {
-        stop_sending(inner, handler, audio).await?;
-        inner
-            .session
-            .close_producer(StreamKind::ScreenAudio)
-            .await?;
-        active.audio_sent = None;
-    }
-
-    stop_sending(inner, handler, &mut active.video_sent).await?;
-    inner.session.close_producer(StreamKind::Screen).await?;
-    *screen = None;
-    Ok(())
 }
 
-/// Chrome111.stopSending for one transceiver. Record progress before waits so a retry
-/// can finish an outstanding answer or just close the server producer.
-async fn stop_sending(
-    inner: &Inner,
-    handler: &mut SendHandler,
-    producer: &mut ScreenProducer,
-) -> Result<()> {
-    if matches!(producer.removal, ScreenRemoval::Sending) {
-        let (closed, answer) = handler.stop_send(&producer.mid)?;
-        let sender = producer.transceiver.sender();
-        inner.send_pc.remove_track(&sender);
-        if closed {
-            producer.transceiver.stop();
-        }
-        producer.removal = ScreenRemoval::AnswerPending(answer);
-    }
+async fn stop_sending(inner: &Inner, kind: StreamKind) -> Result<()> {
+    let (transceiver, removal) = {
+        let mut sending = inner.sending.lock().await;
+        let Sending {
+            handler, screen, ..
+        } = &mut *sending;
+        let Some(producer) = screen.as_mut().and_then(|screen| screen.producer(kind)) else {
+            return Ok(());
+        };
+        (
+            producer.transceiver.clone(),
+            producer.removal.prepare(handler, &producer.mid)?,
+        )
+    };
 
-    if let ScreenRemoval::AnswerPending(answer) = &producer.removal {
+    if let Some(step) = removal {
+        if let Some(closed) = step.detach {
+            inner.send_pc.remove_track(&transceiver.sender());
+            if closed {
+                transceiver.stop();
+            }
+        }
         if inner.send_pc.pending_local_description().is_none() {
             let offer = create(&inner.send_pc, true).await?;
             set_local(&inner.send_pc, &offer).await?;
         }
-        set_remote(&inner.send_pc, &description(RtcSdpType::Answer, answer)).await?;
-        producer.removal = ScreenRemoval::Detached;
+        set_remote(
+            &inner.send_pc,
+            &description(RtcSdpType::Answer, &step.answer),
+        )
+        .await?;
+        let mut sending = inner.sending.lock().await;
+        if let Some(producer) = sending.screen.as_mut().and_then(|s| s.producer(kind)) {
+            producer.removal = Removal::Detached;
+        }
+    }
+
+    server_reply(async { Ok(inner.session.close_producer(kind).await?) }).await?;
+    let mut sending = inner.sending.lock().await;
+    if kind == StreamKind::Screen {
+        sending.screen = None;
+    } else if let Some(screen) = &mut sending.screen {
+        screen.audio_sent = None;
     }
     Ok(())
 }

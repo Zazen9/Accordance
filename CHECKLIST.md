@@ -89,10 +89,13 @@ then Firefox. Repeat the smoke test on ARM64 when hardware is available.
   public hostname plus the LAN IPv4.
 - [ ] Share a text-heavy screen at readable 1080p30 both ways, with share
   audio, share mute, A/V sync, and repeated stop/start cleanup.
-- [ ] In a disposable browser call, fail one `voice.closeProducer` reply
-  for video and separately for share audio. Verify capture ends immediately,
-  **Retry stopping share** clears the stale tile or audio, and a new share
-  can start. Repeat after using the browser's own stop button.
+- [ ] In disposable desktop and browser calls, drop one `voice.closeProducer`
+  reply for video and separately for share audio. Verify both captures stop
+  immediately, voice continues both ways, mute stays unchanged and automatic
+  retry clears the share. Repeat with the browser's own stop button.
+- [ ] Fail all three attempts. Confirm **Retry stopping share** blocks a new
+  share until cleanup succeeds. Retry, then share again. Leave or transfer
+  the call during a retry and verify the next call's share survives.
 - [ ] A channel with one message starts below the header with normal padding
   (native Wayland).
 - [ ] On a disposable server, open Make sole owner from Moderation. Close

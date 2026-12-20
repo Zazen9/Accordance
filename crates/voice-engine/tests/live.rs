@@ -231,7 +231,17 @@ async fn a_screen_share_starts_stops_and_starts_again() {
         output: AudioOutput::Silent,
         ..VoiceOptions::default()
     };
-    let (sharer_session, sharer_server) = signed_in(1).await;
+    let (direct, sharer_server) = signed_in(1).await;
+    let broken = Arc::new(Mutex::new(None));
+    let url = relay(Arc::clone(&broken), Arc::new(Mutex::new(false))).await;
+    let sharer_session = Session::connect(&url, &direct.token())
+        .await
+        .expect("relay");
+    let handshake = sharer_session.handshake().await.unwrap();
+    sharer_session
+        .join_server(&handshake.handshake_hash, None)
+        .await
+        .unwrap();
     let (viewer_session, _) = signed_in(2).await;
     let channel = sharer_server
         .voice_channels()
@@ -252,6 +262,13 @@ async fn a_screen_share_starts_stops_and_starts_again() {
     let sharer = Voice::join(&sharer_session, channel, silent)
         .await
         .expect("sharer joins");
+    wait_for_level(
+        &viewer,
+        sharer_id,
+        |level| level > 0.05,
+        "voice before sharing",
+    )
+    .await;
     let share = VideoSendOptions {
         audio: false,
         kind: StreamKind::Screen,
@@ -267,7 +284,7 @@ async fn a_screen_share_starts_stops_and_starts_again() {
 
     // Round two starts without waiting for the viewer to process the first
     // close. A different size proves the viewer received the replacement.
-    for (round, (width, height)) in [(1280, 720), (960, 540), (1280, 720)]
+    for (round, (width, height)) in [(1280, 720), (960, 540), (1280, 720), (960, 540)]
         .into_iter()
         .enumerate()
     {
@@ -302,12 +319,49 @@ async fn a_screen_share_starts_stops_and_starts_again() {
             viewer.video()
         );
 
+        if round == 1 {
+            // Refuse the close. Voice must still flow while cleanup is pending.
+            *broken.lock().unwrap() = Some("voice.closeProducer");
+            assert!(sharer.stop_video(StreamKind::Screen).await.is_err());
+            assert!(sharer.video_sending().await.is_empty());
+            assert!(sharer.send_video(share.clone()).await.is_err());
+            *broken.lock().unwrap() = None;
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            wait_for_level(
+                &viewer,
+                sharer_id,
+                |level| level > 0.05,
+                "voice during cleanup",
+            )
+            .await;
+        }
+        if round == 2 {
+            sharer.set_mic_muted(true).await.unwrap();
+            wait_for_level(
+                &viewer,
+                sharer_id,
+                |level| level < 0.01,
+                "muted before stop",
+            )
+            .await;
+        }
+        if round == 3 {
+            // Lose the acknowledgement after the server already closed the screen.
+            *broken.lock().unwrap() = Some("?voice.closeProducer");
+        }
         sharer
             .stop_video(StreamKind::Screen)
             .await
             .expect("share stops");
         assert!(sharer.video_sending().await.is_empty());
 
+        if round == 3 {
+            assert!(broken.lock().unwrap().is_none(), "lost reply was retried");
+        }
+        if round == 2 {
+            assert_eq!(sharer.mic_level(), 0.0, "stopping a share must not unmute");
+            sharer.set_mic_muted(false).await.unwrap();
+        }
         if round == 0 {
             continue;
         }
@@ -321,6 +375,7 @@ async fn a_screen_share_starts_stops_and_starts_again() {
             );
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
+        wait_for_level(&viewer, sharer_id, |level| level > 0.05, "voice after stop").await;
     }
 
     sharer.leave().await.expect("sharer leaves");
@@ -328,7 +383,7 @@ async fn a_screen_share_starts_stops_and_starts_again() {
 }
 
 /// a WebSocket relay to the dev server that renames the procedure in `broken`, so the
-/// server refuses it
+/// server refuses it. A leading ! drops the request and ? drops just the first reply.
 async fn relay(
     broken: Arc<Mutex<Option<&'static str>>>,
     unreachable: Arc<Mutex<bool>>,
@@ -347,11 +402,20 @@ async fn relay(
                     .unwrap();
             let (to_client, from_client) = client.split();
             let (to_server, from_server) = server.split();
-            let broken = Arc::clone(&broken);
             let unreachable = Arc::clone(&unreachable);
+            let lost_reply = Arc::new(Mutex::new(None::<u64>));
+            let response = Arc::clone(&lost_reply);
+            let request_fault = Arc::clone(&broken);
 
             tokio::spawn(
                 from_server
+                    .filter(move |message| {
+                        let lost = response.lock().unwrap();
+                        let drop_reply = matches!((&*lost, message), (Some(id), Ok(Message::Text(text)))
+                            if serde_json::from_str::<serde_json::Value>(text).ok()
+                                .and_then(|v| v["id"].as_u64()) == Some(*id));
+                        futures::future::ready(!drop_reply)
+                    })
                     .map(move |message| {
                         message.map(|message| match &message {
                             // an address reserved for documentation, where nothing answers
@@ -366,7 +430,22 @@ async fn relay(
             tokio::spawn(
                 from_client
                     .map(move |message| {
-                        message.map(|message| match (&message, *broken.lock().unwrap()) {
+                        let mut fault = request_fault.lock().unwrap();
+                        message.map(|message| match (&message, *fault) {
+                            (Message::Text(text), Some(path))
+                                if path.starts_with('?') && text.contains(&path[1..]) =>
+                            {
+                                let mut lost = lost_reply.lock().unwrap();
+                                if lost.is_none() {
+                                    let request: serde_json::Value =
+                                        serde_json::from_str(text).unwrap();
+                                    *lost = Some(request["id"].as_u64().unwrap());
+                                } else {
+                                    // Only a second request counts as a retry.
+                                    *fault = None;
+                                }
+                                message
+                            }
                             // a request the server never sees, so never answers
                             (Message::Text(text), Some(path))
                                 if path

@@ -1582,3 +1582,37 @@ separate folder; the crate here is now the one to change.
   The local Run key without Accordance passed. Mocked `GetValueNames()`
   results rejected both Accordance and accordance and accepted Other.
   A missing key still raised an error. The GitHub installer run remains open.
+
+## Screen-share shutdown and voice continuity (2026-12-20)
+
+- Manual stop and capture ending use the same voice-engine shutdown. Stop
+  the screen and its sound before signaling. Keep the microphone, mute state
+  and call intact. Remember pending negotiation, producer closes and the
+  sharing indicator until acknowledged. A temporary failure gets two retries
+  after 200 and 600 ms. Each server reply has a five-second deadline. A
+  permanent failure or exhausted retries leaves **Retry stopping share**.
+- A cancelled request releases its tRPC reply slot. Leaving or transferring
+  cancels the UI task. A new share waits for cleanup in both UI and engine.
+  A delayed close could otherwise remove a replacement because the wire
+  request identifies only the kind. The server checks the producer ID it
+  observed before permission checks against the current ID under the room
+  lock. Permission checks still apply, and revocation still removes the
+  current producer. No signaling fields changed.
+- Passed `cargo test --locked -p voice-engine --lib` (16),
+  `cargo test --locked -p trpc-client --lib` (10),
+  `cargo test --locked -p server voice::runtime::tests` (6) and
+  `cargo test --locked -p mediasoup-signaling` (12 including fixtures).
+  Strict Clippy passed for `cargo clippy --locked -p voice-engine --lib --tests -- -D warnings`
+  and `cargo clippy --locked -p voice-engine --target wasm32-unknown-unknown --lib -- -D warnings`.
+- Passed `cargo check --locked -p app --no-default-features --features native,vaapi`
+  and `cargo check --locked -p app --target wasm32-unknown-unknown --no-default-features --features web`.
+- Built the local server with `PYTHON=/tmp/accordance-stop-venv/bin/python cargo build --locked -p server`
+  after creating a temporary Python virtual environment for mediasoup's pip
+  requirement. Ran a disposable loopback server with fresh data and two
+  generated accounts. Passed `cargo test --locked -p voice-engine --test live a_screen_share_starts_stops_and_starts_again -- --ignored --test-threads=1`.
+  Four Linux native test-pattern cycles covered immediate restart, refused
+  close and manual retry, muted stop, and a dropped acknowledgement followed
+  by a second close. The viewer detected the voice tone during pending
+  cleanup and after stop. This checks sampled audio levels, not gap duration.
+- Real microphones, shared system or tab audio, browser controls, device
+  takeover during cleanup, packaged builds, Windows and macOS remain untested.

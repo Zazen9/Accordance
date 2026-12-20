@@ -5,6 +5,7 @@
 //! Negotiation on the receiving PeerConnection is serialised behind a lock, since two
 //! consumers arriving together must not interleave their offer/answer steps.
 
+use crate::share_shutdown::{Removal, Shutdown, server_reply};
 use crate::{
     AudioDevice, AudioDevices, AudioInput, AudioOutput, Error, RemoteVideo, Result, SentVideo,
     VideoEncoder, VideoFrame, VideoInput, VideoSendOptions, VoiceOptions, mic_codec_options,
@@ -483,6 +484,7 @@ struct Sending {
 
 /// a video track being sent and what feeds it
 struct SentTrack {
+    removal: Removal,
     kind: StreamKind,
     track: MediaStreamTrack,
     transceiver: RtpTransceiver,
@@ -587,6 +589,7 @@ impl Drop for AbortOnDrop {
 /// a joined voice channel; dropping it without [`Voice::leave`] stops the media but does
 /// not tell the server
 pub struct Voice {
+    shutdown: Shutdown,
     inner: Arc<Inner>,
     tasks: Vec<JoinHandle<()>>,
     uses_device_module: bool,
@@ -746,6 +749,7 @@ impl Voice {
 
         // from here on dropping `voice` stops everything
         let mut voice = Self {
+            shutdown: Shutdown::default(),
             inner: Arc::clone(&inner),
             tasks: tone.0.take().into_iter().collect(),
             uses_device_module,
@@ -862,6 +866,7 @@ impl Voice {
     /// starts sending a video producer (a webcam or screen share) on this session's sending
     /// transport; it runs until the session ends
     pub async fn send_video(&self, options: VideoSendOptions) -> Result<()> {
+        let _operation = self.shutdown.start()?;
         send_video(&self.inner, &options).await
     }
 
@@ -869,18 +874,33 @@ impl Voice {
     /// `producer.close()`: the source stops, the track leaves its transceiver, the send
     /// side renegotiates and the server closes the producer
     pub async fn stop_video(&self, kind: StreamKind) -> Result<()> {
-        // a share's sound never outlives its picture
-        if kind == StreamKind::Screen
-            && let Err(error) = stop_video(&self.inner, StreamKind::ScreenAudio).await
-        {
-            tracing::warn!(%error, "could not stop the screen share's sound");
+        if kind == StreamKind::Screen {
+            return self.shutdown.stop(self).await;
         }
+        let _operation = self.shutdown.start()?;
+        self.close_track(kind).await
+    }
+
+    pub(super) async fn stop_share_capture(&self) -> bool {
+        let sending = self.inner.sending.lock().await;
+        let mut found = false;
+        for sent in &sending.video {
+            if matches!(sent.kind, StreamKind::Screen | StreamKind::ScreenAudio) {
+                sent.stop();
+                found = true;
+            }
+        }
+        found
+    }
+
+    pub(super) async fn close_track(&self, kind: StreamKind) -> Result<()> {
         stop_video(&self.inner, kind).await
     }
 
     /// starts sending the computer's sound with the screen share being sent; `false` when
     /// there is none to send
     pub async fn send_screen_audio(&self) -> Result<bool> {
+        let _operation = self.shutdown.start()?;
         send_screen_audio(&self.inner).await
     }
 
@@ -960,7 +980,7 @@ impl Voice {
         sending
             .video
             .iter()
-            .filter(|sent| !sent.task.is_finished())
+            .filter(|sent| !sent.stop.load(Ordering::Relaxed) && !sent.task.is_finished())
             .map(|sent| sent.kind)
             .collect()
     }
@@ -1486,44 +1506,58 @@ async fn start_sending(
 }
 
 async fn stop_video(inner: &Inner, kind: StreamKind) -> Result<()> {
-    let mut sending = inner.sending.lock().await;
-    let Some(index) = sending.video.iter().position(|sent| sent.kind == kind) else {
-        return Ok(());
+    let (index, transceiver, removal) = {
+        let mut sending = inner.sending.lock().await;
+        let Sending { video, handler, .. } = &mut *sending;
+        let Some((index, sent)) = video
+            .iter_mut()
+            .enumerate()
+            .find(|(_, sent)| sent.kind == kind)
+        else {
+            return Ok(());
+        };
+        if !sent.stop.load(Ordering::Relaxed) {
+            sent.stop();
+        }
+        (
+            index,
+            sent.transceiver.clone(),
+            sent.removal.prepare(handler, &sent.mid)?,
+        )
     };
-    let sent = sending.video.remove(index);
 
-    sent.stop();
-
-    // Chrome111.stopSending. Its `replaceTrack(null)` is left out: libwebrtc 0.4.2's
-    // `RtpSender::set_track(None)` dereferences a null track and crashes, and
-    // `removeTrack` detaches the track from the sender anyway
-    let _ = inner.send_pc.remove_track(sent.transceiver.sender());
-    let (closed, answer) = sending.handler.stop_send(&sent.mid)?;
-
-    if closed {
-        let _ = sent.transceiver.stop();
+    if let Some(step) = removal {
+        if let Some(closed) = step.detach {
+            // removeTrack detaches the sender. set_track(None) crashes libwebrtc 0.4.2.
+            let _ = inner.send_pc.remove_track(transceiver.sender());
+            if closed {
+                let _ = transceiver.stop();
+            }
+        }
+        if inner.send_pc.signaling_state()
+            != libwebrtc::peer_connection::SignalingState::HaveLocalOffer
+        {
+            let offer = inner
+                .send_pc
+                .create_offer(OfferOptions::default())
+                .await
+                .map_err(webrtc)?;
+            inner
+                .send_pc
+                .set_local_description(offer)
+                .await
+                .map_err(webrtc)?;
+        }
+        inner
+            .send_pc
+            .set_remote_description(parse(&step.answer, SdpType::Answer)?)
+            .await
+            .map_err(webrtc)?;
+        inner.sending.lock().await.video[index].removal = Removal::Detached;
     }
 
-    let offer = inner
-        .send_pc
-        .create_offer(OfferOptions::default())
-        .await
-        .map_err(webrtc)?;
-
-    inner
-        .send_pc
-        .set_local_description(offer)
-        .await
-        .map_err(webrtc)?;
-    inner
-        .send_pc
-        .set_remote_description(parse(&answer, SdpType::Answer)?)
-        .await
-        .map_err(webrtc)?;
-    drop(sending);
-
-    inner.session.close_producer(kind).await?;
-
+    server_reply(async { Ok(inner.session.close_producer(kind).await?) }).await?;
+    inner.sending.lock().await.video.remove(index);
     Ok(())
 }
 
@@ -1820,6 +1854,7 @@ async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
     let transport_id = sending.transport_id.clone();
 
     sending.video.push(SentTrack {
+        removal: Removal::Sending,
         kind: options.kind,
         track: MediaStreamTrack::Video(track),
         transceiver,
@@ -1934,6 +1969,7 @@ async fn send_screen_audio(inner: &Inner) -> Result<bool> {
     let transport_id = sending.transport_id.clone();
 
     sending.video.push(SentTrack {
+        removal: Removal::Sending,
         kind: StreamKind::ScreenAudio,
         track: MediaStreamTrack::Audio(track),
         transceiver,
