@@ -8,6 +8,7 @@ use crate::{
     icons::{Icon, Svg},
     notifications::{self, AlertKind, ChatIndicator, Conversation, MuteChat},
     prefs::ScreenShareSettings,
+    push_to_talk::{self, Binding},
     sleep,
 };
 use accordance_api::{
@@ -348,6 +349,7 @@ pub fn ServerView(
     let mut commanders = use_signal(|| initial_commanders(&connection));
     let call_cues = use_hook(Rc::<CallCuePlayer>::default);
     let mut voice = use_signal(|| None::<Rc<Voice>>);
+    let mut binding = use_signal(|| Binding::Off);
     let mut recovery = use_signal(|| None::<RecoveryNotice>);
     let mut current_channel = use_signal(|| None::<i64>);
     let mut incoming_ring = use_signal(|| None::<VoiceRing>);
@@ -1110,6 +1112,7 @@ pub fn ServerView(
                     restore_mic.set(None);
                     reset_media_controls();
                     if let Some(left) = left {
+                        push_to_talk::leave(&left);
                         left.cancel_recovery();
                         call_cues.play(Cue::Leave);
                     }
@@ -1129,6 +1132,7 @@ pub fn ServerView(
                 return;
             };
 
+            push_to_talk::leave(&left);
             left.cancel_recovery();
             current_channel.set(None);
             call_cues.play(Cue::Leave);
@@ -1186,6 +1190,7 @@ pub fn ServerView(
             };
             let call_attempt = voice_attempt.peek().wrapping_add(1);
             voice_attempt.set(call_attempt);
+            let key = preferences.peek().push_to_talk;
             let mut options = VoiceOptions {
                 join_attempt: Some(call_attempt),
                 resume_only,
@@ -1193,7 +1198,7 @@ pub fn ServerView(
                 microphone: preferences.peek().microphone,
                 microphone_dynamics: preferences.peek().microphone_dynamics,
                 output: AudioOutput::Speakers,
-                mic_muted: state.mic_muted,
+                mic_muted: key != Binding::Off || state.mic_muted,
                 sound_muted: state.sound_muted,
                 receive_video: false,
                 receive_screens: crate::voice::IN_APP_SCREEN_PLAYBACK,
@@ -1232,6 +1237,7 @@ pub fn ServerView(
                     let live = preferences.peek().microphone.live();
                     joined.apply_live_microphone(live);
                     error.set(None);
+                    binding.set(key);
                     voice.set(Some(Rc::new(joined)));
                     current_channel.set(Some(channel_id));
                     call_cues.play(Cue::Join);
@@ -1283,16 +1289,30 @@ pub fn ServerView(
             .and_then(|users| users.get(&own_id))
             .copied()
     });
-    let mic_muted = own_state.is_some_and(|state| state.mic_muted);
+
     let sound_muted = own_state.is_some_and(|state| state.sound_muted);
     let server_muted = own_state.is_some_and(|state| state.server_muted);
+
+    let ptt = binding() != Binding::Off;
+    let talking = push_to_talk::use_talk(
+        connection.session.clone(),
+        voice,
+        binding(),
+        own_state.is_some() && !busy() && !server_muted && !sound_muted,
+        error,
+    );
+    let mic_muted = if ptt {
+        !talking
+    } else {
+        own_state.is_some_and(|state| state.mic_muted)
+    };
 
     let toggle_mute = move |_| {
         if voice_engine::preview::active() {
             error.set(Some("Stop the private microphone test first.".into()));
             return;
         }
-        if sound_muted || (server_muted && mic_muted) {
+        if ptt || sound_muted || (server_muted && mic_muted) {
             return;
         }
 
@@ -1326,7 +1346,10 @@ pub fn ServerView(
             ..VoiceStateUpdate::default()
         };
 
-        if deafen {
+        if ptt {
+            push_to_talk::release();
+            restore_mic.set(None);
+        } else if deafen {
             if !mic_muted {
                 update.mic_muted = Some(true);
                 restore_mic.set(Some(false));
@@ -1520,9 +1543,19 @@ pub fn ServerView(
         }
     };
     let leave_dock = leave_click.clone();
-    let mic_label = if mic_muted { "Unmute" } else { "Mute" };
+    let mic_label = if ptt {
+        binding().hint()
+    } else if mic_muted {
+        "Unmute"
+    } else {
+        "Mute"
+    };
     let mic_tooltip = if server_muted {
         "Muted by a moderator"
+    } else if ptt && sound_muted {
+        "Undeafen before talking"
+    } else if ptt {
+        binding().hint()
     } else if mic_muted {
         "Unmute microphone"
     } else {
@@ -1535,7 +1568,7 @@ pub fn ServerView(
     } else {
         Icon::Headphones
     };
-    let mute_disabled = sound_muted || (server_muted && mic_muted);
+    let mute_disabled = ptt || sound_muted || (server_muted && mic_muted);
     let share_action = share().label();
     let share_title = if SCREEN_SHARE_SUPPORTED {
         share_action
@@ -1794,7 +1827,7 @@ pub fn ServerView(
                         div { class: "dock-status",
                             span { class: "presence", Svg { icon: Icon::Voice, size: 16 } }
                             span { class: "dock-name", title: "{name}", "{name}" }
-                            span { class: "presence", "· Connected" }
+                            span { class: "presence", if ptt { "{mic_tooltip}" } else { "· Connected" } }
                         }
                         div { class: "dock-actions",
                             button {
@@ -2017,7 +2050,7 @@ pub fn ServerView(
                                                     class: if mic_muted { "control active" } else { "control" },
                                                     aria_pressed: mic_muted,
                                                     disabled: mute_disabled,
-                                                    aria_label: if mic_muted { "Unmute microphone" } else { "Mute microphone" },
+                                                    aria_label: mic_tooltip,
                                                     onclick: toggle_mute,
                                                     Svg { icon: mic_icon }
                                                 }
@@ -2072,6 +2105,7 @@ pub fn ServerView(
                                             }
                                         }
                                         div { class: "control-row", role: "group", aria_label: "Other call actions",
+                                            if ptt { span { class: "secondary", if talking { "Talking" } else { "{mic_tooltip}" } } }
                                             if mic_clipping() && !mic_muted {
                                                 crate::settings::MicClipWarning {}
                                             }

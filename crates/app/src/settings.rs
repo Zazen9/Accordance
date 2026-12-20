@@ -549,6 +549,8 @@ fn AudioPage(
     let joined = voice.read().is_some();
     let microphone = preferences.read().microphone;
     let supported = voice_engine::microphone_controls();
+    use crate::push_to_talk::Binding;
+    let selected_key = preferences.read().push_to_talk;
     let test_key = format!("{:?}", preferences.read().input_device);
     let isolation_help = if cfg!(target_arch = "wasm32") {
         "Reduces background noise using RNNoise when available."
@@ -595,6 +597,27 @@ fn AudioPage(
                 }
                 div { class: "card-body settings-actions",
                     button { class: "quiet", onclick: move |_| devices.restart(), "Refresh devices" }
+                }
+            }
+            div { class: "settings-card",
+                h3 { class: "card-title", "Push-to-talk" }
+                p { class: "secondary card-body",
+                    "Hold the selected key while Accordance has focus. Releasing it or switching windows mutes your microphone."
+                    if joined { " Changes apply the next time you join voice." }
+                }
+                div { class: "card-body settings-actions",
+                    for key in [Binding::Off, Binding::F8, Binding::F9] {
+                        button {
+                            class: if selected_key == key { "primary" } else { "quiet" },
+                            aria_pressed: selected_key == key,
+                            onclick: move |_| {
+                                let mut current = preferences.write();
+                                current.push_to_talk = key;
+                                current.save();
+                            },
+                            {key.hint()}
+                        }
+                    }
                 }
             }
             div { class: "settings-card",

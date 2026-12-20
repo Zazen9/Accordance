@@ -47,7 +47,10 @@ without the TypeScript project.
 Settings → Audio now has a private mic test on desktop and web.
 Physical device checks remain in the [checklist](../CHECKLIST.md).
 
-**Next feature:** push-to-talk. Message search and pins are next for chat.
+Settings → Audio also offers push-to-talk with F8 or F9 while the app
+has focus. The selection applies on the next voice join.
+
+**Next feature:** message search and pins.
 
 **In progress (2026-12-13):** Windows update shutdown hardening is built,
 compiled and committed; next, a release candidate exercising the

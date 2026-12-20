@@ -141,6 +141,12 @@ then Firefox. Repeat the smoke test on ARM64 when hardware is available.
 - [ ] Member card volume: in desktop and browser calls, check 0%, 100% and
   150%, mute and restore, separate settings for two members, and the saved
   value after rejoining.
+- [ ] Choose F8 in Settings → Audio, then join with a listener. Check
+  silence until held, release while typing, switch windows or tabs while
+  held and return without pressing again. Check focus loss, deafen,
+  moderator mute, private mic test and rejoining cannot reopen the mic.
+  Repeat with F9. Check that Off restores the usual mute controls after
+  rejoining. Try desktop, web and a keyboard with media keys.
 - [ ] In Settings → Audio on desktop and web, choose a test input and
   output. Record five seconds, then stop a second recording early.
   Compare original and processed playback after changing the gates.

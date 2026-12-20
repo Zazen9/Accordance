@@ -713,6 +713,18 @@ impl Voice {
         self.inner.capture.send_track.enabled() && clipped
     }
 
+    /// Change the send track immediately. Push-to-talk reports the latest
+    /// state separately so a pending server response cannot delay release.
+    pub fn set_local_mic_muted(&self, muted: bool) -> Result<()> {
+        if !muted && crate::preview::active() {
+            return Err(Error::WebRtc(
+                "Stop the microphone test before unmuting.".into(),
+            ));
+        }
+        self.inner.capture.send_track.set_enabled(!muted);
+        Ok(())
+    }
+
     pub fn microphone_muted(&self) -> bool {
         !self.inner.capture.send_track.enabled()
     }
@@ -972,13 +984,8 @@ impl Voice {
     /// applies a mute and deafen change locally, then tells the server in one update.
     /// Deafening mutes every received audio element, as the React client does
     pub async fn set_state(&self, update: VoiceStateUpdate) -> Result<()> {
-        if update.mic_muted == Some(false) && crate::preview::active() {
-            return Err(Error::WebRtc(
-                "Stop the microphone test before unmuting.".into(),
-            ));
-        }
         if let Some(muted) = update.mic_muted {
-            self.inner.capture.send_track.set_enabled(!muted);
+            self.set_local_mic_muted(muted)?;
         }
 
         if let Some(muted) = update.sound_muted {

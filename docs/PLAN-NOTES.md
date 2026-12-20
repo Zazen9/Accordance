@@ -3,6 +3,34 @@
 Evidence cited by [PLAN.md](PLAN.md). Finished records are condensed; full
 text is in git history.
 
+## Push-to-talk
+
+2026-12-20. Settings → Audio saves Off (default), F8 or F9 for the
+next voice join. Bindings apply to the focused app only. A held key
+must not leak speech after a missed release or reconnect. Join muted,
+ignore repeats and synthetic presses, and clear the hold on focus loss,
+deafen, moderator mute and leave. Private preview blocks opening the
+track. Applying the local track change does not wait on signaling. One
+request runs at a time with at most one pending state for the current call.
+
+Linux checks with locked dependencies
+
+- `cargo test --locked -p app --bin accordance --no-default-features --features native,vaapi`
+  passed 51 tests. The network updater and live test were ignored.
+- Ran the same test binary with `push_to_talk::live --ignored` against
+  a temporary local server with two generated test accounts. The Dioxus
+  harness drove the key handlers directly. The listener heard a synthetic
+  tone during each hold and silence after key release and simulated
+  focus loss. Component teardown also muted the local track.
+- `cargo test --locked -p voice-engine --lib` passed 29 tests, with the
+  isolated device test ignored. `cargo check --locked -p app --target
+  wasm32-unknown-unknown --no-default-features --features web` passed.
+  Native and web app Clippy passed with `-D warnings`. The desktop
+  WebView build passed `cargo check --locked -p app`.
+
+Physical key delivery, actual window focus transitions, browser calls,
+moderation, Windows and macOS still need manual checks.
+
 ## Private microphone test
 
 2026-12-20. Merged voice recovery, screen shutdown and microphone settings
