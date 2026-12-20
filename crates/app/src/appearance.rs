@@ -19,9 +19,13 @@ pub fn AppearancePage() -> Element {
     drop(current);
 
     rsx! {
-        section { class: "appearance-settings", aria_label: "Appearance",
-            h2 { "Appearance" }
-            p { class: "secondary", "Appearance settings are saved on this device." }
+        section { class: "settings-section", aria_label: "Appearance",
+            header { class: "settings-header",
+                div {
+                    h2 { "Appearance" }
+                    p { class: "secondary", "Appearance settings are saved on this device." }
+                }
+            }
             div { class: "theme-list", role: "radiogroup", aria_label: "Theme",
                 for theme in Theme::ALL {
                     button {
@@ -62,17 +66,19 @@ pub fn AppearancePage() -> Element {
                     }
                 }
             }
-            button {
-                class: "quiet",
-                disabled: chosen == Theme::default(),
-                onclick: move |_| {
-                    let mut current = preferences.write();
-                    current.theme = Theme::default();
-                    current.save();
-                },
-                "Reset theme"
+            div { class: "settings-actions",
+                button {
+                    class: "quiet",
+                    disabled: chosen == Theme::default(),
+                    onclick: move |_| {
+                        let mut current = preferences.write();
+                        current.theme = Theme::default();
+                        current.save();
+                    },
+                    "Reset theme"
+                }
             }
-            div { class: "chat-appearance",
+            div { class: "settings-card card-body chat-appearance",
                 SettingPicker {
                     label: "Chat font",
                     current: font.name().to_owned(),
@@ -102,7 +108,7 @@ pub fn AppearancePage() -> Element {
                     },
                 }
             }
-            div { class: "live-preview",
+            div { class: "settings-card card-body live-preview",
                 h3 { "Live preview" }
                 div { class: "preview-card",
                     div { class: "preview-header",

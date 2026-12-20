@@ -1,7 +1,4 @@
-//! The Settings view (`docs/design/archsage-sapphire-voice-settings.png`): a settings
-//! list beside the page it opens, in place of the main pane. The Server group holds the
-//! administration pages, each shown only to members with the permission it needs.
-//! Overview is the first page.
+//! Full-workspace settings with shared personal and permission-filtered server navigation.
 
 use crate::{
     Connection,
@@ -100,6 +97,14 @@ impl SettingsPage {
     }
 }
 
+const PERSONAL_PAGES: &[SettingsPage] = &[
+    SettingsPage::Profile,
+    SettingsPage::Appearance,
+    SettingsPage::Audio,
+    SettingsPage::Notifications,
+    SettingsPage::About,
+];
+
 const SERVER_PAGES: &[SettingsPage] = &[
     SettingsPage::Overview,
     SettingsPage::Channels,
@@ -155,104 +160,79 @@ pub fn SettingsView(
 
     rsx! {
         div { class: "settings",
+            header { class: "settings-titlebar",
+                h1 { "Settings" }
+                button {
+                    class: "quiet settings-close",
+                    aria_label: "Close settings",
+                    title: "Close settings (Esc)",
+                    onclick: move |_| on_close.call(()),
+                    Svg { icon: Icon::Close, size: 16 }
+                    "Close"
+                }
+            }
             nav { class: "settings-nav", aria_label: "Settings",
-                div { class: "settings-nav-header",
-                    h1 { "Settings" }
-                    button {
-                        class: "icon-button",
-                        aria_label: "Close settings",
-                        title: "Close settings",
-                        onclick: move |_| on_close.call(()),
-                        Svg { icon: Icon::Close }
-                    }
-                }
-                h3 { "Personal" }
-                button {
-                    class: if page == SettingsPage::Profile { "row selected" } else { "row" },
-                    aria_current: if page == SettingsPage::Profile { "page" } else { "false" },
-                    onclick: move |_| on_page.call(SettingsPage::Profile),
-                    Svg { icon: Icon::Users }
-                    span { "Profile" }
-                }
-                button {
-                    class: if page == SettingsPage::Appearance { "row selected" } else { "row" },
-                    aria_current: if page == SettingsPage::Appearance { "page" } else { "false" },
-                    onclick: move |_| on_page.call(SettingsPage::Appearance),
-                    Svg { icon: Icon::Palette }
-                    span { "Appearance" }
-                }
-                button {
-                    class: if page == SettingsPage::Audio { "row selected" } else { "row" },
-                    aria_current: if page == SettingsPage::Audio { "page" } else { "false" },
-                    onclick: move |_| on_page.call(SettingsPage::Audio),
-                    Svg { icon: Icon::Mic }
-                    span { "Audio" }
-                }
-                button {
-                    class: if page == SettingsPage::Notifications { "row selected" } else { "row" },
-                    aria_current: if page == SettingsPage::Notifications { "page" } else { "false" },
-                    onclick: move |_| on_page.call(SettingsPage::Notifications),
-                    Svg { icon: Icon::Bell }
-                    span { "Notifications" }
-                }
-                button {
-                    class: if page == SettingsPage::About { "row selected" } else { "row" },
-                    aria_current: if page == SettingsPage::About { "page" } else { "false" },
-                    onclick: move |_| on_page.call(SettingsPage::About),
-                    Svg { icon: Icon::Overview }
-                    span { "About" }
-                }
-                if !pages.is_empty() {
-                    h3 { "Server" }
-                }
-                for item in pages {
-                    button {
-                        key: "{item.label()}",
-                        class: if item == page { "row selected" } else { "row" },
-                        aria_current: if item == page { "page" } else { "false" },
-                        onclick: move |_| on_page.call(item),
-                        Svg { icon: item.icon() }
-                        span { "{item.label()}" }
+                for (group, items) in [("Personal", PERSONAL_PAGES), ("Server", pages.as_slice())] {
+                    if !items.is_empty() {
+                        div { class: "settings-group", key: "{group}", role: "group", aria_label: group,
+                            h3 { "{group}" }
+                            for item in items.iter().copied() {
+                                button {
+                                    key: "{item.label()}",
+                                    class: if item == page { "row selected" } else { "row" },
+                                    aria_current: if item == page { "page" } else { "false" },
+                                    onclick: move |_| on_page.call(item),
+                                    Svg { icon: item.icon() }
+                                    span { "{item.label()}" }
+                                }
+                            }
+                        }
                     }
                 }
             }
-            div { class: "settings-page",
-                match page {
-                    SettingsPage::Profile => rsx! {
-                        ProfilePage { connection: connection.clone(), members, on_edit_profile }
-                    },
-                    SettingsPage::Appearance => rsx! { crate::appearance::AppearancePage {} },
-                    SettingsPage::Audio => rsx! { AudioPage { voice, devices, mic_clipping, test_blocked } },
-                    SettingsPage::Notifications => rsx! { NotificationsPage {} },
-                    SettingsPage::About => rsx! { AboutPage { connection: connection.clone(), in_call: voice.read().is_some() } },
-                    SettingsPage::Overview => rsx! {
-                        OverviewPage { connection: connection.clone(), branding, on_edit_branding }
-                    },
-                    SettingsPage::Channels => rsx! {
-                        ChannelsPage { connection: connection.clone(), channels, categories, members }
-                    },
-                    SettingsPage::Roles => rsx! {
-                        RolesPage {
-                            connection: connection.clone(),
-                            members,
-                            on_channel_permissions: move |_| on_page.call(SettingsPage::Channels),
+            // Key the scroll container itself so changing pages starts at the
+            // heading without resetting the navigation's scroll position.
+            for page in [page] {
+                div { class: "settings-page", key: "{page.label()}",
+                    div { class: "settings-content",
+                        match page {
+                            SettingsPage::Profile => rsx! {
+                                ProfilePage { connection: connection.clone(), members, on_edit_profile }
+                            },
+                            SettingsPage::Appearance => rsx! { crate::appearance::AppearancePage {} },
+                            SettingsPage::Audio => rsx! { AudioPage { voice, devices, mic_clipping, test_blocked } },
+                            SettingsPage::Notifications => rsx! { NotificationsPage {} },
+                            SettingsPage::About => rsx! { AboutPage { connection: connection.clone(), in_call: voice.read().is_some() } },
+                            SettingsPage::Overview => rsx! {
+                                OverviewPage { connection: connection.clone(), branding: branding.clone(), on_edit_branding }
+                            },
+                            SettingsPage::Channels => rsx! {
+                                ChannelsPage { connection: connection.clone(), channels, categories, members }
+                            },
+                            SettingsPage::Roles => rsx! {
+                                RolesPage {
+                                    connection: connection.clone(),
+                                    members,
+                                    on_channel_permissions: move |_| on_page.call(SettingsPage::Channels),
+                                }
+                            },
+                            SettingsPage::Invites => rsx! {
+                                InvitesPage { connection: connection.clone() }
+                            },
+                            SettingsPage::Moderation => rsx! {
+                                ModerationPage { connection: connection.clone() }
+                            },
+                            SettingsPage::Soundboard => rsx! {
+                                crate::soundboard_settings::SoundboardSettings { connection: connection.clone() }
+                            },
+                            SettingsPage::Emojis => rsx! {
+                                EmojisPage { connection: connection.clone() }
+                            },
+                            SettingsPage::Storage => rsx! {
+                                StoragePage { connection: connection.clone() }
+                            },
                         }
-                    },
-                    SettingsPage::Invites => rsx! {
-                        InvitesPage { connection: connection.clone() }
-                    },
-                    SettingsPage::Moderation => rsx! {
-                        ModerationPage { connection: connection.clone() }
-                    },
-                    SettingsPage::Soundboard => rsx! {
-                        crate::soundboard_settings::SoundboardSettings { connection: connection.clone() }
-                    },
-                    SettingsPage::Emojis => rsx! {
-                        EmojisPage { connection: connection.clone() }
-                    },
-                    SettingsPage::Storage => rsx! {
-                        StoragePage { connection: connection.clone() }
-                    },
+                    }
                 }
             }
         }
@@ -274,8 +254,13 @@ fn NotificationsPage() -> Element {
         (minutes.to_string(), label)
     });
     rsx! {
-        header { class: "settings-header", h2 { "Notifications" } }
-        section { class: "settings-card",
+        header { class: "settings-header",
+            div {
+                h2 { "Notifications" }
+                p { class: "secondary", "Choose how often you receive alerts." }
+            }
+        }
+        section { class: "settings-card notification-options",
             if cfg!(any(target_arch = "wasm32", all(feature = "native", any(target_os = "linux", windows)))) {
                 SettingPicker {
                     label: "Notification cooldown",
@@ -318,8 +303,13 @@ fn AboutPage(connection: Connection, in_call: bool) -> Element {
     let server = connection.session.server().as_str().to_owned();
 
     rsx! {
-        section { class: "appearance-settings", aria_label: "About",
-            h2 { "About" }
+        section { class: "settings-section", aria_label: "About",
+            header { class: "settings-header",
+                div {
+                    h2 { "About" }
+                    p { class: "secondary", "App version, platform and server information." }
+                }
+            }
             div { class: "settings-card",
                 ul { class: "settings-list",
                     li { class: "list-row",
@@ -559,19 +549,19 @@ fn AudioPage(
     };
 
     rsx! {
-        section { class: "appearance-settings", aria_label: "Audio",
-            h2 { "Audio" }
-            if cfg!(target_arch = "wasm32") {
-                p { class: "secondary", "Saved in this browser." }
-            } else {
-                p { class: "secondary", "Saved on this device." }
+        section { class: "settings-section", aria_label: "Audio",
+            header { class: "settings-header",
+                div {
+                    h2 { "Audio" }
+                    p { class: "secondary", "Choose devices and adjust how your microphone sounds." }
+                }
             }
             div { class: "settings-card",
                 h3 { class: "card-title", "Devices" }
                 p { class: "secondary card-body",
                     if joined { "Changes apply the next time you join voice." } else { "Used when you join a voice channel." }
                 }
-                div { class: "card-body",
+                div { class: "card-body device-options",
                     crate::server::DevicePicker {
                         label: "Microphone",
                         devices: found.as_ref().map(|found| found.inputs.clone()),
@@ -605,17 +595,18 @@ fn AudioPage(
                     "Hold the selected key while Accordance has focus. Releasing it or switching windows mutes your microphone."
                     if joined { " Changes apply the next time you join voice." }
                 }
-                div { class: "card-body settings-actions",
-                    for key in [Binding::Off, Binding::F8, Binding::F9] {
+                div { class: "card-body settings-actions talk-keys", role: "group", aria_label: "Push-to-talk key",
+                    for (key, label) in [(Binding::Off, "Off"), (Binding::F8, "F8"), (Binding::F9, "F9")] {
                         button {
                             class: if selected_key == key { "primary" } else { "quiet" },
+                            aria_label: key.hint(),
                             aria_pressed: selected_key == key,
                             onclick: move |_| {
                                 let mut current = preferences.write();
                                 current.push_to_talk = key;
                                 current.save();
                             },
-                            {key.hint()}
+                            "{label}"
                         }
                     }
                 }
@@ -709,7 +700,6 @@ fn AudioPage(
                     on_change: move |checked| Mic::Expander.set(preferences, voice, checked),
                 }
             }
-
         }
     }
 }

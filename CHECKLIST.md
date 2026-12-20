@@ -194,6 +194,13 @@ then Firefox. Repeat the smoke test on ARM64 when hardware is available.
   server address.
 - [ ] Desktop signs in automatically on launch, and Sign out returns to the
   sign-in screen.
+- [ ] Open Settings with a normal member and a server owner. Check that
+  the channel and member sidebars give way to Settings. At 720 px and
+  above, compare all three sidebar widths. Below 720 px, scroll the
+  tabs to the last allowed page. Switch pages after scrolling to the
+  bottom and verify each starts at its heading. Check the same content
+  width and height across pages, including long device names. Confirm
+  Close and Escape return to the workspace and leave a call connected.
 - [ ] Theme switching including System in light and dark, settings
   persistence, and server name/logo save and reset seen live in a second
   client. Members without Manage Settings are refused.

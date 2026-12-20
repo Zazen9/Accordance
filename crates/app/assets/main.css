@@ -693,7 +693,9 @@ input[type="password"] {
 
 .workspace {
   display: grid;
-  grid-template-columns: 250px minmax(0, 1fr) minmax(170px, 220px);
+  /* Percentages follow live resizes in Blitz, including across monitors. */
+  --sidebar-width: clamp(172px, 22%, 250px);
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr) var(--sidebar-width);
   /* an explicit row: Blitz sizes an implicit `auto` row to its content instead of
      stretching it to the grid's height, which left the sidebar and main pane short */
   grid-template-rows: minmax(0, 1fr);
@@ -814,12 +816,6 @@ button.member-status-button {
 
 button.members-toggle {
   display: none;
-}
-
-@media (max-width: 960px) {
-  .workspace {
-    grid-template-columns: clamp(170px, 24vw, 215px) minmax(0, 1fr) minmax(170px, 190px);
-  }
 }
 
 @media (max-width: 719px) {
@@ -1828,29 +1824,19 @@ button.crown:focus-visible {
   font-size: 1.25rem;
 }
 
-.appearance-settings {
-  display: grid;
-  gap: 12px;
-  justify-items: start;
-}
-
-.appearance-settings .theme-list {
-  width: min(100%, 460px);
-}
-
 .theme-list {
   display: flex;
-  flex-direction: column;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 12px;
 }
 
 .theme-card {
+  flex: 1 1 340px;
+  min-width: 0;
   justify-content: flex-start;
-  gap: 14px;
-  width: 100%;
+  gap: 12px;
   padding: 8px 12px 8px 8px;
   text-align: left;
-  border-radius: 10px;
 }
 
 .theme-card.selected {
@@ -1933,12 +1919,6 @@ button.crown:focus-visible {
 
 .thumb-composer {
   margin-top: auto;
-}
-
-.live-preview {
-  margin-top: 6px;
-  padding-top: 14px;
-  border-top: 1px solid var(--line);
 }
 
 .live-preview h3 {
@@ -2261,64 +2241,174 @@ button.crown:focus-visible {
   height: calc(100vh - 40px);
 }
 
-/* settings (docs/design/archsage-sapphire-voice-settings.png): a list of pages beside
-   the open page, in place of the main pane */
+/* Settings owns the workspace. Keep the call mounted while its sidebars are hidden. */
+.workspace.settings-open {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  height: 100%;
+}
+
+.settings-open > .sidebar,
+.settings-open > .members-sidebar {
+  display: none;
+}
 
 .settings {
   display: grid;
-  grid-template-columns: minmax(190px, 240px) minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
   flex: 1;
+  min-width: 0;
   min-height: 0;
 }
 
-.settings-nav {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 18px 12px;
-  border-right: 1px solid var(--line);
-}
-
-.settings-nav-header {
+.settings-titlebar {
+  grid-column: 1 / -1;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 12px;
-  padding: 0 4px 0 10px;
+  padding: 12px 22px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
 }
 
-.settings-nav h3 {
-  margin: 8px 10px 4px;
+.settings-nav,
+.settings-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.settings-nav {
+  gap: 20px;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px 12px;
+  background: var(--sidebar);
+  background-image: var(--sidebar-sheen);
+  border-right: 1px solid var(--line);
+}
+
+.settings-group,
+.settings-nav .row {
+  flex: none;
+}
+
+.settings-group h3 {
+  margin: 0 10px 4px;
+}
+
+.settings-nav .row {
+  min-height: 40px;
+  padding: 8px;
+  gap: 8px;
 }
 
 .settings-page {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable both-edges;
+}
+
+.settings-content,
+.settings-section {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 24px 32px;
-  max-width: 860px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.settings-content {
+  width: 100%;
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 24px clamp(16px, 4%, 36px) 36px;
 }
 
 .settings-header {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.settings-header > div {
+  flex: 1 1 290px;
+  min-width: 0;
 }
 
 .settings-header h2 {
   margin-bottom: 4px;
+  font-size: 1.25rem;
 }
 
 .settings-card {
+  min-width: 0;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: var(--radius);
+}
+
+.settings-card .card-title,
+.settings-page .invite-form > h3 {
+  margin: 0;
+  font-size: 1rem;
+  color: var(--text);
+}
+
+.settings-page .field,
+.settings-page .switch-text,
+.settings-page .setting-menu span,
+.settings-page .list-row > .secondary {
+  min-width: 0;
+}
+
+.settings-page input,
+.settings-page select,
+.settings-page textarea,
+.settings-page button {
+  max-width: 100%;
+}
+
+.settings-page .list-row,
+.settings-page .branding-row,
+.settings-page .settings-actions,
+.settings-page .add-member {
+  flex-wrap: wrap;
+}
+
+.settings-page .list-main,
+.settings-page .branding-row-text,
+.settings-page .add-member .field {
+  flex-basis: 140px;
+}
+
+.talk-keys button {
+  flex: 1 1 0;
+  max-width: 84px;
+}
+
+.notification-options {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+}
+
+.device-options,
+.chat-appearance {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+}
+
+.device-options .field,
+.chat-appearance .field {
+  flex: 1 1 250px;
 }
 
 .branding-row {
@@ -2438,19 +2528,52 @@ button.crown:focus-visible {
   gap: 12px;
 }
 
-@media (max-width: 720px) {
+@media (max-width: 719px) {
   .settings {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr);
+  }
+
+  .settings-titlebar {
+    padding: 8px 14px;
+  }
+
+  .settings-nav,
+  .settings-group {
+    flex-direction: row;
   }
 
   .settings-nav {
+    gap: 12px;
+    padding: 6px 12px;
     border-right: none;
     border-bottom: 1px solid var(--line);
+    overflow-x: auto;
+    overflow-y: hidden;
+    scroll-padding: 12px;
   }
 
-  .settings-page {
-    padding: 18px 16px;
+  .settings-group + .settings-group {
+    border-left: 1px solid var(--line);
+    padding-left: 12px;
+  }
+
+  .settings-group h3 {
+    display: none;
+  }
+
+  .settings-nav .row {
+    width: auto;
+    white-space: nowrap;
+    min-height: 44px;
+  }
+
+  .settings-content {
+    padding: 16px 12px 24px;
+  }
+
+  .settings-page .settings-actions {
+    gap: 8px;
   }
 }
 
@@ -2642,8 +2765,7 @@ button.crown:focus-visible {
 }
 
 .emoji-name {
-  flex: 1;
-  min-width: 160px;
+  flex: 1 1 160px;
 }
 
 .emoji-image {
@@ -2828,12 +2950,6 @@ button.primary,
 .chat-font-preview {
   font-family: var(--chat-font, system-ui, sans-serif);
   font-size: var(--chat-size, 1rem);
-}
-
-.chat-appearance {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px 20px;
 }
 
 .chat-font-preview {

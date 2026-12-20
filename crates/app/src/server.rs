@@ -1617,7 +1617,7 @@ pub fn ServerView(
     };
 
     rsx! {
-        div { class: "workspace",
+        div { class: if matches!(view(), View::Settings(_)) { "workspace settings-open" } else { "workspace" },
             onclick: move |_| {
                 #[cfg(target_arch = "wasm32")]
                 ring_cues.prepare();

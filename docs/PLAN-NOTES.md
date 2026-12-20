@@ -3,6 +3,29 @@
 Evidence cited by [PLAN.md](PLAN.md). Finished records are condensed; full
 text is in git history.
 
+## Settings layout
+
+2026-12-20. Settings occupies the full workspace while open. The channel,
+member and Settings sidebars share a width of 22% clamped to 172–250
+logical pixels. Below 720 px the Settings navigation becomes a horizontal
+strip. The title and Close button stay visible above both scroll areas.
+All pages use the same centered content column capped at 960 px including
+padding. Changing pages replaces the scroll container so the next page
+opens at its heading.
+
+- Built with `cargo build --locked -p app --target wasm32-unknown-unknown
+  --no-default-features --features web` and packaged with `wasm-bindgen
+  --target web`. A temporary Playwright harness ran the client in headless
+  Chromium against a disposable local server. A test owner opened all 13
+  pages at 320, 390, 719, 720, 960 and 1440 px. At each width the page
+  dimensions matched, content stayed within the viewport, and switching
+  pages reset vertical scroll. Verified horizontal tab scrolling below
+  720 px, the 720 × 520 desktop minimum, Close and Escape.
+- `cargo test --locked -p app --bin accordance --no-default-features
+  --features native,vaapi` passed 51 tests with two ignored. App Clippy
+  passed with `-D warnings` for native and web. Native window resizing,
+  touch devices, Windows and macOS still need manual verification.
+
 ## Push-to-talk
 
 2026-12-20. Settings → Audio saves Off (default), F8 or F9 for the
