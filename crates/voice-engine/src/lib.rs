@@ -12,6 +12,8 @@ mod capture_dynamics;
 mod native;
 #[cfg(not(target_arch = "wasm32"))]
 mod playout;
+mod recovery;
+pub use recovery::{RecoveryNotice, RecoveryProblem};
 mod share_shutdown;
 mod soundboard;
 pub use soundboard::{SECONDS as SOUNDBOARD_SECONDS, sample as soundboard_sample};
@@ -415,22 +417,30 @@ impl Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-async fn wait_for_voice_events(
-    new: &accordance_api::Subscription,
-    closed: &accordance_api::Subscription,
-    left: &accordance_api::Subscription,
-) -> Result<()> {
-    let (new, closed, left) = futures::join!(
-        new.wait_started(),
-        closed.wait_started(),
-        left.wait_started()
-    );
-    if new && closed && left {
-        Ok(())
-    } else {
-        Err(Error::WebRtc(
-            "voice event subscription closed during setup".into(),
-        ))
+#[cfg(target_arch = "wasm32")]
+use gloo_timers::future::sleep;
+#[cfg(not(target_arch = "wasm32"))]
+use tokio::time::sleep;
+
+// A lost reply must not hold the control forever. Only time out signaling,
+// never abandon a pending WebRTC offer to start a second negotiation.
+async fn server_reply<T>(f: impl Future<Output = Result<T>>) -> Result<T> {
+    let request = std::pin::pin!(f);
+    let wait = std::pin::pin!(sleep(std::time::Duration::from_secs(5)));
+    match futures::future::select(request, wait).await {
+        futures::future::Either::Left((reply, _)) => reply,
+        futures::future::Either::Right(_) => Err(Error::TimedOut),
+    }
+}
+
+fn transient(error: &Error) -> bool {
+    match error {
+        Error::TimedOut => true,
+        Error::Server(accordance_api::Error::Server(shape)) => matches!(
+            shape.code_name(),
+            Some("TIMEOUT" | "TOO_MANY_REQUESTS" | "INTERNAL_SERVER_ERROR")
+        ),
+        _ => error.is_transient(),
     }
 }
 

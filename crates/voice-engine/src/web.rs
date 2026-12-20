@@ -2,24 +2,26 @@
 //!
 //! The same shape as the desktop engine: one PeerConnection sends the microphone producer
 //! and one receives a consumer per remote speaker, with negotiation on the receiving one
-//! serialised behind a lock. Received audio plays through an `<audio>` element per remote
+//! serialized by the recovery task. Received audio plays through an `<audio>` element per remote
 //! user, and its level is measured with a Web Audio `AnalyserNode`. Remote screen
 //! tracks stay in browser MediaStreams for display.
 
-use crate::share_shutdown::{Removal, Shutdown, server_reply};
 use crate::{
     AudioDevice, AudioDevices, AudioInput, AudioOutput, Error, MicrophoneSettings, Result,
     VideoInput, VideoSendOptions, VoiceOptions, mic_codec_options, send_codec,
 };
+use crate::{
+    recovery::{ReceiveSdp, Receiver, Recovery},
+    server_reply,
+    share_shutdown::{Removal, Shutdown},
+};
 use accordance_api::{
     Session,
     types::{
-        JoinVoiceState, JoinedVoice, NewProducer, ProducerClosed, StreamKind, TransportOptions,
-        UserLeftVoice, VoiceStateUpdate,
+        Consumed, JoinVoiceState, JoinedVoice, StreamKind, TransportOptions, VoiceStateUpdate,
     },
 };
 use futures::{
-    StreamExt,
     future::{AbortHandle, abortable},
     lock::Mutex as AsyncMutex,
 };
@@ -237,7 +239,6 @@ fn rms(samples: &[f32]) -> f32 {
 
 struct Consumer {
     local_id: String,
-    producer_id: String,
     audio: Option<ReceivedAudio>,
 }
 
@@ -312,7 +313,6 @@ impl Drop for SoundboardPlayback {
 
 struct Receiving {
     pc: RtcPeerConnection,
-    handler: RecvHandler,
     consumers: HashMap<(i64, StreamKind), Consumer>,
 }
 
@@ -452,6 +452,8 @@ impl Inner {
 /// a joined voice channel; dropping it without [`Voice::leave`] stops the media but does
 /// not tell the server
 pub struct Voice {
+    pub(super) recovery: Recovery,
+    pub(super) recovery_task: Option<AbortHandle>,
     shutdown: Shutdown,
     inner: Rc<Inner>,
     tasks: Vec<AbortHandle>,
@@ -594,9 +596,9 @@ impl Voice {
         };
 
         let consumer_transport = session.create_consumer_transport().await?;
+        let handler = RecvHandler::new(transport_parameters(&consumer_transport)?);
         let receiving = Receiving {
             pc: new_peer_connection()?,
-            handler: RecvHandler::new(transport_parameters(&consumer_transport)?),
             consumers: HashMap::new(),
         };
 
@@ -630,7 +632,10 @@ impl Voice {
                 mic_clip.set(true);
             }
         }));
+        let (recovery, manual) = Recovery::new();
         let mut voice = Self {
+            recovery,
+            recovery_task: None,
             shutdown: Shutdown::default(),
             inner: Rc::clone(&inner),
             tasks: vec![mic_meter],
@@ -643,104 +648,23 @@ impl Voice {
             }));
         }
 
-        // channel scoped, so opened after voice.join, and before reading who already
-        // produces so nothing slips between the two
-        let new_producers = session.on_new_producer()?;
-        let closed_producers = session.on_producer_closed()?;
-        // leaving closes the leaver's consumers on the server without a producer closed
-        // event, so the React client also drops everyone a leave event names; not channel
-        // scoped, hence the channel check
-        let leaves = session.on_user_leave_voice()?;
-        crate::wait_for_voice_events(&new_producers, &closed_producers, &leaves).await?;
-
-        let existing = session.get_producers().await?;
-
-        for remote_id in existing.remote_audio_ids {
-            consume(&inner, remote_id, StreamKind::Audio).await?;
-        }
-
-        let receive_screens = options.receive_video || options.receive_screens;
-        if receive_screens {
-            for remote_id in existing.remote_screen_ids {
-                if let Err(error) = consume(&inner, remote_id, StreamKind::Screen).await {
-                    tracing::warn!(%error, remote_id, "could not consume screen share");
-                }
-            }
-
-            for remote_id in existing.remote_screen_audio_ids {
-                if let Err(error) = consume(&inner, remote_id, StreamKind::ScreenAudio).await {
-                    tracing::warn!(%error, remote_id, "could not consume screen share audio");
-                }
-            }
-        }
-
-        let wanted = move |kind| {
-            kind == StreamKind::Audio
-                || (receive_screens && matches!(kind, StreamKind::Screen | StreamKind::ScreenAudio))
-        };
-
-        enum Event {
-            New(Option<NewProducer>),
-            Closed(Option<ProducerClosed>),
-            Left(Option<UserLeftVoice>),
-        }
-
-        let new = new_producers
-            .map(|reply| Event::New(reply.ok().and_then(|v| serde_json::from_value(v).ok())));
-        let closed = closed_producers
-            .map(|reply| Event::Closed(reply.ok().and_then(|v| serde_json::from_value(v).ok())));
-        let left = leaves
-            .map(|reply| Event::Left(reply.ok().and_then(|v| serde_json::from_value(v).ok())));
-        let mut events = futures::stream::select(futures::stream::select(new, closed), left);
-        let weak = Rc::downgrade(&inner);
-        let own_user_id = options.own_user_id;
-
-        let task = spawn(async move {
-            while let Some(event) = events.next().await {
-                let Some(inner) = weak.upgrade() else { break };
-
-                match event {
-                    Event::New(Some(event))
-                        if event.channel_id == channel_id
-                            && wanted(event.kind)
-                            && Some(event.remote_id) != own_user_id =>
-                    {
-                        if let Err(error) = consume(&inner, event.remote_id, event.kind).await {
-                            tracing::warn!(%error, remote_id = event.remote_id, "could not consume");
-                        }
-                    }
-                    Event::Closed(Some(event))
-                        if event.channel_id == channel_id && wanted(event.kind) =>
-                    {
-                        if let Err(error) = refresh_remote_streams(
-                            &inner,
-                            event.remote_id,
-                            Some(event.kind),
-                            Some(&event.producer_id),
-                            &wanted,
-                        )
-                        .await
-                        {
-                            tracing::warn!(%error, remote_id = event.remote_id, "could not refresh streams after producer close");
-                        }
-                    }
-                    Event::Left(Some(event))
-                        if event.channel_id == channel_id && Some(event.user_id) != own_user_id =>
-                    {
-                        if let Err(error) =
-                            refresh_remote_streams(&inner, event.user_id, None, None, &wanted).await
-                        {
-                            tracing::warn!(%error, remote_id = event.user_id, "could not refresh streams after leave");
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        });
-
-        voice.tasks.push(task);
-
+        let worker = voice
+            .recovery
+            .subscribe(
+                session,
+                channel_id,
+                options,
+                inner.device.recv_rtp_capabilities(),
+                manual,
+            )
+            .await?;
         connected(&inner.send_pc).await?;
+        let pc = inner.receiving.lock().await.pc.clone();
+        voice.recovery_task = Some(spawn(worker.run(RemoteMedia {
+            inner,
+            sdp: ReceiveSdp::new(handler),
+            pc,
+        })));
 
         Ok(voice)
     }
@@ -917,6 +841,8 @@ impl Voice {
             .map(|((id, kind), c)| format!("{id}/{kind:?}@mid{}", c.local_id))
             .collect();
 
+        let receive_pc = receiving.pc.clone();
+        drop(receiving);
         consumers.sort();
 
         let mut rtp = Vec::new();
@@ -930,7 +856,7 @@ impl Voice {
             }
         }
 
-        for report in stats(&receiving.pc).await {
+        for report in stats(&receive_pc).await {
             if field_str(&report, "type").as_deref() == Some("inbound-rtp") {
                 rtp.push(format!(
                     "received {} packets, {} samples decoded, audio level {:.3}",
@@ -946,8 +872,8 @@ impl Voice {
             self.inner.context.state(),
             self.inner.send_pc.connection_state(),
             self.inner.send_pc.ice_connection_state(),
-            receiving.pc.connection_state(),
-            receiving.pc.ice_connection_state(),
+            receive_pc.connection_state(),
+            receive_pc.ice_connection_state(),
             consumers.join(", "),
             rtp.join("; ")
         )
@@ -1142,6 +1068,11 @@ impl Voice {
         self.inner.muted_shares.borrow().contains(&user_id)
     }
 
+    /// Effective voice gain retained for this member across replacement tracks.
+    pub fn member_volume(&self, user_id: i64) -> f32 {
+        self.inner.member_volume(user_id) as f32
+    }
+
     /// Changes the local gain for a member (1 unchanged, 0 silent).
     pub async fn set_member_volume(&self, user_id: i64, volume: f32) {
         self.inner
@@ -1220,6 +1151,7 @@ impl Voice {
 
     /// leaves the channel: tells the server, then stops all media
     pub async fn leave(mut self) -> Result<()> {
+        self.cancel_recovery();
         let result = self.inner.session.leave_voice().await;
 
         self.stop();
@@ -1228,6 +1160,7 @@ impl Voice {
     }
 
     fn stop(&mut self) {
+        self.cancel_recovery();
         for task in self.tasks.drain(..) {
             task.abort();
         }
@@ -1973,83 +1906,115 @@ async fn send_screen_audio(inner: &Inner) -> Result<bool> {
     Ok(true)
 }
 
-/// `consume`, then the receive side of `Chrome111.receive()`
-async fn consume(inner: &Rc<Inner>, remote_id: i64, kind: StreamKind) -> Result<()> {
-    let mut receiving = inner.receiving.lock().await;
+struct RemoteMedia {
+    inner: Rc<Inner>,
+    sdp: ReceiveSdp,
+    pc: RtcPeerConnection,
+}
 
-    if receiving.consumers.contains_key(&(remote_id, kind)) {
-        return Ok(());
-    }
+impl Receiver for RemoteMedia {
+    async fn attach(
+        &mut self,
+        (remote_id, kind): (i64, StreamKind),
+        consumed: Consumed,
+    ) -> Result<()> {
+        let inner = &self.inner;
+        let mut handler = self.sdp.stage()?;
+        let prepared = handler.prepare_receive(
+            &inner.device,
+            if matches!(kind, StreamKind::Audio | StreamKind::ScreenAudio) {
+                "audio"
+            } else {
+                "video"
+            },
+            &consumed.consumer_id,
+            &consumed.consumer_rtp_parameters,
+        )?;
+        let local_id = prepared.local_id.clone();
 
-    let consumed = inner
-        .session
-        .consume(
-            kind,
-            remote_id,
-            inner.device.recv_rtp_capabilities().clone(),
+        set_remote(
+            &self.pc,
+            &description(RtcSdpType::Offer, &prepared.offer_sdp),
         )
         .await?;
 
-    let prepared = receiving.handler.prepare_receive(
-        &inner.device,
-        if matches!(kind, StreamKind::Audio | StreamKind::ScreenAudio) {
-            "audio"
+        self.sdp.accepted();
+        let answer = create(&self.pc, false).await?;
+        let completed = handler.complete_receive(prepared, &sdp_of(&answer))?;
+
+        if let Some(dtls) = completed.dtls_parameters {
+            server_reply(async { Ok(inner.session.connect_consumer_transport(dtls).await?) })
+                .await?;
+        }
+
+        set_local(
+            &self.pc,
+            &description(RtcSdpType::Answer, &completed.answer_sdp),
+        )
+        .await?;
+
+        self.sdp.answered(handler);
+        let track = self
+            .pc
+            .get_transceivers()
+            .iter()
+            .map(RtcRtpTransceiver::unchecked_from_js)
+            .find(|transceiver| transceiver.mid().as_deref() == Some(local_id.as_str()))
+            .map(|transceiver| transceiver.receiver().track())
+            .ok_or_else(|| Error::WebRtc(format!("no track for mid {local_id}")))?;
+
+        let stream = MediaStream::new_with_tracks(&Array::of1(&track)).map_err(webrtc)?;
+
+        let audio = if matches!(kind, StreamKind::Audio | StreamKind::ScreenAudio) {
+            Some(play_audio(inner, remote_id, kind, &track, &stream)?)
         } else {
-            "video"
-        },
-        &consumed.consumer_id,
-        &consumed.consumer_rtp_parameters,
-    )?;
-    let local_id = prepared.local_id.clone();
+            inner.screens.borrow_mut().insert(remote_id, stream);
+            None
+        };
+        inner
+            .receiving
+            .lock()
+            .await
+            .consumers
+            .insert((remote_id, kind), Consumer { local_id, audio });
 
-    set_remote(
-        &receiving.pc,
-        &description(RtcSdpType::Offer, &prepared.offer_sdp),
-    )
-    .await?;
-
-    let answer = create(&receiving.pc, false).await?;
-    let completed = receiving
-        .handler
-        .complete_receive(prepared, &sdp_of(&answer))?;
-
-    if let Some(dtls) = completed.dtls_parameters {
-        inner.session.connect_consumer_transport(dtls).await?;
+        Ok(())
     }
 
-    set_local(
-        &receiving.pc,
-        &description(RtcSdpType::Answer, &completed.answer_sdp),
-    )
-    .await?;
+    async fn detach(&mut self, (remote_id, kind): (i64, StreamKind)) -> Result<()> {
+        let inner = &self.inner;
+        let Some(consumer) = inner
+            .receiving
+            .lock()
+            .await
+            .consumers
+            .remove(&(remote_id, kind))
+        else {
+            return Ok(());
+        };
+        let Consumer {
+            local_id, audio, ..
+        } = consumer;
+        drop(audio);
+        if kind == StreamKind::Audio {
+            inner.levels.borrow_mut().remove(&remote_id);
+        } else if kind == StreamKind::Screen {
+            inner.screens.borrow_mut().remove(&remote_id);
+        }
 
-    let track = receiving
-        .pc
-        .get_transceivers()
-        .iter()
-        .map(RtcRtpTransceiver::unchecked_from_js)
-        .find(|transceiver| transceiver.mid().as_deref() == Some(local_id.as_str()))
-        .map(|transceiver| transceiver.receiver().track())
-        .ok_or_else(|| Error::WebRtc(format!("no track for mid {local_id}")))?;
+        let mut handler = self.sdp.stage()?;
+        let offer = handler.stop_receiving(&local_id)?;
 
-    let stream = MediaStream::new_with_tracks(&Array::of1(&track)).map_err(webrtc)?;
+        set_remote(&self.pc, &description(RtcSdpType::Offer, &offer)).await?;
 
-    let audio = if matches!(kind, StreamKind::Audio | StreamKind::ScreenAudio) {
-        Some(play_audio(inner, remote_id, kind, &track, &stream)?)
-    } else {
-        inner.screens.borrow_mut().insert(remote_id, stream);
-        None
-    };
-    receiving.consumers.insert(
-        (remote_id, kind),
-        Consumer {
-            local_id,
-            producer_id: consumed.producer_id,
-            audio,
-        },
-    );
+        self.sdp.accepted();
+        let answer = create(&self.pc, false).await?;
 
-    Ok(())
+        set_local(&self.pc, &answer).await?;
+
+        self.sdp.answered(handler);
+        Ok(())
+    }
 }
 
 fn play_audio(
@@ -2141,75 +2106,6 @@ fn start_audio(element: &HtmlAudioElement) {
             }
         });
     }
-}
-
-async fn stop_consuming(
-    inner: &Rc<Inner>,
-    remote_id: i64,
-    kind: StreamKind,
-    producer_id: Option<&str>,
-) -> Result<bool> {
-    let mut receiving = inner.receiving.lock().await;
-    if let Some(id) = producer_id
-        && receiving
-            .consumers
-            .get(&(remote_id, kind))
-            .is_some_and(|consumer| consumer.producer_id != id)
-    {
-        return Ok(false);
-    }
-    let Some(consumer) = receiving.consumers.remove(&(remote_id, kind)) else {
-        return Ok(false);
-    };
-    let Consumer {
-        local_id, audio, ..
-    } = consumer;
-    drop(audio);
-    if kind == StreamKind::Audio {
-        inner.levels.borrow_mut().remove(&remote_id);
-    } else if kind == StreamKind::Screen {
-        inner.screens.borrow_mut().remove(&remote_id);
-    }
-
-    let offer = receiving.handler.stop_receiving(&local_id)?;
-
-    set_remote(&receiving.pc, &description(RtcSdpType::Offer, &offer)).await?;
-
-    let answer = create(&receiving.pc, false).await?;
-
-    set_local(&receiving.pc, &answer).await?;
-
-    Ok(true)
-}
-
-async fn refresh_remote_streams(
-    inner: &Rc<Inner>,
-    remote_id: i64,
-    kind: Option<StreamKind>,
-    producer_id: Option<&str>,
-    wanted: &impl Fn(StreamKind) -> bool,
-) -> Result<()> {
-    let mut stopped = false;
-    for stream in [
-        StreamKind::Audio,
-        StreamKind::Screen,
-        StreamKind::ScreenAudio,
-    ] {
-        if kind.is_none_or(|kind| stream == kind) {
-            stopped |= stop_consuming(inner, remote_id, stream, producer_id).await?;
-        }
-    }
-    if !stopped && producer_id.is_some() {
-        return Ok(());
-    }
-    // A replacement producer event may have arrived before the close or leave.
-    let producers = inner.session.get_producers().await?;
-    for stream in crate::streams_for(&producers, remote_id) {
-        if kind.is_none_or(|kind| stream == kind) && wanted(stream) {
-            consume(inner, remote_id, stream).await?;
-        }
-    }
-    Ok(())
 }
 
 /// a Web Audio analyser fed by `track`

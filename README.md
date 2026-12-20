@@ -134,6 +134,9 @@ Unread counts still update during the cooldown.
    shared sound. You stay in the call with your microphone settings unchanged.
    Accordance retries temporary cleanup failures twice. If **Retry stopping
    share** appears, choose it before starting another share.
+4. If another member’s voice or screen share goes missing, Accordance tries
+   to restore it while you stay in the call. If a notice offers **Retry**,
+   choose it to try again. **Dismiss** hides the notice.
 
 Members with permission to set a **Commander** can select the crown on a
 voice tile. While the Commander speaks, other voices drop to 30% volume.

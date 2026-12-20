@@ -15,3 +15,11 @@ _Avoid_: Mic audio
 **Screen-share cleanup**:
 The work left after local capture stops to end a **screen share** for everyone in the call. While cleanup is pending, the member cannot start another share in the same call.
 _Avoid_: Capture stop
+
+**Remote stream**:
+One member’s microphone audio, camera video, **screen share** picture or **share audio** as received by another member in the call.
+_Avoid_: Remote call
+
+**Stream recovery**:
+Restoring a missing **remote stream** while staying in the call. A stream that the other member has stopped sharing no longer needs recovery.
+_Avoid_: Rejoining the call

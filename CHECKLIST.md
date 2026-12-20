@@ -75,6 +75,14 @@ then Firefox. Repeat the smoke test on ARM64 when hardware is available.
   attempts to rejoin the same channel. Repeat on desktop and web. Wait for
   leave to finish, then verify two-way audio resumes without either account
   toggling mute or reconnecting.
+- [ ] In a disposable call, interrupt stream discovery on join and after a
+  remote share restart. Verify the call stays connected and working voices
+  stay audible. After three retries, check the notice, Retry and Dismiss.
+  Confirm the notice clears when the stream returns or ends. Check that an
+  unsupported codec is explained without repeated retries.
+- [ ] Leave or transfer the call during recovery. Confirm the old call stops
+  retrying and the new call receives voice and shares. Check per-member
+  volume, share mute and deafen during stream replacement.
 - [ ] Verify audio isolation with two accounts and headphones. Mute the
   sharing client's mic and confirm a third-party tab or Linux program is
   audible, while received voices, call cues and the local soundboard

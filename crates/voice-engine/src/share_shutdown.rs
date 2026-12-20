@@ -1,6 +1,6 @@
 //! One shutdown per voice session. Stop capture before signaling and keep only the
 //! unfinished work. A close is keyed by kind, so a new share must wait for it.
-use crate::{Error, Result, Voice};
+use crate::{Error, Result, Voice, server_reply, sleep, transient};
 use accordance_api::types::{StreamKind, VoiceStateUpdate};
 use std::{
     sync::{
@@ -9,11 +9,6 @@ use std::{
     },
     time::Duration,
 };
-
-#[cfg(target_arch = "wasm32")]
-use gloo_timers::future::sleep;
-#[cfg(not(target_arch = "wasm32"))]
-use tokio::time::sleep;
 
 #[derive(Default)]
 pub(super) struct Shutdown {
@@ -58,28 +53,6 @@ impl Share for Voice {
             ..Default::default()
         }))
         .await
-    }
-}
-
-// A lost reply must not hold the control forever. Only time out signaling,
-// never abandon a pending WebRTC offer to start a second negotiation.
-pub(super) async fn server_reply(f: impl Future<Output = Result<()>>) -> Result<()> {
-    let request = std::pin::pin!(f);
-    let wait = std::pin::pin!(sleep(Duration::from_secs(5)));
-    match futures::future::select(request, wait).await {
-        futures::future::Either::Left((reply, _)) => reply,
-        futures::future::Either::Right(_) => Err(Error::TimedOut),
-    }
-}
-
-fn transient(error: &Error) -> bool {
-    match error {
-        Error::TimedOut => true,
-        Error::Server(accordance_api::Error::Server(shape)) => matches!(
-            shape.code_name(),
-            Some("TIMEOUT" | "TOO_MANY_REQUESTS" | "INTERNAL_SERVER_ERROR")
-        ),
-        _ => error.is_transient(),
     }
 }
 

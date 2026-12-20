@@ -28,8 +28,9 @@ use std::{
     time::Duration,
 };
 use voice_engine::{
-    AudioDevice, AudioInput, AudioOutput, SCREEN_SHARE_CODEC, SCREEN_SHARE_SUPPORTED, VideoEncoder,
-    VideoInput, VideoSendOptions, Voice, VoiceOptions, audio_devices,
+    AudioDevice, AudioInput, AudioOutput, RecoveryNotice, RecoveryProblem, SCREEN_SHARE_CODEC,
+    SCREEN_SHARE_SUPPORTED, VideoEncoder, VideoInput, VideoSendOptions, Voice, VoiceOptions,
+    audio_devices,
 };
 
 /// level above which a user shows as speaking: -50 dBFS. 0.02 (-34 dBFS) missed normal
@@ -301,6 +302,29 @@ fn presence_cues_only_for_other_members_entering_or_leaving_the_current_call() {
     assert!(apply_presence_event(&mut presence, left(3, 10), channel, 1).is_none());
 }
 
+fn recovery_message(notice: RecoveryNotice, name: impl Fn(i64) -> String) -> String {
+    let Some((user, kind)) = notice.stream else {
+        return "Couldn’t check which streams are available in this call.".into();
+    };
+    let member = name(user);
+    let stream = match kind {
+        StreamKind::Audio => "voice",
+        StreamKind::Video => "camera",
+        StreamKind::Screen => "screen share",
+        StreamKind::ScreenAudio => "share audio",
+        _ => "stream",
+    };
+    match notice.problem {
+        RecoveryProblem::Unavailable => format!("Couldn’t restore {member}’s {stream}."),
+        RecoveryProblem::UnsupportedCodec => {
+            format!("This device doesn’t support the codec for {member}’s {stream}.")
+        }
+        RecoveryProblem::Negotiation => {
+            format!("Couldn’t connect to {member}’s {stream}. Rejoining the call may help.")
+        }
+    }
+}
+
 #[component]
 pub fn ServerView(
     connection: Connection,
@@ -324,6 +348,7 @@ pub fn ServerView(
     let mut commanders = use_signal(|| initial_commanders(&connection));
     let call_cues = use_hook(Rc::<CallCuePlayer>::default);
     let mut voice = use_signal(|| None::<Rc<Voice>>);
+    let mut recovery = use_signal(|| None::<RecoveryNotice>);
     let mut current_channel = use_signal(|| None::<i64>);
     let mut incoming_ring = use_signal(|| None::<VoiceRing>);
     let mut voice_attempt = use_signal(|| 0_u64);
@@ -913,7 +938,8 @@ pub fn ServerView(
         })));
     };
 
-    let mut reset_share = move || {
+    let mut reset_media_controls = move || {
+        recovery.set(None);
         let task = share_task.take();
         if let Some(task) = task {
             task.cancel();
@@ -973,6 +999,15 @@ pub fn ServerView(
                         joined.mic_level(),
                         joined.diagnostics().await
                     );
+                }
+            }
+
+            // Read local status on the existing half-second tick. No network request.
+            if ticks.is_multiple_of(SHARE_CHECK_EVERY) {
+                let joined = voice.peek().clone();
+                let notice = joined.and_then(|call| call.recovery_notice());
+                if *recovery.peek() != notice {
+                    recovery.set(notice);
                 }
             }
 
@@ -1073,8 +1108,9 @@ pub fn ServerView(
                     let left = voice.write().take();
                     current_channel.set(None);
                     restore_mic.set(None);
-                    reset_share();
-                    if left.is_some() {
+                    reset_media_controls();
+                    if let Some(left) = left {
+                        left.cancel_recovery();
                         call_cues.play(Cue::Leave);
                     }
                     error.set(Some("Voice moved to another device.".into()));
@@ -1093,12 +1129,13 @@ pub fn ServerView(
                 return;
             };
 
+            left.cancel_recovery();
             current_channel.set(None);
             call_cues.play(Cue::Leave);
             restore_mic.set(None);
             // the engine stops the capture with the session, and the server closes the
             // leaver's producers
-            reset_share();
+            reset_media_controls();
 
             if let Err(message) = session.leave_voice().await {
                 error.set(Some(message.to_string()));
@@ -1795,6 +1832,34 @@ pub fn ServerView(
                             class: "icon-button",
                             aria_label: "Dismiss",
                             onclick: move |_| error.set(None),
+                            Svg { icon: Icon::Close, size: 16 }
+                        }
+                    }
+                }
+                if let Some(notice) = recovery() {
+                    div { class: "banner error", role: "status",
+                        span { {recovery_message(notice, name_of)} }
+                        if notice.problem == RecoveryProblem::Unavailable {
+                            button {
+                                onclick: move |_| {
+                                    let joined = voice.peek().clone();
+                                    if let Some(call) = joined {
+                                        call.retry_recovery(notice);
+                                    }
+                                },
+                                "Retry"
+                            }
+                        }
+                        button {
+                            class: "icon-button",
+                            aria_label: "Dismiss recovery notice",
+                            onclick: move |_| {
+                                let joined = voice.peek().clone();
+                                if let Some(call) = joined {
+                                    call.dismiss_recovery(notice);
+                                    recovery.set(call.recovery_notice());
+                                }
+                            },
                             Svg { icon: Icon::Close, size: 16 }
                         }
                     }

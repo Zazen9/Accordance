@@ -1616,3 +1616,41 @@ separate folder; the crate here is now the one to change.
   cleanup and after stop. This checks sampled audio levels, not gap duration.
 - Real microphones, shared system or tab audio, browser controls, device
   takeover during cleanup, packaged builds, Windows and macOS remain untested.
+
+## Remote stream recovery (2026-12-20)
+
+- Native and browser adapters subscribe before discovery. After the send
+  connection is up, one task owns receive negotiation. Failed discovery or
+  individual streams can recover while the call remains joined. Existing
+  setup failures still roll back the join. No server or wire changes.
+- Discovery uses the existing events and one snapshot on join or remote
+  leave. Match closes by producer ID. If an announcement races a stale
+  negative lookup, keep one fresh attempt. One job per member and kind plus
+  one room lookup can wait. At most four requests run at once, with one
+  slot reserved for voice or discovery. Retry temporary failures after
+  250 ms, 1 s and 3 s. Each lookup attempt has a five-second deadline.
+  Local UI status is checked on the existing half-second tick.
+- Unavailable streams offer Retry and Dismiss. Codec failures explain why
+  playback is unavailable. Stage receive SDP until the offer is accepted.
+  If an accepted offer never gets its answer, preserve established playback
+  and stop further receive negotiation on that connection. A user may need
+  to rejoin. Leaving and takeover cancel the worker and its timers.
+- Passed `cargo test --locked -p voice-engine --lib` (24, including 8 recovery
+  tests), `cargo test --locked -p mediasoup-signaling` (12 including fixtures),
+  `cargo fmt --all -- --check` and `git diff --check`.
+- Passed `cargo clippy --locked -p voice-engine --lib --tests -- -D warnings`,
+  `cargo clippy --locked -p voice-engine --lib --target wasm32-unknown-unknown -- -D warnings`,
+  `cargo check --locked -p app --no-default-features --features native,vaapi`
+  and `cargo check --locked -p app --target wasm32-unknown-unknown --no-default-features --features web`.
+- Ran `cargo test --locked -p voice-engine --test live -- --ignored --test-threads=1`
+  with a fresh local server, two temporary accounts, generated tones and
+  test patterns on Linux. The first suite hit the per-user join limit.
+  Removed redundant sign-ins in the relay setup and all four tests passed
+  with rate limits enabled. Covered rapid rejoins and share restarts,
+  failed initial discovery, manual retry, a dropped consume reply, retained
+  share mute and member gain, and device takeover during recovery.
+  After adding the stale negative lookup regression, reran
+  `cargo test --locked -p voice-engine --test live remote_recovery_keeps_voice_and_retries_missing_streams -- --ignored --test-threads=1`
+  on a fresh server. It passed.
+- Browser playback, packaged desktop clients, Windows, macOS, real devices,
+  audible gain and the rendered controls remain manual checks.
