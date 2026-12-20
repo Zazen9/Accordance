@@ -3,6 +3,54 @@
 Evidence cited by [PLAN.md](PLAN.md). Finished records are condensed; full
 text is in git history.
 
+## Private microphone test
+
+2026-12-20. Merged voice recovery, screen shutdown and microphone settings
+into dev, retaining the echo fix. Settings → Audio records up to five
+seconds of mono audio in memory. The original can be replayed with the
+current noise suppression, gates and dynamics. Device echo cancellation
+and automatic gain depend on live capture and are excluded from replay.
+
+The risks are leaking playback into an open microphone or shared system
+audio and keeping a device open after navigation. Require a muted call
+track and no active share. Block join, unmute and sharing during a test.
+Use a separate native device transport or a local browser audio graph.
+Keep the clip out of signaling, logs and files. Drop it on input change,
+deletion or leaving Audio. Stop late browser permission grants as well.
+
+Linux checks used synthetic or public test audio and isolated devices.
+
+- `cargo test --locked -p voice-engine -p speech-gate -p mediasoup-signaling --lib`
+  passed after the merge (39 tests).
+- `cargo check --locked -p app --no-default-features --features native,vaapi`
+  and the same check with `--target wasm32-unknown-unknown --features web`
+  in place of the native features passed. Voice-engine library Clippy
+  passed on both targets with `-D warnings`.
+- `node tools/web-voice-check/check-worklets.mjs` passed with the release
+  worklet. A temporary headless Chromium harness verified a full clip,
+  early stop, selected and missing inputs, both replays, unchanged raw
+  samples and track cleanup with fake capture and muted output.
+- `cargo test --locked -p voice-engine --lib private_device_cycle -- --ignored`
+  with ACCORDANCE_PREVIEW_INPUT and ACCORDANCE_PREVIEW_OUTPUT pointing to
+  isolated PipeWire devices passed full capture, both replays, invalid
+  device and early stop checks.
+- `cargo test --locked -p voice-engine --lib` passed 29 tests. The
+  device test above ran separately. `cargo test --locked -p app --bin
+  accordance --no-default-features --features native,vaapi` passed 50
+  tests with one ignored.
+- Built `accordance-server` locally and ran the test binary from
+  `cargo test --locked -p voice-engine --test live --no-run` with
+  `--ignored --test-threads=1`, two temporary accounts and the virtual
+  devices above. All four passed. During capture and both playbacks,
+  the remote listener stayed below 0.01 RMS and heard voice after
+  unmute. Four screen share cycles preserved the mic state. Failed
+  join recovery and stream recovery passed. After this run, native
+  playback gained 30 ms of silence to drain the processor. The separate
+  device test passed again with that change.
+
+Physical devices, manual Settings interactions, a browser call with
+another listener, Windows and macOS remain unverified.
+
 ## Inline message editing
 
 2026-12-04. Authors can open the pencil beside the reaction button on an

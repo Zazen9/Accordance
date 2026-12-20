@@ -141,6 +141,15 @@ then Firefox. Repeat the smoke test on ARM64 when hardware is available.
 - [ ] Member card volume: in desktop and browser calls, check 0%, 100% and
   150%, mute and restore, separate settings for two members, and the saved
   value after rejoining.
+- [ ] In Settings → Audio on desktop and web, choose a test input and
+  output. Record five seconds, then stop a second recording early.
+  Compare original and processed playback after changing the gates.
+  Check that deleting, changing input or closing Audio clears the clip.
+  Cancel during permission, capture and playback, then retest.
+- [ ] With a second listener, confirm testing requires a muted mic and
+  no screen share. Verify silence remotely throughout capture and both
+  playbacks, then unmute and verify normal voice. Start and stop a share
+  twice while talking and verify the listener still hears you.
 - [ ] In a desktop and web call, check that a clipped microphone input
   shows the warning in call controls and at the Settings audio meter,
   including with the compressor on. Lower input gain and confirm the

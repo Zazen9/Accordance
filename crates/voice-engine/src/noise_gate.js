@@ -143,11 +143,14 @@ export function supportsNoiseGate() {
 
 let compiledDenoiser;
 
+function compileDenoiser(wasm) {
+    return compiledDenoiser ??= WebAssembly.compile(wasm).catch(() => undefined);
+}
+
 export async function prepareMicrophone(context, threshold, denoise, speechGate, compressor, expander, wasm) {
     let rnnoise;
     if (context.sampleRate === 48000) {
-        compiledDenoiser ??= WebAssembly.compile(wasm).catch(() => undefined);
-        rnnoise = await compiledDenoiser;
+        rnnoise = await compileDenoiser(wasm);
     }
     const url = URL.createObjectURL(new Blob([processor], { type: "text/javascript" }));
     try {
@@ -213,4 +216,140 @@ export function connectPlayback(context, source) {
     const destination = context.createMediaStreamDestination();
     source.connect(gain).connect(destination);
     return [destination.stream, gain];
+}
+
+// A private recording has one fixed buffer and no connection to any call.
+// The worklet writes silence to its output and transfers the clip only once.
+const recorder = `
+class LocalRecorder extends AudioWorkletProcessor {
+    constructor() {
+        super();
+        this.samples = new Float32Array(5 * sampleRate);
+        this.count = 0;
+        this.port.onmessage = () => this.finish();
+    }
+    finish() {
+        if (!this.samples) return;
+        const data = this.samples;
+        this.samples = null;
+        this.port.postMessage({ data, count: this.count }, [data.buffer]);
+    }
+    process(inputs) {
+        if (!this.samples) return false;
+        const input = inputs[0][0];
+        if (input) {
+            for (let i = 0; i < input.length && this.count < this.samples.length; i++) {
+                this.samples[this.count++] = input[i];
+            }
+            if (this.count === this.samples.length) this.finish();
+        }
+        return Boolean(this.samples);
+    }
+}
+registerProcessor('accordance-recorder', LocalRecorder);
+`;
+
+export function stopPreview(job) {
+    job.stopped = true;
+    job.end?.();
+}
+
+export async function recordPreview(job, device) {
+    if (job.stopped) throw new Error('cancelled');
+    const context = new AudioContext({ sampleRate: 48000 });
+    let stream, node, timer;
+    const release = () => {
+        stream?.getTracks().forEach(track => track.stop());
+        node?.disconnect();
+        if (context.state !== 'closed') context.close().catch(() => {});
+    };
+    job.end = release;
+    try {
+        await context.resume();
+        if (context.sampleRate !== 48000) throw new Error('unsupported sample rate');
+        if (job.stopped) throw new Error('cancelled');
+        const audio = { echoCancellation: false, autoGainControl: false, noiseSuppression: false, channelCount: 1 };
+        if (device) audio.deviceId = { exact: device };
+        // Stop cannot dismiss a permission prompt. Finish the UI operation
+        // immediately and close any tracks that arrive after cancellation.
+        stream = await new Promise((resolve, reject) => {
+            job.end = () => reject(new Error('cancelled'));
+            navigator.mediaDevices.getUserMedia({ audio }).then(result => {
+                if (job.stopped) result.getTracks().forEach(track => track.stop());
+                else resolve(result);
+            }, reject);
+        });
+        job.end = release;
+        if (job.stopped) throw new Error('cancelled');
+        const url = URL.createObjectURL(new Blob([recorder], { type: 'text/javascript' }));
+        try {
+            await context.audioWorklet.addModule(url);
+        } finally {
+            URL.revokeObjectURL(url);
+        }
+        if (job.stopped) throw new Error('cancelled');
+        node = new AudioWorkletNode(context, 'accordance-recorder', { channelCount: 1, channelCountMode: 'explicit' });
+        return await new Promise((resolve, reject) => {
+            node.port.onmessage = ({data: {data, count}}) => {
+                if (count < 480) reject(new Error('empty'));
+                else resolve(data.subarray(0, count));
+            };
+            node.onprocessorerror = reject;
+            timer = setTimeout(() => reject(new Error('capture timeout')), 6000);
+            job.end = () => {
+                node.port.postMessage('stop');
+                stream.getTracks().forEach(track => track.stop());
+            };
+            context.createMediaStreamSource(stream).connect(node).connect(context.destination);
+        });
+    } finally {
+        clearTimeout(timer);
+        node?.port.close();
+        job.end = null;
+        release();
+    }
+}
+
+export async function playPreview(job, device, samples, threshold, denoise, speech, compressor, expander, wasm) {
+    if (job.stopped) return;
+    const context = new AudioContext({ sampleRate: 48000 });
+    const processed = threshold || denoise || speech || compressor || expander;
+    // Consume the borrowed WASM bytes before an await can let Rust grow memory.
+    if (processed && context.sampleRate === 48000) compileDenoiser(wasm);
+    let source, gate, timer;
+    const release = () => {
+        source?.disconnect();
+        gate?.disconnect();
+        if (context.state !== 'closed') context.close().catch(() => {});
+    };
+    job.end = release;
+    try {
+        await context.resume();
+        if (device) await context.setSinkId(device);
+        if (job.stopped) return;
+        if (processed) {
+            const [processor, ready] = await prepareMicrophone(context, threshold, denoise, speech, compressor, expander, wasm);
+            gate = processor;
+            if (!ready && (denoise || speech)) throw new Error('processing unavailable');
+        }
+        if (job.stopped) return;
+        // Flush the worklet's final RNNoise and lookahead blocks with silence.
+        const buffer = context.createBuffer(1, samples.length + (gate ? 1920 : 0), 48000);
+        buffer.copyToChannel(samples, 0);
+        source = context.createBufferSource();
+        source.buffer = buffer;
+        if (gate) source.connect(gate).connect(context.destination);
+        else source.connect(context.destination);
+        await new Promise((resolve, reject) => {
+            timer = setTimeout(() => reject(new Error('playback timeout')), 6500);
+            source.onended = resolve;
+            job.end = () => { release(); resolve(); };
+            source.start();
+        });
+    } finally {
+        clearTimeout(timer);
+        gate?.port.close();
+        job.end = null;
+        release();
+    }
 }

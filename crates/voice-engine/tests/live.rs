@@ -154,7 +154,54 @@ async fn a_listener_hears_a_speaker_through_mediasoup() {
 
     println!("after muting, RMS {muted:.4}");
 
+    // Optional local-only device test. Point both variables at virtual devices
+    // in an isolated sound server. The test never selects a physical default.
+    if let (Ok(input), Ok(output)) = (
+        std::env::var("ACCORDANCE_PREVIEW_INPUT"),
+        std::env::var("ACCORDANCE_PREVIEW_OUTPUT"),
+    ) {
+        use voice_engine::preview::{Operation, Processing};
+        assert!(!input.is_empty() && !output.is_empty());
+        let monitor = async {
+            loop {
+                assert!(speaker.microphone_muted());
+                assert!(
+                    listener
+                        .levels()
+                        .get(&speaker_id)
+                        .copied()
+                        .unwrap_or_default()
+                        < 0.01
+                );
+                tokio::time::sleep(Duration::from_millis(40)).await;
+            }
+        };
+        let preview = async {
+            let record = Operation::begin(Some(&speaker)).expect("muted call");
+            assert!(speaker.set_mic_muted(false).await.is_err());
+            let clip = record.record(Some(input)).await.expect("private capture");
+            for config in [
+                None,
+                Some(Processing {
+                    microphone: Default::default(),
+                    dynamics: Default::default(),
+                }),
+            ] {
+                Operation::begin(Some(&speaker))
+                    .unwrap()
+                    .play(Some(output.clone()), &clip, config)
+                    .await
+                    .unwrap();
+            }
+        };
+        tokio::select! {
+            _ = monitor => unreachable!(),
+            _ = preview => assert!(speaker.microphone_muted()),
+        }
+    }
+
     speaker.set_mic_muted(false).await.expect("unmute");
+    assert!(voice_engine::preview::Operation::begin(Some(&speaker)).is_none());
     wait_for_level(&listener, speaker_id, |level| level > 0.05, "unmuted").await;
 
     // deafening stops playout only; the received track keeps running, so undeafening

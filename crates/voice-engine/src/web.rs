@@ -713,6 +713,10 @@ impl Voice {
         self.inner.capture.send_track.enabled() && clipped
     }
 
+    pub fn microphone_muted(&self) -> bool {
+        !self.inner.capture.send_track.enabled()
+    }
+
     pub fn microphone_processing_notice(&self) -> Option<&'static str> {
         self.inner.capture.processing_notice
     }
@@ -968,6 +972,11 @@ impl Voice {
     /// applies a mute and deafen change locally, then tells the server in one update.
     /// Deafening mutes every received audio element, as the React client does
     pub async fn set_state(&self, update: VoiceStateUpdate) -> Result<()> {
+        if update.mic_muted == Some(false) && crate::preview::active() {
+            return Err(Error::WebRtc(
+                "Stop the microphone test before unmuting.".into(),
+            ));
+        }
         if let Some(muted) = update.mic_muted {
             self.inner.capture.send_track.set_enabled(!muted);
         }
@@ -996,6 +1005,11 @@ impl Voice {
     /// is supported on the web for now; the size and frame rate are what the browser is
     /// asked for, which it may lower
     pub async fn send_video(&self, options: VideoSendOptions) -> Result<()> {
+        if options.kind == StreamKind::Screen && crate::preview::active() {
+            return Err(Error::WebRtc(
+                "Stop the microphone test before sharing.".into(),
+            ));
+        }
         let _operation = self.shutdown.start()?;
         if options.kind != StreamKind::Screen || options.input != VideoInput::Screen {
             return Err(Error::WebRtc(
@@ -1038,6 +1052,11 @@ impl Voice {
     /// starts sending the sound the browser captured with the screen share; `false` when
     /// the user shared none
     pub async fn send_screen_audio(&self) -> Result<bool> {
+        if crate::preview::active() {
+            return Err(Error::WebRtc(
+                "Stop the microphone test before sharing.".into(),
+            ));
+        }
         let _operation = self.shutdown.start()?;
         send_screen_audio(&self.inner).await
     }
@@ -1307,16 +1326,17 @@ pub fn microphone_controls() -> MicrophoneSettings {
     }
 }
 
+pub(super) const WORKLET: &[u8] = include_bytes!(concat!(
+    env!("OUT_DIR"),
+    "/wasm32-unknown-unknown/release/rnnoise_worklet.wasm"
+));
+
 /// Capture and process the microphone, or generate a tone for checks without a microphone.
 async fn input_track(context: &AudioContext, options: &VoiceOptions) -> Result<AudioCapture> {
     match options.input {
         AudioInput::Microphone => {
             let settings = options.microphone;
             let devices = media_devices()?;
-            const RNNOISE: &[u8] = include_bytes!(concat!(
-                env!("OUT_DIR"),
-                "/wasm32-unknown-unknown/release/rnnoise_worklet.wasm"
-            ));
             let gate = if supports_noise_gate() {
                 match prepare_microphone(
                     context,
@@ -1325,7 +1345,7 @@ async fn input_track(context: &AudioContext, options: &VoiceOptions) -> Result<A
                     settings.speech_gate,
                     options.microphone_dynamics.compressor,
                     options.microphone_dynamics.expander,
-                    RNNOISE,
+                    WORKLET,
                 )
                 .await
                 {

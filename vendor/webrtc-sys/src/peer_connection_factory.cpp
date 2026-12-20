@@ -16,6 +16,10 @@
 
 #include "livekit/peer_connection_factory.h"
 
+#include <chrono>
+#include <cmath>
+#include <thread>
+#include "api/make_ref_counted.h"
 #include <algorithm>
 #include <array>
 #include <memory>
@@ -449,6 +453,114 @@ std::shared_ptr<AudioDeviceController> PeerConnectionFactory::audio_device() con
 bool PeerConnectionFactory::zero_playout_delay_enabled() const {
   return env_.field_trials().Lookup("WebRTC-ForcePlayoutDelay") ==
          kForcePlayoutDelayValue;
+}
+
+// A private test owns its own device module. It never creates a call track,
+// supplies a peer connection or replaces a live call's audio transport.
+namespace {
+class PreviewTransport final : public webrtc::AudioTransport {
+ public:
+  PreviewTransport(rust::Slice<float> pcm, bool play) : pcm_(pcm), play_(play) {}
+
+  int32_t RecordedDataIsAvailable(const void* data, size_t frames, size_t bytes,
+                                  size_t channels, uint32_t rate, uint32_t,
+                                  int32_t, uint32_t level, bool,
+                                  uint32_t& new_level) override {
+    new_level = level;
+    if (play_ || !Valid(data, frames, bytes, channels, rate)) return -1;
+    const auto* samples = static_cast<const int16_t*>(data);
+    const size_t start = cursor_.load(std::memory_order_relaxed);
+    // The ADM supplies 10 ms blocks. Convert the device's rate to 48 kHz mono.
+    auto mono = [&](size_t i) {
+      return channels == 1 ? float(samples[i])
+                           : (samples[2*i] + samples[2*i+1]) * 0.5f;
+    };
+    const size_t count = std::min<size_t>(480, pcm_.size() - start);
+    for (size_t i = 0; i < count; ++i) {
+      const size_t pos = i * frames;
+      const size_t j = pos / 480;
+      const float a = mono(j);
+      pcm_[start + i] = a + (mono(std::min(j+1, frames-1)) - a) * (pos % 480) / 480.f;
+    }
+    cursor_.store(start + count, std::memory_order_release);
+    return 0;
+  }
+
+  int32_t RecordedDataIsAvailable(const void* data, size_t frames, size_t bytes,
+                                  size_t channels, uint32_t rate, uint32_t delay,
+                                  int32_t drift, uint32_t level, bool key,
+                                  uint32_t& new_level, std::optional<int64_t>) override {
+    return RecordedDataIsAvailable(data, frames, bytes, channels, rate, delay,
+                                   drift, level, key, new_level);
+  }
+
+  int32_t NeedMorePlayData(size_t frames, size_t bytes, size_t channels,
+                           uint32_t rate, void* data, size_t& written,
+                           int64_t* elapsed, int64_t* ntp) override {
+    written = 0;
+    if (!play_ || !Valid(data, frames, bytes, channels, rate)) return -1;
+    auto* dest = static_cast<int16_t*>(data);
+    size_t start = cursor_.load(std::memory_order_relaxed);
+    for (size_t i = 0; i < frames; ++i) {
+      size_t j = start + i * 480 / frames;
+      float sample = j < pcm_.size() ? pcm_[j] : 0.f;
+      if (!std::isfinite(sample)) sample = 0.f;
+      std::fill_n(dest + i * channels, channels,
+                  static_cast<int16_t>(std::clamp(sample, -32768.f, 32767.f)));
+    }
+    written = frames;
+    if (elapsed) *elapsed = -1;
+    if (ntp) *ntp = -1;
+    cursor_.store(std::min(start + 480, pcm_.size()), std::memory_order_release);
+    return 0;
+  }
+  void PullRenderData(int, int, size_t, size_t, void*, int64_t*, int64_t*) override {}
+  size_t position() const { return cursor_.load(std::memory_order_acquire); }
+
+ private:
+  bool Valid(const void* data, size_t frames, size_t bytes, size_t channels, uint32_t rate) {
+    return data && frames && frames <= 1920 && rate == frames * 100 &&
+           (channels == 1 || channels == 2) && (bytes == 2 || bytes == 2 * channels);
+  }
+  rust::Slice<float> pcm_;
+  bool play_;
+  std::atomic<size_t> cursor_{0};
+};
+}  // namespace
+
+size_t private_audio(rust::String device, rust::Slice<float> samples,
+                     bool play, const PreviewStop& stop) {
+  const size_t limit = 240000 + (play ? 3 * 480 : 0);  // Allow the processor tail.
+  if (samples.empty() || samples.size() > limit || stop.stopped()) return 0;
+  PreviewTransport transport(samples, play);
+  auto runtime = RtcRuntime::create();
+  auto* worker = runtime->worker_thread();
+  auto adm = worker->BlockingCall([&] {
+    return webrtc::make_ref_counted<AdmProxy>(CreateEnvironment(false, false), worker);
+  });
+  AudioDeviceController controller(runtime, adm);
+  adm->RegisterAudioCallback(&transport);
+  if (!controller.acquire_platform_adm()) return 0;
+  controller.set_adm_playout_enabled(play);
+  controller.set_adm_recording_enabled(!play);
+  const bool selected = device.empty() ||
+      (play ? controller.set_playout_device_by_guid(std::move(device))
+            : controller.set_recording_device_by_guid(std::move(device)));
+  const bool started = selected && !stop.stopped() &&
+      (play ? controller.init_playout() && controller.start_playout()
+            : controller.init_recording() && controller.start_recording());
+  // Only this blocking task waits. Stop the ADM before Rust can use the buffer again.
+  using namespace std::chrono;
+  auto deadline = steady_clock::now() + seconds(6);
+  while (started && !stop.stopped() && transport.position() < samples.size() &&
+         steady_clock::now() < deadline) {
+    std::this_thread::sleep_for(milliseconds(10));
+  }
+  if (play) controller.stop_playout();
+  else controller.stop_recording();
+  adm->RegisterAudioCallback(nullptr);
+  controller.release_platform_adm();
+  return transport.position();
 }
 
 std::shared_ptr<PeerConnectionFactory> create_peer_connection_factory() {

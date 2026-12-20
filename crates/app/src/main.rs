@@ -33,6 +33,7 @@ mod login;
 mod member_activity;
 mod member_idle;
 mod mentions;
+mod mic_test;
 mod microphone;
 mod notifications;
 mod prefs;

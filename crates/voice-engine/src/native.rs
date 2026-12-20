@@ -114,7 +114,7 @@ impl Isolation {
 /// before handing the callback to WebRTC. `isolate` picks the noise cancellation
 /// engine and may change at any time: our voice isolation model, or RNNoise. RNNoise
 /// stays warm for fallback while Silero analyzes the same input.
-fn capture_processor(
+pub(crate) fn capture_processor(
     settings: crate::MicrophoneDynamics,
     speech_gate: bool,
     isolate: Arc<AtomicBool>,
@@ -857,6 +857,11 @@ impl Voice {
     /// starts sending a video producer (a webcam or screen share) on this session's sending
     /// transport; it runs until the session ends
     pub async fn send_video(&self, options: VideoSendOptions) -> Result<()> {
+        if options.kind == StreamKind::Screen && crate::preview::active() {
+            return Err(Error::WebRtc(
+                "Stop the microphone test before sharing.".into(),
+            ));
+        }
         let _operation = self.shutdown.start()?;
         send_video(&self.inner, &options).await
     }
@@ -891,6 +896,11 @@ impl Voice {
     /// starts sending the computer's sound with the screen share being sent; `false` when
     /// there is none to send
     pub async fn send_screen_audio(&self) -> Result<bool> {
+        if crate::preview::active() {
+            return Err(Error::WebRtc(
+                "Stop the microphone test before sharing.".into(),
+            ));
+        }
         let _operation = self.shutdown.start()?;
         send_screen_audio(&self.inner).await
     }
@@ -1016,6 +1026,10 @@ impl Voice {
             .unwrap()
             .get(&(user_id, kind))
             .and_then(|meter| meter.latest.clone())
+    }
+
+    pub fn microphone_muted(&self) -> bool {
+        !self.inner.send_track.enabled()
     }
 
     /// RMS after microphone processing and before the noise gate.
@@ -1295,6 +1309,11 @@ impl Voice {
     /// applies a mute and deafen change locally, then tells the server in one update.
     /// Deafening disables every received audio track, which libwebrtc plays at volume 0
     pub async fn set_state(&self, update: VoiceStateUpdate) -> Result<()> {
+        if update.mic_muted == Some(false) && crate::preview::active() {
+            return Err(Error::WebRtc(
+                "Stop the microphone test before unmuting.".into(),
+            ));
+        }
         if let Some(muted) = update.mic_muted {
             self.inner.send_track.set_enabled(!muted);
         }

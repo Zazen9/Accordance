@@ -489,3 +489,16 @@ pub mod native {
         }
     }
 }
+
+/// Blocking, standalone device I/O for a local microphone test. PCM is 48 kHz
+/// mono in the signed 16-bit range. The device is closed before returning.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn private_audio(
+    device: String,
+    samples: &mut [f32],
+    play: bool,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> usize {
+    use webrtc_sys::peer_connection_factory::{ffi, PreviewStop};
+    ffi::private_audio(device, samples, play, &PreviewStop(stop))
+}

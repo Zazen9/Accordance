@@ -88,6 +88,7 @@ pub mod ffi {
         type PeerConnection = crate::peer_connection::ffi::PeerConnection;
         type PeerConnectionFactory;
 
+        fn private_audio(device: String, samples: &mut [f32], play: bool, stop: &PreviewStop) -> usize;
         fn create_peer_connection_factory() -> SharedPtr<PeerConnectionFactory>;
         fn create_peer_connection_factory_with_zero_playout_delay(
         ) -> SharedPtr<PeerConnectionFactory>;
@@ -155,6 +156,8 @@ pub mod ffi {
     impl WeakPtr<PeerConnectionFactory> {}
 
     extern "Rust" {
+        type PreviewStop;
+        fn stopped(self: &PreviewStop) -> bool;
         type MicrophoneDenoiser;
 
         fn process_denoise(self: &mut MicrophoneDenoiser, channel: usize, rate: u32, denoise: bool, samples: &mut [f32]);
@@ -366,5 +369,13 @@ impl PeerConnectionObserverWrapper {
 
     fn on_interesting_usage(&self, usage_pattern: i32) {
         self.observer.on_interesting_usage(usage_pattern);
+    }
+}
+
+pub struct PreviewStop(pub Arc<std::sync::atomic::AtomicBool>);
+
+impl PreviewStop {
+    fn stopped(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
     }
 }

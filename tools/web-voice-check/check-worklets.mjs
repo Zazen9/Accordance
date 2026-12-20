@@ -15,8 +15,23 @@ const context = {
   WebAssembly, Float32Array, Math, sampleRate: 48000,
   registerProcessor: (name, implementation) => { processors[name] = implementation; },
 };
-for (const match of source.matchAll(/const (?:processor|playbackProcessor) = `([\s\S]+?)`;/g)) {
+for (const match of source.matchAll(/const (?:processor|playbackProcessor|recorder) = `([\s\S]+?)`;/g)) {
   vm.runInNewContext(match[1], context);
+}
+// Even a final partial block must produce just one bounded recording.
+for (const early of [false, true]) {
+  const recorder = new processors['accordance-recorder']();
+  const block = [[new Float32Array(256).fill(0.25)]];
+  assert.equal(recorder.process(block), true);
+  if (early) recorder.port.onmessage();
+  else for (let i = 1; i < 938; ++i) recorder.process(block);
+  recorder.port.onmessage();
+  assert.equal(recorder.process(block), false);
+  assert.equal(recorder.port.messages.length, 1);
+  const {data, count} = recorder.port.messages[0];
+  assert.equal(data.length, 240000);
+  assert.equal(count, early ? 256 : 240000);
+  assert.equal(data[count - 1], 0.25);
 }
 const mic = new processors['accordance-noise-gate']({ processorOptions: { rnnoise: wasm } });
 assert(mic.rnnoise);

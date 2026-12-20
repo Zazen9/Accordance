@@ -12,6 +12,7 @@ mod capture_dynamics;
 mod native;
 #[cfg(not(target_arch = "wasm32"))]
 mod playout;
+pub mod preview;
 mod recovery;
 pub use recovery::{RecoveryNotice, RecoveryProblem};
 mod share_shutdown;

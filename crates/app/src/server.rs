@@ -1162,6 +1162,10 @@ pub fn ServerView(
         let call_cues = call_cues.clone();
 
         async move {
+            if voice_engine::preview::active() {
+                error.set(Some("Stop the microphone test before joining.".into()));
+                return;
+            }
             if *busy.peek() || *current_channel.peek() == Some(channel_id) {
                 return;
             }
@@ -1284,6 +1288,10 @@ pub fn ServerView(
     let server_muted = own_state.is_some_and(|state| state.server_muted);
 
     let toggle_mute = move |_| {
+        if voice_engine::preview::active() {
+            error.set(Some("Stop the private microphone test first.".into()));
+            return;
+        }
         if sound_muted || (server_muted && mic_muted) {
             return;
         }
@@ -1303,6 +1311,10 @@ pub fn ServerView(
     };
 
     let toggle_deafen = move |_| {
+        if voice_engine::preview::active() {
+            error.set(Some("Stop the private microphone test first.".into()));
+            return;
+        }
         let Some(joined) = voice() else {
             return;
         };
@@ -1343,6 +1355,10 @@ pub fn ServerView(
     };
 
     let mut start_share = move |settings: ScreenShareSettings, source: Option<String>| {
+        if voice_engine::preview::active() {
+            error.set(Some("Stop the private microphone test first.".into()));
+            return;
+        }
         let Some(joined) = voice() else {
             return;
         };
@@ -1875,6 +1891,10 @@ pub fn ServerView(
                             page,
                             voice,
                             mic_clipping: mic_clipping() && !mic_muted,
+                            test_blocked: if busy() { Some("Wait for the call to finish connecting.") }
+                                else if share() != ShareControl::Idle { Some("Stop sharing your screen before testing.") }
+                                else if voice.read().is_some() && !mic_muted { Some("Mute your microphone in the call before testing.") }
+                                else { None },
                             devices,
                             on_page: move |page| view.set(View::Settings(page)),
                             branding: branding.read().clone(),

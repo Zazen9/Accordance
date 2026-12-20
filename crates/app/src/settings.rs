@@ -134,6 +134,7 @@ pub fn SettingsView(
     categories: Categories,
     page: SettingsPage,
     voice: Signal<Option<Rc<voice_engine::Voice>>>,
+    test_blocked: Option<&'static str>,
     mic_clipping: bool,
     /// the microphones and speakers, as the voice controls list them
     devices: Resource<voice_engine::Result<voice_engine::AudioDevices>>,
@@ -221,7 +222,7 @@ pub fn SettingsView(
                         ProfilePage { connection: connection.clone(), members, on_edit_profile }
                     },
                     SettingsPage::Appearance => rsx! { crate::appearance::AppearancePage {} },
-                    SettingsPage::Audio => rsx! { AudioPage { voice, devices, mic_clipping } },
+                    SettingsPage::Audio => rsx! { AudioPage { voice, devices, mic_clipping, test_blocked } },
                     SettingsPage::Notifications => rsx! { NotificationsPage {} },
                     SettingsPage::About => rsx! { AboutPage { connection: connection.clone(), in_call: voice.read().is_some() } },
                     SettingsPage::Overview => rsx! {
@@ -535,6 +536,7 @@ fn UpdateSettings(in_call: bool) -> Element {
 #[component]
 fn AudioPage(
     voice: Signal<Option<Rc<voice_engine::Voice>>>,
+    test_blocked: Option<&'static str>,
     mic_clipping: bool,
     devices: Resource<voice_engine::Result<voice_engine::AudioDevices>>,
 ) -> Element {
@@ -547,6 +549,7 @@ fn AudioPage(
     let joined = voice.read().is_some();
     let microphone = preferences.read().microphone;
     let supported = voice_engine::microphone_controls();
+    let test_key = format!("{:?}", preferences.read().input_device);
     let isolation_help = if cfg!(target_arch = "wasm32") {
         "Reduces background noise using RNNoise when available."
     } else {
@@ -592,6 +595,14 @@ fn AudioPage(
                 }
                 div { class: "card-body settings-actions",
                     button { class: "quiet", onclick: move |_| devices.restart(), "Refresh devices" }
+                }
+            }
+            div { class: "settings-card",
+                h3 { class: "card-title", "Private microphone test" }
+                if let Some(reason) = test_blocked {
+                    p { class: "secondary card-body", "{reason}" }
+                } else {
+                    crate::mic_test::MicTest { key: "{test_key}", voice }
                 }
             }
             div { class: "settings-card switch-list",

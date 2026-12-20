@@ -44,8 +44,10 @@ without the TypeScript project.
    highlighting, mutes, cooldown and opt-in browser alerts.
    [Mention checklist](../CHECKLIST.md#web-and-linux-clients)
 
-**Next feature:** the private mic test in Settings → Audio. Message search
-and pins are next for chat.
+Settings → Audio now has a private mic test on desktop and web.
+Physical device checks remain in the [checklist](../CHECKLIST.md).
+
+**Next feature:** push-to-talk. Message search and pins are next for chat.
 
 **In progress (2026-12-13):** Windows update shutdown hardening is built,
 compiled and committed; next, a release candidate exercising the
