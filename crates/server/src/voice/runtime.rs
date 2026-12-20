@@ -71,7 +71,12 @@ pub struct UserStateUpdate {
 }
 
 impl UserStateUpdate {
-    pub fn apply(self, state: &mut UserState) {
+    fn apply(
+        self,
+        state: &mut UserState,
+        expected: Option<ProducerId>,
+        current: Option<ProducerId>,
+    ) {
         if let Some(value) = self.mic_muted {
             state.mic_muted = value;
         }
@@ -81,7 +86,11 @@ impl UserStateUpdate {
         if let Some(value) = self.webcam_enabled {
             state.webcam_enabled = value;
         }
-        if let Some(value) = self.sharing_screen {
+        // A previous stop may still clear presence after its track disappeared,
+        // but cannot clear the indicator of a new screen.
+        if let Some(value) = self.sharing_screen
+            && (value || current.is_none() || current == expected)
+        {
             state.sharing_screen = value;
         }
     }
@@ -471,11 +480,20 @@ impl VoiceRuntime {
     }
 
     /// `updateUserState`: merges the given fields
-    pub fn update_user_state(&self, user_id: i64, update: impl FnOnce(&mut UserState)) {
+    pub fn update_user_state(
+        &self,
+        user_id: i64,
+        update: UserStateUpdate,
+        expected_screen: Option<ProducerId>,
+    ) {
         let mut room = self.room.lock().unwrap();
 
+        let current = room
+            .producers
+            .get(&(user_id, StreamKind::Screen))
+            .map(Producer::id);
         if let Some((_, state)) = room.users.iter_mut().find(|(id, _)| *id == user_id) {
-            update(state);
+            update.apply(state, expected_screen, current);
         }
     }
 
@@ -717,9 +735,20 @@ impl VoiceRuntime {
             .cloned()
     }
 
-    /// `removeProducer`
-    pub fn remove_producer(&self, user_id: i64, kind: StreamKind) -> Option<Producer> {
+    /// A client close targets the observed producer. Permission revocation
+    /// removes whatever is current, including a replacement.
+    pub fn remove_producer(
+        &self,
+        user_id: i64,
+        kind: StreamKind,
+        expected: Option<ProducerId>,
+    ) -> Option<Producer> {
         let mut room = self.room.lock().unwrap();
+        if let Some(id) = expected
+            && room.producers.get(&(user_id, kind))?.id() != id
+        {
+            return None;
+        }
         room.quality_layers.remove(&(user_id, kind));
         room.producers.remove(&(user_id, kind))
     }
@@ -840,6 +869,28 @@ mod tests {
             users: users.iter().map(|&id| (id, UserState::default())).collect(),
             ..Room::default()
         }
+    }
+
+    #[test]
+    fn delayed_share_cleanup_preserves_the_replacement_and_microphone() {
+        let old: ProducerId = "00000000-0000-4000-8000-000000000001".parse().unwrap();
+        let new: ProducerId = "00000000-0000-4000-8000-000000000002".parse().unwrap();
+        let mut state = UserState {
+            sharing_screen: true,
+            mic_muted: true,
+            ..Default::default()
+        };
+        let stop = UserStateUpdate {
+            sharing_screen: Some(false),
+            ..Default::default()
+        };
+        stop.apply(&mut state, Some(old), Some(new));
+        assert!(state.sharing_screen);
+        stop.apply(&mut state, None, Some(new));
+        assert!(state.sharing_screen);
+        stop.apply(&mut state, Some(new), None);
+        assert!(!state.sharing_screen);
+        assert!(state.mic_muted);
     }
 
     #[test]

@@ -182,10 +182,11 @@ implemented work that still needs acceptance checks.
     and the speech-aware gate. [Capture-rate probe](PLAN-NOTES.md#native-microphone-capture-rates)
     **Enhanced voice isolation, desktop, built, untested live** (decided
     2026-12-15, instead of DeepFilterNet3): `crates/rustyedge-ultra` cleans
-    the voice and the speech-aware gate handles the pauses. RNNoise still
-    runs, to tell the gate when someone speaks, and takes over when the
-    switch is off. The browser stays on RNNoise: the model would be a 9 MB
-    download. [Record](PLAN-NOTES.md#enhanced-voice-isolation)
+    the voice and the speech-aware gate handles the pauses. RNNoise
+    suppresses noise on the web and on desktop when enhanced isolation is
+    off. Silero detects speech on both platforms, with RNNoise covering
+    startup and invalid scores (2026-12-20). Live microphone checks remain
+    open. [Silero integration](PLAN-NOTES.md#shared-silero-speech-gate) [Record](PLAN-NOTES.md#enhanced-voice-isolation)
     [DeepFilterNet trial](PLAN-NOTES.md#deepfilternet-desktop-trial)
 11. **Appear offline.** Implemented as an account presence mode. Verify
     cross-device visibility and ring suppression on the packaged clients.

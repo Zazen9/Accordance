@@ -25,7 +25,7 @@ class AccordanceNoiseGate extends AudioWorkletProcessor {
         if (module && sampleRate === 48000) {
             try {
                 this.rnnoise = new WebAssembly.Instance(module).exports;
-                const address = this.rnnoise.frame_buffer();
+                const address = this.rnnoise.frame_buffer(this.speechGate ? 1 : 0);
                 // Prime FFT state before the first real-time callback.
                 this.rnnoise.denoise(1, 0);
                 this.frames = new Float32Array(this.rnnoise.memory.buffer, address, 960);

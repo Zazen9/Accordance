@@ -1,5 +1,5 @@
 //! Runs speech plus synthetic room noise through the desktop microphone chain's Rust
-//! half (RNNoise, the speech-aware gate, dynamics) offline, writes WAV files to listen
+//! half (noise cancellation, the speech-aware gate, dynamics) offline, writes WAV files to listen
 //! to, and prints how much speech and noise came through.
 //!
 //! `cargo run --release -p voice-engine --example mic_chain -- --out <dir> <speech.wav>...`
@@ -290,6 +290,18 @@ fn main() {
             external(block);
         }
         outputs.push(("isolation+external".to_owned(), processed, true));
+        let mut baseline = voice_engine::offline_capture_with_detector(
+            MicrophoneDynamics::default(),
+            true,
+            true,
+            true,
+            |_| None,
+        );
+        let mut processed = noisy.clone();
+        for block in processed.as_chunks_mut::<BLOCK>().0 {
+            baseline(block);
+        }
+        outputs.push(("isolation+rnnoise-gate".to_owned(), processed, true));
     }
     for (name, denoise, gate, dynamics, isolate) in configurations {
         if compare_vad && !(isolate && gate) {

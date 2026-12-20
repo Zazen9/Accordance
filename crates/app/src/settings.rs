@@ -8,6 +8,7 @@ use crate::{
     brand::{Branding, ServerEmblem},
     file_picker::{FilePicker, FilesPicker, IMAGE, PickedFile},
     icons::{Icon, Svg},
+    microphone::Control as Mic,
     server::SettingPicker,
 };
 use accordance_api::{
@@ -354,6 +355,12 @@ fn AboutPage(connection: Connection, in_call: bool) -> Element {
             if !cfg!(target_arch = "wasm32") {
                 UpdateSettings { in_call }
             }
+            details { class: "settings-card",
+                summary { class: "card-title", "Silero VAD license" }
+                p { class: "secondary card-body", style: "white-space: pre-wrap;",
+                    {include_str!("../../speech-gate/SILERO-LICENSE")}
+                }
+            }
             if cfg!(windows) {
                 p { class: "secondary",
                     "Screen sharing uses FFmpeg (LGPL 2.1 or later), whose licence is in the app's folder."
@@ -541,7 +548,7 @@ fn AudioPage(
     let microphone = preferences.read().microphone;
     let supported = voice_engine::microphone_controls();
     let isolation_help = if cfg!(target_arch = "wasm32") {
-        "Uses RNNoise to reduce background noise. If RNNoise is unavailable, browser noise suppression applies on the next join."
+        "Reduces background noise using RNNoise when available."
     } else {
         "Removes background noise such as keyboards, fans and traffic. Voices near your microphone still come through."
     };
@@ -550,9 +557,9 @@ fn AudioPage(
         section { class: "appearance-settings", aria_label: "Audio",
             h2 { "Audio" }
             if cfg!(target_arch = "wasm32") {
-                p { class: "secondary", "Saved in this browser. Automatic gain, speech-aware gating, and microphone dynamics apply the next time you join voice." }
+                p { class: "secondary", "Saved in this browser." }
             } else {
-                p { class: "secondary", "Saved on this device. Automatic gain, speech-aware gating, and microphone dynamics apply the next time you join voice." }
+                p { class: "secondary", "Saved on this device." }
             }
             div { class: "settings-card",
                 h3 { class: "card-title", "Devices" }
@@ -603,19 +610,10 @@ fn AudioPage(
                 }
                 Switch {
                     label: "Noise gate",
-                    help: "Silences the microphone below the threshold. With the speech-aware gate on, both must open, which keeps out quieter voices such as a TV or someone across the room.",
+                    help: Mic::NoiseGate.help("Silences the microphone below the threshold. With the speech-aware gate on, both must open, which keeps out quieter voices such as a TV or someone across the room."),
                     checked: microphone.noise_gate,
                     supported: supported.noise_gate,
-                    on_change: move |checked| {
-                        let mut current = preferences.write();
-                        current.microphone.noise_gate = checked;
-                        current.save();
-                        let settings = current.microphone;
-                        drop(current);
-                        if let Some(voice) = voice.peek().as_ref() {
-                            voice.set_microphone_gate(settings);
-                        }
-                    },
+                    on_change: move |checked| Mic::NoiseGate.set(preferences, voice, checked),
                 }
                 if supported.noise_gate {
                     NoiseGateThreshold { voice, mic_clipping }
@@ -624,70 +622,39 @@ fn AudioPage(
                 }
                 Switch {
                     label: "Speech-aware gate",
-                    help: "Sends your microphone only while RNNoise hears speech, holding through brief pauses, so keyboards, clicks and other sounds between sentences stay out. Applies on the next join.",
+                    help: Mic::SpeechGate.help("Opens the microphone when Silero detects speech and stays open through brief pauses. RNNoise covers startup and takes over if Silero is unavailable."),
                     checked: microphone.speech_gate,
                     supported: supported.speech_gate,
-                    on_change: move |checked| {
-                        let mut current = preferences.write();
-                        current.microphone.speech_gate = checked;
-                        current.save();
-                    },
+                    on_change: move |checked| Mic::SpeechGate.set(preferences, voice, checked),
                 }
                 Switch {
                     label: "Acoustic echo cancellation",
-                    help: "Reduces sound from your speakers that feeds back into your microphone. Applies on the next join.",
+                    help: Mic::EchoCancellation.help("Reduces sound from your speakers that feeds back into your microphone."),
                     checked: microphone.echo_cancellation,
                     supported: supported.echo_cancellation,
-                    on_change: move |checked| {
-                        let mut current = preferences.write();
-                        current.microphone.echo_cancellation = checked;
-                        current.save();
-                    },
+                    on_change: move |checked| Mic::EchoCancellation.set(preferences, voice, checked),
                 }
                 Switch {
                     label: "Automatic mic gain",
-                    help: "Adjusts microphone gain as you speak. Turn it off to use the input level set on your device. Applies on the next join.",
+                    help: Mic::AutomaticGain.help("Adjusts microphone gain as you speak. Turn it off to use the input level set on your device."),
                     checked: microphone.automatic_gain,
                     supported: supported.automatic_gain,
-                    on_change: move |checked| {
-                        let mut current = preferences.write();
-                        current.microphone.automatic_gain = checked;
-                        current.save();
-                    },
+                    on_change: move |checked| Mic::AutomaticGain.set(preferences, voice, checked),
                 }
                 Switch {
                     label: "Noise cancellation",
-                    help: isolation_help,
+                    help: Mic::NoiseCancellation.help(isolation_help),
                     checked: microphone.voice_isolation,
                     supported: supported.voice_isolation,
-                    on_change: move |checked| {
-                        let mut current = preferences.write();
-                        current.microphone.voice_isolation = checked;
-                        current.save();
-                        let settings = current.microphone;
-                        drop(current);
-                        // RNNoise switches live. The browser fallback applies on join.
-                        if let Some(voice) = voice.peek().as_ref() {
-                            voice.set_microphone_gate(settings);
-                        }
-                    },
+                    on_change: move |checked| Mic::NoiseCancellation.set(preferences, voice, checked),
                 }
                 if supported.enhanced_isolation {
                     Switch {
                         label: "Enhanced voice isolation",
-                        help: "Noise cancellation uses a larger speech model, which keeps your voice clearer in noise. It uses more CPU and adds 10 ms of delay. Off uses RNNoise. Switches immediately, so you can compare them in a call.",
+                        help: Mic::EnhancedIsolation.help("Noise cancellation uses a larger speech model, which keeps your voice clearer in noise. It uses more CPU and adds 10 ms of delay. Off uses RNNoise."),
                         checked: microphone.enhanced_isolation,
                         supported: microphone.voice_isolation,
-                        on_change: move |checked| {
-                            let mut current = preferences.write();
-                            current.microphone.enhanced_isolation = checked;
-                            current.save();
-                            let settings = current.microphone;
-                            drop(current);
-                            if let Some(voice) = voice.peek().as_ref() {
-                                voice.set_microphone_gate(settings);
-                            }
-                        },
+                        on_change: move |checked| Mic::EnhancedIsolation.set(preferences, voice, checked),
                     }
                 }
             }
@@ -695,25 +662,17 @@ fn AudioPage(
                 h3 { class: "card-title", "Microphone dynamics" }
                 Switch {
                     label: "Compressor",
-                    help: "Tames loud peaks in the microphone audio you send.",
+                    help: Mic::Compressor.help("Tames loud peaks in the microphone audio you send."),
                     checked: preferences.read().microphone_dynamics.compressor,
                     supported: !cfg!(target_arch = "wasm32") || supported.noise_gate,
-                    on_change: move |checked| {
-                        let mut current = preferences.write();
-                        current.microphone_dynamics.compressor = checked;
-                        current.save();
-                    },
+                    on_change: move |checked| Mic::Compressor.set(preferences, voice, checked),
                 }
                 Switch {
                     label: "Expander",
-                    help: "Turns down quiet background sound in the microphone audio you send.",
+                    help: Mic::Expander.help("Turns down quiet background sound in the microphone audio you send."),
                     checked: preferences.read().microphone_dynamics.expander,
                     supported: !cfg!(target_arch = "wasm32") || supported.noise_gate,
-                    on_change: move |checked| {
-                        let mut current = preferences.write();
-                        current.microphone_dynamics.expander = checked;
-                        current.save();
-                    },
+                    on_change: move |checked| Mic::Expander.set(preferences, voice, checked),
                 }
             }
 
@@ -730,7 +689,7 @@ fn NoiseGateThreshold(
     use voice_engine::{MAX_GATE_DBFS, MIN_GATE_DBFS};
 
     const STEP: i32 = 3;
-    let mut preferences = use_context::<Signal<crate::prefs::Preferences>>();
+    let preferences = use_context::<Signal<crate::prefs::Preferences>>();
     let threshold = preferences
         .read()
         .microphone
@@ -753,20 +712,7 @@ fn NoiseGateThreshold(
         }
     });
 
-    let mut set_threshold = move |dbfs: i32| {
-        let dbfs = dbfs.clamp(MIN_GATE_DBFS, MAX_GATE_DBFS);
-        if preferences.peek().microphone.gate_threshold_dbfs == dbfs {
-            return;
-        }
-        let mut current = preferences.write();
-        current.microphone.gate_threshold_dbfs = dbfs;
-        current.save();
-        let settings = current.microphone;
-        drop(current);
-        if let Some(voice) = voice.peek().as_ref() {
-            voice.set_microphone_gate(settings);
-        }
-    };
+    let set_threshold = move |dbfs| crate::microphone::set_threshold(preferences, voice, dbfs);
     let selected = ((threshold - MIN_GATE_DBFS + STEP / 2) / STEP) * STEP + MIN_GATE_DBFS;
     let input = input();
     rsx! {

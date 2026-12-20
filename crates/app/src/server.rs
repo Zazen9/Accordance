@@ -28,8 +28,9 @@ use std::{
     time::Duration,
 };
 use voice_engine::{
-    AudioDevice, AudioInput, AudioOutput, SCREEN_SHARE_CODEC, SCREEN_SHARE_SUPPORTED, VideoEncoder,
-    VideoInput, VideoSendOptions, Voice, VoiceOptions, audio_devices,
+    AudioDevice, AudioInput, AudioOutput, RecoveryNotice, RecoveryProblem, SCREEN_SHARE_CODEC,
+    SCREEN_SHARE_SUPPORTED, VideoEncoder, VideoInput, VideoSendOptions, Voice, VoiceOptions,
+    audio_devices,
 };
 
 /// level above which a user shows as speaking: -50 dBFS. 0.02 (-34 dBFS) missed normal
@@ -44,6 +45,31 @@ const DIAGNOSTICS_EVERY: u32 = 167;
 const LEVEL_POLL: Duration = Duration::from_millis(30);
 /// level readings between checks that a screen share's capture still runs (500 ms)
 const SHARE_CHECK_EVERY: u32 = 17;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ShareControl {
+    Idle,
+    Starting,
+    Sharing,
+    Stopping,
+    Retry,
+}
+
+impl ShareControl {
+    fn busy(self) -> bool {
+        matches!(self, Self::Starting | Self::Stopping)
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Idle => "Share screen",
+            Self::Starting => "Starting screen share",
+            Self::Sharing => "Stop sharing",
+            Self::Stopping => "Stopping screen share",
+            Self::Retry => "Retry stopping share",
+        }
+    }
+}
 
 /// what the main pane shows
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -276,6 +302,29 @@ fn presence_cues_only_for_other_members_entering_or_leaving_the_current_call() {
     assert!(apply_presence_event(&mut presence, left(3, 10), channel, 1).is_none());
 }
 
+fn recovery_message(notice: RecoveryNotice, name: impl Fn(i64) -> String) -> String {
+    let Some((user, kind)) = notice.stream else {
+        return "Couldn’t check which streams are available in this call.".into();
+    };
+    let member = name(user);
+    let stream = match kind {
+        StreamKind::Audio => "voice",
+        StreamKind::Video => "camera",
+        StreamKind::Screen => "screen share",
+        StreamKind::ScreenAudio => "share audio",
+        _ => "stream",
+    };
+    match notice.problem {
+        RecoveryProblem::Unavailable => format!("Couldn’t restore {member}’s {stream}."),
+        RecoveryProblem::UnsupportedCodec => {
+            format!("This device doesn’t support the codec for {member}’s {stream}.")
+        }
+        RecoveryProblem::Negotiation => {
+            format!("Couldn’t connect to {member}’s {stream}. Rejoining the call may help.")
+        }
+    }
+}
+
 #[component]
 pub fn ServerView(
     connection: Connection,
@@ -299,6 +348,7 @@ pub fn ServerView(
     let mut commanders = use_signal(|| initial_commanders(&connection));
     let call_cues = use_hook(Rc::<CallCuePlayer>::default);
     let mut voice = use_signal(|| None::<Rc<Voice>>);
+    let mut recovery = use_signal(|| None::<RecoveryNotice>);
     let mut current_channel = use_signal(|| None::<i64>);
     let mut incoming_ring = use_signal(|| None::<VoiceRing>);
     let mut voice_attempt = use_signal(|| 0_u64);
@@ -409,10 +459,8 @@ pub fn ServerView(
     });
     let dms_enabled = connection.server.public_settings.direct_messages_enabled == Some(true);
     let mut dialog = use_signal(|| None::<Dialog>);
-    // this client's own screen share is running in the engine
-    let mut sharing = use_signal(|| false);
-    let mut share_busy = use_signal(|| false);
-    let mut share_cleanup_pending = use_signal(|| false);
+    let mut share = use_signal(|| ShareControl::Idle);
+    let mut share_task = use_signal(|| None::<dioxus::core::Task>);
     let mut voice_chat_open = use_signal(|| false);
     let mut branding_open = use_signal(|| false);
     let mut volume_menu = use_context_provider(|| crate::voice::VolumeMenu(Signal::new(None))).0;
@@ -854,6 +902,51 @@ pub fn ServerView(
         }
     });
 
+    // Manual stop and capture ending share one task. Keep level polling running
+    // during signaling and cancel retries before the call can be replaced.
+    let mut stop_share = move |ended: bool| {
+        let Some(joined) = voice.peek().clone() else {
+            return;
+        };
+        let reason = ended.then(|| {
+            joined
+                .video_errors()
+                .pop()
+                .unwrap_or_else(|| "Screen sharing ended.".into())
+        });
+        share.set(ShareControl::Stopping);
+        share_task.set(Some(spawn(async move {
+            let result = joined.stop_video(StreamKind::Screen).await;
+            if voice
+                .peek()
+                .as_ref()
+                .is_some_and(|active| Rc::ptr_eq(active, &joined))
+            {
+                share_task.set(None);
+                share.set(if result.is_err() {
+                    ShareControl::Retry
+                } else {
+                    ShareControl::Idle
+                });
+                error.set(match result {
+                    Ok(()) => reason,
+                    Err(failure) => Some(format!(
+                        "Screen capture ended. Retry stopping the share: {failure}"
+                    )),
+                });
+            }
+        })));
+    };
+
+    let mut reset_media_controls = move || {
+        recovery.set(None);
+        let task = share_task.take();
+        if let Some(task) = task {
+            task.cancel();
+        }
+        share.set(ShareControl::Idle);
+    };
+
     // the speaking indicator: who is above the threshold, yourself included. only a change
     // in that set re-renders, not every level reading
     use_future(move || async move {
@@ -909,50 +1002,29 @@ pub fn ServerView(
                 }
             }
 
+            // Read local status on the existing half-second tick. No network request.
+            if ticks.is_multiple_of(SHARE_CHECK_EVERY) {
+                let joined = voice.peek().clone();
+                let notice = joined.and_then(|call| call.recovery_notice());
+                if *recovery.peek() != notice {
+                    recovery.set(notice);
+                }
+            }
+
             // a share the user ended outside the app (the portal, the browser's own stop
             // button) or whose capture failed: clean up and tell the server
-            if *sharing.peek() && !*share_busy.peek() && ticks.is_multiple_of(SHARE_CHECK_EVERY) {
+            if *share.peek() == ShareControl::Sharing && ticks.is_multiple_of(SHARE_CHECK_EVERY) {
                 let joined = voice.peek().clone();
 
                 if let Some(joined) = joined
                     && !joined.video_sending().await.contains(&StreamKind::Screen)
-                    && *sharing.peek()
-                    && !*share_busy.peek()
+                    && *share.peek() == ShareControl::Sharing
                     && voice
                         .peek()
                         .as_ref()
                         .is_some_and(|active| Rc::ptr_eq(active, &joined))
                 {
-                    sharing.set(false);
-                    share_busy.set(true);
-
-                    let reason = joined.video_errors().pop();
-                    let stopped = joined.stop_video(StreamKind::Screen).await;
-                    let told = joined
-                        .set_state(VoiceStateUpdate {
-                            sharing_screen: Some(false),
-                            ..VoiceStateUpdate::default()
-                        })
-                        .await;
-
-                    if voice
-                        .peek()
-                        .as_ref()
-                        .is_some_and(|active| Rc::ptr_eq(active, &joined))
-                    {
-                        match stopped.and(told) {
-                            Ok(()) => error.set(Some(
-                                reason.unwrap_or_else(|| "Screen sharing ended.".into()),
-                            )),
-                            Err(failure) => {
-                                share_cleanup_pending.set(true);
-                                error.set(Some(format!(
-                                    "Screen capture ended. Retry stopping the share: {failure}"
-                                )));
-                            }
-                        }
-                    }
-                    share_busy.set(false);
+                    stop_share(true);
                 }
             }
 
@@ -1036,9 +1108,9 @@ pub fn ServerView(
                     let left = voice.write().take();
                     current_channel.set(None);
                     restore_mic.set(None);
-                    sharing.set(false);
-                    share_cleanup_pending.set(false);
-                    if left.is_some() {
+                    reset_media_controls();
+                    if let Some(left) = left {
+                        left.cancel_recovery();
                         call_cues.play(Cue::Leave);
                     }
                     error.set(Some("Voice moved to another device.".into()));
@@ -1057,13 +1129,13 @@ pub fn ServerView(
                 return;
             };
 
+            left.cancel_recovery();
             current_channel.set(None);
             call_cues.play(Cue::Leave);
             restore_mic.set(None);
             // the engine stops the capture with the session, and the server closes the
             // leaver's producers
-            sharing.set(false);
-            share_cleanup_pending.set(false);
+            reset_media_controls();
 
             if let Err(message) = session.leave_voice().await {
                 error.set(Some(message.to_string()));
@@ -1153,7 +1225,8 @@ pub fn ServerView(
 
             match joined {
                 Ok(joined) => {
-                    joined.set_microphone_gate(preferences.peek().microphone);
+                    let live = preferences.peek().microphone.live();
+                    joined.apply_live_microphone(live);
                     error.set(None);
                     voice.set(Some(Rc::new(joined)));
                     current_channel.set(Some(channel_id));
@@ -1275,11 +1348,11 @@ pub fn ServerView(
         };
 
         dialog.set(None);
-        share_busy.set(true);
+        share.set(ShareControl::Starting);
         share_audio_muted.set(None);
         error.set(None);
 
-        spawn(async move {
+        share_task.set(Some(spawn(async move {
             let options = VideoSendOptions {
                 audio: settings.audio,
                 kind: StreamKind::Screen,
@@ -1293,10 +1366,10 @@ pub fn ServerView(
                 device: source,
             };
 
-            match joined.send_video(options).await {
+            let started = joined.send_video(options).await;
+            let active = started.is_ok();
+            match started {
                 Ok(()) => {
-                    sharing.set(true);
-
                     if let Err(message) = joined
                         .set_state(VoiceStateUpdate {
                             sharing_screen: Some(true),
@@ -1325,41 +1398,9 @@ pub fn ServerView(
                 Err(failure) => error.set(Some(format!("Could not share the screen: {failure}"))),
             }
 
-            share_busy.set(false);
-        });
-    };
-
-    let stop_share = move || {
-        let Some(joined) = voice() else {
-            return;
-        };
-
-        sharing.set(false);
-        share_busy.set(true);
-
-        spawn(async move {
-            let stopped = joined.stop_video(StreamKind::Screen).await;
-            let told = joined
-                .set_state(VoiceStateUpdate {
-                    sharing_screen: Some(false),
-                    ..VoiceStateUpdate::default()
-                })
-                .await;
-
-            if voice
-                .peek()
-                .as_ref()
-                .is_some_and(|active| Rc::ptr_eq(active, &joined))
-            {
-                let result = stopped.and(told);
-                share_cleanup_pending.set(result.is_err());
-                error.set(result.err().map(|failure| {
-                    format!("Screen capture ended. Retry stopping the share: {failure}")
-                }));
-            }
-
-            share_busy.set(false);
-        });
+            share_task.set(None);
+            share.set(if active { ShareControl::Sharing } else { ShareControl::Idle });
+        })));
     };
 
     // in category order, then channel order
@@ -1479,13 +1520,7 @@ pub fn ServerView(
         Icon::Headphones
     };
     let mute_disabled = sound_muted || (server_muted && mic_muted);
-    let share_action = if share_cleanup_pending() {
-        "Retry stopping share"
-    } else if sharing() {
-        "Stop sharing"
-    } else {
-        "Share screen"
-    };
+    let share_action = share().label();
     let share_title = if SCREEN_SHARE_SUPPORTED {
         share_action
     } else {
@@ -1802,6 +1837,34 @@ pub fn ServerView(
                         }
                     }
                 }
+                if let Some(notice) = recovery() {
+                    div { class: "banner error", role: "status",
+                        span { {recovery_message(notice, name_of)} }
+                        if notice.problem == RecoveryProblem::Unavailable {
+                            button {
+                                onclick: move |_| {
+                                    let joined = voice.peek().clone();
+                                    if let Some(call) = joined {
+                                        call.retry_recovery(notice);
+                                    }
+                                },
+                                "Retry"
+                            }
+                        }
+                        button {
+                            class: "icon-button",
+                            aria_label: "Dismiss recovery notice",
+                            onclick: move |_| {
+                                let joined = voice.peek().clone();
+                                if let Some(call) = joined {
+                                    call.dismiss_recovery(notice);
+                                    recovery.set(call.recovery_notice());
+                                }
+                            },
+                            Svg { icon: Icon::Close, size: 16 }
+                        }
+                    }
+                }
                 match view() {
                     View::Settings(page) => rsx! {
                         crate::settings::SettingsView {
@@ -1957,20 +2020,20 @@ pub fn ServerView(
                                                 }
                                             }
                                             button {
-                                                class: if sharing() { "control labeled selected" } else { "control labeled" },
-                                                aria_pressed: sharing(),
-                                                disabled: share_busy() || !SCREEN_SHARE_SUPPORTED,
+                                                class: if share() == ShareControl::Sharing { "control labeled selected" } else { "control labeled" },
+                                                aria_pressed: share() == ShareControl::Sharing,
+                                                disabled: share().busy() || !SCREEN_SHARE_SUPPORTED,
                                                 title: share_title,
                                                 aria_label: share_action,
                                                 onclick: {
                                                     let mut stop_share = stop_share;
                                                     move |_| {
-                                                        if share_busy() || !SCREEN_SHARE_SUPPORTED {
+                                                        if share().busy() || !SCREEN_SHARE_SUPPORTED {
                                                             return;
                                                         }
 
-                                                        if sharing() || share_cleanup_pending() {
-                                                            stop_share();
+                                                        if matches!(share(), ShareControl::Sharing | ShareControl::Retry) {
+                                                            stop_share(false);
                                                         } else {
                                                             dialog.set(Some(Dialog::Share));
                                                         }
@@ -1992,7 +2055,7 @@ pub fn ServerView(
                                             if mic_clipping() && !mic_muted {
                                                 crate::settings::MicClipWarning {}
                                             }
-                                            if sharing() && let Some(muted) = share_audio_muted() {
+                                            if share() == ShareControl::Sharing && let Some(muted) = share_audio_muted() {
                                                 button {
                                                     class: if muted { "control labeled active" } else { "control labeled" },
                                                     aria_pressed: muted,
@@ -2101,7 +2164,7 @@ pub fn ServerView(
                         settings: preferences.read().screen,
                         on_cancel: move |_| dialog.set(None),
                         on_start: move |(settings, source): (ScreenShareSettings, Option<String>)| {
-                            if share_busy() || sharing() || share_cleanup_pending() || !SCREEN_SHARE_SUPPORTED || voice().is_none() {
+                            if share() != ShareControl::Idle || !SCREEN_SHARE_SUPPORTED || voice().is_none() {
                                 return;
                             }
 

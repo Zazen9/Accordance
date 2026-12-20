@@ -87,6 +87,14 @@ for (let block = 0; block < 510; block++) {
   gatedExpander.process([[input]], [[output]], { threshold: [0.0018 ** 2], denoise: [0] });
 }
 assert(output[127] > 0.001 && output[127] < 0.0018, 'expansion must follow the level gate');
+// Sustained loud input opens the gate even when compression brings the
+// output below its threshold. Reversing the stages would close the gate.
+const gatedCompressor = new Microphone({ processorOptions: { compressor: true, expander: true } });
+input.fill(0.8);
+for (let block = 0; block < 510; block++) {
+  gatedCompressor.process([[input]], [[output]], { threshold: [0.5 ** 2], denoise: [0] });
+}
+assert(output[127] > 0.1 && output[127] < 0.5, 'compression must follow the level gate');
 const clipping = new Microphone({ processorOptions: { compressor: true } });
 assert.equal(clipping.port.messages.shift().rnnoise, false);
 const openGate = { threshold: [0], denoise: [0] };

@@ -12,6 +12,9 @@ mod capture_dynamics;
 mod native;
 #[cfg(not(target_arch = "wasm32"))]
 mod playout;
+mod recovery;
+pub use recovery::{RecoveryNotice, RecoveryProblem};
+mod share_shutdown;
 mod soundboard;
 pub use soundboard::{SECONDS as SOUNDBOARD_SECONDS, sample as soundboard_sample};
 
@@ -189,7 +192,30 @@ impl Default for MicrophoneSettings {
     }
 }
 
+/// The only controls that can change on an existing capture stream.
+/// Capture processes echo/gain first (platform-managed), then one suppression
+/// model, speech gate, level gate, and finally combined expansion/compression
+/// with peak limiting. RNNoise can supply speech detection alone. A live edit
+/// must never rebuild the stream or change the order of these stages.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LiveMicrophone {
+    gate_power: f32,
+    voice_isolation: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    enhanced_isolation: bool,
+}
+
 impl MicrophoneSettings {
+    /// Project the latest preferences onto a call, including after a join retry.
+    pub fn live(self) -> LiveMicrophone {
+        LiveMicrophone {
+            gate_power: self.level_gate_power(),
+            voice_isolation: self.voice_isolation,
+            #[cfg(not(target_arch = "wasm32"))]
+            enhanced_isolation: self.enhanced_isolation,
+        }
+    }
+
     /// the level gate's threshold power, 0 when it is off. With the speech-aware gate
     /// also on, both must open: speech that is too quiet (a TV, someone across the room)
     /// stays out.
@@ -417,22 +443,30 @@ impl Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-async fn wait_for_voice_events(
-    new: &accordance_api::Subscription,
-    closed: &accordance_api::Subscription,
-    left: &accordance_api::Subscription,
-) -> Result<()> {
-    let (new, closed, left) = futures::join!(
-        new.wait_started(),
-        closed.wait_started(),
-        left.wait_started()
-    );
-    if new && closed && left {
-        Ok(())
-    } else {
-        Err(Error::WebRtc(
-            "voice event subscription closed during setup".into(),
-        ))
+#[cfg(target_arch = "wasm32")]
+use gloo_timers::future::sleep;
+#[cfg(not(target_arch = "wasm32"))]
+use tokio::time::sleep;
+
+// A lost reply must not hold the control forever. Only time out signaling,
+// never abandon a pending WebRTC offer to start a second negotiation.
+async fn server_reply<T>(f: impl Future<Output = Result<T>>) -> Result<T> {
+    let request = std::pin::pin!(f);
+    let wait = std::pin::pin!(sleep(std::time::Duration::from_secs(5)));
+    match futures::future::select(request, wait).await {
+        futures::future::Either::Left((reply, _)) => reply,
+        futures::future::Either::Right(_) => Err(Error::TimedOut),
+    }
+}
+
+fn transient(error: &Error) -> bool {
+    match error {
+        Error::TimedOut => true,
+        Error::Server(accordance_api::Error::Server(shape)) => matches!(
+            shape.code_name(),
+            Some("TIMEOUT" | "TOO_MANY_REQUESTS" | "INTERNAL_SERVER_ERROR")
+        ),
+        _ => error.is_transient(),
     }
 }
 

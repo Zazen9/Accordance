@@ -130,8 +130,13 @@ Unread counts still update during the cooldown.
    right-click menu. This affects only what you hear and is saved per server
    on this device.
 3. Choose **Share screen** and pick a screen, window, or tab from the available
-   sources. Enable audio if supported. If the browser fails to stop a share,
-   choose **Retry stopping share** before starting another.
+   sources. Enable audio if supported. **Stop sharing** ends the picture and
+   shared sound. You stay in the call with your microphone settings unchanged.
+   Accordance retries temporary cleanup failures twice. If **Retry stopping
+   share** appears, choose it before starting another share.
+4. If another member’s voice or screen share goes missing, Accordance tries
+   to restore it while you stay in the call. If a notice offers **Retry**,
+   choose it to try again. **Dismiss** hides the notice.
 
 Members with permission to set a **Commander** can select the crown on a
 voice tile. While the Commander speaks, other voices drop to 30% volume.

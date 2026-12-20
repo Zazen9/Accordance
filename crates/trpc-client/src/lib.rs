@@ -221,7 +221,15 @@ impl Client {
 
         self.inner.send(protocol::request(id, method, path, input));
 
-        let value = match rx.await {
+        // A timed-out or cancelled request may never get a reply. Release its slot
+        // on cancellation, even if the connection stays open.
+        let mut pending = PendingCall {
+            inner: Some(&self.inner),
+            id,
+        };
+        let reply = rx.await;
+        pending.inner = None;
+        let value = match reply {
             Ok(reply) => reply?,
             Err(_) => {
                 return Err(self.inner.closed_error().unwrap_or(Error::Closed {
@@ -232,6 +240,19 @@ impl Client {
         };
 
         Ok(serde_json::from_value(value)?)
+    }
+}
+
+struct PendingCall<'a> {
+    inner: Option<&'a Inner>,
+    id: u64,
+}
+
+impl Drop for PendingCall<'_> {
+    fn drop(&mut self) {
+        if let Some(inner) = self.inner {
+            inner.state.lock().unwrap().calls.remove(&self.id);
+        }
     }
 }
 
@@ -436,6 +457,17 @@ mod tests {
 
     fn is_refusal(result: Result<Value, Error>) -> bool {
         matches!(result, Err(Error::Startup(error)) if error.reason() == Some("credentials_rejected"))
+    }
+
+    #[tokio::test]
+    async fn cancelling_a_call_releases_its_reply_slot() {
+        let client = connect(4, vec![]).await;
+        {
+            let mut request = std::pin::pin!(call(&client));
+            assert!(futures::poll!(&mut request).is_pending());
+            assert_eq!(client.inner.state.lock().unwrap().calls.len(), 1);
+        }
+        assert!(client.inner.state.lock().unwrap().calls.is_empty());
     }
 
     #[tokio::test]
