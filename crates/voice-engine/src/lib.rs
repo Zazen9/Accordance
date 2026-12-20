@@ -19,7 +19,10 @@ mod soundboard;
 pub use soundboard::{SECONDS as SOUNDBOARD_SECONDS, sample as soundboard_sample};
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use native::{Voice, audio_devices, offline_capture_chain, screen_sources, video_devices};
+pub use native::{
+    Voice, audio_devices, offline_capture_chain, offline_capture_with_detector, screen_sources,
+    video_devices,
+};
 
 #[cfg(all(target_os = "linux", feature = "vaapi"))]
 mod gpu;
@@ -189,7 +192,30 @@ impl Default for MicrophoneSettings {
     }
 }
 
+/// The only controls that can change on an existing capture stream.
+/// Capture processes echo/gain first (platform-managed), then one suppression
+/// model, speech gate, level gate, and finally combined expansion/compression
+/// with peak limiting. RNNoise can supply speech detection alone. A live edit
+/// must never rebuild the stream or change the order of these stages.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LiveMicrophone {
+    gate_power: f32,
+    voice_isolation: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    enhanced_isolation: bool,
+}
+
 impl MicrophoneSettings {
+    /// Project the latest preferences onto a call, including after a join retry.
+    pub fn live(self) -> LiveMicrophone {
+        LiveMicrophone {
+            gate_power: self.level_gate_power(),
+            voice_isolation: self.voice_isolation,
+            #[cfg(not(target_arch = "wasm32"))]
+            enhanced_isolation: self.enhanced_isolation,
+        }
+    }
+
     /// the level gate's threshold power, 0 when it is off. With the speech-aware gate
     /// also on, both must open: speech that is too quiet (a TV, someone across the room)
     /// stays out.

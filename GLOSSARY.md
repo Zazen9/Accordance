@@ -23,3 +23,9 @@ _Avoid_: Remote call
 **Stream recovery**:
 Restoring a missing **remote stream** while staying in the call. A stream that the other member has stopped sharing no longer needs recovery.
 _Avoid_: Rejoining the call
+
+**Live microphone setting**:
+A microphone setting that takes effect during the current call. If a member changes it while joining, the call starts with the latest value.
+
+**Next-join microphone setting**:
+A microphone setting that takes effect when the member next starts joining a voice channel. Changes made while connecting wait until the following join, even if the current attempt retries.

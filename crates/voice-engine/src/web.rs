@@ -717,12 +717,12 @@ impl Voice {
         self.inner.capture.processing_notice
     }
 
-    pub fn set_microphone_gate(&self, settings: MicrophoneSettings) {
+    pub fn apply_live_microphone(&self, settings: crate::LiveMicrophone) {
         if let Some(denoise) = &self.inner.capture.denoise {
             denoise.set_value(f32::from(settings.voice_isolation));
         }
         if let Some(threshold) = &self.inner.capture.gate_threshold {
-            threshold.set_value(settings.level_gate_power());
+            threshold.set_value(settings.gate_power);
         }
     }
 
@@ -1340,7 +1340,16 @@ async fn input_track(context: &AudioContext, options: &VoiceOptions) -> Result<A
             let browser_noise = supports_constraint(&devices, "noiseSuppression");
             let browser_isolation = supports_constraint(&devices, "voiceIsolation");
             let fallback = !rnnoise && settings.voice_isolation;
-            let processing_notice = if !rnnoise && settings.speech_gate {
+            let processing_notice = if fallback
+                && settings.speech_gate
+                && (browser_noise || browser_isolation)
+            {
+                Some(
+                    "The speech-aware gate is unavailable in this call. Browser noise suppression is active. Changes apply on the next join.",
+                )
+            } else if fallback && settings.speech_gate {
+                Some("The speech-aware gate and noise cancellation are unavailable in this call.")
+            } else if !rnnoise && settings.speech_gate {
                 Some("The speech-aware gate is unavailable in this call.")
             } else if fallback && (browser_noise || browser_isolation) {
                 Some("Using browser noise suppression. Changes apply on the next join.")

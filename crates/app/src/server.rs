@@ -1225,7 +1225,8 @@ pub fn ServerView(
 
             match joined {
                 Ok(joined) => {
-                    joined.set_microphone_gate(preferences.peek().microphone);
+                    let live = preferences.peek().microphone.live();
+                    joined.apply_live_microphone(live);
                     error.set(None);
                     voice.set(Some(Rc::new(joined)));
                     current_channel.set(Some(channel_id));

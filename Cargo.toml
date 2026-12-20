@@ -13,6 +13,7 @@ publish = false
 accordance-api = { path = "crates/accordance-api" }
 mediasoup-signaling = { path = "crates/mediasoup-signaling" }
 trpc-client = { path = "crates/trpc-client" }
+speech-gate = { path = "crates/speech-gate" }
 voice-engine = { path = "crates/voice-engine" }
 
 futures = "0.3"
@@ -58,6 +59,8 @@ webrtc-sys = { path = "vendor/webrtc-sys" }
 [profile.dev.package.bindgen]
 opt-level = 3
 # too slow for real-time audio unoptimized
+[profile.dev.package.speech-gate]
+opt-level = 3
 [profile.dev.package.rustyedge-ultra]
 opt-level = 3
 [profile.dev.package.rustfft]

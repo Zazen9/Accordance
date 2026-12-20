@@ -1654,3 +1654,188 @@ separate folder; the crate here is now the one to change.
   on a fresh server. It passed.
 - Browser playback, packaged desktop clients, Windows, macOS, real devices,
   audible gain and the rendered controls remain manual checks.
+
+## Microphone settings and processing order (2026-12-20)
+
+The Audio page uses each control's timing for both help text and edits. A join
+keeps its original options across retries. On success, the latest live settings
+refresh the level gate, threshold, noise cancellation and desktop model choice.
+Browser suppression without RNNoise takes effect on the next join, as do the
+speech gate, echo cancellation, automatic gain, compressor and expander.
+
+Keep this order for calls and the planned private mic test wherever capture
+permits it. Platform echo cancellation and gain precede noise suppression,
+speech gating, level gating and combined dynamics. Compression limits peaks.
+Enhanced isolation replaces RNNoise output once ready. RNNoise still supplies
+speech detection when required, even with suppression off.
+
+- Passed `cargo test --locked -p voice-engine --lib` (26) and
+  `cargo check --locked -p voice-engine --example mic_stress`.
+- `cargo test --locked -p app --bin accordance --no-default-features --features native,vaapi`
+  passed 47 including the three microphone tests. One network test was ignored.
+  Three sign-in tests hit read-only storage. All five sign-in tests passed
+  rerunning the command with `saved_sign_in::tests -- --test-threads=1`,
+  a temporary XDG_CONFIG_HOME and DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent.
+- Passed `cargo check --locked -p app --target wasm32-unknown-unknown --no-default-features --features web`
+  and `node tools/web-voice-check/check-worklets.mjs <generated rnnoise_worklet.wasm>`
+  including gate ordering with compression and expansion.
+- Passed `cargo fmt --all -- --check` and `git diff --check`.
+  The retry test compares saved settings with a join snapshot. No live call,
+  physical microphone, interactive browser, Windows or macOS checks were run.
+
+## TEN VAD offline comparison (2026-12-20)
+
+Keep RNNoise as the live detector pending stronger results and clarification
+of [TEN VAD's extra license conditions](https://github.com/TEN-framework/ten-vad/blob/d3bf5b1719f89e81c91d42c9bdc6b23fa5cf6a76/LICENSE)
+on competition with Agora and enabling third-party applications. No upstream
+code, model or dependency was added. The offline trial feeds a detector and
+GigaEdge Enhance the same noisy input. It uses the detector's probability to
+gate the isolated audio, falling back to RNNoise on missing or invalid scores.
+The measured TEN build returned -1 on the first 10 ms block of each run.
+
+- Ryzen 7 8840U, CachyOS Linux 7.3.9, Node 26.13.1, TEN WebAssembly
+  d3bf5b1719f89e81c91d42c9bdc6b23fa5cf6a76. The upstream Linux shared library
+  needed unavailable libc++ and libc++abi. No native TEN measurement.
+- Converted eight ALSA Front, Rear and Side test clips in filename order to
+  48 kHz mono PCM16 with ffmpeg. Ran `cargo build --locked -p voice-engine --example mic_chain`
+  and `target/debug/examples/mic_chain --snr <dB> --out <dir> <clips...>`
+  for 0, 5 and 15 dB. Each mix was 60.56 seconds with fan, hum and clicks.
+  Ran `ffmpeg -i noisy.wav -ar 16000 -ac 1 -f s16le input.pcm` then
+  `node tools/web-voice-check/ten-vad-trial.mjs <lib/Web> input.pcm > scores.txt`.
+  Repeated mic_chain with the same arguments plus `--vad scores.txt`. The
+  RNNoise baseline matched the previous WAV byte for byte at each SNR.
+- Detector loop CPU 454–461 ms per mix, p99 call time 0.159–0.163 ms,
+  16 MiB WASM heap. This excludes ffmpeg resampling and GigaEdge. No live
+  latency, drop, physical mic, real browser, Windows or macOS measurements.
+- At the existing open/continue thresholds of 0.60/0.30, TEN preserved less
+  onset energy and left more pause noise at all three SNRs. Also tested
+  0.50/0.25 by mapping scores into the same gate's open/continue/closed
+  ranges with `awk '{print ($1 < 0 ? -1 : ($1 >= 0.50 ? 1 : ($1 >= 0.25 ? 0.4 : 0)))}' scores.txt > adjusted.txt`
+  and passing `--vad adjusted.txt`. Onset is energy retained in the first
+  50 ms, not a word recognition rate. More negative pause noise is better.
+
+| SNR | RNNoise onset / pause dB | TEN 0.60/0.30 | TEN 0.50/0.25 |
+| --- | --- | --- | --- |
+| 0 dB | 72% / -30.8 | 69% / -29.0 | 84% / -27.5 |
+| 5 dB | 83% / -29.8 | 71% / -27.4 | 85% / -26.1 |
+| 15 dB | 93% / -30.1 | 80% / -27.7 | 96% / -27.1 |
+
+The adjusted thresholds improved SI-SDR by 1.7, 1.8 and 4.3 dB respectively,
+but left 3.0–3.7 dB more noise between phrases on this small sample.
+
+Passed `cargo test --locked -p voice-engine --lib` (27),
+`cargo clippy --locked -p voice-engine --lib --example mic_chain -- -D warnings`,
+`cargo check --locked -p app --no-default-features --features native,vaapi`,
+`cargo check --locked -p app --target wasm32-unknown-unknown --no-default-features --features web`,
+`cargo fmt --all -- --check` and `git diff --check`.
+
+## Silero VAD offline comparison (2026-12-20)
+
+Silero at 0.30 open / 0.25 continue is the strongest candidate from this
+small sweep for a live trial. Keep RNNoise live pending validation. At these
+thresholds, Silero kept more onset energy than RNNoise at all three SNRs and
+left less pause noise than adjusted TEN. TEN kept more of the onset at 0 dB.
+The same eight public ALSA clips served for tuning and evaluation. These are
+energy measures, not word accuracy or listener ratings.
+
+| SNR | Detector (open/continue) | First 50 ms | Last 150 ms | Pause noise dB | SI-SDR dB |
+| --- | --- | --- | --- | --- | --- |
+| 0 | RNNoise 0.60/0.30 | 72% | 97% | -30.8 | 10.7 |
+| 0 | TEN 0.50/0.25 | 84% | 98% | -27.5 | 12.4 |
+| 0 | Silero 0.60/0.30 | 76% | 98% | -31.5 | 11.9 |
+| 0 | Silero 0.50/0.25 | 79% | 98% | -31.5 | 12.2 |
+| 0 | Silero 0.30/0.25 | 81% | 98% | -31.3 | 12.3 |
+| 5 | RNNoise 0.60/0.30 | 83% | 96% | -29.8 | 13.6 |
+| 5 | TEN 0.50/0.25 | 85% | 97% | -26.1 | 15.4 |
+| 5 | Silero 0.60/0.30 | 84% | 97% | -29.6 | 15.3 |
+| 5 | Silero 0.50/0.25 | 87% | 97% | -29.5 | 15.7 |
+| 5 | Silero 0.30/0.25 | 90% | 97% | -29.5 | 16.1 |
+| 15 | RNNoise 0.60/0.30 | 93% | 98% | -30.1 | 17.5 |
+| 15 | TEN 0.50/0.25 | 96% | 98% | -27.1 | 21.8 |
+| 15 | Silero 0.60/0.30 | 92% | 98% | -29.1 | 20.2 |
+| 15 | Silero 0.50/0.25 | 94% | 98% | -29.1 | 21.1 |
+| 15 | Silero 0.30/0.25 | 97% | 98% | -29.0 | 21.8 |
+
+- Reused the TEN trial machine, 60.56 s PCM mixes and GigaEdge Enhance
+  harness. More negative pause noise and higher SI-SDR are better. Used
+  [Silero's 16 kHz opset 15 model](https://github.com/snakers4/silero-vad/tree/446da2ad95fc90d67a3b12e12ea3f5410b9b3ec4/src/silero_vad/data)
+  and single-threaded ONNX Runtime Web in Node. No app dependency changes.
+- Ran `npm install --ignore-scripts --no-audit --no-fund --prefix <trial> onnxruntime-web@1.23.2`
+  and `node tools/web-voice-check/silero-vad-trial.mjs <trial> silero_vad_16k_op15.onnx input.pcm > scores.txt`.
+  The 1,892 complete 32 ms windows used 64 samples of history and recurrent
+  state. Each 10 ms gate block used the latest completed prediction. The
+  first three blocks used RNNoise. No future scores or extra audio buffering.
+- Ran `target/debug/examples/mic_chain --snr <dB> --vad <scores> --out <dir> <clips...>`
+  with raw scores, the TEN trial's awk mapping and that mapping with 0.30
+  replacing 0.50. All nine mixes and RNNoise baseline WAVs matched the TEN
+  trial byte for byte. Both detectors reproduced their scores on rerun.
+  `node --check tools/web-voice-check/silero-vad-trial.mjs` and `git diff --check` passed.
+- Fresh Node processes on Ryzen 7 8840U, CachyOS Linux, Node 26.13.1.
+  Silero loop CPU 1,005–1,017 ms per mix, p99 0.43–0.48 ms per window,
+  session initialization 114–118 ms, peak process RSS 265–269 MiB.
+  TEN loop CPU 357–366 ms, p99 0.127–0.132 ms per 10 ms, peak RSS 72–75 MiB
+  measured with process.resourceUsage().maxRSS. RSS includes the runtime.
+  CPU excludes resampling, initialization and isolation. No live latency,
+  deadline misses, native inference, browser, physical mic, Windows or
+  macOS measurements. Test new speakers and real noise before selecting a default.
+
+## Standalone Rust Silero feasibility check (2026-12-20)
+
+Ran the [trial commands](../tools/silero-trial/README.md) against the three
+16 kHz mixes from the Silero comparison above, same Ryzen 7 8840U and CachyOS.
+Both rustc -O builds passed check.mjs against the ONNX reference across
+18,168 gate blocks (5,676 model windows). Maximum absolute probability
+difference was below 0.000004. All decisions matched for fallback and
+thresholds 0.25, 0.30, 0.50 and 0.60.
+
+Each 60.56 s input took 111–113 ms native and 327–331 ms WASM in Node
+for the detector loop, measured as elapsed time. Per-window p99 was
+75–97 microseconds native and 0.210–0.234 ms WASM. The stripped WASM
+module was 1,264,016 bytes with embedded weights. Linear memory was
+3,735,552 bytes. Node process.resourceUsage().maxRSS on check.mjs gave
+75–76 MiB including the harness, versus 265–269 MiB for the earlier ONNX
+runner. These are separate harnesses, not estimates of app memory savings.
+No resampling, real-time deadline, live microphone, browser AudioWorklet,
+Windows or macOS checks. The trial changes no live call behavior.
+
+## Shared Silero speech gate
+
+2026-12-20. Desktop capture and the browser's 48 kHz worklet now use
+`crates/speech-gate`. Silero at 0.30/0.25 analyzes the same raw input used
+for suppression. The gate acts on the selected model's output before the
+level gate and dynamics. The 63-tap decimator adds about 0.65 ms of detector
+delay only. Each channel holds the last completed prediction. RNNoise at
+0.60/0.30 covers startup, failed weight validation or invalid scores.
+Existing browser fallback without a working 48 kHz processor still cannot
+provide the speech gate. Silero's MIT notice is in Settings → About.
+
+- Reproduced the packed weights with `node tools/silero-trial/extract.cjs <trial> <model>`
+  and compared with `cmp`. The [parity check](../tools/silero-trial/README.md)
+  now imports the shared Rust model. Native and WASM matched all threshold
+  decisions for all three 16 kHz mixes, with maximum error under 0.000004.
+- Ran `cargo build --locked -p voice-engine --example mic_chain` then
+  `target/debug/examples/mic_chain --snr <dB> --vad <adjusted-silero-scores> --out <dir> <clips...>`.
+  Same machine and mixes as above. With GigaEdge Enhance and the streaming
+  48 kHz path, onset / tail / pause dB / SI-SDR at 0, 5, 15 dB SNR were
+  81% / 98% / -31.3 / 12.3, 90% / 97% / -29.4 / 16.1 and
+  96% / 98% / -29.0 / 21.7. The offline reference used ffmpeg resampling.
+  The harness also reports the RNNoise baseline and external detector.
+- Passed `cargo test --locked -p speech-gate -p voice-engine --lib` (5 + 26),
+  `cargo clippy --locked -p speech-gate --all-targets -- -D warnings`,
+  `cargo clippy --locked -p rnnoise-worklet --target wasm32-unknown-unknown -- -D warnings`
+  and `cargo clippy --locked -p voice-engine --lib --example mic_chain -- -D warnings`.
+  Both app checks above, `cargo fmt --all -- --check` and `git diff --check` passed.
+- Passed `cargo build --locked -p rnnoise-worklet --release --target wasm32-unknown-unknown`
+  and `node tools/web-voice-check/check-worklets.mjs`. Headless Chromium
+  `node /tmp/accord-silero/browser.mjs` rendered the first 8 s of the 5 dB
+  mix through three separate 48 kHz OfflineAudioContexts with suppression
+  on/off/on. Initial pause RMS was zero, speech region RMS 0.061/0.086/0.061.
+  `node /tmp/accord-silero/measure.cjs` on the 60.56 s mix, RNNoise plus
+  gating, gave 888–898 ms loop CPU, 0.274 ms p99 per 10 ms block, 3.69 MiB
+  linear memory, no measured inference over 2.67 ms in two passes. This is
+  offline timing, not a real-time callback or drop-rate measurement.
+- Passed `cargo test --locked -p voice-engine --test live -- --ignored --test-threads=1`
+  on a fresh local server with generated accounts (4 tests including repeated
+  screen-share shutdown, mute state and voice continuity). Generated tones
+  bypass real microphone capture. Physical mic, live browser calls, Windows
+  and macOS remain unverified.

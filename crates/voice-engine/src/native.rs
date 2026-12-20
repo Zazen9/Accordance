@@ -67,9 +67,6 @@ const MIN_VIDEO_BITRATE_BPS: u64 = 300_000;
 /// how often the level of what is sent is read
 const MIC_LEVEL_INTERVAL: Duration = Duration::from_millis(100);
 
-#[path = "../../rnnoise-worklet/src/speech_gate.rs"]
-mod speech_gate;
-
 /// The voice isolation model, about 3 % of a core while in use.
 const ISOLATION_MODEL: &[u8] =
     include_bytes!("../../rustyedge-ultra/weights/quality48.safetensors");
@@ -116,16 +113,37 @@ impl Isolation {
 /// Process 10 ms capture blocks. Per-channel state and buffers are created
 /// before handing the callback to WebRTC. `isolate` picks the noise cancellation
 /// engine and may change at any time: our voice isolation model, or RNNoise. RNNoise
-/// runs either way, since it tells the speech gate when someone is speaking.
+/// stays warm for fallback while Silero analyzes the same input.
 fn capture_processor(
     settings: crate::MicrophoneDynamics,
     speech_gate: bool,
     isolate: Arc<AtomicBool>,
 ) -> impl FnMut(usize, u32, bool, bool, &mut [f32]) + Send + 'static {
+    capture_with_detector(
+        settings,
+        speech_gate,
+        isolate,
+        None::<fn(&[f32]) -> Option<f32>>,
+    )
+}
+
+// Offline comparisons can override the live detector with a recorded score stream.
+fn capture_with_detector(
+    settings: crate::MicrophoneDynamics,
+    speech_gate: bool,
+    isolate: Arc<AtomicBool>,
+    mut external: Option<impl FnMut(&[f32]) -> Option<f32> + Send + 'static>,
+) -> impl FnMut(usize, u32, bool, bool, &mut [f32]) + Send + 'static {
     use nnnoiseless::DenoiseState;
 
     let mut states = [DenoiseState::new(), DenoiseState::new()];
-    let mut gates = std::array::from_fn::<_, 2, _>(|_| speech_gate::SpeechGate::default());
+    let mut gates = std::array::from_fn::<_, 2, _>(|_| {
+        if speech_gate && external.is_none() {
+            speech_gate::SpeechGate::default()
+        } else {
+            speech_gate::SpeechGate::rnnoise()
+        }
+    });
     let mut isolation = [Isolation::new(), Isolation::new()];
     let mut input = [0.0f32; DenoiseState::FRAME_SIZE];
     let mut dynamics = [
@@ -142,9 +160,14 @@ fn capture_processor(
         }
         if (use_denoise || speech_gate) && rate == 48_000 && samples.len() == input.len() {
             input.copy_from_slice(samples);
-            let probability = states[channel].process_frame(samples, &input);
+            let fallback = states[channel].process_frame(samples, &input);
             if speech_gate {
-                gates[channel].delay(&input, samples, use_denoise);
+                let score = external
+                    .as_mut()
+                    .and_then(|detect| detect(&input))
+                    .filter(|p| (0.0..=1.0).contains(p))
+                    .unwrap_or(fallback);
+                gates[channel].prepare(&input, samples, use_denoise, score);
             }
             if let Some(isolation) = &mut isolation[channel] {
                 if use_denoise && isolate.load(Ordering::Relaxed) {
@@ -156,7 +179,7 @@ fn capture_processor(
                 }
             }
             if speech_gate {
-                gates[channel].apply(samples, probability);
+                gates[channel].apply(samples);
             }
         }
     }
@@ -173,8 +196,29 @@ pub fn offline_capture_chain(
     denoise: bool,
     isolate: bool,
 ) -> impl FnMut(&mut [f32]) {
+    let process = capture_processor(dynamics, speech_gate, Arc::new(AtomicBool::new(isolate)));
+    offline_mono(process, denoise)
+}
+
+/// Offline comparisons only. Supply one speech probability per 10 ms input
+/// block. Missing and out-of-range scores use RNNoise for that block.
+#[doc(hidden)]
+pub fn offline_capture_with_detector(
+    dynamics: crate::MicrophoneDynamics,
+    speech_gate: bool,
+    denoise: bool,
+    isolate: bool,
+    detect: impl FnMut(&[f32]) -> Option<f32> + Send + 'static,
+) -> impl FnMut(&mut [f32]) {
     let isolate = Arc::new(AtomicBool::new(isolate));
-    let mut process = capture_processor(dynamics, speech_gate, isolate);
+    let process = capture_with_detector(dynamics, speech_gate, isolate, Some(detect));
+    offline_mono(process, denoise)
+}
+
+fn offline_mono(
+    mut process: impl FnMut(usize, u32, bool, bool, &mut [f32]),
+    denoise: bool,
+) -> impl FnMut(&mut [f32]) {
     move |samples| {
         process(0, 48_000, denoise, false, samples);
         process(0, 48_000, denoise, true, samples);
@@ -986,8 +1030,8 @@ impl Voice {
 
     /// applies the microphone settings that change live: the noise gate, noise
     /// cancellation and its engine.
-    pub fn set_microphone_gate(&self, settings: crate::MicrophoneSettings) {
-        let power = settings.level_gate_power();
+    pub fn apply_live_microphone(&self, settings: crate::LiveMicrophone) {
+        let power = settings.gate_power;
         *self.inner.gate_power.lock().unwrap() = power;
         self.inner.factory.set_microphone_gate(power);
         self.inner
@@ -2443,6 +2487,66 @@ mod tests {
         Arc,
         atomic::{AtomicBool, Ordering},
     };
+
+    #[test]
+    fn detector_scores_gate_raw_speech_and_invalid_scores_use_rnnoise() {
+        for score in [None, Some(-1.0), Some(f32::NAN), Some(1.1), Some(1.0)] {
+            let mut process = super::offline_capture_with_detector(
+                Default::default(),
+                true,
+                false,
+                false,
+                move |raw| {
+                    assert_eq!(raw[0], 256.0);
+                    score
+                },
+            );
+            for i in 0..4 {
+                let mut block = [256.0; 480];
+                process(&mut block);
+                assert_eq!(
+                    block[479],
+                    if score == Some(1.0) && i >= 2 {
+                        256.0
+                    } else {
+                        0.0
+                    }
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn dynamics_leave_the_level_gate_input_unchanged_and_limit_peaks_afterward() {
+        let mut process = capture_processor(
+            crate::MicrophoneDynamics {
+                compressor: true,
+                expander: true,
+            },
+            false,
+            Arc::new(AtomicBool::new(false)),
+        );
+        let mut samples = [32768.0; 480];
+        process(0, 48_000, false, false, &mut samples);
+        assert_eq!(samples, [32768.0; 480]);
+        process(0, 48_000, false, true, &mut samples);
+        assert!(samples.iter().all(|s| *s > 0.0 && *s <= 0.98 * 32768.0));
+    }
+
+    #[test]
+    fn speech_gate_still_rejects_an_impulse_without_suppression() {
+        let mut process = capture_processor(
+            crate::MicrophoneDynamics::default(),
+            true,
+            Arc::new(AtomicBool::new(true)),
+        );
+        let mut samples = [0.0; 480];
+        samples[0] = 30000.0;
+        for _ in 0..6 {
+            process(0, 48_000, false, false, &mut samples);
+            assert_eq!(samples, [0.0; 480]);
+        }
+    }
 
     #[test]
     fn rnnoise_removes_steady_noise_and_ignores_odd_blocks() {
