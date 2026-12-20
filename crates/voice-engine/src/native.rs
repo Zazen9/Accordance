@@ -119,6 +119,17 @@ fn capture_processor(
     speech_gate: bool,
     isolate: Arc<AtomicBool>,
 ) -> impl FnMut(usize, u32, bool, bool, &mut [f32]) + Send + 'static {
+    capture_with_detector(settings, speech_gate, isolate, |_| None)
+}
+
+// The detector sees the same raw block as isolation. RNNoise stays warm for
+// missing scores and model switches. Live calls use RNNoise exclusively.
+fn capture_with_detector(
+    settings: crate::MicrophoneDynamics,
+    speech_gate: bool,
+    isolate: Arc<AtomicBool>,
+    mut detect: impl FnMut(&[f32]) -> Option<f32> + Send + 'static,
+) -> impl FnMut(usize, u32, bool, bool, &mut [f32]) + Send + 'static {
     use nnnoiseless::DenoiseState;
 
     let mut states = [DenoiseState::new(), DenoiseState::new()];
@@ -139,7 +150,14 @@ fn capture_processor(
         }
         if (use_denoise || speech_gate) && rate == 48_000 && samples.len() == input.len() {
             input.copy_from_slice(samples);
-            let probability = states[channel].process_frame(samples, &input);
+            let fallback = states[channel].process_frame(samples, &input);
+            let probability = if speech_gate {
+                detect(&input)
+                    .filter(|p| (0.0..=1.0).contains(p))
+                    .unwrap_or(fallback)
+            } else {
+                fallback
+            };
             if speech_gate {
                 gates[channel].delay(&input, samples, use_denoise);
             }
@@ -170,8 +188,21 @@ pub fn offline_capture_chain(
     denoise: bool,
     isolate: bool,
 ) -> impl FnMut(&mut [f32]) {
+    offline_capture_with_detector(dynamics, speech_gate, denoise, isolate, |_| None)
+}
+
+/// Offline comparisons only. Supply one speech probability per 10 ms input
+/// block. Missing and out-of-range scores use RNNoise for that block.
+#[doc(hidden)]
+pub fn offline_capture_with_detector(
+    dynamics: crate::MicrophoneDynamics,
+    speech_gate: bool,
+    denoise: bool,
+    isolate: bool,
+    detect: impl FnMut(&[f32]) -> Option<f32> + Send + 'static,
+) -> impl FnMut(&mut [f32]) {
     let isolate = Arc::new(AtomicBool::new(isolate));
-    let mut process = capture_processor(dynamics, speech_gate, isolate);
+    let mut process = capture_with_detector(dynamics, speech_gate, isolate, detect);
     move |samples| {
         process(0, 48_000, denoise, false, samples);
         process(0, 48_000, denoise, true, samples);
@@ -2528,6 +2559,34 @@ mod tests {
         Arc,
         atomic::{AtomicBool, Ordering},
     };
+
+    #[test]
+    fn detector_scores_gate_raw_speech_and_invalid_scores_use_rnnoise() {
+        for score in [None, Some(-1.0), Some(f32::NAN), Some(1.1), Some(1.0)] {
+            let mut process = super::offline_capture_with_detector(
+                Default::default(),
+                true,
+                false,
+                false,
+                move |raw| {
+                    assert_eq!(raw[0], 256.0);
+                    score
+                },
+            );
+            for i in 0..4 {
+                let mut block = [256.0; 480];
+                process(&mut block);
+                assert_eq!(
+                    block[479],
+                    if score == Some(1.0) && i >= 2 {
+                        256.0
+                    } else {
+                        0.0
+                    }
+                );
+            }
+        }
+    }
 
     #[test]
     fn rnnoise_removes_steady_noise_and_ignores_odd_blocks() {

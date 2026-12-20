@@ -16,7 +16,10 @@ mod soundboard;
 pub use soundboard::{SECONDS as SOUNDBOARD_SECONDS, sample as soundboard_sample};
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use native::{Voice, audio_devices, offline_capture_chain, screen_sources, video_devices};
+pub use native::{
+    Voice, audio_devices, offline_capture_chain, offline_capture_with_detector, screen_sources,
+    video_devices,
+};
 
 #[cfg(all(target_os = "linux", feature = "vaapi"))]
 mod gpu;

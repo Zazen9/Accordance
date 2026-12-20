@@ -1665,3 +1665,48 @@ Three more changes the same day, same setup but 0.05 s late unless stated:
   The local Run key without Accordance passed. Mocked `GetValueNames()`
   results rejected both Accordance and accordance and accepted Other.
   A missing key still raised an error. The GitHub installer run remains open.
+
+## TEN VAD offline comparison (2026-12-20)
+
+Keep RNNoise as the live detector pending stronger results and clarification
+of [TEN VAD's extra license conditions](https://github.com/TEN-framework/ten-vad/blob/d3bf5b1719f89e81c91d42c9bdc6b23fa5cf6a76/LICENSE)
+on competition with Agora and enabling third-party applications. No upstream
+code, model or dependency was added. The offline trial feeds a detector and
+GigaEdge Enhance the same noisy input. It uses the detector's probability to
+gate the isolated audio, falling back to RNNoise on missing or invalid scores.
+The measured TEN build returned -1 on the first 10 ms block of each run.
+
+- Ryzen 7 8840U, CachyOS Linux 7.3.9, Node 26.13.1, TEN WebAssembly
+  d3bf5b1719f89e81c91d42c9bdc6b23fa5cf6a76. The upstream Linux shared library
+  needed unavailable libc++ and libc++abi. No native TEN measurement.
+- Converted eight ALSA Front, Rear and Side test clips in filename order to
+  48 kHz mono PCM16 with ffmpeg. Ran `cargo build --locked -p voice-engine --example mic_chain`
+  and `target/debug/examples/mic_chain --snr <dB> --out <dir> <clips...>`
+  for 0, 5 and 15 dB. Each mix was 60.56 seconds with fan, hum and clicks.
+  Ran `ffmpeg -i noisy.wav -ar 16000 -ac 1 -f s16le input.pcm` then
+  `node tools/web-voice-check/ten-vad-trial.mjs <lib/Web> input.pcm > scores.txt`.
+  Repeated mic_chain with the same arguments plus `--vad scores.txt`. The
+  RNNoise baseline matched the previous WAV byte for byte at each SNR.
+- Detector loop CPU 454–461 ms per mix, p99 call time 0.159–0.163 ms,
+  16 MiB WASM heap. This excludes ffmpeg resampling and GigaEdge. No live
+  latency, drop, physical mic, real browser, Windows or macOS measurements.
+- At the existing open/continue thresholds of 0.60/0.30, TEN preserved less
+  onset energy and left more pause noise at all three SNRs. Also tested
+  0.50/0.25 by mapping scores into the same gate's open/continue/closed
+  ranges with `awk '{print ($1 < 0 ? -1 : ($1 >= 0.50 ? 1 : ($1 >= 0.25 ? 0.4 : 0)))}' scores.txt > adjusted.txt`
+  and passing `--vad adjusted.txt`. Onset is energy retained in the first
+  50 ms, not a word recognition rate. More negative pause noise is better.
+
+| SNR | RNNoise onset / pause dB | TEN 0.60/0.30 | TEN 0.50/0.25 |
+| --- | --- | --- | --- |
+| 0 dB | 72% / -30.8 | 69% / -29.0 | 84% / -27.5 |
+| 5 dB | 83% / -29.8 | 71% / -27.4 | 85% / -26.1 |
+| 15 dB | 93% / -30.1 | 80% / -27.7 | 96% / -27.1 |
+
+The adjusted thresholds improved SI-SDR by 1.7, 1.8 and 4.3 dB respectively,
+but left 3.0–3.7 dB more noise between phrases on this small sample.
+
+Verified on dev with `cargo test --locked -p voice-engine --lib` (14 passed),
+`cargo clippy --locked -p voice-engine --lib --example mic_chain -- -D warnings`
+and `cargo check --locked -p voice-engine --target wasm32-unknown-unknown`.
+The Node trial reproduced all 6,056 scores for the 5 dB mix.
