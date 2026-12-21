@@ -3,6 +3,55 @@
 Evidence cited by [PLAN.md](PLAN.md). Finished records are condensed; full
 text is in git history.
 
+## Responsive sidebars
+
+2026-12-20. Channels, members and Settings use a single local width.
+The client temporarily limits the width to leave at least 480 px for
+chat when panels are docked. Explicit grid placement keeps the native
+renderer from allocating a column for a hidden element.
+
+- Rebuilt the web client as below. The temporary Chromium harness
+  (`python3 /tmp/ws-web.py`) passed at 320, 390, 719, 720, 959, 960,
+  1199, 1200 and 1440 px. Checked drawer dismissal, collapsing members,
+  resizing from both edges, reload, keyboard adjustment, reset and
+  restoring the saved width after a temporary clamp. Repeated
+  `python3 /tmp/settings-browser.py` successfully for all 78 cases.
+- `cargo build --locked -p app --bin accordance --no-default-features
+  --features native,vaapi` and `bash /tmp/ws-virtual.sh` exercised
+  Blitz in a temporary Linux KWin/Xwayland session with a local server.
+  A drag from 250 to 300 px persisted 300 px and Settings matched it.
+  Checked the grid at 1280, 1000 and 720 px. At 720 px the members
+  drawer initially opened as a sliver. Spanning the grid and limiting
+  width against the viewport restored the 300 px drawer. Verified
+  Escape dismissal and repeated the Chromium checks with drawer width
+  assertions. In Audio, Escape closed
+  the microphone picker and left Settings open.
+- Repeated the app test command below with 53 passed and two ignored.
+  Strict app Clippy passed for native and wasm web. The default WebView
+  build passed `cargo check --locked -p app`. No live calls, physical
+  touch, Windows, macOS or release builds tested in this pass.
+
+## Shared form controls
+
+2026-12-20. The app shares modal, switch, device and setting pickers in
+`crates/app/src/controls.rs`. Form actions and fields have a 40 px
+minimum height, rising to 44 px below 720 px. The modal body scrolls
+separately from its header. On Blitz, Escape dismisses an open picker
+before the surrounding dialog.
+
+- `cargo build --locked -p app --no-default-features --features web
+  --target wasm32-unknown-unknown` and `wasm-bindgen --target web`
+  produced the browser client for the temporary local harness described
+  below. Rechecked all 78 page and width combinations. Changed Appearance
+  dropdowns and Audio switches, opened and closed the profile and branding
+  dialogs at all six widths, and scrolled branding at 320 × 260. No page
+  overflow or unexpected Settings dismissal was observed.
+- `cargo test --locked -p app --bin accordance --no-default-features
+  --features native,vaapi` passed 51 tests with two ignored. App Clippy
+  with `-D warnings` passed for native and web. `cargo check --locked
+  -p app` passed for the WebView build. See the sidebar checks above
+  for the subsequent native picker test.
+
 ## Settings layout
 
 2026-12-20. Settings occupies the full workspace while open. The channel,

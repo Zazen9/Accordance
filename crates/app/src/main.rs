@@ -21,6 +21,7 @@ mod call_cues;
 mod chat;
 mod clipboard_photo;
 mod clipboard_text;
+mod controls;
 mod escape;
 #[cfg(not(target_arch = "wasm32"))]
 mod exit;
@@ -42,6 +43,7 @@ mod saved_sign_in;
 mod server;
 mod server_picker;
 mod settings;
+mod sidebars;
 #[cfg(all(
     not(target_arch = "wasm32"),
     any(feature = "desktop", feature = "native")
@@ -234,6 +236,7 @@ fn main() {
         let (width, height) = saved
             .map(|state| (state.width, state.height))
             .unwrap_or(window_state::FALLBACK_SIZE);
+        sidebars::resized(width);
         let window = WindowAttributes::default()
             .with_title("Accordance")
             .with_window_icon(icon)
@@ -280,6 +283,7 @@ fn main() {
                     escape::pressed();
                 }
                 WindowEvent::Resized(size) => {
+                    sidebars::resized(size.to_logical::<f64>(window.scale_factor()).width);
                     fullscreen::remember(window);
                     // a full-screen share is not the size to reopen at
                     if window.fullscreen().is_some() {
@@ -356,6 +360,7 @@ fn main() {
 
 #[component]
 fn App() -> Element {
+    sidebars::use_window_width();
     escape::use_dispatch();
     push_to_talk::use_listeners();
 

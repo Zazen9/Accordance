@@ -194,6 +194,11 @@ then Firefox. Repeat the smoke test on ARM64 when hardware is available.
   server address.
 - [ ] Desktop signs in automatically on launch, and Sign out returns to the
   sign-in screen.
+- [ ] Drag either sidebar divider and reopen the app. Verify that both
+  sidebars and Settings remember the same width. Use the arrow keys to
+  resize and double-click to reset. At 960–1199 px toggle members.
+  At 720–959 px open members over chat. Below 720 px open each sidebar
+  over chat. Check Escape and clicking outside each panel.
 - [ ] Open Settings with a normal member and a server owner. Check that
   the channel and member sidebars give way to Settings. At 720 px and
   above, compare all three sidebar widths. Below 720 px, scroll the
@@ -201,6 +206,11 @@ then Firefox. Repeat the smoke test on ARM64 when hardware is available.
   bottom and verify each starts at its heading. Check the same content
   width and height across pages, including long device names. Confirm
   Close and Escape return to the workspace and leave a call connected.
+- [ ] In a short window, open Edit display name and Server branding.
+  Check that the dialog title and Close button stay visible while the
+  form scrolls, and that Cancel and Save remain reachable. In Voice
+  devices on Blitz, open a picker. Escape should dismiss the options
+  first, then the dialog. Check long device names and disabled controls.
 - [ ] Theme switching including System in light and dark, settings
   persistence, and server name/logo save and reset seen live in a second
   client. Members without Manage Settings are refused.

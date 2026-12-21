@@ -1,7 +1,7 @@
 use crate::{
     Connection,
+    controls::Modal,
     file_picker::{FileKind, FilePicker, PickedFile},
-    server::Modal,
 };
 use accordance_api::types::SoundboardItem;
 use dioxus::prelude::*;
@@ -85,7 +85,7 @@ pub(crate) fn SoundboardSettings(connection: Connection) -> Element {
                 }
                 div { class: "card-body settings-actions",
                     FilePicker {
-                        class: "quiet",
+                        class: "quiet file-button",
                         title: "Choose a WAV clip",
                         kind: WAV,
                         max_bytes: 1_048_576,

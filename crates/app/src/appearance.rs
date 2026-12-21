@@ -2,9 +2,9 @@
 //! A choice applies at once (through `data-theme`) and is saved locally.
 
 use crate::{
+    controls::SettingPicker,
     icons::{Icon, Svg},
     prefs::{ChatFont, ChatTextSize, Preferences, Theme},
-    server::SettingPicker,
 };
 use dioxus::prelude::*;
 

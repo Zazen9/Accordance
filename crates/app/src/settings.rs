@@ -3,10 +3,10 @@
 use crate::{
     Connection,
     brand::{Branding, ServerEmblem},
+    controls::{DevicePicker, Modal, SettingPicker, Switch},
     file_picker::{FilePicker, FilesPicker, IMAGE, PickedFile},
     icons::{Icon, Svg},
     microphone::Control as Mic,
-    server::SettingPicker,
 };
 use accordance_api::{
     AdminMember, GeneralSettings, Invite, MemberSession, NewInvite, OverrideTarget, RoleDetails,
@@ -562,7 +562,7 @@ fn AudioPage(
                     if joined { "Changes apply the next time you join voice." } else { "Used when you join a voice channel." }
                 }
                 div { class: "card-body device-options",
-                    crate::server::DevicePicker {
+                    DevicePicker {
                         label: "Microphone",
                         devices: found.as_ref().map(|found| found.inputs.clone()),
                         selected: preferences.read().input_device.clone(),
@@ -573,7 +573,7 @@ fn AudioPage(
                             current.save();
                         },
                     }
-                    crate::server::DevicePicker {
+                    DevicePicker {
                         label: "Speakers",
                         devices: found.as_ref().map(|found| found.outputs.clone()),
                         selected: preferences.read().output_device.clone(),
@@ -801,47 +801,6 @@ fn NoiseGateThreshold(
 pub(crate) fn MicClipWarning() -> Element {
     rsx! {
         span { class: "mic-clip-warning", role: "status", "Mic clipping. Lower input gain." }
-    }
-}
-
-/// A yes/no choice as a button: checkboxes do not respond in the desktop renderer.
-#[component]
-pub(crate) fn Switch(
-    #[props(into)] label: String,
-    #[props(into, default)] help: String,
-    checked: bool,
-    #[props(default = true)] supported: bool,
-    /// without the padding of a row in a settings card
-    #[props(default)]
-    compact: bool,
-    on_change: EventHandler<bool>,
-) -> Element {
-    rsx! {
-        button {
-            class: if compact { "switch-row switch compact" } else { "switch-row switch" },
-            r#type: "button",
-            role: "switch",
-            aria_label: "{label}",
-            aria_checked: checked,
-            disabled: !supported,
-            onclick: move |_| {
-                if supported {
-                    on_change.call(!checked);
-                }
-            },
-            span { class: "switch-state", aria_hidden: "true",
-                if checked { "On" } else { "Off" }
-            }
-            span { class: "switch-text",
-                if compact { span { "{label}" } } else { strong { "{label}" } }
-                if !help.is_empty() {
-                    small { class: "secondary", "{help}" }
-                }
-                if !supported && cfg!(target_arch = "wasm32") {
-                    small { class: "secondary", "Unavailable in this browser" }
-                }
-            }
-        }
     }
 }
 
@@ -2120,7 +2079,7 @@ fn MemberDetail(
                 }
             }
             if confirm_transfer() {
-                crate::server::Modal {
+                Modal {
                     title: "Verify ownership transfer",
                     on_close: move |_| confirm_transfer.set(false),
                     p { "Transfer sole ownership to {member.name}? Every other owner will lose ownership." }

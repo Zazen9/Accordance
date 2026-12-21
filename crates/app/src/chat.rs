@@ -677,7 +677,7 @@ pub fn Chat(
                 }
             }
             if let Some(action) = deletion() {
-                crate::server::Modal {
+                crate::controls::Modal {
                     title: action.prompt(),
                     on_close: move |_| {
                         if !deleting() {
@@ -898,7 +898,7 @@ fn ReactionPicker(
         _ => Vec::new(),
     };
     rsx! {
-        crate::server::Modal { title: "Add reaction", on_close,
+        crate::controls::Modal { title: "Add reaction", on_close,
             label { class: "field",
                 "Search emojis"
                 input {

@@ -5,10 +5,12 @@
 use crate::{
     Connection,
     call_cues::{Cue, Player as CallCuePlayer},
+    controls::{DevicePicker, Modal, SettingPicker, Switch},
     icons::{Icon, Svg},
     notifications::{self, AlertKind, ChatIndicator, Conversation, MuteChat},
     prefs::ScreenShareSettings,
     push_to_talk::{self, Binding},
+    sidebars::{self, Side},
     sleep,
 };
 use accordance_api::{
@@ -29,7 +31,7 @@ use std::{
     time::Duration,
 };
 use voice_engine::{
-    AudioDevice, AudioInput, AudioOutput, RecoveryNotice, RecoveryProblem, SCREEN_SHARE_CODEC,
+    AudioInput, AudioOutput, RecoveryNotice, RecoveryProblem, SCREEN_SHARE_CODEC,
     SCREEN_SHARE_SUPPORTED, VideoEncoder, VideoInput, VideoSendOptions, Voice, VoiceOptions,
     audio_devices,
 };
@@ -419,7 +421,7 @@ pub fn ServerView(
         active_chat,
     );
     let notification_scope = notifications::scope(&connection);
-    let mut show_members = use_signal(|| false);
+    let mut bars = sidebars::use_sidebars();
     let member_activity = use_hook(|| Rc::new(Cell::new(false)));
     let mut members = use_signal(|| {
         connection
@@ -1617,7 +1619,10 @@ pub fn ServerView(
     };
 
     rsx! {
-        div { class: if matches!(view(), View::Settings(_)) { "workspace settings-open" } else { "workspace" },
+        div { class: bars.class(matches!(view(), View::Settings(_))),
+            style: bars.style(),
+            onmouseup: move |_| bars.finish(),
+            onmouseleave: move |_| bars.finish(),
             onclick: move |_| {
                 #[cfg(target_arch = "wasm32")]
                 ring_cues.prepare();
@@ -1632,39 +1637,45 @@ pub fn ServerView(
                     ring_cues.prepare();
                 }
             },
-            onmousemove: { let activity = member_activity.clone(); move |_| activity.set(true) },
+            onmousemove: { let activity = member_activity.clone(); move |event| {activity.set(true); bars.mouse_move(&event);} },
             onmousedown: { let activity = member_activity.clone(); move |_| activity.set(true) },
             ontouchstart: { let activity = member_activity.clone(); move |_| activity.set(true) },
             onwheel: { let activity = member_activity.clone(); move |_| activity.set(true) },
-            aside { class: "sidebar", aria_label: "Server navigation",
-                div { class: "sidebar-navigation",
-                    div { class: "server-name",
-                        crate::brand::ServerEmblem { logo_url: branding.read().logo_url.clone(), size: 40 }
-                        div { class: "server-name-text",
-                            if crate::server_picker::SUPPORTED {
-                                button {
-                                    class: "server-switch",
-                                    title: "Switch server",
-                                    aria_expanded: server_menu(),
-                                    onclick: move |_| server_menu.toggle(),
-                                    h2 { "{branding.read().name}" }
-                                    Svg {
-                                        icon: if server_menu() { Icon::ChevronUp } else { Icon::ChevronDown },
-                                        size: 16,
-                                    }
-                                }
-                            } else {
-                                h2 { "{branding.read().name}" }
-                            }
+            aside { id: "server-channels", class: if bars.open(Side::Channels) {"sidebar expanded"}else{"sidebar"}, aria_label: "Server navigation",
+                sidebars::Divider { side: Side::Channels }
+                div { class: "server-name",
+                    crate::brand::ServerEmblem { logo_url: branding.read().logo_url.clone(), size: 40 }
+                    div { class: "server-name-text",
+                        if crate::server_picker::SUPPORTED {
                             button {
-                                class: "profile-name",
-                                title: "Edit display name",
-                                aria_label: "Edit display name",
-                                onclick: move |_| dialog.set(Some(Dialog::Profile)),
-                                "Signed in as {name_of(own_id)}"
+                                class: "server-switch",
+                                title: "Switch server",
+                                aria_expanded: server_menu(),
+                                onclick: move |_| server_menu.toggle(),
+                                h2 { "{branding.read().name}" }
+                                Svg {
+                                    icon: if server_menu() { Icon::ChevronUp } else { Icon::ChevronDown },
+                                    size: 16,
+                                }
                             }
+                        } else {
+                            h2 { "{branding.read().name}" }
+                        }
+                        button {
+                            class: "profile-name",
+                            title: "Edit display name",
+                            aria_label: "Edit display name",
+                            onclick: move |_| dialog.set(Some(Dialog::Profile)),
+                            "{name_of(own_id)}"
                         }
                     }
+                    if bars.open(Side::Channels) {
+                        button { class: "icon-button", aria_label: "Close channels", onclick: move |_| bars.close(),
+                            Svg { icon: Icon::Close }
+                        }
+                    }
+                }
+                div { class: "sidebar-navigation",
                     if server_menu() {
                         crate::server_picker::ServerMenu {
                             current: connection.session.server().as_str().to_owned(),
@@ -1688,18 +1699,11 @@ pub fn ServerView(
                                         member.role_ids.push(OWNER_ROLE_ID);
                                     }
                                     claimed.set(Some((original, updated)));
+                                    bars.close();
                                     view.set(View::Settings(crate::settings::SettingsPage::Overview));
                                 }
                             },
                         }
-                    }
-                    button {
-                        class: "row members-toggle",
-                        aria_controls: "server-members",
-                        aria_expanded: show_members(),
-                        onclick: move |_| show_members.toggle(),
-                        Svg { icon: Icon::Users }
-                        "Server members"
                     }
                     if !text_channels.is_empty() {
                         section {
@@ -1709,7 +1713,7 @@ pub fn ServerView(
                                     key: "{channel.id}",
                                     class: if view() == View::Text(channel.id) { "row selected" } else { "row" },
                                     aria_current: if view() == View::Text(channel.id) { "page" } else { "false" },
-                                    onclick: move |_| view.set(View::Text(channel.id)),
+                                    onclick: move |_| { bars.close(); view.set(View::Text(channel.id)); },
                                     Svg { icon: Icon::Hash }
                                     span { class: "member-name", "{channel.name}" }
                                     ChatIndicator {
@@ -1735,7 +1739,7 @@ pub fn ServerView(
                                         button {
                                             key: "{dm.channel_id}",
                                             class: if view() == View::DirectMessage(dm.channel_id, dm.user_id) { "row selected" } else { "row" },
-                                            onclick: move |_| view.set(View::DirectMessage(dm.channel_id, dm.user_id)),
+                                            onclick: move |_| { bars.close(); view.set(View::DirectMessage(dm.channel_id, dm.user_id)); },
                                             crate::voice::Avatar {
                                                 user_id: dm.user_id,
                                                 name: name.clone(),
@@ -1766,6 +1770,7 @@ pub fn ServerView(
                                     onclick: {
                                         let join = join.clone();
                                         move |_| {
+                                            bars.close();
                                             if current_channel() == Some(channel.id) {
                                                 view.set(View::Voice);
                                             } else {
@@ -1946,9 +1951,11 @@ pub fn ServerView(
                     View::Text(channel_id) => rsx! {
                         div { key: "{channel_id}", class: "pane",
                             header { class: "toolbar",
+                                sidebars::Toggle { side: Side::Channels }
                                 Svg { icon: Icon::Hash, size: 22 }
                                 h1 { "{channel_name(channel_id)}" }
                                 MuteChat { scope: notification_scope.clone(), conversation: Conversation::Channel(channel_id) }
+                                sidebars::Toggle { side: Side::Members }
                             }
                             crate::chat::Chat {
                                 connection: connection.clone(),
@@ -1962,8 +1969,10 @@ pub fn ServerView(
                     View::DirectMessage(channel_id, user_id) => rsx! {
                         div { key: "dm-{channel_id}", class: "pane",
                             header { class: "toolbar",
+                                sidebars::Toggle { side: Side::Channels }
                                 h1 { {member_name(user_id)} }
                                 MuteChat { scope: notification_scope.clone(), conversation: Conversation::DirectMessage(user_id) }
+                                sidebars::Toggle { side: Side::Members }
                             }
                             crate::chat::Chat {
                                 connection: connection.clone(),
@@ -1979,6 +1988,7 @@ pub fn ServerView(
                     View::Voice => match (current_channel(), current_name.clone()) {
                         (Some(channel_id), Some(name)) => rsx! {
                             header { class: "toolbar",
+                                sidebars::Toggle { side: Side::Channels }
                                 span { class: "accent", Svg { icon: Icon::Voice, size: 22 } }
                                 h1 { "{name}" }
                                 if remote_screen_count > 0 {
@@ -2005,6 +2015,7 @@ pub fn ServerView(
                                         Svg { icon: Icon::Chat }
                                     }
                                 }
+                                sidebars::Toggle { side: Side::Members }
                             }
                             div { class: if voice_chat_open() { "voice-view with-chat" } else { "voice-view" },
                                 div { class: voice_main_class,
@@ -2166,6 +2177,11 @@ pub fn ServerView(
                             }
                         },
                         _ => rsx! {
+                            header { class: "toolbar",
+                                sidebars::Toggle { side: Side::Channels }
+                                h1 { "Voice" }
+                                sidebars::Toggle { side: Side::Members }
+                            }
                             div { class: "empty-state",
                                 if busy() {
                                     p { role: "status", "Updating voice connection…" }
@@ -2181,19 +2197,22 @@ pub fn ServerView(
                 connection: connection.clone(),
                 members,
                 activity: member_activity.clone(),
-                expanded: show_members(),
+                expanded: bars.open(Side::Members),
                 opening_dm: opening_dm(),
                 settings_open: matches!(view(), View::Settings(_)),
                 on_settings: move |_| {
-                    show_members.set(false);
+                    bars.close();
                     view.set(View::Settings(crate::settings::SettingsPage::Appearance));
                 },
                 on_sign_out,
-                on_close: move |_| show_members.set(false),
+                on_close: move |_| bars.close(),
                 on_dm: move |user_id| {
-                    show_members.set(false);
+                    bars.close();
                     open_dm(user_id);
                 },
+            }
+            if bars.open(Side::Channels) || bars.open(Side::Members) {
+                sidebars::Backdrop {}
             }
             if let Some(target) = volume_menu() {
                 crate::voice::MemberVolumeMenu {
@@ -2295,7 +2314,7 @@ pub fn ServerView(
                                 current.save();
                             },
                         }
-                        crate::settings::Switch {
+                        Switch {
                             label: "Send a test tone instead of the microphone",
                             checked: test_tone(),
                             compact: true,
@@ -2633,6 +2652,7 @@ fn MemberSidebar(
             id: "server-members",
             class: if expanded { "members-sidebar expanded" } else { "members-sidebar" },
             aria_label: "Server members",
+            sidebars::Divider { side: Side::Members }
             div { class: "members-actions",
                 button {
                     class: if settings_open { "icon-button selected" } else { "icon-button" },
@@ -2870,31 +2890,6 @@ fn EditDisplayName(
     }
 }
 
-/// a dialog over the workspace; Escape or the close button dismisses it
-#[component]
-pub(crate) fn Modal(title: &'static str, on_close: EventHandler<()>, children: Element) -> Element {
-    crate::escape::use_escape(on_close);
-
-    rsx! {
-        div {
-            class: "backdrop",
-            div { class: "dialog", role: "dialog", aria_modal: "true", aria_label: title,
-                div { class: "dialog-header",
-                    h2 { "{title}" }
-                    button {
-                        class: "icon-button",
-                        aria_label: "Close",
-                        autofocus: true,
-                        onclick: move |_| on_close.call(()),
-                        Svg { icon: Icon::Close }
-                    }
-                }
-                {children}
-            }
-        }
-    }
-}
-
 /// the screen share settings, as the React client's screen share dialog asks before a
 /// desktop share: size, frame rate and bitrate
 #[component]
@@ -3084,122 +3079,12 @@ fn SharePicker(mut source: Signal<Option<String>>) -> Element {
     }
 }
 
-/// A choice of microphone or speakers, including any saved device that is unavailable.
-#[component]
-pub(crate) fn DevicePicker(
-    label: &'static str,
-    devices: Option<Vec<AudioDevice>>,
-    selected: Option<String>,
-    disabled: bool,
-    on_change: EventHandler<Option<String>>,
-) -> Element {
-    let loaded = devices.is_some();
-    let devices = devices.unwrap_or_default();
-    let current = selected.unwrap_or_default();
-    let mut choices = Vec::with_capacity(devices.len() + 2);
-    choices.push((String::new(), "System default".to_owned()));
-    if !current.is_empty() && !devices.iter().any(|device| device.id == current) {
-        let label = if loaded {
-            "Saved device (unavailable)"
-        } else {
-            "Saved device"
-        };
-        choices.push((current.clone(), label.to_owned()));
-    }
-    choices.extend(devices.into_iter().map(|device| (device.id, device.name)));
-
-    rsx! {
-        SettingPicker {
-            label,
-            choices,
-            current,
-            disabled,
-            on_change: move |id: String| on_change.call((!id.is_empty()).then_some(id)),
-        }
-    }
-}
-
-/// Blitz does not implement an HTML select. Use ordinary buttons on that renderer.
 #[component]
 fn CallTooltip(label: &'static str, children: Element) -> Element {
     rsx! {
         span { class: "call-tooltip",
             {children}
             span { class: "call-tooltip-label", aria_hidden: "true", "{label}" }
-        }
-    }
-}
-
-#[component]
-pub(crate) fn SettingPicker(
-    label: &'static str,
-    choices: Vec<(String, String)>,
-    current: String,
-    #[props(default)] disabled: bool,
-    on_change: EventHandler<String>,
-) -> Element {
-    #[cfg(all(
-        feature = "native",
-        not(feature = "desktop"),
-        not(target_arch = "wasm32")
-    ))]
-    {
-        let mut open = use_signal(|| false);
-        let selected = choices.iter().find(|(id, _)| id == &current);
-        let selected_name = selected.map_or("", |(_, name)| name.as_str());
-
-        rsx! {
-            div { class: "field", role: "group", aria_label: label,
-                span { "{label}" }
-                button {
-                    class: "setting-menu",
-                    r#type: "button",
-                    disabled,
-                    aria_expanded: open() && !disabled,
-                    onclick: move |_| {
-                        if !disabled {
-                            open.toggle();
-                        }
-                    },
-                    span { "{selected_name}" }
-                    Svg { icon: Icon::ChevronDown, size: 16 }
-                }
-                if open() && !disabled {
-                    div { class: "setting-options",
-                        for (id, name) in choices {
-                            button {
-                                key: "{id}",
-                                r#type: "button",
-                                aria_pressed: id == current,
-                                onclick: move |_| {
-                                    open.set(false);
-                                    on_change.call(id.clone());
-                                },
-                                "{name}"
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    #[cfg(not(all(
-        feature = "native",
-        not(feature = "desktop"),
-        not(target_arch = "wasm32")
-    )))]
-    rsx! {
-        label { class: "field",
-            "{label}"
-            select {
-                disabled,
-                value: "{current}",
-                onchange: move |event| on_change.call(event.value()),
-                for (id, name) in choices {
-                    option { key: "{id}", value: "{id}", selected: id == current, "{name}" }
-                }
-            }
         }
     }
 }

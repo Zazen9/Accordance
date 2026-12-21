@@ -23,6 +23,7 @@ pub struct Preferences {
     pub microphone_dynamics: voice_engine::MicrophoneDynamics,
     pub screen: ScreenShareSettings,
     pub stacked_shares: bool,
+    pub sidebar_width: Option<u32>,
     pub theme: Theme,
     pub chat_font: ChatFont,
     pub chat_text_size: ChatTextSize,
@@ -546,6 +547,7 @@ mod tests {
         let saved = Preferences {
             input_device: Some("USB Mic".into()),
             push_to_talk: crate::push_to_talk::Binding::F9,
+            sidebar_width: Some(280),
             chat_font: ChatFont::AtkinsonHyperlegibleNext,
             chat_text_size: ChatTextSize::Large,
             ..Preferences::default()
