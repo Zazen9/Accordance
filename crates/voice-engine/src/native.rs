@@ -114,7 +114,7 @@ impl Isolation {
 /// before handing the callback to WebRTC. `isolate` picks the noise cancellation
 /// engine and may change at any time: our voice isolation model, or RNNoise. RNNoise
 /// runs either way, since it tells the speech gate when someone is speaking.
-fn capture_processor(
+pub(crate) fn capture_processor(
     settings: crate::MicrophoneDynamics,
     speech_gate: bool,
     isolate: Arc<AtomicBool>,
@@ -593,6 +593,10 @@ pub struct Voice {
 }
 
 impl Voice {
+    pub fn microphone_muted(&self) -> bool {
+        !self.inner.send_track.enabled()
+    }
+
     /// joins `channel_id`, starts sending and starts receiving everyone already there
     pub async fn join(session: &Session, channel_id: i64, options: VoiceOptions) -> Result<Self> {
         let microphone = options.microphone;

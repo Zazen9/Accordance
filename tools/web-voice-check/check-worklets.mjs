@@ -153,3 +153,25 @@ context.sampleRate = 44100;
 const [, fallback] = await prepare({ sampleRate: 44100, audioWorklet }, 0, true, false, false, false, bytes);
 assert.equal(fallback, false);
 console.log('Microphone setup reports RNNoise readiness and the sample-rate fallback.');
+
+// The private comparison captures one bounded pair, even when a render
+// quantum does not divide the duration. Never monitor it on the speakers.
+for (const rate of [44100, 48000]) {
+  context.sampleRate = rate;
+  const blocks = Math.ceil(rate * 5 / input.length);
+  const preview = new Microphone({ processorOptions: { preview: true } });
+  preview.port.messages.length = 0;
+  input.fill(0.01);
+  for (let i = 0; i < blocks; i++) {
+    const running = preview.process([[input]], [[output]], { threshold: [0.5], denoise: [0] });
+    assert.equal(running, i < blocks - 1);
+    assert(output.every(sample => sample === 0));
+  }
+  assert.equal(preview.port.messages.length, 1);
+  const [raw, processed] = preview.port.messages[0];
+  assert.equal(raw.length, rate * 5);
+  assert.equal(processed.length, raw.length);
+  assert(raw.every(sample => sample === input[0]));
+  assert(processed.every(sample => sample === 0));
+}
+console.log('Private five-second microphone comparison passed.');

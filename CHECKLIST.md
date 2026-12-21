@@ -130,6 +130,14 @@ then Firefox. Repeat the smoke test on ARM64 when hardware is available.
 - [ ] Member card volume: in desktop and browser calls, check 0%, 100% and
   150%, mute and restore, separate settings for two members, and the saved
   value after rejoining.
+- [ ] On desktop and web, select a non-default microphone and speakers in
+  Settings → Audio. Compare raw and processed playback of the same five
+  seconds with the gate on and off. Repeat, discard during capture and
+  playback, then leave Audio. Verify the clip and test capture are gone.
+  Check permission denial and a disconnected device.
+- [ ] In a two-account call, verify the private mic test is blocked while
+  unmuted or sharing. Mute, record and play both versions. The second
+  account must hear neither. Unmute during playback and verify it stops.
 - [ ] In a desktop and web call, check that a clipped microphone input
   shows the warning in call controls and at the Settings audio meter,
   including with the compressor on. Lower input gain and confirm the

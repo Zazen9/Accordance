@@ -10,6 +10,11 @@ class AccordanceNoiseGate extends AudioWorkletProcessor {
 
     constructor({ processorOptions }) {
         super();
+        if (processorOptions?.preview) {
+            this.raw = new Float32Array(sampleRate * 5);
+            this.processed = new Float32Array(sampleRate * 5);
+            this.written = 0;
+        }
         this.clipPending = false;
         this.port.onmessage = () => { this.clipPending = false; };
         this.index = 0;
@@ -101,6 +106,19 @@ class AccordanceNoiseGate extends AudioWorkletProcessor {
             }
         }
 
+        // A preview never monitors the microphone or feeds a send track.
+        if (this.raw) {
+            for (let i = 0; i < input.length && this.written < this.raw.length; i++) {
+                this.raw[this.written] = input[i];
+                this.processed[this.written++] = output[i];
+            }
+            output.fill(0);
+            if (this.written === this.raw.length) {
+                this.port.postMessage([this.raw, this.processed],
+                    [this.raw.buffer, this.processed.buffer]);
+                return false;
+            }
+        }
         return true;
     }
 
@@ -143,7 +161,7 @@ export function supportsNoiseGate() {
 
 let compiledDenoiser;
 
-export async function prepareMicrophone(context, threshold, denoise, speechGate, compressor, expander, wasm) {
+export async function prepareMicrophone(context, threshold, denoise, speechGate, compressor, expander, wasm, preview = false) {
     let rnnoise;
     if (context.sampleRate === 48000) {
         compiledDenoiser ??= WebAssembly.compile(wasm).catch(() => undefined);
@@ -158,7 +176,7 @@ export async function prepareMicrophone(context, threshold, denoise, speechGate,
 
     const createGate = (module) => new AudioWorkletNode(context, "accordance-noise-gate", {
         parameterData: { threshold, denoise },
-        processorOptions: { rnnoise: module, speechGate, compressor, expander },
+        processorOptions: { rnnoise: module, speechGate, compressor, expander, preview },
         channelCount: 1,
         channelCountMode: "explicit",
         outputChannelCount: [1],
@@ -213,4 +231,74 @@ export function connectPlayback(context, source) {
     const destination = context.createMediaStreamDestination();
     source.connect(gain).connect(destination);
     return [destination.stream, gain];
+}
+
+export function closePreview(test) {
+    test.closed = true;
+    test.cancel?.();
+    test.source?.stop();
+    test.clips = null;
+    test.stream?.getTracks().forEach(track => track.stop());
+    test.context?.close().catch(() => {});
+}
+
+export async function recordPreview(test, device, threshold, denoise, speech, compressor, expander, wasm) {
+    const context = test.context = new AudioContext({ sampleRate: 48000 });
+    const resumed = context.resume();
+    try {
+        // Compile while the Rust slice is still valid.
+        const prepared = prepareMicrophone(context, threshold, denoise, speech, compressor, expander, wasm, true);
+        const [[gate, active]] = await Promise.all([prepared, resumed]);
+        if (test.closed || (!active && (denoise || speech))) throw Error("Processor unavailable");
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: {
+            deviceId: device ? { exact: device } : undefined,
+            echoCancellation: false, autoGainControl: false, noiseSuppression: false,
+        } });
+        if (test.closed) {
+            stream.getTracks().forEach(track => track.stop());
+            return;
+        }
+        test.stream = stream;
+        test.clips = await new Promise((resolve, reject) => {
+            const timer = setTimeout(reject, 8000);
+            test.cancel = () => { clearTimeout(timer); reject(); };
+            gate.port.onmessage = ({ data }) => {
+                if (Array.isArray(data)) {
+                    clearTimeout(timer);
+                    resolve(data);
+                }
+            };
+            context.createMediaStreamSource(stream).connect(gate).connect(context.destination);
+        });
+    } finally {
+        test.cancel?.();
+        test.cancel = null;
+        test.stream?.getTracks().forEach(track => track.stop());
+        test.stream = null;
+        if (!test.closed) await context.close();
+        test.context = null;
+    }
+}
+
+export async function playPreview(test, processed, device) {
+    const context = test.context = new AudioContext({ sampleRate: 48000 });
+    try {
+        await context.resume();
+        if (device) await context.setSinkId(device);
+        if (test.closed) return;
+        const clip = test.clips[Number(processed)];
+        const source = test.source = context.createBufferSource();
+        source.buffer = context.createBuffer(1, clip.length, 48000);
+        source.buffer.copyToChannel(clip, 0);
+        source.connect(context.destination);
+        await new Promise(resolve => {
+            test.cancel = resolve;
+            source.onended = resolve;
+            source.start();
+        });
+    } finally {
+        test.source = test.cancel = null;
+        if (!test.closed) await context.close();
+        test.context = null;
+    }
 }

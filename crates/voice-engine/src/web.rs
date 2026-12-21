@@ -462,6 +462,10 @@ pub struct Voice {
 }
 
 impl Voice {
+    pub fn microphone_muted(&self) -> bool {
+        !self.inner.capture.send_track.enabled()
+    }
+
     /// joins `channel_id`, starts sending and starts receiving everyone already there.
     ///
     /// Call it from a user gesture (a click), or the browser may keep audio suspended and
@@ -2266,4 +2270,64 @@ fn field_f64(object: &JsValue, key: &str) -> f64 {
         .ok()
         .and_then(|value| value.as_f64())
         .unwrap_or(0.0)
+}
+
+pub struct MicTest(JsValue);
+
+#[wasm_bindgen(module = "/src/noise_gate.js")]
+extern "C" {
+    #[wasm_bindgen(js_name = recordPreview, catch)]
+    async fn record_preview(
+        test: &JsValue,
+        device: Option<String>,
+        threshold: f32,
+        denoise: bool,
+        speech: bool,
+        compressor: bool,
+        expander: bool,
+        wasm: &[u8],
+    ) -> std::result::Result<(), JsValue>;
+    #[wasm_bindgen(js_name = playPreview, catch)]
+    async fn play_preview(
+        test: &JsValue,
+        processed: bool,
+        device: Option<String>,
+    ) -> std::result::Result<(), JsValue>;
+    #[wasm_bindgen(js_name = closePreview)]
+    fn close_preview(test: &JsValue);
+}
+
+impl Drop for MicTest {
+    fn drop(&mut self) {
+        close_preview(&self.0);
+    }
+}
+
+impl MicTest {
+    pub async fn record(
+        device: Option<String>,
+        settings: MicrophoneSettings,
+        dynamics: crate::MicrophoneDynamics,
+    ) -> Option<Self> {
+        let test = Self(js_sys::Object::new().into());
+        record_preview(
+            &test.0,
+            device,
+            settings.level_gate_power(),
+            settings.voice_isolation,
+            settings.speech_gate,
+            dynamics.compressor,
+            dynamics.expander,
+            include_bytes!(concat!(
+                env!("OUT_DIR"),
+                "/wasm32-unknown-unknown/release/rnnoise_worklet.wasm"
+            )),
+        )
+        .await
+        .ok()?;
+        Some(test)
+    }
+    pub async fn play(&self, processed: bool, device: Option<String>) -> bool {
+        play_preview(&self.0, processed, device).await.is_ok()
+    }
 }

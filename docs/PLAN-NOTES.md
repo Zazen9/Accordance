@@ -1582,3 +1582,27 @@ separate folder; the crate here is now the one to change.
   The local Run key without Accordance passed. Mocked `GetValueNames()`
   results rejected both Accordance and accordance and accepted Other.
   A missing key still raised an error. The GitHub installer run remains open.
+
+### Private microphone comparison (2026-12-21)
+
+- Threats include sending the test to a call, acoustic pickup by a live
+  mic, shared system audio and retaining samples after leaving Settings.
+  The test owns its devices and in-memory clips. It has no call sender,
+  storage or upload path. The UI removes it while unmuted in a call,
+  sharing or transitioning. Closing the component cancels its task.
+  Automatic gain and echo cancellation are outside the comparison.
+- On Linux ARM64, both `cargo check --locked -p app --no-default-features --features native`
+  and `cargo check --locked -p app --target wasm32-unknown-unknown --no-default-features --features web`
+  passed. `cargo test --locked -p voice-engine --lib` passed all 13 tests.
+- `node tools/web-voice-check/check-worklets.mjs <generated rnnoise_worklet.wasm>`
+  passed, including five-second bounds and silent monitoring at 44.1 and
+  48 kHz. `node /tmp/mic-browser.mjs <generated rnnoise_worklet.wasm>`
+  passed with headless Chrome, synthetic microphone, muted output and
+  autoplay enabled. The initial unattended run timed out without autoplay.
+- `XDG_RUNTIME_DIR=$(mktemp -d) dbus-run-session -- bash /tmp/probe.sh`
+  ran a temporary Rust probe against named virtual PipeWire input/output.
+  Capture timed out with the factory alone. Keeping an unnegotiated local
+  connection alive initialized the audio transport and both playbacks
+  completed. This probe preceded the non-48 kHz interpolation change.
+  Physical devices, interactive UI, repeated live calls, remote silence
+  and packaged Windows/macOS remain unchecked.

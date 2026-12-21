@@ -41,7 +41,8 @@ class ProcessedAudioTransport final : public webrtc::AudioTransport {
       std::atomic<bool>& microphone_clipped,
       std::optional<rust::Box<PlayoutProcessor>> processor = std::nullopt)
       : microphone_clipped_(microphone_clipped),
-        processor_(std::move(processor)) {}
+        processor_(std::move(processor)),
+        capture_(processor_ && (*processor_)->is_capture()) {}
 
   void SetTarget(webrtc::AudioTransport* target) {
     target_.store(target, std::memory_order_release);
@@ -56,7 +57,7 @@ class ProcessedAudioTransport final : public webrtc::AudioTransport {
       new_level = level;
       return -1;
     }
-    ObserveMicrophone(data, frames, bytes, channels);
+    ObserveMicrophone(data, frames, bytes, channels, rate);
     return target->RecordedDataIsAvailable(data, frames, bytes, channels, rate,
                                            delay, drift, level, key, new_level);
   }
@@ -70,7 +71,7 @@ class ProcessedAudioTransport final : public webrtc::AudioTransport {
       new_level = level;
       return -1;
     }
-    ObserveMicrophone(data, frames, bytes, channels);
+    ObserveMicrophone(data, frames, bytes, channels, rate);
     return target->RecordedDataIsAvailable(data, frames, bytes, channels, rate,
                                            delay, drift, level, key, new_level,
                                            timestamp);
@@ -107,7 +108,17 @@ class ProcessedAudioTransport final : public webrtc::AudioTransport {
 
  private:
   void ObserveMicrophone(const void* data, size_t frames, size_t bytes,
-                         size_t channels) {
+                         size_t channels, uint32_t rate) {
+    // A private test factory has no senders. Only this direction may
+    // access its Rust callback, even if the ADM starts both directions.
+    if (capture_ && data && rate && frames && frames <= 8192 &&
+        channels && channels <= 2 &&
+        (bytes == sizeof(int16_t) || bytes == sizeof(int16_t) * channels) &&
+        !processing_.test_and_set(std::memory_order_acquire)) {
+      (*processor_)->capture(rate, channels, rust::Slice<const int16_t>(
+          static_cast<const int16_t*>(data), frames * channels));
+      processing_.clear(std::memory_order_release);
+    }
     // Observe the platform PCM before WebRTC processes it. Keep one flag
     // until the UI takes it, without copying audio or blocking capture.
     if (!data || !frames || frames > 8192 || !channels || channels > 2 ||
@@ -125,7 +136,7 @@ class ProcessedAudioTransport final : public webrtc::AudioTransport {
   }
 
   void Process(void* data, size_t frames, size_t channels, uint32_t rate) {
-    if (processor_ && data && frames && frames <= 8192 && rate &&
+    if (!capture_ && processor_ && data && frames && frames <= 8192 && rate &&
         !processing_.test_and_set(std::memory_order_acquire)) {
       (*processor_)->process(
           rate, channels,
@@ -138,6 +149,7 @@ class ProcessedAudioTransport final : public webrtc::AudioTransport {
   std::atomic_flag processing_ = ATOMIC_FLAG_INIT;
   std::atomic<bool>& microphone_clipped_;
   std::optional<rust::Box<PlayoutProcessor>> processor_;
+  const bool capture_;
 };
 
 bool AdmProxy::set_playout_processor(rust::Box<PlayoutProcessor> processor) {

@@ -248,6 +248,16 @@ impl PeerConnectionFactory {
         self.sys_handle.audio_device().recording_device_guid(index)
     }
 
+    pub fn set_capture_observer(
+        &self,
+        callback: impl FnMut(u32, usize, &[i16]) + Send + 'static,
+    ) -> bool {
+        use webrtc_sys::audio_device_controller::PlayoutProcessor;
+        self.sys_handle
+            .audio_device()
+            .set_playout_processor(Box::new(PlayoutProcessor::for_capture(callback)))
+    }
+
     pub fn set_playout_processor(
         &self,
         callback: impl FnMut(u32, usize, &mut [i16]) + Send + 'static,

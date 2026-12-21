@@ -508,3 +508,10 @@ mod tests {
         assert!(!Error::WebRtc("NotFoundError: Requested device not found".into()).is_transient());
     }
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+mod mic_test;
+#[cfg(not(target_arch = "wasm32"))]
+pub use mic_test::MicTest;
+#[cfg(target_arch = "wasm32")]
+pub use web::MicTest;

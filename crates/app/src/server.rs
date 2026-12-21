@@ -1812,6 +1812,7 @@ pub fn ServerView(
                             page,
                             voice,
                             mic_clipping: mic_clipping() && !mic_muted,
+                            test_blocked: busy() || sharing() || share_busy() || (voice.read().is_some() && !mic_muted),
                             devices,
                             on_page: move |page| view.set(View::Settings(page)),
                             branding: branding.read().clone(),

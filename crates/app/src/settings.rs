@@ -134,6 +134,7 @@ pub fn SettingsView(
     page: SettingsPage,
     voice: Signal<Option<Rc<voice_engine::Voice>>>,
     mic_clipping: bool,
+    test_blocked: bool,
     /// the microphones and speakers, as the voice controls list them
     devices: Resource<voice_engine::Result<voice_engine::AudioDevices>>,
     on_page: EventHandler<SettingsPage>,
@@ -220,7 +221,7 @@ pub fn SettingsView(
                         ProfilePage { connection: connection.clone(), members, on_edit_profile }
                     },
                     SettingsPage::Appearance => rsx! { crate::appearance::AppearancePage {} },
-                    SettingsPage::Audio => rsx! { AudioPage { voice, devices, mic_clipping } },
+                    SettingsPage::Audio => rsx! { AudioPage { voice, devices, mic_clipping, test_blocked } },
                     SettingsPage::Notifications => rsx! { NotificationsPage {} },
                     SettingsPage::About => rsx! { AboutPage { connection: connection.clone(), in_call: voice.read().is_some() } },
                     SettingsPage::Overview => rsx! {
@@ -529,6 +530,7 @@ fn UpdateSettings(in_call: bool) -> Element {
 fn AudioPage(
     voice: Signal<Option<Rc<voice_engine::Voice>>>,
     mic_clipping: bool,
+    test_blocked: bool,
     devices: Resource<voice_engine::Result<voice_engine::AudioDevices>>,
 ) -> Element {
     let mut preferences = use_context::<Signal<crate::prefs::Preferences>>();
@@ -585,6 +587,14 @@ fn AudioPage(
                 }
                 div { class: "card-body settings-actions",
                     button { class: "quiet", onclick: move |_| devices.restart(), "Refresh devices" }
+                }
+            }
+            div { class: "settings-card",
+                h3 { class: "card-title", "Private microphone test" }
+                if test_blocked || voice.read().as_ref().is_some_and(|v| !v.microphone_muted()) {
+                    p { class: "secondary card-body", "Mute your call microphone and stop sharing before testing." }
+                } else {
+                    MicPreview {}
                 }
             }
             div { class: "settings-card switch-list",
@@ -4212,5 +4222,85 @@ mod tests {
         assert!(valid_code("friends-2026"));
         assert!(!valid_code("abc"));
         assert!(!valid_code("has space"));
+    }
+}
+
+#[component]
+fn MicPreview() -> Element {
+    let preferences = use_context::<Signal<crate::prefs::Preferences>>();
+    let mut clip = use_signal(|| None::<voice_engine::MicTest>);
+    let mut task = use_signal(|| None::<dioxus::core::Task>);
+    let mut status = use_signal(|| "");
+    let busy = task.read().is_some();
+    let ready = clip.read().is_some();
+    let mut play = move |processed: bool| {
+        if task.peek().is_some() {
+            return;
+        }
+        let Some(recording) = clip.write().take() else {
+            return;
+        };
+        let output = preferences.peek().output_device.clone();
+        status.set(if processed {
+            "Playing processed audio…"
+        } else {
+            "Playing raw audio…"
+        });
+        task.set(Some(spawn(async move {
+            let ok = recording.play(processed, output).await;
+            clip.set(Some(recording));
+            status.set(if ok {
+                ""
+            } else {
+                "Couldn’t play the clip. Check your speaker selection."
+            });
+            task.set(None);
+        })));
+    };
+    rsx! {
+        p { class: "secondary card-body",
+            "Record five seconds locally. Compare the original with noise cancellation, gates and dynamics as set when you recorded. Echo cancellation and automatic gain are excluded."
+        }
+        div { class: "card-body settings-actions",
+            button { class: "quiet", disabled: busy,
+                onclick: move |_| {
+                    if task.peek().is_some() { return; }
+                    let prefs = preferences.peek();
+                    let input = prefs.input_device.clone();
+                    let settings = prefs.microphone;
+                    let dynamics = prefs.microphone_dynamics;
+                    clip.set(None);
+                    status.set("Recording… Speak for five seconds.");
+                    task.set(Some(spawn(async move {
+                        let result = voice_engine::MicTest::record(input, settings, dynamics).await;
+                        status.set(if result.is_some() {
+                            "Ready. Closing Audio deletes the clip."
+                        } else {
+                            "Couldn’t record. Check microphone access, selected input and audio processing support."
+                        });
+                        clip.set(result);
+                        task.set(None);
+                    })));
+                },
+                if ready { "Record again" } else { "Record 5 seconds" }
+            }
+            if ready {
+                button { class: "quiet", onclick: move |_| play(false), "Play raw" }
+                button { class: "quiet", onclick: move |_| play(true), "Play processed" }
+            }
+            if busy || ready {
+                button { class: "quiet", onclick: move |_| {
+                    let active = task.write().take();
+                    if let Some(active) = active {
+                        active.cancel();
+                    }
+                    clip.set(None);
+                    status.set("");
+                }, "Discard" }
+            }
+        }
+        if !status().is_empty() {
+            p { class: "secondary card-body", role: "status", "{status}" }
+        }
     }
 }

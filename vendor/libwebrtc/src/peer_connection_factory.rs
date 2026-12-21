@@ -101,6 +101,15 @@ impl PeerConnectionFactory {
         }
     }
 
+    /// Observe device PCM before WebRTC processing on a private capture factory.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn set_capture_observer(
+        &self,
+        callback: impl FnMut(u32, usize, &[i16]) + Send + 'static,
+    ) -> bool {
+        self.handle.set_capture_observer(callback)
+    }
+
     /// Install a callback on native speaker output before opening the audio device.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn set_playout_processor(
