@@ -94,14 +94,13 @@ impl LocalTime {
         Self::from_millis(crate::now_millis())
     }
 
+    pub fn clock(self) -> String {
+        format!("{:02}:{:02}", self.hour, self.minute)
+    }
+
     /// "Today at 10:24"
     pub fn label(self, today: Day) -> String {
-        format!(
-            "{} at {:02}:{:02}",
-            self.day.label(today),
-            self.hour,
-            self.minute
-        )
+        format!("{} at {}", self.day.label(today), self.clock())
     }
 }
 
@@ -139,6 +138,7 @@ mod tests {
             hour: 9,
             minute: 5,
         };
+        assert_eq!(time.clock(), "09:05");
         assert_eq!(time.label(day(2026, 12, 2)), "Today at 09:05");
     }
 }

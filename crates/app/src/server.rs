@@ -1950,12 +1950,10 @@ pub fn ServerView(
                     },
                     View::Text(channel_id) => rsx! {
                         div { key: "{channel_id}", class: "pane",
-                            header { class: "toolbar",
-                                sidebars::Toggle { side: Side::Channels }
-                                Svg { icon: Icon::Hash, size: 22 }
-                                h1 { "{channel_name(channel_id)}" }
-                                MuteChat { scope: notification_scope.clone(), conversation: Conversation::Channel(channel_id) }
-                                sidebars::Toggle { side: Side::Members }
+                            ChatHeader {
+                                name: channel_name(channel_id),
+                                scope: notification_scope.clone(),
+                                conversation: Conversation::Channel(channel_id),
                             }
                             crate::chat::Chat {
                                 connection: connection.clone(),
@@ -1968,11 +1966,10 @@ pub fn ServerView(
                     },
                     View::DirectMessage(channel_id, user_id) => rsx! {
                         div { key: "dm-{channel_id}", class: "pane",
-                            header { class: "toolbar",
-                                sidebars::Toggle { side: Side::Channels }
-                                h1 { {member_name(user_id)} }
-                                MuteChat { scope: notification_scope.clone(), conversation: Conversation::DirectMessage(user_id) }
-                                sidebars::Toggle { side: Side::Members }
+                            ChatHeader {
+                                name: member_name(user_id),
+                                scope: notification_scope.clone(),
+                                conversation: Conversation::DirectMessage(user_id),
                             }
                             crate::chat::Chat {
                                 connection: connection.clone(),
@@ -2555,6 +2552,23 @@ fn Soundboard(connection: Connection, on_close: EventHandler<()>) -> Element {
             if let Some(error) = error() {
                 p { role: "alert", class: "secondary", "{error}" }
             }
+        }
+    }
+}
+
+#[component]
+fn ChatHeader(name: String, scope: String, conversation: Conversation) -> Element {
+    let icon = match conversation {
+        Conversation::Channel(_) => Icon::Hash,
+        Conversation::DirectMessage(_) => Icon::Chat,
+    };
+    rsx! {
+        header { class: "toolbar chat-header",
+            sidebars::Toggle { side: Side::Channels }
+            Svg { icon, size: 22 }
+            h1 { title: "{name}", "{name}" }
+            MuteChat { scope, conversation }
+            sidebars::Toggle { side: Side::Members }
         }
     }
 }

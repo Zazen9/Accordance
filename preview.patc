@@ -1,0 +1,762 @@
+diff --git a/.codeup/docs/architectural-decisions.md b/.codeup/docs/architectural-decisions.md
+new file mode 100644
+index 0000000..788aaf0
+--- /dev/null
++++ b/.codeup/docs/architectural-decisions.md
+@@ -0,0 +1,29 @@
++# Architecture decision records
++
++Write a short architecture decision record (ADR) when a choice affects multiple features, changes a shared contract, introduces a significant operational cost or will be expensive to reverse. Keep routine implementation choices in the change review.
++
++Store records alongside project documentation, for example in `docs/decisions/0001-search-storage.md`. Keep project records outside Codeup's managed directory. Review the decision with affected maintainers and link the implementation and tests.
++
++## Copyable template
++
++```markdown
++# 0001 — Short decision title
++
++- Status — Proposed, accepted or superseded
++- Date and owner — YYYY-MM-DD, responsible team
++- Context — What problem, evidence and constraints prompted this choice?
++- Options — What are the simplest viable alternatives and their costs?
++- Decision — What will we do and why?
++- Consequences — Who is affected? What becomes simpler or harder?
++- Verification — Which tests and operating signals will demonstrate success?
++- Recovery — How can we reverse the change or migrate safely?
++- Revisit when — What new evidence would change the decision?
++```
++
++## Example decision
++
++**Use the existing notes store for search.** The current collection fits the application's response-time budget in representative tests. A separate index would introduce lag and require a rebuild path. The trade-off is that search shares resources with saves.
++
++Measure search and save latency under concurrent use. Test exports and access revocation after a search. Revisit if search repeatedly misses its agreed target or interferes with saves. Until then, keep the search implementation behind a small query interface so it can be replaced independently.
++
++When the choice changes, write a new record, mark the old one superseded and link both. Preserve the context that made the earlier decision reasonable.
+diff --git a/.codeup/docs/architecture.md b/.codeup/docs/architecture.md
+new file mode 100644
+index 0000000..afb299e
+--- /dev/null
++++ b/.codeup/docs/architecture.md
+@@ -0,0 +1,25 @@
++# Architecture
++
++Design around the changes users are likely to request and the failures they can tolerate. Start by naming one operation, its owner and what must stay true when it succeeds or fails.
++
++## Four priorities
++
++| Priority | Principle | Review question |
++| --- | --- | --- |
++| Change isolation | Changes should have predictable, limited impact. | Which callers, stored records and workflows might observe this change? |
++| Simplicity | Use the smallest appropriate architectural solution. | What requirement would fail if we removed this layer, service or queue? |
++| Maintainability | Code should remain understandable as the project grows. | Can a new contributor find the rule, its owner and a test that explains it? |
++| Resilience | Failures should be contained wherever practical. | If this dependency fails, which operations can still safely succeed? |
++
++## Apply the priorities
++
++Suppose a notes application needs full-text search. Saving notes already works. A search outage should leave saved notes intact and readable.
++
++1. **Define the boundary.** The notes module owns content, revisions and access rules. Search owns the derived index. A change to ranking should leave saving and export untouched.
++2. **Try the simplest design.** For a small collection, query the existing store. Introduce a separate index only if measurements or required search behavior justify maintaining a second representation.
++3. **Make the cost explicit.** A separate index can lag. Decide how to handle missing, deleted and newly private notes. Check access against current authoritative data before returning content or snippets.
++4. **Prove the behavior.** Test a save followed by an export during a search failure. If a separate index exists, test recovery and ensure that rebuilding it cannot restore access to deleted or restricted content.
++
++## Where to go next
++
++Use [modularity](modularity.md) and [dependencies](dependencies.md) to define boundaries. Use [maintainability](maintainability.md) to plan a change. Pair [resilience](resilience.md) with [observability](observability.md) to test failures and recognize recovery. Capture consequential trade-offs in an [architecture decision record](architectural-decisions.md).
+diff --git a/.codeup/docs/dependencies.md b/.codeup/docs/dependencies.md
+new file mode 100644
+index 0000000..701ef93
+--- /dev/null
++++ b/.codeup/docs/dependencies.md
+@@ -0,0 +1,18 @@
++# Dependency direction
++
++Make it possible to test a business rule without starting a user interface, database or network client.
++
++## Review the direction of each dependency
++
++- Let the feature define the operation it needs. Pass in a value, function or small interface. The application entry point selects concrete implementations.
++- Keep infrastructure details at the edges. Translate external records and failures into application types there. Avoid exposing a vendor's response object through multiple features.
++- If A imports B and B imports A, identify the decision they share. Move coordination to the caller, pass the required data directly or extract a cohesive shared rule. Merge the modules if they have a single responsibility.
++- Keep shared packages small. A change requested by one feature should not silently change defaults for unrelated consumers.
++
++For example, a search operation can accept a function that checks whether a note is currently readable. The application connects it to the notes module. Ranking can then be tested with a fixed set of allowed identifiers, and an integration test can verify that the real policy denies a revoked note.
++
++## Before adding an external dependency
++
++Name the capability, consider the standard library and inspect maintenance, transitive dependencies, licenses, installation hooks and permissions. Identify how the project could replace or remove it. Review dependency and lockfile changes together.
++
++Use a build or import check for boundaries the language cannot express. Test the affected component independently and with its real consumers. Include a dependency failure case when the new code performs I/O.
+diff --git a/.codeup/docs/design.md b/.codeup/docs/design.md
+new file mode 100644
+index 0000000..73b03a0
+--- /dev/null
++++ b/.codeup/docs/design.md
+@@ -0,0 +1,74 @@
++# Module design and regression testing
++
++## Choose boundaries by ownership
++
++Start with a module for each cohesive responsibility. Keep the rules, types and tests that change together close to one another. Introduce a separate crate when you need an enforceable dependency boundary, independent reuse or a distinct build configuration.
++
++- Give each mutable resource one owner. Expose operations that preserve its invariants. Keep fields private when writing them directly could bypass validation.
++- Keep items private by default. Widen visibility only as far as callers need, using `pub(super)` or `pub(crate)` for internal APIs.
++- Keep business rules independent of Linux paths, environment variables, clocks and network clients. Pass values into the rules. Use a small trait when a caller needs interchangeable implementations.
++- Let the application entry point connect features and I/O. If two features need each other's internals, move coordination to their caller or extract the specific rule they share.
++- For concurrent updates, define which changes must happen together. Keep critical sections short, document lock ordering and avoid holding locks across callbacks, blocking I/O or `.await`. Define how cancellation affects partially completed work.
++
++## Review the contract before changing shared code
++
++1. List consumers, including other crates, CLI scripts and readers of saved data. For each distinct contract, identify what should change, what must remain stable and which test proves it.
++2. Keep feature-specific policy in its owner. If consumers need different behavior, prefer an explicit option or a new operation that preserves existing defaults. Enforce authorization on every access path, including the old one.
++3. Document inputs, output guarantees, errors, possible panics and side effects. Use descriptive types and exhaustive matches for internal states. Return `Result` for recoverable failures and preserve the cause for diagnostics. Avoid `unwrap` on fallible inputs. Use `expect` only for proven invariants and explain why they hold.
++4. For published crates, check Cargo's SemVer rules and compile a representative downstream caller. Adding a variant to an exhaustive public enum can break callers. Consider `#[non_exhaustive]` when first publishing an extensible enum. Adding that attribute later can itself break callers.
++5. For incompatible formats or interfaces, document the migration order, how to detect failure and how to recover. Test old data with the new reader and, when rollback requires it, new data with the old reader.
++
++## Example change
++
++Suppose search and a CSV exporter both read saved records. Search should now hide archived records. Existing exports must still include them.
++
++Keep the filter in search. Changing the shared reader to silently drop archived records would change both features. If filtering must happen in storage, expose an explicit query option and keep the existing reader's behavior stable.
++
++Use a fixed fixture from the previous release with active record A and archived record B. Both records are authorized for this user.
++
++| Check | Expected result | What it protects |
++| --- | --- | --- |
++| Search unit test | Only A appears | New rule |
++| Export through the public API | CSV contains A and B with the existing headers | Existing export behavior |
++| Load the fixture, search, then export from the same instance | Search returns A and export still contains both records | File compatibility and accidental mutation |
++| Repeat with access to active record A revoked | Search is empty and export contains only B | Authorization across both paths |
++
++The third test catches a bug that isolated tests can miss if each starts with fresh state. Keep the old file as a fixture. Regenerating it with the current writer could hide a format regression.
++
++## Choose the smallest test that observes the risk
++
++- Put unit tests beside private rules in a `#[cfg(test)]` module. Cover boundary values and errors.
++- Use `tests/` for public library behavior. For a CLI, run the binary and assert exit status, stdout, stderr and relevant file changes.
++- For Linux I/O, use a private temporary directory per test and run as an unprivileged user. Inject failures before and after [file replacement](security.md#files-and-state) and check the state promised at each step.
++- Avoid test ordering, fixed ports, process-wide environment changes and timing sleeps. Use child-specific environments, OS-assigned ports and explicit synchronization with bounded waits.
++
++## Cargo feature checks
++
++Use modules for product behavior and Cargo features for optional compile-time capabilities. Cargo can combine dependency features across consumers. Keep flags additive and use runtime configuration for choices that must exclude one another.
++
++**Build each shipping package separately with its release flags.** Tests and Clippy with `--all-targets` can activate extra features through development dependencies. A workspace build can also hide missing features through another member. Run a normal build without test targets to catch these mistakes.
++
++For example, assume `records` has no default features, supports independent `search` and `csv` flags and has a committed lockfile. Run this shell script alongside the [default checks](../../AGENTS.md#before-merging). Adapt the package, flags and target to match the project.
++
++```sh
++set -eu
++check_records() {
++    cargo build --locked -p records --release "$@"
++    cargo clippy --locked -p records --all-targets "$@" -- -D warnings
++    cargo test --locked -p records "$@"
++}
++
++check_records --no-default-features
++check_records --no-default-features --features search
++check_records --no-default-features --features csv
++check_records --no-default-features --features search,csv
++```
++
++Document the supported combinations in CI. Cover the defaults, the smallest supported build, changed flags in isolation where supported, interacting flags together and the exact release configurations. Use `--all-features` only when that combination is supported. Inspect unexpected activation with `cargo tree -e features` using the same package and flags.
++
++For release-sensitive behavior, also run `cargo test --release` with the relevant package and flags. Smoke-test the built executable when packaging or runtime configuration matters. If the project promises a minimum Rust version, declare `rust-version` in Cargo.toml and build with that toolchain in CI.
++
++## References
++
++- [Rust visibility](https://doc.rust-lang.org/reference/visibility-and-privacy.html), [API documentation](https://rust-lang.github.io/api-guidelines/documentation.html) and [test organization](https://doc.rust-lang.org/book/ch11-03-test-organization.html)
++- Cargo's [SemVer rules](https://doc.rust-lang.org/cargo/reference/semver.html), [feature unification](https://doc.rust-lang.org/cargo/reference/features.html#feature-unification), [dependency resolver](https://doc.rust-lang.org/cargo/reference/resolver.html) and [Rust version support](https://doc.rust-lang.org/cargo/reference/rust-version.html)
+diff --git a/.codeup/docs/linting.md b/.codeup/docs/linting.md
+new file mode 100644
+index 0000000..4253dbf
+--- /dev/null
++++ b/.codeup/docs/linting.md
+@@ -0,0 +1,70 @@
++# Rust linting policy
++
++Treat warnings from `cargo clippy` as errors in CI. Clippy's default checks cover many correctness, style, performance and complexity issues. The rules below also catch mistakes such as discarding a file error, silently narrowing a length or leaving a `todo!()` in an optional feature.
++
++## Enable the rules
++
++Merge these tables into the workspace root Cargo.toml. For a standalone package outside a workspace, change each `[workspace.lints.*]` header to `[lints.*]` and skip the inheritance step.
++
++```toml
++[workspace.lints.rust]
++unsafe_code = "deny"
++unsafe_op_in_unsafe_fn = "deny"
++unused_must_use = "deny"
++unreachable_pub = "warn"
++
++[workspace.lints.clippy]
++# Errors and unfinished work
++unwrap_used = "deny"
++let_underscore_must_use = "deny"
++unused_result_ok = "deny"
++dbg_macro = "deny"
++todo = "deny"
++unimplemented = "deny"
++
++# Safety and concurrency
++undocumented_unsafe_blocks = "deny"
++missing_safety_doc = "deny"
++await_holding_lock = "deny"
++cast_possible_truncation = "warn"
++cast_possible_wrap = "warn"
++cast_sign_loss = "warn"
++
++# Public contracts and review
++missing_errors_doc = "warn"
++missing_panics_doc = "warn"
++allow_attributes_without_reason = "deny"
++ignore_without_reason = "deny"
++
++[workspace.lints.rustdoc]
++broken_intra_doc_links = "deny"
++```
++
++**Every workspace package must opt in.** Add this to each member's Cargo.toml, including the root if it also defines a package. Check inheritance when adding a member. Cargo can lint a package with defaults even when the workspace policy is missing from that package.
++
++```toml
++[lints]
++workspace = true
++```
++
++## Verify enforcement
++
++Run the [pre-merge commands](../../AGENTS.md#before-merging). Clippy's `-D warnings` promotes enabled warnings to errors, including the `warn` rules above. The separate `cargo doc` step runs rustdoc's link checks. Repeat Clippy for [supported feature combinations](design.md#cargo-feature-checks) since disabled code escapes inspection.
++
++To check a new package, temporarily add this function to its crate root and run Clippy for the package. Expect a failure naming `clippy::unwrap_used`. Remove the function and rerun. If the probe passes, check inheritance, lint overrides and which targets Cargo selected.
++
++```rust
++pub fn lint_probe(input: Option<u8>) -> u8 {
++    input.unwrap()
++}
++```
++
++## Fixes and exceptions
++
++- Propagate errors with `?` or handle them explicitly. For a proven invariant, use `expect` with a message explaining why failure is impossible. In tests, use assertions or return a `Result` when setup can fail.
++- Prefer checked conversions such as `u8::try_from(value)`. Restrict visibility to actual callers. Document errors and possible panics on public APIs.
++- Follow the [unsafe Rust rules](security.md#unsafe-rust). Use `#![forbid(unsafe_code)]` in safe crates. In a crate that needs unsafe code, confine any exception to the smallest reviewed boundary and keep the safety documentation checks enabled.
++- Prefer `#[expect(specific_lint, reason = "...")]` for a justified exception. A stale expectation warns when the lint stops firing. If an expectation cannot work across configurations, use a narrowly scoped `#[allow(..., reason = "...")]`. Never suppress all warnings or a whole lint group to pass CI.
++- Review new diagnostics when upgrading the pinned toolchain. Select individual stricter lints based on the problems they catch. Enabling the entire `clippy::restriction` group introduces conflicting rules.
++
++See [Cargo workspace lint inheritance](https://doc.rust-lang.org/cargo/reference/workspaces.html#the-lints-table), [Clippy lint groups](https://doc.rust-lang.org/stable/clippy/lints.html), [Clippy in CI](https://doc.rust-lang.org/stable/clippy/continuous_integration/index.html), [rustdoc lints](https://doc.rust-lang.org/rustdoc/lints.html) and [Rust lint attributes](https://doc.rust-lang.org/reference/attributes/diagnostics.html).
+diff --git a/.codeup/docs/maintainability.md b/.codeup/docs/maintainability.md
+new file mode 100644
+index 0000000..fb2d848
+--- /dev/null
++++ b/.codeup/docs/maintainability.md
+@@ -0,0 +1,17 @@
++# Maintainability
++
++Make the next change easy to locate, explain and verify. Prefer domain names that distinguish a saved note, an index entry and a search result. Each has different guarantees.
++
++## Change existing behavior safely
++
++1. Find the public entry point and trace its callers, data formats and side effects. Capture current behavior with a test before refactoring.
++2. Separate mechanical moves from behavior changes. Keep each step buildable and reviewable.
++3. Centralize a rule when its consumers must evolve together. Keep similar-looking code separate when its policies differ, such as search visibility and export selection.
++4. Introduce an abstraction when it hides a real decision, protects an invariant or provides a useful test boundary. Remove pass-through layers that only rename their inputs.
++5. Document non-obvious constraints where they matter. Include units, ordering, compatibility, error handling and the reason for any unusual workaround.
++
++## Review the result
++
++Ask another contributor to find where a rule lives and which test would fail if it changed. If the answer requires following a long chain of wrappers, simplify that path. Treat frequent edits across unrelated features as a prompt to revisit [module ownership](modularity.md).
++
++For a migration, identify who still uses the old path, how to reverse the change and when obsolete code can be removed. Record long-lived trade-offs in an [architecture decision record](architectural-decisions.md).
+diff --git a/.codeup/docs/modularity.md b/.codeup/docs/modularity.md
+new file mode 100644
+index 0000000..ace0f46
+--- /dev/null
++++ b/.codeup/docs/modularity.md
+@@ -0,0 +1,18 @@
++# Modularity
++
++A useful module hides a decision that could change independently. Its callers should know what operation they can request, what it guarantees and how it can fail.
++
++## Choose a boundary
++
++- Group rules, state and tests that change for the same reason. Assign one owner to each mutable resource. Other modules request changes through that owner's operations.
++- Keep internal types, storage layouts and helper functions private. Expose only the values and errors that consumers need.
++- Split when callers need unrelated capabilities, a change repeatedly disturbs independent behavior, or separate permissions or failure handling are necessary.
++- Merge when two modules always change together and callers must understand both implementations to perform one operation. Use file length as a prompt to inspect responsibilities. Base the split on what changes together.
++
++## Check isolation
++
++For a proposed ranking change, list the search entry points and consumers. If a CSV exporter imports the ranking algorithm just to enumerate notes, give it a stable way to request authorized records. Preserve any promised export order.
++
++Test search with a known result order, then export from the same session. Check that ranking leaves the exported rows and order unchanged. If a test must inspect private index structures to establish this, move the assertion to the consumer's public output.
++
++Use language visibility, package boundaries or import rules to make prohibited dependencies difficult to introduce. Review the [dependency direction](dependencies.md) whenever an internal helper becomes public.
+diff --git a/.codeup/docs/observability.md b/.codeup/docs/observability.md
+new file mode 100644
+index 0000000..c11cc9c
+--- /dev/null
++++ b/.codeup/docs/observability.md
+@@ -0,0 +1,18 @@
++# Observability
++
++Start with a question an operator or developer needs to answer. Collect the smallest set of signals that can distinguish likely causes and guide a response.
++
++| Question | Useful signal | Follow-up |
++| --- | --- | --- |
++| Are saves succeeding? | Counts by outcome and a distribution of save durations | Separate storage errors from slow responses. |
++| Why is a saved note missing from search? | Age of the oldest pending index update, pending count and last successful update | Check whether indexing has stopped or fallen behind. |
++| Has recovery finished? | Backlog trend and a known test record visible at its latest revision | Confirm new work is processing and old work has drained. |
++
++## Instrument boundaries
++
++- For a small local tool, start with clear errors, meaningful exit status and optional diagnostics. Add metrics or tracing when a concrete operational question needs them.
++- At important boundaries record the operation, outcome, duration with units and a stable error category. Correlate related work with an opaque operation identifier when needed.
++- Use bounded categories as metric labels. Keep request identifiers out of labels. Exclude credentials, note text, raw queries and sensitive payloads from telemetry.
++- Alert on sustained user impact or a threatened service objective. Name the owner and first diagnostic step. Verify that a resolved incident clears the alert.
++
++Test an injected failure and its recovery. Check that the signals distinguish an empty search result from an unavailable index, contain no sensitive content and remain useful if a telemetry destination is down.
+diff --git a/.codeup/docs/resilience.md b/.codeup/docs/resilience.md
+new file mode 100644
+index 0000000..6eb6bd0
+--- /dev/null
++++ b/.codeup/docs/resilience.md
+@@ -0,0 +1,19 @@
++# Resilience
++
++For each operation, define what must succeed together, when the caller can rely on the result and which optional work may finish later. Choose safe behavior for failure before adding retries.
++
++| Failure | Expected behavior | Test |
++| --- | --- | --- |
++| Saving a note fails before commit | Report failure and retain the last committed revision. | Inject a write error and reopen the note. |
++| Save commits but the response is lost | Reconcile the outcome before retrying a write. | Repeat the same logical request and verify one committed change. |
++| Search indexing stops | Keep saved notes available. Surface stale or unavailable search and provide a recovery path. | Stop indexing, save and export a note, then rebuild and verify convergence. |
++| Authorization is unavailable | Deny access to protected results, including cached snippets. | Revoke access while the index is stale and verify no content escapes. |
++
++## Bound the impact
++
++- Set deadlines for external calls and propagate cancellation. Limit queues and concurrent work so a slow optional task cannot consume all resources.
++- Retry transient failures only when repeating the operation is safe. Use a retry limit, increasing delays and jitter. Assign one layer responsibility for retries.
++- For deferred work that must survive restarts, make pending work recoverable. For a derived index, rebuilding from authoritative data may be sufficient. Reject outdated revisions during replay.
++- Make degraded behavior visible. Tell callers what succeeded, what is uncertain and what they can safely do next.
++
++Exercise recovery as well as failure. Confirm the backlog drains, normal behavior returns and duplicate or stale work cannot undo a newer change. Define [signals](observability.md) for each of those checks.
+diff --git a/.codeup/docs/rust.md b/.codeup/docs/rust.md
+new file mode 100644
+index 0000000..43cdcfe
+--- /dev/null
++++ b/.codeup/docs/rust.md
+@@ -0,0 +1,33 @@
++# Change checklist
++
++Apply this checklist to Rust code throughout the repository. Follow the [architectural priorities](architecture.md) of change isolation, simplicity, maintainability and resilience. Keep changes focused and leave unrelated cleanup for a separate review.
++
++## Before editing
++
++- State the intended change and the observable behavior that must remain unchanged for each affected consumer.
++- Find the owner of the behavior. Trace callers, configuration, stored data and downstream consumers, including other processes. Check [module design](design.md) before widening an interface.
++- For a bug, reproduce it with a failing test first. For a refactor, capture current behavior in a passing test before moving code.
++
++## During implementation
++
++- Keep implementation details private. Put feature-specific policy in the owning module. Pass dependencies explicitly and keep Linux I/O at the edges.
++- Use safe Rust by default. Review new dependencies, unsafe code, privilege changes and untrusted input against [Linux security](security.md).
++- When changing shared behavior, test the intended change and each distinct affected contract. Exercise features together when they share state. Keep compatibility fixtures independent of the new implementation.
++- Keep lint exceptions narrow and document the reason. Never silence a regression by weakening an assertion.
++
++## Before merging
++
++Verify that every package uses the [Rust linting policy](linting.md). Run focused tests first, then run these commands at the Cargo workspace root with the project's Rust toolchain, rustfmt and Clippy installed.
++
++```sh
++cargo fmt --all -- --check
++cargo clippy --workspace --all-targets -- -D warnings
++cargo doc --workspace --no-deps
++cargo test --workspace
++```
++
++These commands use default features. Also [build each shipping package separately](design.md#cargo-feature-checks) with its release flags and test supported feature combinations. For CI with a committed Cargo.lock, add `--locked` to build, Clippy, doc and test invocations. Pin the CI toolchain and review updates regularly.
++
++Run `cargo audit` against the workspace lockfile in CI and on a schedule. See [dependency review](security.md#dependencies-and-ci) for scan failures and exceptions. Use an isolated job for untrusted builds.
++
++In the review summary, name the changed behavior, the consumers checked, the tests run and any untested configurations. Explain how existing users can migrate or roll back if compatibility changes. Report failed or skipped checks explicitly.
+diff --git a/.codeup/docs/safe-development.md b/.codeup/docs/safe-development.md
+new file mode 100644
+index 0000000..de7321d
+--- /dev/null
++++ b/.codeup/docs/safe-development.md
+@@ -0,0 +1,7 @@
++# Security review
++
++Identify the caller, the resource and the allowed operation. Check authorization at the trusted boundary for every access. Hiding a control in the UI cannot enforce permissions. Verify access denial with a second user's resource.
++
++Validate external input before acting. Bound payloads, retries and work queues. Treat returned error strings as untrusted data. Keep secrets out of source, command arguments, logs, telemetry and test fixtures.
++
++Review changes to lockfiles, package sources, installation scripts and build plugins. Use isolated runners without credentials for untrusted contributions. Keep dependency advisories current, investigate findings and document time-limited exceptions with an owner. A failed or incomplete scan cannot establish dependency safety.
+diff --git a/.codeup/docs/security.md b/.codeup/docs/security.md
+new file mode 100644
+index 0000000..ec3a9d2
+--- /dev/null
++++ b/.codeup/docs/security.md
+@@ -0,0 +1,56 @@
++# Linux security for Rust applications
++
++For each new or changed boundary, identify who controls the input, what the process can access and what a failure could expose, corrupt or exhaust. Record the expected behavior on denial or failure and test it through the public interface. Apply the sections relevant to the application.
++
++## Access and input
++
++- Run builds, tests and services as an unprivileged user. Give a service a dedicated identity with access only to required resources. Document any Linux capability, the operation that needs it and when it can be dropped.
++- Deny access by default. Check the caller's permission for the requested action and resource on every entry point, including exports and background jobs. Missing policy or an authorization error must never grant access. Test with another user's resource and assert no data or side effect escapes.
++- Validate ranges, encodings and structure before use. Bound bytes before buffering, limit decompressed size and nesting, and use checked arithmetic for sizes and offsets. Bound queues, concurrent work, retries and external waits. Test oversized and malformed input.
++- For sensitive network traffic, use a maintained TLS implementation with peer identity verification. Keep certificate and hostname checks enabled on clients.
++- Keep secrets out of source, arguments, logs, panic messages and fixtures. Use a restricted credential store or protected file and provide a rotation procedure. Log security decisions with only the context needed for investigation. Check error chains and `Debug` output for leaks.
++
++## Child processes
++
++Use `std::process::Command` with a fixed program and separate arguments. Avoid constructing shell commands from input. Validate arguments against the target program's syntax and use `--` before positional values where supported.
++
++For sensitive commands, use a trusted absolute executable path and working directory. Start with `env_clear()` and supply only required variables. Explicitly configure standard streams and prevent inheritance of unrelated file descriptors.
++
++Limit runtime and captured output. Drain piped stdout and stderr concurrently to avoid deadlocks. On timeout or cancellation, terminate and reap the child. Dropping a Rust `Child` handle leaves a running process alive. Check exit status before trusting output.
++
++## Files and state
++
++- For per-user applications, follow XDG conventions. Ignore relative XDG paths. Privileged processes must use trusted locations independent of caller-controlled environment variables. Handle Linux paths as `Path` or `OsStr`.
++- Use a private directory for sensitive data. Request restrictive modes at creation, typically `0o700` for directories and `0o600` for files. For example, use `OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)` with Unix `OpenOptionsExt` in a trusted directory. Creation modes do not repair existing permissions.
++- Avoid checking a pathname and reopening it later. For existing objects, verify required type, ownership and permissions on the opened handle before sensitive use. Exclusive creation protects only the final component.
++- For untrusted paths, anchor operations to an already-open trusted directory. Use a reviewed API that enforces containment during lookup, such as a wrapper around Linux `openat2` with `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS` when links are forbidden. If the protection is unavailable, reject the operation or use an equivalent safe implementation. A string prefix check or a separate `canonicalize` call cannot prevent a concurrent path swap.
++
++### Replacing a file
++
++For a local filesystem supporting atomic rename, coordinate writers and create a private temporary file in the same trusted directory. Set the intended permissions on the new file. Check writes and flush buffered data. For crash durability, call `sync_all()` on the file before renaming and sync the parent directory after renaming.
++
++| Failure point | Expected behavior to test |
++| --- | --- |
++| Write, flush or file sync fails before rename | Abort, clean up the temporary file and preserve the original. |
++| Rename succeeds but directory sync fails | Report uncertain crash durability. The new file is already visible. Do not claim rollback or blindly repeat a non-idempotent update. |
++| A path violates the containment policy | Reject it without modifying files outside the allowed directory. |
++
++## Unsafe Rust
++
++- Prefer safe APIs. Use `#![forbid(unsafe_code)]` in crates that need no unsafe code. Review dependencies separately.
++- Keep unavoidable unsafe operations in small explicit blocks, including inside `unsafe fn`. Use `#![deny(unsafe_op_in_unsafe_fn)]` where unsafe code is permitted. Explain each operation's validity, lifetime, aliasing and thread-safety assumptions as applicable in a nearby `// SAFETY:` comment.
++- Expose a safe wrapper only if it enforces every safety precondition for all safe callers. If obligations remain with the caller, keep the function unsafe and specify them under `# Safety` in its documentation. Never rely on `debug_assert!` for safety or access control. Test boundary and cleanup paths in release mode.
++
++## Dependencies and CI
++
++- Review new and updated dependencies, including source, maintenance, enabled features, transitive changes, native libraries, build scripts and procedural macros. Commit Cargo.lock for applications and review lockfile changes. For published libraries, also test fresh dependency resolution because consumers resolve their own versions.
++- Build scripts and procedural macros execute during compilation. Run untrusted contributions in isolated, disposable jobs without deployment secrets, write tokens or access to privileged host sockets. Keep release signing separate.
++- Run `cargo audit` with a current RustSec advisory database against the workspace lockfile on changes and on a schedule. Block merging if the scan cannot complete. Investigate findings, update affected dependencies and rerun tests. Record an owner, mitigation and expiry for any exception.
++- Audit the deployed environment separately. A lockfile scan covers known advisories and can miss system libraries, base images and flaws in application logic.
++
++## References
++
++- Rust documentation on [filesystem races](https://doc.rust-lang.org/std/fs/index.html), [Unix creation modes](https://doc.rust-lang.org/std/os/unix/fs/trait.OpenOptionsExt.html), [Command](https://doc.rust-lang.org/std/process/struct.Command.html) and [Child](https://doc.rust-lang.org/std/process/struct.Child.html)
++- Linux manuals for [capabilities](https://man7.org/linux/man-pages/man7/capabilities.7.html), [openat2](https://man7.org/linux/man-pages/man2/openat2.2.html), [rename](https://man7.org/linux/man-pages/man2/rename.2.html) and [fsync](https://man7.org/linux/man-pages/man2/fsync.2.html), plus the [XDG specification](https://specifications.freedesktop.org/basedir/latest/)
++- Rust guidance on [explicit unsafe blocks](https://doc.rust-lang.org/edition-guide/rust-2024/unsafe-op-in-unsafe-fn.html), [safety documentation](https://rust-lang.github.io/api-guidelines/documentation.html), [procedural macros](https://doc.rust-lang.org/reference/procedural-macros.html) and [lockfiles](https://doc.rust-lang.org/cargo/guide/cargo-toml-vs-cargo-lock.html)
++- [RustSec](https://rustsec.org/) and OWASP guidance on [authorization](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html), [secrets](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html) and [TLS](https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html)
+diff --git a/.codeup/docs/testing.md b/.codeup/docs/testing.md
+new file mode 100644
+index 0000000..6f9c2f7
+--- /dev/null
++++ b/.codeup/docs/testing.md
+@@ -0,0 +1,7 @@
++# Testing across features
++
++- Test domain rules in isolation, then check observable behavior through the public API or UI. Use fixtures that are independent of the implementation.
++- When two features share data, run both in one session. For example, filter a list, export records and check that the filter did not mutate saved state.
++- Exercise empty, malformed, unauthorized and failed requests. Check that cancellation and retry cannot duplicate side effects or let a stale response replace newer data.
++- Use independent temporary directories and controlled clocks. Prefer synchronization or observable state over sleeps. Put time limits on external waits.
++- Keep the default suite deterministic. Run supported build configurations and end-to-end workflows in CI. Fix the cause of a regression before changing an expected result.
+diff --git a/.codeup/state.json b/.codeup/state.json
+new file mode 100644
+index 0000000..9d7e11b
+--- /dev/null
++++ b/.codeup/state.json
+@@ -0,0 +1,24 @@
++{
++  "version": "0.3.0",
++  "modules": [
++    "core, testing, security",
++    "architecture",
++    "Rust, Linux · ."
++  ],
++  "hashes": {
++    ".codeup/docs/architectural-decisions.md": "955dac4d090fdcb1a212717c7582f53b2ef2636ecd71d0ed70cc35cd72c32e1f",
++    ".codeup/docs/architecture.md": "a1f3961190f6dcb9e72c48b21bbf6bf9ecbaeba5f907d0108c6a038854208bda",
++    ".codeup/docs/dependencies.md": "40a7d8c217679b122c16e2cf25a6bfdc04abe5662231b80499db9458944c6307",
++    ".codeup/docs/design.md": "8dfebba7ff5da301371292e20a21887e821ac84480a821a05e67cb8d5c27e137",
++    ".codeup/docs/linting.md": "b96e6886bde7ba96c30b0197daa9a51a051af4c317486ffe9b9fc2889c486733",
++    ".codeup/docs/maintainability.md": "9d9e52d301688ad60cce26b5781ddd221f2cb01c86eee11fee557a86a9500164",
++    ".codeup/docs/modularity.md": "4178cdc60961ef911216ec5903f0332afdb475ad9629b653d0ae7d51eaaa49cf",
++    ".codeup/docs/observability.md": "b6f8196bbb48e075467aa291c01518073e7cda9dcfb26c26a2c57891e5a77f7a",
++    ".codeup/docs/resilience.md": "f72001eb856aa46aa4074150464af5f15af3efce9ff94013940183249434833d",
++    ".codeup/docs/rust.md": "f30aa2f8fb1df409c614830c4dc4424b77eba8610a1ce866785485a97ae185d3",
++    ".codeup/docs/safe-development.md": "407ae7cc03196b8a76856ee961c37f1cfd2b01f70b4a077f792a3c0645b43282",
++    ".codeup/docs/security.md": "c7cd7a13e87938675bd834eda6ccc3bf859097b561a0fb29340d6b93452f9d14",
++    ".codeup/docs/testing.md": "59983afc9bbff23d75919bf6946688027976a8fec5e525d037c9180952a58943",
++    "AGENTS.md": "8b34636ac126c0fddf5c083e0fd531177817f7e89278ff53feff1e09bdd54062"
++  }
++}
+diff --git a/AGENTS.md b/AGENTS.md
+index f78bc32..9984500 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -64,3 +64,41 @@ Rules that prevent recurring mistakes. Goal, decisions and status are in
+ - Check the working tree first and preserve unrelated changes.
+ - Smallest coherent change for the current step. `rg` before opening large
+   files.
++
++
++<!-- codeup:begin -->
++# Change checklist
++
++## Architectural priorities
++
++1. **Change isolation** — Changes should have predictable, limited impact.
++2. **Simplicity** — Use the smallest appropriate architectural solution.
++3. **Maintainability** — Code should remain understandable as the project grows.
++4. **Resilience** — Failures should be contained wherever practical.
++
++## Before editing
++
++Before editing, name the behavior to change and the behavior each other consumer depends on. Read the applicable Codeup guides below. Keep rules with the feature that owns them and expose a small public interface. Pass dependencies explicitly. Keep storage, operating system calls and network requests at boundaries.
++
++For a bug, first reproduce the failure. For a refactor, capture current behavior before moving code. Check all callers and saved data before changing a shared type. Preserve existing defaults or document how to migrate and roll back.
++
++## Before merging
++
++Run the project's own checks for each language and `codeup check` from the repository root. Exercise features together when they share state. Review permissions, dependencies and lint exceptions. Report the consumers tested, any remaining risks and every skipped check. Require `codeup check --ci` on a prepared runner.
++
++## Applicable guides
++
++- [Architecture](.codeup/docs/architecture.md)
++- [Modularity](.codeup/docs/modularity.md)
++- [Dependency direction](.codeup/docs/dependencies.md)
++- [Maintainability](.codeup/docs/maintainability.md)
++- [Resilience](.codeup/docs/resilience.md)
++- [Observability](.codeup/docs/observability.md)
++- [Architecture decision records](.codeup/docs/architectural-decisions.md)
++- [Testing across features](.codeup/docs/testing.md)
++- [Security review](.codeup/docs/safe-development.md)
++- [Change checklist](.codeup/docs/rust.md)
++- [Module design and regression testing](.codeup/docs/design.md)
++- [Linux security for Rust applications](.codeup/docs/security.md)
++- [Rust linting policy](.codeup/docs/linting.md)
++<!-- codeup:end -->
+diff --git a/Cargo.toml b/Cargo.toml
+index 592860d..fa49305 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -42,6 +42,38 @@ js-sys = "0.3"
+ wasm-bindgen-futures = "0.4"
+ web-sys = "0.3"
+ 
++[workspace.lints.rust]
++unsafe_code = "deny"
++unsafe_op_in_unsafe_fn = "deny"
++unused_must_use = "deny"
++unreachable_pub = "warn"
++
++[workspace.lints.clippy]
++# Errors and unfinished work
++unwrap_used = "deny"
++let_underscore_must_use = "deny"
++unused_result_ok = "deny"
++dbg_macro = "deny"
++todo = "deny"
++unimplemented = "deny"
++
++# Safety and concurrency
++undocumented_unsafe_blocks = "deny"
++missing_safety_doc = "deny"
++await_holding_lock = "deny"
++cast_possible_truncation = "warn"
++cast_possible_wrap = "warn"
++cast_sign_loss = "warn"
++
++# Public contracts and review
++missing_errors_doc = "warn"
++missing_panics_doc = "warn"
++allow_attributes_without_reason = "deny"
++ignore_without_reason = "deny"
++
++[workspace.lints.rustdoc]
++broken_intra_doc_links = "deny"
++
+ # Blitz paints password fields in clear text; vendor/blitz-paint masks them (see its
+ # PATCHED.md). Remove when upstream does
+ [patch.crates-io]
+diff --git a/clippy.toml b/clippy.toml
+new file mode 100644
+index 0000000..98284d6
+--- /dev/null
++++ b/clippy.toml
+@@ -0,0 +1,2 @@
++allow-dbg-in-tests = false
++allow-unwrap-in-tests = false
+diff --git a/crates/accordance-api/Cargo.toml b/crates/accordance-api/Cargo.toml
+index c998fdb..b7eb78c 100644
+--- a/crates/accordance-api/Cargo.toml
++++ b/crates/accordance-api/Cargo.toml
+@@ -27,3 +27,6 @@ web-sys = { workspace = true, features = ["AbortController", "AbortSignal", "Blo
+ 
+ [dev-dependencies]
+ tokio.workspace = true
++
++[lints]
++workspace = true
+diff --git a/crates/app/Cargo.toml b/crates/app/Cargo.toml
+index c9693f6..05f3607 100644
+--- a/crates/app/Cargo.toml
++++ b/crates/app/Cargo.toml
+@@ -90,3 +90,6 @@ nvenc = ["voice-engine/nvenc"]
+ [[example]]
+ name = "video_view"
+ required-features = ["desktop"]
++
++[lints]
++workspace = true
+diff --git a/crates/blitz-screen/Cargo.toml b/crates/blitz-screen/Cargo.toml
+index 3d581d6..8c9215a 100644
+--- a/crates/blitz-screen/Cargo.toml
++++ b/crates/blitz-screen/Cargo.toml
+@@ -11,3 +11,6 @@ dioxus-native = "0.7.10"
+ voice-engine.workspace = true
+ # Match the wgpu version used by Vello so its renderer can register the output texture.
+ wgpu = { version = "26", default-features = false }
++
++[lints]
++workspace = true
+diff --git a/crates/mediasoup-signaling/Cargo.toml b/crates/mediasoup-signaling/Cargo.toml
+index ac42a6b..1418ceb 100644
+--- a/crates/mediasoup-signaling/Cargo.toml
++++ b/crates/mediasoup-signaling/Cargo.toml
+@@ -11,3 +11,6 @@ regex.workspace = true
+ 
+ serde_json.workspace = true
+ thiserror.workspace = true
++
++[lints]
++workspace = true
+diff --git a/crates/rnnoise-worklet/Cargo.toml b/crates/rnnoise-worklet/Cargo.toml
+index 4a8de94..db684f1 100644
+--- a/crates/rnnoise-worklet/Cargo.toml
++++ b/crates/rnnoise-worklet/Cargo.toml
+@@ -11,3 +11,6 @@ crate-type = ["cdylib"]
+ [target.'cfg(target_arch = "wasm32")'.dependencies]
+ nnnoiseless.workspace = true
+ speech-gate.workspace = true
++
++[lints]
++workspace = true
+diff --git a/crates/rustyedge-ultra/Cargo.toml b/crates/rustyedge-ultra/Cargo.toml
+index cf24a72..87bd2e4 100644
+--- a/crates/rustyedge-ultra/Cargo.toml
++++ b/crates/rustyedge-ultra/Cargo.toml
+@@ -9,3 +9,6 @@ publish = false
+ [dependencies]
+ realfft = "3.5"
+ safetensors = "0.8"
++
++[lints]
++workspace = true
+diff --git a/crates/server/Cargo.toml b/crates/server/Cargo.toml
+index e060729..b78b84e 100644
+--- a/crates/server/Cargo.toml
++++ b/crates/server/Cargo.toml
+@@ -51,3 +51,6 @@ uuid = { version = "1", features = ["v7"] }
+ 
+ [build-dependencies]
+ serde_json.workspace = true
++
++[lints]
++workspace = true
+diff --git a/crates/speech-gate/Cargo.toml b/crates/speech-gate/Cargo.toml
+index 47a6e6f..b373399 100644
+--- a/crates/speech-gate/Cargo.toml
++++ b/crates/speech-gate/Cargo.toml
+@@ -4,3 +4,6 @@ version = "0.1.0"
+ edition.workspace = true
+ license.workspace = true
+ publish.workspace = true
++
++[lints]
++workspace = true
+diff --git a/crates/trpc-client/Cargo.toml b/crates/trpc-client/Cargo.toml
+index aa08ce6..8334036 100644
+--- a/crates/trpc-client/Cargo.toml
++++ b/crates/trpc-client/Cargo.toml
+@@ -25,3 +25,6 @@ web-sys = { workspace = true, features = ["WebSocket", "MessageEvent", "CloseEve
+ 
+ [dev-dependencies]
+ tokio = { workspace = true, features = ["net"] }
++
++[lints]
++workspace = true
+diff --git a/crates/voice-engine/Cargo.toml b/crates/voice-engine/Cargo.toml
+index c580491..7a64acf 100644
+--- a/crates/voice-engine/Cargo.toml
++++ b/crates/voice-engine/Cargo.toml
+@@ -97,3 +97,6 @@ nvenc = ["dep:ffmpeg-sys-next", "dep:libloading"]
+ [dev-dependencies]
+ tokio = { workspace = true, features = ["net", "signal"] }
+ tokio-tungstenite.workspace = true
++
++[lints]
++workspace = true
+diff --git a/deny.toml b/deny.toml
+new file mode 100644
+index 0000000..4cc1882
+--- /dev/null
++++ b/deny.toml
+@@ -0,0 +1,8 @@
++# Use cargo audit for advisories. Review license policy per project.
++[bans]
++multiple-versions = "warn"
++wildcards = "warn"
++
++[sources]
++unknown-registry = "deny"
++unknown-git = "deny"
+diff --git a/rustfmt.toml b/rustfmt.toml
+new file mode 100644
+index 0000000..858de21
+--- /dev/null
++++ b/rustfmt.toml
+@@ -0,0 +1,3 @@
++hard_tabs = false
++tab_spaces = 4
++max_width = 100
+diff --git a/tools/blitz-mp4/Cargo.toml b/tools/blitz-mp4/Cargo.toml
+index 6c567c7..289221e 100644
+--- a/tools/blitz-mp4/Cargo.toml
++++ b/tools/blitz-mp4/Cargo.toml
+@@ -23,3 +23,6 @@ dioxus-native = { version = "0.7.10", optional = true }
+ ffmpeg-sys-next = { version = "9.1", default-features = false, features = ["avcodec", "avformat"], optional = true }
+ tokio = { workspace = true, features = ["rt-multi-thread", "time"], optional = true }
+ voice-engine = { workspace = true, optional = true }
++
++[lints]
++workspace = true
+diff --git a/tools/blitz-video/Cargo.toml b/tools/blitz-video/Cargo.toml
+index 55ed212..ec7f97d 100644
+--- a/tools/blitz-video/Cargo.toml
++++ b/tools/blitz-video/Cargo.toml
+@@ -13,3 +13,6 @@ dioxus = { version = "0.7.10", default-features = false, features = ["native", "
+ dioxus-native = "0.7.10"
+ tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
+ voice-engine.workspace = true
++
++[lints]
++workspace = true
+diff --git a/tools/web-voice-check/Cargo.toml b/tools/web-voice-check/Cargo.toml
+index 37ce8e4..1f6b4dd 100644
+--- a/tools/web-voice-check/Cargo.toml
++++ b/tools/web-voice-check/Cargo.toml
+@@ -17,3 +17,6 @@ voice-engine.workspace = true
+ wasm-bindgen.workspace = true
+ wasm-bindgen-futures.workspace = true
+ web-sys = { workspace = true, features = ["Document", "Element", "HtmlElement", "Location", "Window", "console"] }
++
++[lints]
++workspace = true

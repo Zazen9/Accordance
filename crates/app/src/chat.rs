@@ -418,12 +418,12 @@ pub fn Chat(
                                     }
                                     div { class: "message-body",
                                         div { class: "message-head",
-                                            strong { "{author}" }
+                                            strong { title: "{author}", "{author}" }
+                                            time { title: "{sent.label(today())}", aria_label: "{sent.label(today())}", "{sent.clock()}" }
                                             if mentioned_you {
                                                 span { class: "mention-marker", "Mentioned you" }
                                             }
-                                            span { class: "message-meta",
-                                                time { "{sent.label(today())}" }
+                                            span { class: "message-actions", role: "group", aria_label: "Message actions",
                                                 if !text.trim().is_empty() {
                                                     CopyMessage { text: text.clone() }
                                                 }
@@ -592,7 +592,7 @@ pub fn Chat(
                 div { class: "composer-input",
                     if let Some(name) = attachment_name {
                         span { class: "chip",
-                            "{name}"
+                            {attachment_label(&name)}
                             button {
                                 r#type: "button",
                                 class: "icon-button",
@@ -1080,6 +1080,22 @@ fn is_image_attachment(file: &MessageFile) -> bool {
     false
 }
 
+// Keep the extension visible even when the filename has to be ellipsized.
+fn attachment_label(name: &str) -> Element {
+    let (stem, suffix) = name
+        .rfind('.')
+        .filter(|&i| i > 0 && (2..=11).contains(&(name.len() - i)))
+        .map_or((name, ""), |i| name.split_at(i));
+    rsx! {
+        span { class: "attachment-name", title: "{name}",
+            span { "{stem}" }
+            if !suffix.is_empty() {
+                span { "{suffix}" }
+            }
+        }
+    }
+}
+
 #[component]
 fn AttachmentCard(
     connection: Connection,
@@ -1113,7 +1129,7 @@ fn AttachmentCard(
                         class: "file-card",
                         href: "{url}", target: "_blank", rel: "noopener noreferrer",
                         Svg { icon: Icon::Paperclip, size: 22 }
-                        span { "{file.original_name}" }
+                        {attachment_label(&file.original_name)}
                     }
                     DownloadAttachment { connection: connection.clone(), file: file.clone() }
                 }
