@@ -387,6 +387,45 @@ impl Session {
             .await
     }
 
+    pub async fn search_messages(&self, query: &str) -> Result<MessageSearch, Error> {
+        self.client
+            .query("messages.search", Some(json!({ "query": query })))
+            .await
+    }
+
+    /// The server accepts only root messages as targets. Use the parent for a reply.
+    pub async fn messages_around(
+        &self,
+        channel_id: i64,
+        root_id: i64,
+    ) -> Result<MessagePage, Error> {
+        self.client
+            .query(
+                "messages.get",
+                Some(json!({ "channelId": channel_id, "targetMessageId": root_id })),
+            )
+            .await
+    }
+
+    pub async fn pinned_messages(&self, channel_id: i64) -> Result<Vec<Message>, Error> {
+        self.client
+            .query(
+                "messages.getPinned",
+                Some(json!({ "channelId": channel_id })),
+            )
+            .await
+    }
+
+    pub async fn toggle_pin(&self, message_id: i64) -> Result<(), Error> {
+        self.client
+            .mutation::<Value>(
+                "messages.togglePin",
+                Some(json!({ "messageId": message_id })),
+            )
+            .await?;
+        Ok(())
+    }
+
     pub async fn send_message(
         &self,
         channel_id: i64,
@@ -797,6 +836,22 @@ fn encode_component(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_keeps_reply_and_attachment_destinations() {
+        let results: MessageSearch = serde_json::from_value(json!({
+            "messages": [{"id": 8, "parentMessageId": 5, "channelId": 1,
+                "channelName": "general", "plainContent": "sample"}],
+            "files": [{"messageId": 12, "channelId": 2, "channelName": "files",
+                "messageContent": null, "file": {"name": "a", "originalName": "sample.txt"}}],
+            "truncated": true
+        }))
+        .unwrap();
+        assert_eq!(results.messages[0].parent_message_id, Some(5));
+        assert_eq!(results.files[0].message_id, 12);
+        assert_eq!(results.files[0].file.original_name, "sample.txt");
+        assert!(results.truncated);
+    }
 
     #[test]
     fn derives_the_websocket_address_from_the_server_address() {

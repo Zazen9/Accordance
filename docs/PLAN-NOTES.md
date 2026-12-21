@@ -1606,3 +1606,16 @@ separate folder; the crate here is now the one to change.
   completed. This probe preceded the non-48 kHz interpolation change.
   Physical devices, interactive UI, repeated live calls, remote silence
   and packaged Windows/macOS remain unchecked.
+
+### Message search and pins client API (2026-12-21)
+
+- Added shared queries for search, root message context and channel pins,
+  plus the server-authorized pin toggle. Search replies carry the parent
+  ID because messages.get rejects reply targets. File matches only carry
+  the message ID, so resolve the parent before jumping to a file in a reply.
+- `cargo +1.100.1 test --locked -p accordance-api --lib` passed 14 tests,
+  including synthetic reply and file results. After installing the missing
+  target, `cargo +1.100.1 check --locked -p accordance-api --target wasm32-unknown-unknown`
+  passed. Client UI and live server checks remain open.
+- `docker ps --format '{{.Names}}'` returned socket permission denied
+  outside the sandbox too. The deployment restore remains open.

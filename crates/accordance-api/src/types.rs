@@ -280,7 +280,36 @@ pub struct MessageCursor {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct MessageSearch {
+    pub messages: Vec<MessageMatch>,
+    pub files: Vec<FileMatch>,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageMatch {
+    pub id: i64,
+    pub channel_id: i64,
+    pub channel_name: String,
+    pub parent_message_id: Option<i64>,
+    pub plain_content: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileMatch {
+    pub message_id: i64,
+    pub channel_id: i64,
+    pub channel_name: String,
+    pub file: MessageFile,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Message {
+    #[serde(default)]
+    pub pinned: bool,
     pub id: i64,
     pub channel_id: i64,
     pub user_id: i64,
