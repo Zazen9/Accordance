@@ -195,7 +195,7 @@ fn process(
     let mut gain = 0f32;
     let mut hold = 0;
     let threshold = settings.level_gate_power();
-    for block in raw.chunks_exact(480) {
+    for block in raw.as_chunks::<480>().0 {
         if cancel.load(Ordering::Acquire) {
             return None;
         }
