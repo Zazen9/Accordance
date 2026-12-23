@@ -13,6 +13,7 @@
 //! 16-bit) with each configuration and writes the WAVs, without scores.
 //! `--score <name>=<wav>` adds another processor's output for the same `noisy.wav`
 //! (the same arguments make the same mix) to the table.
+//! Timing includes startup blocks and scheduling delays, excluding setup and file I/O.
 //! WebRTC's echo canceller, gain control and level gate are not part of the chain.
 
 use std::path::{Path, PathBuf};
@@ -95,6 +96,35 @@ fn db(ratio: f64) -> f64 {
     10.0 * ratio.max(1e-12).log10()
 }
 
+fn process(
+    name: &str,
+    noisy: &[f32],
+    dynamics: MicrophoneDynamics,
+    gate: bool,
+    denoise: bool,
+    isolate: bool,
+) -> Vec<f32> {
+    let mut chain = offline_capture_chain(dynamics, gate, denoise, isolate);
+    let mut processed = noisy.to_vec();
+    let mut times = Vec::with_capacity(noisy.len() / BLOCK);
+    for block in processed.as_chunks_mut::<BLOCK>().0 {
+        let start = std::time::Instant::now();
+        chain(block);
+        times.push(start.elapsed().as_secs_f64() * 1000.0);
+    }
+    if !times.is_empty() {
+        times.sort_unstable_by(f64::total_cmp);
+        let mean = times.iter().sum::<f64>() / times.len() as f64;
+        let p99 = times[(times.len() * 99).div_ceil(100) - 1];
+        let over = times.iter().filter(|&&ms| ms > 10.0).count();
+        eprintln!(
+            "{name}: wall ms/10 ms block, mean {mean:.3}, p99 {p99:.3}, over 10 ms {over}/{}",
+            times.len()
+        );
+    }
+    processed
+}
+
 /// Processes a real microphone recording with each configuration, for listening;
 /// without clean speech there is nothing to score.
 fn process_recording(noisy: &[f32], out: &Path) {
@@ -106,12 +136,14 @@ fn process_recording(noisy: &[f32], out: &Path) {
         ("isolation", true, false, true),
         ("isolation+gate", true, true, true),
     ] {
-        let mut chain =
-            offline_capture_chain(MicrophoneDynamics::default(), gate, denoise, isolate);
-        let mut processed = noisy.to_vec();
-        for block in processed.as_chunks_mut::<BLOCK>().0 {
-            chain(block);
-        }
+        let processed = process(
+            name,
+            noisy,
+            MicrophoneDynamics::default(),
+            gate,
+            denoise,
+            isolate,
+        );
         write_wav(&out.join(format!("{name}.wav")), &processed);
     }
     println!("wrote {}", out.display());
@@ -260,11 +292,7 @@ fn main() {
     ];
     let mut outputs = vec![("noisy (unprocessed)".to_owned(), noisy.clone(), false)];
     for (name, denoise, gate, dynamics, isolate) in configurations {
-        let mut chain = offline_capture_chain(dynamics, gate, denoise, isolate);
-        let mut processed = noisy.clone();
-        for block in processed.as_chunks_mut::<BLOCK>().0 {
-            chain(block);
-        }
+        let processed = process(name, &noisy, dynamics, gate, denoise, isolate);
         outputs.push((name.to_owned(), processed, true));
     }
     // other processors' output for the same noisy.wav, e.g. tools/deepfilter-trial

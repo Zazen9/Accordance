@@ -1637,3 +1637,20 @@ separate folder; the crate here is now the one to change.
   updater test was ignored.
 - Interactive desktop and browser checks with live accounts, Windows and
   macOS remain open. See CHECKLIST.md.
+
+### Desktop isolation timing (2026-12-23)
+
+Qualcomm ARM64, Omarchy Linux. Built with
+`cargo +1.100.1 build --locked --release -p voice-engine --example mic_chain`.
+For each SNR (0, 5, 15 dB) ran
+`target/release/examples/mic_chain --snr "$snr" --out "$out" /usr/share/sounds/alsa/*_*.wav`
+with a temporary output directory. The eight 48 kHz mono speech clips mixed
+with synthetic noise reproduced the December 15 quality scores above.
+With the speech gate on, RNNoise averaged 0.026–0.027 ms per 10 ms block
+(p99 0.032–0.033 ms), enhanced isolation including RNNoise 0.090–0.091 ms
+(p99 0.155–0.157 ms). Neither exceeded 10 ms in 18,168 blocks per mode.
+These are offline wall times for Rust processing only. Live CPU, audible
+switching, preference persistence and Windows x86 remain unverified.
+
+Passed `cargo +1.100.1 test --locked -p voice-engine --lib switching_the_engine_in_a_call`
+and `cargo +1.100.1 check --locked -p voice-engine --lib --target wasm32-unknown-unknown`.
