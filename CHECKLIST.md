@@ -48,6 +48,14 @@ remove an item once it passes and the plan's status log links its record.
 Linux x64 on native Wayland and a browser, then one client outside the LAN,
 then Firefox. Repeat the smoke test on ARM64 when hardware is available.
 
+- [ ] Search for text and filenames across channels. Check a reply attachment,
+  a deleted result, disabled search, empty and truncated results. Confirm DMs
+  and inaccessible channels are excluded. Switch searches and return to the
+  live chat with a draft intact.
+- [ ] Pin and unpin a root message with an authorized account. Check the
+  second client's timeline, reopen Pins, and test a stale Unpin action.
+  Verify a restricted account cannot change pins.
+
 - [ ] Two accounts with distinct names: type `@` in a channel and choose
   the recipient. Confirm the recipient sees the mention after reloading.
   With the recipient's app unfocused, verify a generic native alert or

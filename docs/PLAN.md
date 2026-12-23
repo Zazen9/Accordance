@@ -46,7 +46,8 @@ without the TypeScript project.
 
 **Private mic test:** built for desktop and web in Settings → Audio.
 Real-device and in-call privacy checks remain open. Message search and pins
-are next for chat.
+are built for desktop and web. Live checks remain open in the
+[client checklist](../CHECKLIST.md#web-and-linux-clients).
 
 **In progress (2026-12-13):** Windows update shutdown hardening is built,
 compiled and committed; next, a release candidate exercising the

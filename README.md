@@ -117,6 +117,12 @@ on first run. You can turn it off here. The web client updates with the server.
 Choose a text channel or direct message. Type `@` to pick a member, use the
 paperclip to attach a file, or open a message’s actions to edit or react.
 
+Use **Search** in a channel to find messages and filenames across channels
+you can access. Direct messages are excluded. Open a result to see it in
+context while keeping your draft in the current chat. **Pins** lists pinned
+messages in the current chat. Members with permission can pin or unpin
+top-level messages.
+
 Desktop alerts cover direct messages and mentions. On the web, go to
 **Settings → Notifications → Enable browser notifications** and allow access.
 Mute individual chats or set a **Notification cooldown** to space out alerts.

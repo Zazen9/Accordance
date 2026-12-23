@@ -15,6 +15,8 @@ use accordance_api::types::{
 use dioxus::prelude::*;
 use std::{collections::BTreeMap, time::Duration};
 
+mod browse;
+
 const MAX_MESSAGES: usize = 500;
 const FALLBACK_ATTACHMENT_BYTES: u64 = 10 * 1024 * 1024;
 /// how often to check whether the day has changed
@@ -350,12 +352,51 @@ pub fn Chat(
     });
 
     let delete_session = connection.session.clone();
+    let can_pin = connection.server.can("PIN_MESSAGES");
+    let mut pin_busy = use_signal(|| false);
+    let mut pin_error = use_signal(|| false);
+    let mut pin_revision = use_signal(|| 0u64);
+    let session = connection.session.clone();
+    let toggle_pin = move |(id, pinned): (i64, bool)| {
+        if !can_pin || pin_busy() {
+            return;
+        }
+        pin_busy.set(true);
+        pin_error.set(false);
+        let session = session.clone();
+        spawn(async move {
+            // A pins list is a snapshot. Avoid reversing a change already made
+            // by another member. The server has no atomic set-to-value route.
+            let result = match session.message(id).await {
+                Ok(current) if current.pinned == pinned => session.toggle_pin(id).await,
+                Ok(_) => Ok(()),
+                Err(error) => Err(error),
+            };
+            if result.is_ok() {
+                if let Some(message) = messages.write().values_mut().find(|m| m.id == id) {
+                    message.pinned = !pinned;
+                }
+                pin_revision += 1;
+            } else {
+                pin_error.set(true);
+            }
+            pin_busy.set(false);
+        });
+    };
+    let toggle_pin = use_callback(toggle_pin);
     let active = edit.read();
     let timeline_id = format!("chat-timeline-{}", dioxus::core::current_scope_id().0);
     #[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
     use_timeline_scroll(timeline_id.clone());
     rsx! {
         div { class: "chat", style: preferences.read().chat_style(),
+            browse::Browse {
+                connection: connection.clone(), channel_id, channel_name: channel_name.clone(),
+                members, direct_message, pin_revision, pin_busy, toggle_pin,
+            }
+            if pin_error() {
+                p { class: "error", role: "alert", "Could not change the pin. Check channel permissions." }
+            }
             section { class: "timeline", id: "{timeline_id}", aria_label: "Messages",
                 "data-follow-bottom": "",
                 div { class: "timeline-content",
@@ -426,6 +467,11 @@ pub fn Chat(
                                                 time { "{sent.label(today())}" }
                                                 if !text.trim().is_empty() {
                                                     CopyMessage { text: text.clone() }
+                                                }
+                                                if can_pin {
+                                                    browse::Pin { id: message_id, pinned: message.pinned, busy: pin_busy(), toggle_pin }
+                                                } else if message.pinned {
+                                                    span { class: "secondary", "Pinned" }
                                                 }
                                                 if can_react {
                                                     button {

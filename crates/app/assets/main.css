@@ -3009,3 +3009,64 @@ button.attachment-thumbnail {
 .voice-main:not(.with-screen) .call-shares {
   display: none;
 }
+
+/* Search and pin browsing stays above the independently scrolling live chat. */
+.browse-bar, .browse-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.browse-bar {
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.browse-bar input, .browse-row .browse-hit {
+  flex: 1;
+  min-width: 0;
+}
+
+.browse-bar input, .browse-bar button, button.pin-action {
+  padding: 5px 8px;
+  font-size: 0.85rem;
+}
+
+button.pin-action {
+  color: var(--secondary);
+  padding: 2px 5px;
+}
+
+.browse-panel {
+  min-height: 0;
+  max-height: 42%;
+  overflow-y: auto;
+  padding: 12px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+button.browse-hit {
+  display: block;
+  width: 100%;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  margin-top: 4px;
+}
+
+.browse-hit strong, .browse-focus strong {
+  color: var(--accent);
+}
+
+.browse-focus, .browse-neighbor {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.browse-focus {
+  margin-top: 8px;
+  background: var(--selected);
+  border-left: 3px solid var(--accent);
+}

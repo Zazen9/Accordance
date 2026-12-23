@@ -393,6 +393,12 @@ impl Session {
             .await
     }
 
+    pub async fn message(&self, message_id: i64) -> Result<Message, Error> {
+        self.client
+            .query("messages.getOne", Some(json!({ "messageId": message_id })))
+            .await
+    }
+
     /// The server accepts only root messages as targets. Use the parent for a reply.
     pub async fn messages_around(
         &self,

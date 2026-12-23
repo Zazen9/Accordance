@@ -1619,3 +1619,21 @@ separate folder; the crate here is now the one to change.
   passed. Client UI and live server checks remain open.
 - `docker ps --format '{{.Names}}'` returned socket permission denied
   outside the sandbox too. The deployment restore remains open.
+
+### Message search and pins UI (2026-12-23)
+
+- Shared chat opens a read-only context panel so the live composer stays
+  in its original channel. `messages.getOne` resolves reply attachments
+  before fetching root context. Pin changes recheck state before toggling.
+  Concurrent changes between read and toggle remain possible. The existing
+  server enforces channel access, PIN_MESSAGES and root-only pinning.
+- Linux ARM64, `cargo +1.100.1 test --locked -p accordance-api --lib`
+  passed 14 tests with local socket access. `cargo +1.100.1 check --locked
+  -p app --target wasm32-unknown-unknown --no-default-features --features web`
+  passed.
+- Three saved sign-in tests failed under default sandbox settings.
+  `XDG_CONFIG_HOME=$(mktemp -d) DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent cargo +1.100.1 test --locked -p app --no-default-features --features native --bin accordance -- --test-threads=1`
+  passed 49 tests including query limits and context ordering. The network
+  updater test was ignored.
+- Interactive desktop and browser checks with live accounts, Windows and
+  macOS remain open. See CHECKLIST.md.
