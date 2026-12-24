@@ -208,6 +208,9 @@ then Firefox. Repeat the smoke test on ARM64 when hardware is available.
   resize and double-click to reset. At 960–1199 px toggle members.
   At 720–959 px open members over chat. Below 720 px open each sidebar
   over chat. Check Escape and clicking outside each panel.
+  With members hidden, open Settings from the toolbar gear in a text
+  channel, a DM and an active call. Dock members and check that only
+  the sidebar gear remains.
 - [ ] Open Settings with a normal member and a server owner. Check that
   the channel and member sidebars give way to Settings. At 720 px and
   above, compare all three sidebar widths. Below 720 px, scroll the
@@ -248,8 +251,10 @@ then Firefox. Repeat the smoke test on ARM64 when hardware is available.
 - [ ] Real portal sharing with full screen, collapse, multiple shares, and the
   accent frame in each theme. Software fallback with VA-API unavailable.
 - [ ] Share audio on PulseAudio and PipeWire: capture, mute, stop and restart.
-- [ ] Native Wayland: close to tray during a call, a generic DM notification,
-  restore, Quit, panel restart, launcher icon, and exit without a tray host.
+- [ ] Native Wayland: close to tray twice during a call. Check audio continues,
+  a DM and a mention each produce a generic popup and sound, and muted
+  chats stay quiet. Restore by icon and by Show Accordance. Check Quit,
+  panel restart, launcher icon, and exit without a tray host.
   Recheck the EGL teardown SIGSEGV.
 - [ ] Narrow multi-line chat, share tile backgrounds, profile image picking,
   the voice dock in and out of a call, and saved-server switching with a

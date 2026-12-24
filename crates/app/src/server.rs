@@ -422,6 +422,10 @@ pub fn ServerView(
     );
     let notification_scope = notifications::scope(&connection);
     let mut bars = sidebars::use_sidebars();
+    let open_settings = use_callback(move |()| {
+        bars.close();
+        view.set(View::Settings(crate::settings::SettingsPage::Appearance));
+    });
     let member_activity = use_hook(|| Rc::new(Cell::new(false)));
     let mut members = use_signal(|| {
         connection
@@ -1951,6 +1955,7 @@ pub fn ServerView(
                     View::Text(channel_id) => rsx! {
                         div { key: "{channel_id}", class: "pane",
                             ChatHeader {
+                                on_settings: open_settings,
                                 name: channel_name(channel_id),
                                 scope: notification_scope.clone(),
                                 conversation: Conversation::Channel(channel_id),
@@ -1967,6 +1972,7 @@ pub fn ServerView(
                     View::DirectMessage(channel_id, user_id) => rsx! {
                         div { key: "dm-{channel_id}", class: "pane",
                             ChatHeader {
+                                on_settings: open_settings,
                                 name: member_name(user_id),
                                 scope: notification_scope.clone(),
                                 conversation: Conversation::DirectMessage(user_id),
@@ -2012,7 +2018,7 @@ pub fn ServerView(
                                         Svg { icon: Icon::Chat }
                                     }
                                 }
-                                sidebars::Toggle { side: Side::Members }
+                                HeaderActions { on_settings: open_settings }
                             }
                             div { class: if voice_chat_open() { "voice-view with-chat" } else { "voice-view" },
                                 div { class: voice_main_class,
@@ -2177,7 +2183,7 @@ pub fn ServerView(
                             header { class: "toolbar",
                                 sidebars::Toggle { side: Side::Channels }
                                 h1 { "Voice" }
-                                sidebars::Toggle { side: Side::Members }
+                                HeaderActions { on_settings: open_settings }
                             }
                             div { class: "empty-state",
                                 if busy() {
@@ -2197,10 +2203,7 @@ pub fn ServerView(
                 expanded: bars.open(Side::Members),
                 opening_dm: opening_dm(),
                 settings_open: matches!(view(), View::Settings(_)),
-                on_settings: move |_| {
-                    bars.close();
-                    view.set(View::Settings(crate::settings::SettingsPage::Appearance));
-                },
+                on_settings: open_settings,
                 on_sign_out,
                 on_close: move |_| bars.close(),
                 on_dm: move |user_id| {
@@ -2557,7 +2560,37 @@ fn Soundboard(connection: Connection, on_close: EventHandler<()>) -> Element {
 }
 
 #[component]
-fn ChatHeader(name: String, scope: String, conversation: Conversation) -> Element {
+fn SettingsButton(selected: bool, on_settings: EventHandler<()>) -> Element {
+    rsx! {
+        button {
+            class: if selected { "icon-button selected" } else { "icon-button" },
+            aria_label: "Settings",
+            title: "Settings",
+            aria_pressed: selected,
+            onclick: move |_| on_settings.call(()),
+            Svg { icon: Icon::Gear }
+        }
+    }
+}
+
+#[component]
+fn HeaderActions(on_settings: EventHandler<()>) -> Element {
+    let bars = use_context::<sidebars::Sidebars>();
+    rsx! {
+        if !bars.docked(Side::Members) {
+            SettingsButton { selected: false, on_settings }
+        }
+        sidebars::Toggle { side: Side::Members }
+    }
+}
+
+#[component]
+fn ChatHeader(
+    name: String,
+    scope: String,
+    conversation: Conversation,
+    on_settings: EventHandler<()>,
+) -> Element {
     let icon = match conversation {
         Conversation::Channel(_) => Icon::Hash,
         Conversation::DirectMessage(_) => Icon::Chat,
@@ -2568,7 +2601,7 @@ fn ChatHeader(name: String, scope: String, conversation: Conversation) -> Elemen
             Svg { icon, size: 22 }
             h1 { title: "{name}", "{name}" }
             MuteChat { scope, conversation }
-            sidebars::Toggle { side: Side::Members }
+            HeaderActions { on_settings }
         }
     }
 }
@@ -2668,14 +2701,7 @@ fn MemberSidebar(
             aria_label: "Server members",
             sidebars::Divider { side: Side::Members }
             div { class: "members-actions",
-                button {
-                    class: if settings_open { "icon-button selected" } else { "icon-button" },
-                    aria_label: "Settings",
-                    title: "Settings",
-                    aria_pressed: settings_open,
-                    onclick: move |_| on_settings.call(()),
-                    Svg { icon: Icon::Gear }
-                }
+                SettingsButton { selected: settings_open, on_settings }
                 div { class: "member-status-picker",
                     button {
                         class: "quiet member-status-button",

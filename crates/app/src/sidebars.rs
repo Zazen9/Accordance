@@ -146,7 +146,7 @@ impl Sidebars {
     fn layout(self) -> Layout {
         Layout::for_width((self.width)())
     }
-    fn docked(self, side: Side) -> bool {
+    pub(crate) fn docked(self, side: Side) -> bool {
         self.layout().docked(side, (self.collapsed)())
     }
     fn size(self) -> u32 {

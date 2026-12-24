@@ -34,6 +34,9 @@ fn is_registered() -> bool {
 fn set_registered(registered: bool) {
     if REGISTERED.swap(registered, Ordering::AcqRel) && !registered {
         // Restore a hidden window if the tray disappears.
+        #[cfg(target_os = "linux")]
+        linux::restore_if_hidden();
+        #[cfg(windows)]
         blitz_shell::send_tray_command(blitz_shell::TrayCommand::ShowIfHidden);
     }
 }

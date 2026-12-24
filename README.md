@@ -123,6 +123,11 @@ context while keeping your draft in the current chat. **Pins** lists pinned
 messages in the current chat. Members with permission can pin or unpin
 top-level messages.
 
+On Linux and Windows with a system tray, closing the window keeps Accordance
+connected, including any active call. Click the tray icon or choose **Show
+Accordance** to return. Choose **Quit Accordance** to disconnect and exit.
+Without a tray host, closing the window exits the app.
+
 Desktop alerts cover direct messages and mentions. On the web, go to
 **Settings → Notifications → Enable browser notifications** and allow access.
 Mute individual chats or set a **Notification cooldown** to space out alerts.

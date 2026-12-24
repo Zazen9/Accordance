@@ -2146,3 +2146,43 @@ provide the speech gate. Silero's MIT notice is in Settings → About.
   screen-share shutdown, mute state and voice continuity). Generated tones
   bypass real microphone capture. Physical mic, live browser calls, Windows
   and macOS remain unverified.
+
+## Opening Settings during a voice call on Linux ARM64
+
+- Running the downloaded AppImage with `RUST_BACKTRACE=1` and filtering
+  stderr for panic locations and frames caught exit 101 during an active
+  call. Dioxus `assign_node_id` reached `node_at_path` with an invalid
+  starting node at the original mutator.rs line 164.
+- `cargo +1.100.1 test --locked -p blitz-dom --lib stale_element_mapping`
+  reproduced the invalid key at that lookup. After subtree cleanup, an old
+  child ID can refer to a fresh template root. Deferred cleanup now requires
+  an explicitly detached node. Reattachment clears the flag.
+- `cargo +1.100.1 test --locked -p blitz-dom --lib` passed all 12 tests.
+  Live in-call verification of the patched renderer remains open.
+- `cargo +1.100.1 build --locked --release -p app --no-default-features --features native,vaapi --bin accordance`
+  passed on Linux ARM64. A similar Linux x86_64 report has no trace yet.
+
+## Settings access in portrait windows
+
+When members are undocked, the chat and voice headers now expose the same
+Settings action as the members drawer. The Linux ARM64 release build
+(`cargo +1.100.1 build --locked --release -p app --no-default-features --features native,vaapi --bin accordance`)
+and `cargo +1.100.1 check --locked -p app --target wasm32-unknown-unknown --no-default-features --features web`
+passed. Live portrait checks are listed in CHECKLIST.md.
+
+## Close to tray on Hyprland
+
+- On Linux ARM64, `busctl --user get-property org.kde.StatusNotifierWatcher /StatusNotifierWatcher org.kde.StatusNotifierWatcher IsStatusNotifierHostRegistered`
+  returned true. `busctl --user call org.freedesktop.Notifications /org/freedesktop/Notifications org.freedesktop.Notifications GetCapabilities`
+  omitted sound. Use the existing local member-join cue when the notification
+  service cannot play the named system sound.
+- A disposable window verified the installed Hyprland Lua dispatcher over
+  the local socket. Only the numeric process ID enters the window selector.
+  The compositor worker coalesces requests and keeps IPC off the UI thread.
+- `python smoke.py` in a temporary test directory drove an isolated test
+  window with the app's actual close hook and tray. Two close/restore cycles
+  passed via StatusNotifierItem Activate and TrayMenu Show. Tray Quit exited
+  0. With the window parked, a timed synthetic mention returned a notification
+  ID and a child pw-play process was observed. No account or call was used.
+- Removed the temporary test entry point. `cargo +1.100.1 build --locked --release -p app --no-default-features --features native,vaapi --bin accordance`
+  passed. Live call, panel restart, other compositors and Windows remain open.

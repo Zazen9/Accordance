@@ -1,5 +1,7 @@
 //! Linux StatusNotifierItem for the Blitz window, including when run from an AppImage.
 
+mod hyprland;
+
 use super::{is_focused, is_registered, set_focused, set_registered};
 use blitz_shell::{TrayCommand, Window, send_tray_command};
 use futures::{StreamExt, channel::mpsc};
@@ -30,14 +32,24 @@ pub fn minimize_on_close(window: &Window) -> bool {
         return false;
     }
     set_focused(false);
-    // Wayland does not let clients hide a window. Keep its taskbar entry so
-    // users can restore it even if the compositor declines activation.
+    // X11 can hide directly. On Wayland prefer compositor support, then
+    // request minimization so the taskbar can still restore the window.
     if window.is_visible().is_some() {
         window.set_visible(false);
-    } else {
+    } else if !hyprland::hide() {
         window.set_minimized(true);
     }
     true
+}
+
+fn show() {
+    hyprland::restore();
+    send_tray_command(TrayCommand::Show);
+}
+
+pub(super) fn restore_if_hidden() {
+    hyprland::restore();
+    send_tray_command(TrayCommand::ShowIfHidden);
 }
 
 struct TrayItem {
@@ -82,7 +94,7 @@ impl TrayItem {
     }
 
     fn activate(&self, _x: i32, _y: i32) {
-        send_tray_command(TrayCommand::Show);
+        show();
     }
 }
 
@@ -165,7 +177,7 @@ impl TrayMenu {
 
     fn event(&self, id: i32, event_id: &str, _data: Value<'_>, _timestamp: u32) {
         match (id, event_id) {
-            (SHOW, "clicked") => send_tray_command(TrayCommand::Show),
+            (SHOW, "clicked") => show(),
             (QUIT, "clicked") => crate::exit::quit(),
             _ => {}
         }
@@ -296,7 +308,21 @@ async fn notifications(connection: &Connection, mut messages: mpsc::Receiver<sup
         if is_focused() {
             continue;
         }
-        let hints: HashMap<&str, Value<'_>> = [("desktop-entry", Value::from("accordance"))].into();
+        let mut hints: HashMap<&str, Value<'_>> =
+            [("desktop-entry", Value::from("accordance"))].into();
+        let capabilities: Vec<String> = service
+            .call("GetCapabilities", &())
+            .await
+            .unwrap_or_default();
+        if is_focused() {
+            continue;
+        }
+        if capabilities.iter().any(|cap| cap == "sound") {
+            hints.insert("sound-name", Value::from("message-new-instant"));
+        } else {
+            hints.insert("suppress-sound", Value::from(true));
+            crate::call_cues::Player.play(crate::call_cues::Cue::MemberJoin);
+        }
         let result = service
             .call(
                 "Notify",

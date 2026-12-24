@@ -44,6 +44,8 @@ bitflags! {
         const IS_TABLE_ROOT = 0b00000010;
         /// Whether the node is "in the document" (~= has a parent and isn't a template node)
         const IS_IN_DOCUMENT = 0b00000100;
+        /// Removed from a parent and awaiting deferred cleanup.
+        const IS_DETACHED = 0b00001000;
     }
 }
 

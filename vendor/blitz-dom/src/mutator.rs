@@ -21,6 +21,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn stale_element_mapping_preserves_new_template_root() {
+        let mut doc = BaseDocument::new(Default::default());
+        let mut dom = doc.mutate();
+        let html = dom.create_element(qual_name!("html", html), vec![]);
+        dom.append_children(0, &[html]);
+        let template = dom.create_element(qual_name!("div", html), vec![]);
+        let label = dom.create_element(qual_name!("span", html), vec![]);
+        dom.append_children(template, &[label]);
+
+        let old_page = dom.deep_clone_node(template);
+        let stale_id = dom.node_at_path(old_page, &[0]);
+        dom.append_children(html, &[old_page]);
+        dom.remove_node(old_page);
+        dom.remove_node_if_unparented(old_page);
+
+        // Dioxus still has the old child's mapping when the slab reuses its slot.
+        let page = dom.deep_clone_node(template);
+        assert_eq!(page, stale_id);
+        dom.remove_node_if_unparented(stale_id);
+        let child = dom.node_at_path(page, &[0]);
+        assert_eq!(dom.parent_id(child), Some(page));
+    }
+
+    #[test]
     fn switching_pages_releases_focus_from_a_removed_input() {
         let mut doc = BaseDocument::new(Default::default());
         let (page, old_input, new_input) = {
@@ -382,6 +406,7 @@ impl DocumentMutator<'_> {
 
         // Update child_idx values
         if let Some(parent_id) = node.parent.take() {
+            node.flags.insert(NodeFlags::IS_DETACHED);
             let parent = &mut self.doc.nodes[parent_id];
             parent.insert_damage(ALL_DAMAGE);
             parent.children.retain(|id| *id != node_id);
@@ -448,7 +473,9 @@ impl DocumentMutator<'_> {
     // Tree mutation methods
     pub fn remove_node_if_unparented(&mut self, node_id: usize) {
         if let Some(node) = self.doc.get_node(node_id) {
-            if node.parent.is_none() {
+            // A stale Dioxus mapping can point to a recycled slab slot. Fresh
+            // template roots are also parentless until the writer attaches them.
+            if node.parent.is_none() && node.flags.contains(NodeFlags::IS_DETACHED) {
                 self.remove_and_drop_node(node_id);
             }
         }
@@ -493,6 +520,7 @@ impl DocumentMutator<'_> {
         for child_id in child_ids.iter().copied() {
             let child = &mut self.doc.nodes[child_id];
             let old_parent_id = child.parent.replace(parent_id);
+            child.flags.remove(NodeFlags::IS_DETACHED);
 
             let child_was_in_doc = child.flags.is_in_document();
             if new_parent_is_in_doc != child_was_in_doc {
