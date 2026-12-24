@@ -83,6 +83,14 @@ then Firefox. Repeat the smoke test on ARM64 when hardware is available.
   attempts to rejoin the same channel. Repeat on desktop and web. Wait for
   leave to finish, then verify two-way audio resumes without either account
   toggling mute or reconnecting.
+- [ ] In a disposable call, interrupt stream discovery on join and after a
+  remote share restart. Verify the call stays connected and working voices
+  stay audible. After three retries, check the notice, Retry and Dismiss.
+  Confirm the notice clears when the stream returns or ends. Check that an
+  unsupported codec is explained without repeated retries.
+- [ ] Leave or transfer the call during recovery. Confirm the old call stops
+  retrying and the new call receives voice and shares. Check per-member
+  volume, share mute and deafen during stream replacement.
 - [ ] Verify audio isolation with two accounts and headphones. Mute the
   sharing client's mic and confirm a third-party tab or Linux program is
   audible, while received voices, call cues and the local soundboard
@@ -97,10 +105,13 @@ then Firefox. Repeat the smoke test on ARM64 when hardware is available.
   public hostname plus the LAN IPv4.
 - [ ] Share a text-heavy screen at readable 1080p30 both ways, with share
   audio, share mute, A/V sync, and repeated stop/start cleanup.
-- [ ] In a disposable browser call, fail one `voice.closeProducer` reply
-  for video and separately for share audio. Verify capture ends immediately,
-  **Retry stopping share** clears the stale tile or audio, and a new share
-  can start. Repeat after using the browser's own stop button.
+- [ ] In disposable desktop and browser calls, drop one `voice.closeProducer`
+  reply for video and separately for share audio. Verify both captures stop
+  immediately, voice continues both ways, mute stays unchanged and automatic
+  retry clears the share. Repeat with the browser's own stop button.
+- [ ] Fail all three attempts. Confirm **Retry stopping share** blocks a new
+  share until cleanup succeeds. Retry, then share again. Leave or transfer
+  the call during a retry and verify the next call's share survives.
 - [ ] A channel with one message starts below the header with normal padding
   (native Wayland).
 - [ ] On a disposable server, open Make sole owner from Moderation. Close
@@ -138,14 +149,22 @@ then Firefox. Repeat the smoke test on ARM64 when hardware is available.
 - [ ] Member card volume: in desktop and browser calls, check 0%, 100% and
   150%, mute and restore, separate settings for two members, and the saved
   value after rejoining.
-- [ ] On desktop and web, select a non-default microphone and speakers in
-  Settings → Audio. Compare raw and processed playback of the same five
-  seconds with the gate on and off. Repeat, discard during capture and
-  playback, then leave Audio. Verify the clip and test capture are gone.
-  Check permission denial and a disconnected device.
-- [ ] In a two-account call, verify the private mic test is blocked while
-  unmuted or sharing. Mute, record and play both versions. The second
-  account must hear neither. Unmute during playback and verify it stops.
+- [ ] Choose F8 in Settings → Audio, then join with a listener. Check
+  silence until held, release while typing, switch windows or tabs while
+  held and return without pressing again. Check focus loss, deafen,
+  moderator mute, private mic test and rejoining cannot reopen the mic.
+  Repeat with F9. Check that Off restores the usual mute controls after
+  rejoining. Try desktop, web and a keyboard with media keys.
+- [ ] In Settings → Audio on desktop and web, choose a test input and
+  output. Record five seconds, then stop a second recording early.
+  Compare original and processed playback after changing the gates.
+  Check that deleting, changing input or closing Audio clears the clip.
+  Cancel during permission, capture and playback, then retest.
+- [ ] With a second listener, confirm testing requires a muted mic and
+  no screen share. Verify silence remotely throughout capture and both
+  playbacks, then unmute and verify normal voice. Start and stop a share
+  twice while talking and verify the listener still hears you.
+  Check permission denial, device disconnect and unmuting during playback.
 - [ ] In a desktop and web call, check that a clipped microphone input
   shows the warning in call controls and at the Settings audio meter,
   including with the compressor on. Lower input gain and confirm the
@@ -184,6 +203,23 @@ then Firefox. Repeat the smoke test on ARM64 when hardware is available.
   server address.
 - [ ] Desktop signs in automatically on launch, and Sign out returns to the
   sign-in screen.
+- [ ] Drag either sidebar divider and reopen the app. Verify that both
+  sidebars and Settings remember the same width. Use the arrow keys to
+  resize and double-click to reset. At 960–1199 px toggle members.
+  At 720–959 px open members over chat. Below 720 px open each sidebar
+  over chat. Check Escape and clicking outside each panel.
+- [ ] Open Settings with a normal member and a server owner. Check that
+  the channel and member sidebars give way to Settings. At 720 px and
+  above, compare all three sidebar widths. Below 720 px, scroll the
+  tabs to the last allowed page. Switch pages after scrolling to the
+  bottom and verify each starts at its heading. Check the same content
+  width and height across pages, including long device names. Confirm
+  Close and Escape return to the workspace and leave a call connected.
+- [ ] In a short window, open Edit display name and Server branding.
+  Check that the dialog title and Close button stay visible while the
+  form scrolls, and that Cancel and Save remain reachable. In Voice
+  devices on Blitz, open a picker. Escape should dismiss the options
+  first, then the dialog. Check long device names and disabled controls.
 - [ ] Theme switching including System in light and dark, settings
   persistence, and server name/logo save and reset seen live in a second
   client. Members without Manage Settings are refused.
@@ -202,6 +238,13 @@ then Firefox. Repeat the smoke test on ARM64 when hardware is available.
 - [ ] A real microphone: device choice, noise gate checked by a second
   listener, settings kept after relaunch. Echo cancellation and voice
   isolation apply on the next join.
+- [ ] Echo cancellation on speakers, with a second listener, on Linux and on
+  Windows: an ordinary call, right after unmuting, after the other person
+  leaves and rejoins, and during a soundboard clip, which must still be heard
+  locally. Repeat on wireless speakers. On Linux also before, during and after a share with
+  sound, without muting in between.
+- [ ] Muted microphone: the other side hears nothing, and other programs can
+  still use the microphone.
 - [ ] Real portal sharing with full screen, collapse, multiple shares, and the
   accent frame in each theme. Software fallback with VA-API unavailable.
 - [ ] Share audio on PulseAudio and PipeWire: capture, mute, stop and restart.

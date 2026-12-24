@@ -1,5 +1,5 @@
 //! Runs speech plus synthetic room noise through the desktop microphone chain's Rust
-//! half (RNNoise, the speech-aware gate, dynamics) offline, writes WAV files to listen
+//! half (noise cancellation, the speech-aware gate, dynamics) offline, writes WAV files to listen
 //! to, and prints how much speech and noise came through.
 //!
 //! `cargo run --release -p voice-engine --example mic_chain -- --out <dir> <speech.wav>...`
@@ -14,6 +14,9 @@
 //! `--score <name>=<wav>` adds another processor's output for the same `noisy.wav`
 //! (the same arguments make the same mix) to the table.
 //! Timing includes startup blocks and scheduling delays, excluding setup and file I/O.
+//! `--vad <scores.txt>` compares isolation + RNNoise gating against isolation
+//! gated by one external speech probability per 10 ms of this mix. A negative
+//! score means unavailable. See tools/web-voice-check/ten-vad-trial.mjs.
 //! WebRTC's echo canceller, gain control and level gate are not part of the chain.
 
 use std::path::{Path, PathBuf};
@@ -156,6 +159,7 @@ fn main() {
     let mut recording = None;
     let mut speech = Vec::new();
     let mut scored = Vec::new();
+    let mut vad = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -168,6 +172,7 @@ fn main() {
             }
             "--noise" => noise_file = args.next().map(PathBuf::from),
             "--recording" => recording = args.next().map(PathBuf::from),
+            "--vad" => vad = Some(args.next().expect("--vad <scores.txt>")),
             "--score" => {
                 let arg = args.next().expect("--score <name>=<wav>");
                 let (name, path) = arg.split_once('=').expect("--score <name>=<wav>");
@@ -179,6 +184,7 @@ fn main() {
     let out = out.expect("--out <dir>");
     std::fs::create_dir_all(&out).unwrap();
     if let Some(path) = recording {
+        assert!(vad.is_none(), "--vad requires a scored mix");
         process_recording(&read_wav(&path), &out);
         return;
     }
@@ -291,7 +297,48 @@ fn main() {
         ),
     ];
     let mut outputs = vec![("noisy (unprocessed)".to_owned(), noisy.clone(), false)];
+    let compare_vad = vad.is_some();
+    if let Some(path) = vad {
+        let scores: Vec<f32> = std::fs::read_to_string(path)
+            .unwrap()
+            .lines()
+            .map(|line| line.parse().expect("expected one probability per line"))
+            .collect();
+        assert_eq!(
+            scores.len(),
+            noisy.len() / BLOCK,
+            "score count differs from mix length"
+        );
+        let mut scores = scores.into_iter();
+        let mut external = voice_engine::offline_capture_with_detector(
+            MicrophoneDynamics::default(),
+            true,
+            true,
+            true,
+            move |_| scores.next(),
+        );
+        let mut processed = noisy.clone();
+        for block in processed.as_chunks_mut::<BLOCK>().0 {
+            external(block);
+        }
+        outputs.push(("isolation+external".to_owned(), processed, true));
+        let mut baseline = voice_engine::offline_capture_with_detector(
+            MicrophoneDynamics::default(),
+            true,
+            true,
+            true,
+            |_| None,
+        );
+        let mut processed = noisy.clone();
+        for block in processed.as_chunks_mut::<BLOCK>().0 {
+            baseline(block);
+        }
+        outputs.push(("isolation+rnnoise-gate".to_owned(), processed, true));
+    }
     for (name, denoise, gate, dynamics, isolate) in configurations {
+        if compare_vad && !(isolate && gate) {
+            continue;
+        }
         let processed = process(name, &noisy, dynamics, gate, denoise, isolate);
         outputs.push((name.to_owned(), processed, true));
     }

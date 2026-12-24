@@ -2,19 +2,22 @@
 //!
 //! One PeerConnection sends (the microphone producer) and one receives (a consumer per
 //! remote speaker), as mediasoup-client does with its send and receive transports.
-//! Negotiation on the receiving PeerConnection is serialised behind a lock, since two
-//! consumers arriving together must not interleave their offer/answer steps.
+//! One recovery task owns receive negotiation, independent of playback controls.
 
 use crate::{
     AudioDevice, AudioDevices, AudioInput, AudioOutput, Error, RemoteVideo, Result, SentVideo,
     VideoEncoder, VideoFrame, VideoInput, VideoSendOptions, VoiceOptions, mic_codec_options,
     send_codec,
 };
+use crate::{
+    recovery::{ReceiveSdp, Receiver, Recovery},
+    server_reply,
+    share_shutdown::{Removal, Shutdown},
+};
 use accordance_api::{
     Session,
     types::{
-        JoinVoiceState, JoinedVoice, NewProducer, ProducerClosed, StreamKind, TransportOptions,
-        UserLeftVoice, VoiceStateUpdate,
+        Consumed, JoinVoiceState, JoinedVoice, StreamKind, TransportOptions, VoiceStateUpdate,
     },
 };
 use futures::StreamExt;
@@ -64,9 +67,6 @@ const MIN_VIDEO_BITRATE_BPS: u64 = 300_000;
 /// how often the level of what is sent is read
 const MIC_LEVEL_INTERVAL: Duration = Duration::from_millis(100);
 
-#[path = "../../rnnoise-worklet/src/speech_gate.rs"]
-mod speech_gate;
-
 /// The voice isolation model, about 3 % of a core while in use.
 const ISOLATION_MODEL: &[u8] =
     include_bytes!("../../rustyedge-ultra/weights/quality48.safetensors");
@@ -113,16 +113,37 @@ impl Isolation {
 /// Process 10 ms capture blocks. Per-channel state and buffers are created
 /// before handing the callback to WebRTC. `isolate` picks the noise cancellation
 /// engine and may change at any time: our voice isolation model, or RNNoise. RNNoise
-/// runs either way, since it tells the speech gate when someone is speaking.
+/// stays warm for fallback while Silero analyzes the same input.
 pub(crate) fn capture_processor(
     settings: crate::MicrophoneDynamics,
     speech_gate: bool,
     isolate: Arc<AtomicBool>,
 ) -> impl FnMut(usize, u32, bool, bool, &mut [f32]) + Send + 'static {
+    capture_with_detector(
+        settings,
+        speech_gate,
+        isolate,
+        None::<fn(&[f32]) -> Option<f32>>,
+    )
+}
+
+// Offline comparisons can override the live detector with a recorded score stream.
+fn capture_with_detector(
+    settings: crate::MicrophoneDynamics,
+    speech_gate: bool,
+    isolate: Arc<AtomicBool>,
+    mut external: Option<impl FnMut(&[f32]) -> Option<f32> + Send + 'static>,
+) -> impl FnMut(usize, u32, bool, bool, &mut [f32]) + Send + 'static {
     use nnnoiseless::DenoiseState;
 
     let mut states = [DenoiseState::new(), DenoiseState::new()];
-    let mut gates = std::array::from_fn::<_, 2, _>(|_| speech_gate::SpeechGate::default());
+    let mut gates = std::array::from_fn::<_, 2, _>(|_| {
+        if speech_gate && external.is_none() {
+            speech_gate::SpeechGate::default()
+        } else {
+            speech_gate::SpeechGate::rnnoise()
+        }
+    });
     let mut isolation = [Isolation::new(), Isolation::new()];
     let mut input = [0.0f32; DenoiseState::FRAME_SIZE];
     let mut dynamics = [
@@ -139,9 +160,14 @@ pub(crate) fn capture_processor(
         }
         if (use_denoise || speech_gate) && rate == 48_000 && samples.len() == input.len() {
             input.copy_from_slice(samples);
-            let probability = states[channel].process_frame(samples, &input);
+            let fallback = states[channel].process_frame(samples, &input);
             if speech_gate {
-                gates[channel].delay(&input, samples, use_denoise);
+                let score = external
+                    .as_mut()
+                    .and_then(|detect| detect(&input))
+                    .filter(|p| (0.0..=1.0).contains(p))
+                    .unwrap_or(fallback);
+                gates[channel].prepare(&input, samples, use_denoise, score);
             }
             if let Some(isolation) = &mut isolation[channel] {
                 if use_denoise && isolate.load(Ordering::Relaxed) {
@@ -153,7 +179,7 @@ pub(crate) fn capture_processor(
                 }
             }
             if speech_gate {
-                gates[channel].apply(samples, probability);
+                gates[channel].apply(samples);
             }
         }
     }
@@ -170,8 +196,29 @@ pub fn offline_capture_chain(
     denoise: bool,
     isolate: bool,
 ) -> impl FnMut(&mut [f32]) {
+    let process = capture_processor(dynamics, speech_gate, Arc::new(AtomicBool::new(isolate)));
+    offline_mono(process, denoise)
+}
+
+/// Offline comparisons only. Supply one speech probability per 10 ms input
+/// block. Missing and out-of-range scores use RNNoise for that block.
+#[doc(hidden)]
+pub fn offline_capture_with_detector(
+    dynamics: crate::MicrophoneDynamics,
+    speech_gate: bool,
+    denoise: bool,
+    isolate: bool,
+    detect: impl FnMut(&[f32]) -> Option<f32> + Send + 'static,
+) -> impl FnMut(&mut [f32]) {
     let isolate = Arc::new(AtomicBool::new(isolate));
-    let mut process = capture_processor(dynamics, speech_gate, isolate);
+    let process = capture_with_detector(dynamics, speech_gate, isolate, Some(detect));
+    offline_mono(process, denoise)
+}
+
+fn offline_mono(
+    mut process: impl FnMut(usize, u32, bool, bool, &mut [f32]),
+    denoise: bool,
+) -> impl FnMut(&mut [f32]) {
     move |samples| {
         process(0, 48_000, denoise, false, samples);
         process(0, 48_000, denoise, true, samples);
@@ -366,10 +413,15 @@ fn rms(samples: &[i16]) -> f32 {
 
 struct Consumer {
     local_id: String,
-    producer_id: String,
     meter: JoinHandle<()>,
     /// an audio stream's track, disabled while deafened (or its share is muted) so libwebrtc stops playing it
     audio: Option<RtcAudioTrack>,
+}
+
+impl Drop for Consumer {
+    fn drop(&mut self) {
+        self.meter.abort();
+    }
 }
 
 /// a remote user's stream of one kind
@@ -377,7 +429,6 @@ type StreamKey = (i64, StreamKind);
 
 struct Receiving {
     pc: PeerConnection,
-    handler: RecvHandler,
     consumers: HashMap<StreamKey, Consumer>,
 }
 
@@ -455,16 +506,6 @@ fn copy_plane(src: &[u8], stride: u32, dst: &mut [u8], width: u32, height: u32) 
     }
 }
 
-/// the stream kinds this client consumes
-fn wanted(kind: StreamKind, receive_video: bool, receive_screens: bool) -> bool {
-    match kind {
-        StreamKind::Audio => true,
-        StreamKind::Video => receive_video,
-        StreamKind::Screen | StreamKind::ScreenAudio => receive_video || receive_screens,
-        _ => false,
-    }
-}
-
 /// the mediasoup kind of a stream kind
 fn media_kind(kind: StreamKind) -> &'static str {
     match kind {
@@ -483,6 +524,7 @@ struct Sending {
 
 /// a video track being sent and what feeds it
 struct SentTrack {
+    removal: Removal,
     kind: StreamKind,
     track: MediaStreamTrack,
     transceiver: RtpTransceiver,
@@ -515,8 +557,6 @@ struct Inner {
     levels: Arc<Mutex<HashMap<i64, f32>>>,
     /// the remote video streams being decoded
     video: Arc<Mutex<HashMap<StreamKey, VideoMeter>>>,
-    receive_video: bool,
-    receive_screens: bool,
     /// why sent video streams stopped, for [`Voice::video_errors`]
     video_errors: Arc<Mutex<Vec<String>>>,
     /// the latest level of what is sent, before muting
@@ -525,6 +565,9 @@ struct Inner {
     gate_power: Mutex<f32>,
     /// noise cancellation uses the voice isolation model, read by the capture callback
     isolate: Arc<AtomicBool>,
+    /// what a screen share's sound has to ask for, see [`screen_audio_options`]
+    #[cfg(target_os = "linux")]
+    microphone: crate::MicrophoneSettings,
     /// deafened: received audio is not played
     sound_muted: AtomicBool,
     soundboard: Arc<crate::playout::SoundboardOutput>,
@@ -587,16 +630,15 @@ impl Drop for AbortOnDrop {
 /// a joined voice channel; dropping it without [`Voice::leave`] stops the media but does
 /// not tell the server
 pub struct Voice {
+    pub(super) recovery: Recovery,
+    pub(super) recovery_task: Option<JoinHandle<()>>,
+    shutdown: Shutdown,
     inner: Arc<Inner>,
     tasks: Vec<JoinHandle<()>>,
     uses_device_module: bool,
 }
 
 impl Voice {
-    pub fn microphone_muted(&self) -> bool {
-        !self.inner.send_track.enabled()
-    }
-
     /// joins `channel_id`, starts sending and starts receiving everyone already there
     pub async fn join(session: &Session, channel_id: i64, options: VoiceOptions) -> Result<Self> {
         let microphone = options.microphone;
@@ -718,9 +760,9 @@ impl Voice {
             start_sending(factory, session, &device, options, &mut tone).await?;
 
         let consumer_transport = session.create_consumer_transport().await?;
+        let handler = RecvHandler::new(transport_parameters(&consumer_transport).await);
         let receiving = Receiving {
             pc: new_peer_connection(factory)?,
-            handler: RecvHandler::new(transport_parameters(&consumer_transport).await),
             consumers: HashMap::new(),
         };
 
@@ -733,12 +775,12 @@ impl Voice {
             receiving: tokio::sync::Mutex::new(receiving),
             levels: Arc::new(Mutex::new(HashMap::new())),
             video: Arc::new(Mutex::new(HashMap::new())),
-            receive_video: options.receive_video,
-            receive_screens: options.receive_screens,
             video_errors: Arc::new(Mutex::new(Vec::new())),
             mic_level: Mutex::new(0.0),
             gate_power: Mutex::new(options.microphone.level_gate_power()),
             isolate,
+            #[cfg(target_os = "linux")]
+            microphone: options.microphone,
             sound_muted: AtomicBool::new(options.sound_muted),
             soundboard,
             muted_shares: Mutex::new(HashSet::new()),
@@ -749,7 +791,11 @@ impl Voice {
         });
 
         // from here on dropping `voice` stops everything
+        let (recovery, manual) = Recovery::new();
         let mut voice = Self {
+            recovery,
+            recovery_task: None,
+            shutdown: Shutdown::default(),
             inner: Arc::clone(&inner),
             tasks: tone.0.take().into_iter().collect(),
             uses_device_module,
@@ -759,78 +805,23 @@ impl Voice {
             .tasks
             .push(tokio::spawn(measure_mic(Arc::clone(&inner))));
 
-        // channel scoped, so opened after voice.join, and before reading who already
-        // produces so nothing slips between the two
-        let mut new_producers = session.on_new_producer()?;
-        let mut closed_producers = session.on_producer_closed()?;
-        // leaving closes the leaver's consumers on the server without a producer closed
-        // event, so the React client also drops everyone a leave event names; not channel
-        // scoped, hence the channel check
-        let mut leaves = session.on_user_leave_voice()?;
-        crate::wait_for_voice_events(&new_producers, &closed_producers, &leaves).await?;
-
-        let existing = session.get_producers().await?;
-
-        for remote_id in existing.remote_audio_ids {
-            consume(&inner, remote_id, StreamKind::Audio).await?;
-        }
-
-        if options.receive_video {
-            for remote_id in existing.remote_video_ids {
-                consume(&inner, remote_id, StreamKind::Video).await?;
-            }
-        }
-
-        if options.receive_video || options.receive_screens {
-            for remote_id in existing.remote_screen_ids {
-                consume(&inner, remote_id, StreamKind::Screen).await?;
-            }
-
-            for remote_id in existing.remote_screen_audio_ids {
-                consume(&inner, remote_id, StreamKind::ScreenAudio).await?;
-            }
-        }
-
-        let events = Arc::clone(&inner);
-        let own_user_id = options.own_user_id;
-
-        voice.tasks.push(tokio::spawn(async move {
-            loop {
-                tokio::select! {
-                    event = new_producers.next_as::<NewProducer>() => match event {
-                        Some(Ok(event)) if event.channel_id == channel_id
-                        && wanted(event.kind, events.receive_video, events.receive_screens)
-                        && Some(event.remote_id) != own_user_id => {
-                            if let Err(error) = consume(&events, event.remote_id, event.kind).await {
-                                tracing::warn!(%error, remote_id = event.remote_id, "could not consume");
-                            }
-                        }
-                        Some(_) => {}
-                        None => break,
-                    },
-                    event = closed_producers.next_as::<ProducerClosed>() => match event {
-                        Some(Ok(event)) if event.channel_id == channel_id => {
-                            if let Err(error) = refresh_remote_streams(&events, event.remote_id, Some(event.kind), Some(&event.producer_id)).await {
-                                tracing::warn!(%error, remote_id = event.remote_id, "could not refresh streams after producer close");
-                            }
-                        }
-                        Some(_) => {}
-                        None => break,
-                    },
-                    event = leaves.next_as::<UserLeftVoice>() => match event {
-                        Some(Ok(event)) if event.channel_id == channel_id && Some(event.user_id) != own_user_id => {
-                            if let Err(error) = refresh_remote_streams(&events, event.user_id, None, None).await {
-                                tracing::warn!(%error, remote_id = event.user_id, "could not refresh streams after leave");
-                            }
-                        }
-                        Some(_) => {}
-                        None => break,
-                    },
-                }
-            }
-        }));
-
+        let worker = voice
+            .recovery
+            .subscribe(
+                session,
+                channel_id,
+                options,
+                inner.device.recv_rtp_capabilities(),
+                manual,
+            )
+            .await?;
         connected(&inner.send_pc).await?;
+        let pc = inner.receiving.lock().await.pc.clone();
+        voice.recovery_task = Some(tokio::spawn(worker.run(RemoteMedia {
+            inner,
+            sdp: ReceiveSdp::new(handler),
+            pc,
+        })));
 
         Ok(voice)
     }
@@ -866,6 +857,12 @@ impl Voice {
     /// starts sending a video producer (a webcam or screen share) on this session's sending
     /// transport; it runs until the session ends
     pub async fn send_video(&self, options: VideoSendOptions) -> Result<()> {
+        if options.kind == StreamKind::Screen && crate::preview::active() {
+            return Err(Error::WebRtc(
+                "Stop the microphone test before sharing.".into(),
+            ));
+        }
+        let _operation = self.shutdown.start()?;
         send_video(&self.inner, &options).await
     }
 
@@ -873,18 +870,38 @@ impl Voice {
     /// `producer.close()`: the source stops, the track leaves its transceiver, the send
     /// side renegotiates and the server closes the producer
     pub async fn stop_video(&self, kind: StreamKind) -> Result<()> {
-        // a share's sound never outlives its picture
-        if kind == StreamKind::Screen
-            && let Err(error) = stop_video(&self.inner, StreamKind::ScreenAudio).await
-        {
-            tracing::warn!(%error, "could not stop the screen share's sound");
+        if kind == StreamKind::Screen {
+            return self.shutdown.stop(self).await;
         }
+        let _operation = self.shutdown.start()?;
+        self.close_track(kind).await
+    }
+
+    pub(super) async fn stop_share_capture(&self) -> bool {
+        let sending = self.inner.sending.lock().await;
+        let mut found = false;
+        for sent in &sending.video {
+            if matches!(sent.kind, StreamKind::Screen | StreamKind::ScreenAudio) {
+                sent.stop();
+                found = true;
+            }
+        }
+        found
+    }
+
+    pub(super) async fn close_track(&self, kind: StreamKind) -> Result<()> {
         stop_video(&self.inner, kind).await
     }
 
     /// starts sending the computer's sound with the screen share being sent; `false` when
     /// there is none to send
     pub async fn send_screen_audio(&self) -> Result<bool> {
+        if crate::preview::active() {
+            return Err(Error::WebRtc(
+                "Stop the microphone test before sharing.".into(),
+            ));
+        }
+        let _operation = self.shutdown.start()?;
         send_screen_audio(&self.inner).await
     }
 
@@ -964,7 +981,7 @@ impl Voice {
         sending
             .video
             .iter()
-            .filter(|sent| !sent.task.is_finished())
+            .filter(|sent| !sent.stop.load(Ordering::Relaxed) && !sent.task.is_finished())
             .map(|sent| sent.kind)
             .collect()
     }
@@ -1011,6 +1028,22 @@ impl Voice {
             .and_then(|meter| meter.latest.clone())
     }
 
+    /// Change the send track immediately. Push-to-talk reports the latest
+    /// state separately so a pending server response cannot delay release.
+    pub fn set_local_mic_muted(&self, muted: bool) -> Result<()> {
+        if !muted && crate::preview::active() {
+            return Err(Error::WebRtc(
+                "Stop the microphone test before unmuting.".into(),
+            ));
+        }
+        self.inner.send_track.set_enabled(!muted);
+        Ok(())
+    }
+
+    pub fn microphone_muted(&self) -> bool {
+        !self.inner.send_track.enabled()
+    }
+
     /// RMS after microphone processing and before the noise gate.
     pub fn microphone_input_level(&self) -> f32 {
         if self.inner.send_track.enabled() {
@@ -1028,8 +1061,8 @@ impl Voice {
 
     /// applies the microphone settings that change live: the noise gate, noise
     /// cancellation and its engine.
-    pub fn set_microphone_gate(&self, settings: crate::MicrophoneSettings) {
-        let power = settings.level_gate_power();
+    pub fn apply_live_microphone(&self, settings: crate::LiveMicrophone) {
+        let power = settings.gate_power;
         *self.inner.gate_power.lock().unwrap() = power;
         self.inner.factory.set_microphone_gate(power);
         self.inner
@@ -1160,6 +1193,8 @@ impl Voice {
             .map(|((id, kind), c)| format!("{id}{kind:?}@mid{}", c.local_id))
             .collect();
 
+        let receive_pc = receiving.pc.clone();
+        drop(receiving);
         consumers.sort();
 
         let mut rtp = Vec::new();
@@ -1181,7 +1216,7 @@ impl Voice {
             }
         }
 
-        for stats in receiving.pc.get_stats().await.unwrap_or_default() {
+        for stats in receive_pc.get_stats().await.unwrap_or_default() {
             match stats {
                 RtcStats::InboundRtp(inbound) => {
                     rtp.push(format!(
@@ -1216,8 +1251,7 @@ impl Voice {
             }
         }
 
-        let transceivers: Vec<String> = receiving
-            .pc
+        let transceivers: Vec<String> = receive_pc
             .transceivers()
             .iter()
             .map(|t| {
@@ -1233,7 +1267,7 @@ impl Voice {
         rtp.push(format!(
             "receive transceivers [{}], signaling {:?}",
             transceivers.join(", "),
-            receiving.pc.signaling_state()
+            receive_pc.signaling_state()
         ));
 
         let factory = &self.inner.factory;
@@ -1252,8 +1286,8 @@ impl Voice {
             factory.playout_is_initialized(),
             self.inner.send_pc.connection_state(),
             self.inner.send_pc.ice_connection_state(),
-            receiving.pc.connection_state(),
-            receiving.pc.ice_connection_state(),
+            receive_pc.connection_state(),
+            receive_pc.ice_connection_state(),
             consumers.join(", "),
             rtp.join("; ")
         )
@@ -1288,7 +1322,7 @@ impl Voice {
     /// Deafening disables every received audio track, which libwebrtc plays at volume 0
     pub async fn set_state(&self, update: VoiceStateUpdate) -> Result<()> {
         if let Some(muted) = update.mic_muted {
-            self.inner.send_track.set_enabled(!muted);
+            self.set_local_mic_muted(muted)?;
         }
 
         if let Some(muted) = update.sound_muted {
@@ -1307,6 +1341,11 @@ impl Voice {
         self.inner.session.update_voice_state(update).await?;
 
         Ok(())
+    }
+
+    /// Effective voice gain retained for this member across replacement tracks.
+    pub fn member_volume(&self, user_id: i64) -> f32 {
+        self.inner.member_volume(user_id)
     }
 
     /// plays `user_id`'s voice at `volume` (1 unchanged, 0 silent, up to
@@ -1353,6 +1392,7 @@ impl Voice {
 
     /// leaves the channel: tells the server, then stops all media
     pub async fn leave(mut self) -> Result<()> {
+        self.cancel_recovery();
         let result = self.inner.session.leave_voice().await;
 
         self.stop();
@@ -1361,6 +1401,7 @@ impl Voice {
     }
 
     fn stop(&mut self) {
+        self.cancel_recovery();
         for task in self.tasks.drain(..) {
             task.abort();
         }
@@ -1372,9 +1413,7 @@ impl Voice {
         }
 
         if let Ok(mut receiving) = self.inner.receiving.try_lock() {
-            for (_, consumer) in receiving.consumers.drain() {
-                consumer.meter.abort();
-            }
+            receiving.consumers.clear();
 
             receiving.pc.close();
         }
@@ -1490,44 +1529,58 @@ async fn start_sending(
 }
 
 async fn stop_video(inner: &Inner, kind: StreamKind) -> Result<()> {
-    let mut sending = inner.sending.lock().await;
-    let Some(index) = sending.video.iter().position(|sent| sent.kind == kind) else {
-        return Ok(());
+    let (index, transceiver, removal) = {
+        let mut sending = inner.sending.lock().await;
+        let Sending { video, handler, .. } = &mut *sending;
+        let Some((index, sent)) = video
+            .iter_mut()
+            .enumerate()
+            .find(|(_, sent)| sent.kind == kind)
+        else {
+            return Ok(());
+        };
+        if !sent.stop.load(Ordering::Relaxed) {
+            sent.stop();
+        }
+        (
+            index,
+            sent.transceiver.clone(),
+            sent.removal.prepare(handler, &sent.mid)?,
+        )
     };
-    let sent = sending.video.remove(index);
 
-    sent.stop();
-
-    // Chrome111.stopSending. Its `replaceTrack(null)` is left out: libwebrtc 0.4.2's
-    // `RtpSender::set_track(None)` dereferences a null track and crashes, and
-    // `removeTrack` detaches the track from the sender anyway
-    let _ = inner.send_pc.remove_track(sent.transceiver.sender());
-    let (closed, answer) = sending.handler.stop_send(&sent.mid)?;
-
-    if closed {
-        let _ = sent.transceiver.stop();
+    if let Some(step) = removal {
+        if let Some(closed) = step.detach {
+            // removeTrack detaches the sender. set_track(None) crashes libwebrtc 0.4.2.
+            let _ = inner.send_pc.remove_track(transceiver.sender());
+            if closed {
+                let _ = transceiver.stop();
+            }
+        }
+        if inner.send_pc.signaling_state()
+            != libwebrtc::peer_connection::SignalingState::HaveLocalOffer
+        {
+            let offer = inner
+                .send_pc
+                .create_offer(OfferOptions::default())
+                .await
+                .map_err(webrtc)?;
+            inner
+                .send_pc
+                .set_local_description(offer)
+                .await
+                .map_err(webrtc)?;
+        }
+        inner
+            .send_pc
+            .set_remote_description(parse(&step.answer, SdpType::Answer)?)
+            .await
+            .map_err(webrtc)?;
+        inner.sending.lock().await.video[index].removal = Removal::Detached;
     }
 
-    let offer = inner
-        .send_pc
-        .create_offer(OfferOptions::default())
-        .await
-        .map_err(webrtc)?;
-
-    inner
-        .send_pc
-        .set_local_description(offer)
-        .await
-        .map_err(webrtc)?;
-    inner
-        .send_pc
-        .set_remote_description(parse(&answer, SdpType::Answer)?)
-        .await
-        .map_err(webrtc)?;
-    drop(sending);
-
-    inner.session.close_producer(kind).await?;
-
+    server_reply(async { Ok(inner.session.close_producer(kind).await?) }).await?;
+    inner.sending.lock().await.video.remove(index);
     Ok(())
 }
 
@@ -1824,6 +1877,7 @@ async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
     let transport_id = sending.transport_id.clone();
 
     sending.video.push(SentTrack {
+        removal: Removal::Sending,
         kind: options.kind,
         track: MediaStreamTrack::Video(track),
         transceiver,
@@ -1839,6 +1893,19 @@ async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
         .await?;
 
     Ok(())
+}
+
+/// The processing a screen share's source asks for: what the microphone was given at the
+/// join. libwebrtc applies a started sender's options to the one processor every track
+/// shares, so asking for none here would turn the microphone's echo cancellation and gain
+/// control off. The share itself is never processed: only the device module's capture is.
+#[cfg(target_os = "linux")]
+fn screen_audio_options(microphone: crate::MicrophoneSettings) -> AudioSourceOptions {
+    AudioSourceOptions {
+        echo_cancellation: microphone.echo_cancellation,
+        noise_suppression: false, // capture_processor suppresses noise
+        auto_gain_control: microphone.automatic_gain,
+    }
 }
 
 /// the computer's sound as a second audio producer, live while the screen share is
@@ -1868,7 +1935,7 @@ async fn send_screen_audio(inner: &Inner) -> Result<bool> {
     }
 
     let source = NativeAudioSource::new(
-        AudioSourceOptions::default(),
+        screen_audio_options(inner.microphone),
         crate::share_audio::RATE,
         crate::share_audio::CHANNELS,
         100,
@@ -1938,6 +2005,7 @@ async fn send_screen_audio(inner: &Inner) -> Result<bool> {
     let transport_id = sending.transport_id.clone();
 
     sending.video.push(SentTrack {
+        removal: Removal::Sending,
         kind: StreamKind::ScreenAudio,
         track: MediaStreamTrack::Audio(track),
         transceiver,
@@ -2224,198 +2292,147 @@ async fn play_tone(source: NativeAudioSource, frequency_hz: f32) {
     }
 }
 
-/// `consume`, then the receive side of `Chrome111.receive()`
-async fn consume(inner: &Arc<Inner>, remote_id: i64, kind: StreamKind) -> Result<()> {
-    let mut receiving = inner.receiving.lock().await;
-
-    if receiving.consumers.contains_key(&(remote_id, kind)) {
-        return Ok(());
-    }
-
-    let consumed = inner
-        .session
-        .consume(
-            kind,
-            remote_id,
-            inner.device.recv_rtp_capabilities().clone(),
-        )
-        .await?;
-
-    let prepared = receiving.handler.prepare_receive(
-        &inner.device,
-        media_kind(kind),
-        &consumed.consumer_id,
-        &consumed.consumer_rtp_parameters,
-    )?;
-    let local_id = prepared.local_id.clone();
-
-    receiving
-        .pc
-        .set_remote_description(parse(&prepared.offer_sdp, SdpType::Offer)?)
-        .await
-        .map_err(webrtc)?;
-
-    let answer = receiving
-        .pc
-        .create_answer(AnswerOptions::default())
-        .await
-        .map_err(webrtc)?;
-    let answer_sdp = answer.to_string();
-    let offer_sdp = prepared.offer_sdp.clone();
-    let completed = receiving.handler.complete_receive(prepared, &answer_sdp)?;
-
-    if std::env::var_os("ACCORDANCE_DEBUG_SDP").is_some() {
-        eprintln!(
-            "--- receive offer\n{offer_sdp}--- engine answer\n{answer_sdp}--- applied answer\n{}",
-            completed.answer_sdp
-        );
-    }
-
-    if let Some(dtls) = completed.dtls_parameters {
-        inner.session.connect_consumer_transport(dtls).await?;
-    }
-
-    receiving
-        .pc
-        .set_local_description(parse(&completed.answer_sdp, SdpType::Answer)?)
-        .await
-        .map_err(webrtc)?;
-
-    let track = receiving
-        .pc
-        .transceivers()
-        .into_iter()
-        .find(|transceiver| transceiver.mid().as_deref() == Some(local_id.as_str()))
-        .and_then(|transceiver| transceiver.receiver().track())
-        .ok_or_else(|| Error::WebRtc(format!("no track for mid {local_id}")))?;
-
-    let (meter, audio) = match track {
-        MediaStreamTrack::Audio(track) => {
-            track.set_enabled(inner.plays((remote_id, kind)));
-            if kind == StreamKind::Audio {
-                track.set_volume(f64::from(inner.member_volume(remote_id)));
-            }
-            // only voices light up the speaking indicators
-            let meter = if kind == StreamKind::Audio {
-                tokio::spawn(measure(track.clone(), remote_id, Arc::clone(&inner.levels)))
-            } else {
-                tokio::spawn(async {})
-            };
-
-            (meter, Some(track))
-        }
-        MediaStreamTrack::Video(track) => {
-            let key = (remote_id, kind);
-            let meter = VideoMeter::default();
-            let generation = Arc::clone(&meter.generation);
-            inner.video.lock().unwrap().insert(key, meter);
-            (
-                tokio::spawn(measure_video(
-                    track,
-                    key,
-                    generation,
-                    Arc::clone(&inner.video),
-                )),
-                None,
-            )
-        }
-    };
-
-    receiving.consumers.insert(
-        (remote_id, kind),
-        Consumer {
-            local_id,
-            producer_id: consumed.producer_id,
-            meter,
-            audio,
-        },
-    );
-
-    Ok(())
+struct RemoteMedia {
+    inner: Arc<Inner>,
+    sdp: ReceiveSdp,
+    pc: PeerConnection,
 }
 
-/// stops receiving `remote_id`'s stream of `kind`, or all of their streams for `None`
-async fn stop_consuming(
-    inner: &Arc<Inner>,
-    remote_id: i64,
-    kind: Option<StreamKind>,
-    producer_id: Option<&str>,
-) -> Result<bool> {
-    let mut receiving = inner.receiving.lock().await;
-    let keys: Vec<StreamKey> = receiving
-        .consumers
-        .iter()
-        .filter_map(|(&(id, stream), consumer)| {
-            (id == remote_id
-                && kind.is_none_or(|kind| kind == stream)
-                && producer_id.is_none_or(|id| id == consumer.producer_id))
-            .then_some((id, stream))
-        })
-        .collect();
+impl Receiver for RemoteMedia {
+    async fn attach(
+        &mut self,
+        (remote_id, kind): (i64, StreamKind),
+        consumed: Consumed,
+    ) -> Result<()> {
+        let inner = &self.inner;
+        let mut handler = self.sdp.stage()?;
+        let prepared = handler.prepare_receive(
+            &inner.device,
+            media_kind(kind),
+            &consumed.consumer_id,
+            &consumed.consumer_rtp_parameters,
+        )?;
+        let local_id = prepared.local_id.clone();
 
-    let stopped = !keys.is_empty();
-    for key in keys {
-        let Some(consumer) = receiving.consumers.remove(&key) else {
-            continue;
+        self.pc
+            .set_remote_description(parse(&prepared.offer_sdp, SdpType::Offer)?)
+            .await
+            .map_err(webrtc)?;
+
+        self.sdp.accepted();
+        let answer = self
+            .pc
+            .create_answer(AnswerOptions::default())
+            .await
+            .map_err(webrtc)?;
+        let answer_sdp = answer.to_string();
+        let offer_sdp = prepared.offer_sdp.clone();
+        let completed = handler.complete_receive(prepared, &answer_sdp)?;
+
+        if std::env::var_os("ACCORDANCE_DEBUG_SDP").is_some() {
+            eprintln!(
+                "--- receive offer\n{offer_sdp}--- engine answer\n{answer_sdp}--- applied answer\n{}",
+                completed.answer_sdp
+            );
+        }
+
+        if let Some(dtls) = completed.dtls_parameters {
+            server_reply(async { Ok(inner.session.connect_consumer_transport(dtls).await?) })
+                .await?;
+        }
+
+        self.pc
+            .set_local_description(parse(&completed.answer_sdp, SdpType::Answer)?)
+            .await
+            .map_err(webrtc)?;
+
+        self.sdp.answered(handler);
+        let track = self
+            .pc
+            .transceivers()
+            .into_iter()
+            .find(|transceiver| transceiver.mid().as_deref() == Some(local_id.as_str()))
+            .and_then(|transceiver| transceiver.receiver().track())
+            .ok_or_else(|| Error::WebRtc(format!("no track for mid {local_id}")))?;
+
+        let (meter, audio) = match track {
+            MediaStreamTrack::Audio(track) => {
+                track.set_enabled(inner.plays((remote_id, kind)));
+                if kind == StreamKind::Audio {
+                    track.set_volume(f64::from(inner.member_volume(remote_id)));
+                }
+                // only voices light up the speaking indicators
+                let meter = if kind == StreamKind::Audio {
+                    tokio::spawn(measure(track.clone(), remote_id, Arc::clone(&inner.levels)))
+                } else {
+                    tokio::spawn(async {})
+                };
+
+                (meter, Some(track))
+            }
+            MediaStreamTrack::Video(track) => {
+                let key = (remote_id, kind);
+                let meter = VideoMeter::default();
+                let generation = Arc::clone(&meter.generation);
+                inner.video.lock().unwrap().insert(key, meter);
+                (
+                    tokio::spawn(measure_video(
+                        track,
+                        key,
+                        generation,
+                        Arc::clone(&inner.video),
+                    )),
+                    None,
+                )
+            }
         };
 
-        consumer.meter.abort();
+        inner.receiving.lock().await.consumers.insert(
+            (remote_id, kind),
+            Consumer {
+                local_id,
+                meter,
+                audio,
+            },
+        );
 
+        Ok(())
+    }
+
+    async fn detach(&mut self, key: StreamKey) -> Result<()> {
+        let inner = &self.inner;
+        let Some(consumer) = inner.receiving.lock().await.consumers.remove(&key) else {
+            return Ok(());
+        };
+        let local_id = consumer.local_id.clone();
+        drop(consumer);
         if key.1 == StreamKind::Audio {
-            inner.levels.lock().unwrap().remove(&remote_id);
+            inner.levels.lock().unwrap().remove(&key.0);
         }
-
         inner.video.lock().unwrap().remove(&key);
-        stop_receiving(&mut receiving, &consumer.local_id).await?;
+        let mut handler = self.sdp.stage()?;
+        let offer = handler.stop_receiving(&local_id)?;
+
+        self.pc
+            .set_remote_description(parse(&offer, SdpType::Offer)?)
+            .await
+            .map_err(webrtc)?;
+
+        self.sdp.accepted();
+        let answer = self
+            .pc
+            .create_answer(AnswerOptions::default())
+            .await
+            .map_err(webrtc)?;
+
+        self.pc
+            .set_local_description(answer)
+            .await
+            .map_err(webrtc)?;
+
+        self.sdp.answered(handler);
+        Ok(())
     }
-
-    Ok(stopped)
-}
-
-async fn refresh_remote_streams(
-    inner: &Arc<Inner>,
-    remote_id: i64,
-    kind: Option<StreamKind>,
-    producer_id: Option<&str>,
-) -> Result<()> {
-    if !stop_consuming(inner, remote_id, kind, producer_id).await? && producer_id.is_some() {
-        return Ok(());
-    }
-    // A replacement producer event may have reached us before the close or leave.
-    let producers = inner.session.get_producers().await?;
-    for stream in crate::streams_for(&producers, remote_id) {
-        if kind.is_none_or(|kind| stream == kind)
-            && wanted(stream, inner.receive_video, inner.receive_screens)
-        {
-            consume(inner, remote_id, stream).await?;
-        }
-    }
-    Ok(())
-}
-
-/// the receive side of `Chrome111.stopReceiving()` for one transceiver
-async fn stop_receiving(receiving: &mut Receiving, local_id: &str) -> Result<()> {
-    let offer = receiving.handler.stop_receiving(local_id)?;
-
-    receiving
-        .pc
-        .set_remote_description(parse(&offer, SdpType::Offer)?)
-        .await
-        .map_err(webrtc)?;
-
-    let answer = receiving
-        .pc
-        .create_answer(AnswerOptions::default())
-        .await
-        .map_err(webrtc)?;
-
-    receiving
-        .pc
-        .set_local_description(answer)
-        .await
-        .map_err(webrtc)?;
-
-    Ok(())
 }
 
 /// counts the decoded frames of a remote video track and keeps their size
@@ -2516,6 +2533,66 @@ mod tests {
     };
 
     #[test]
+    fn detector_scores_gate_raw_speech_and_invalid_scores_use_rnnoise() {
+        for score in [None, Some(-1.0), Some(f32::NAN), Some(1.1), Some(1.0)] {
+            let mut process = super::offline_capture_with_detector(
+                Default::default(),
+                true,
+                false,
+                false,
+                move |raw| {
+                    assert_eq!(raw[0], 256.0);
+                    score
+                },
+            );
+            for i in 0..4 {
+                let mut block = [256.0; 480];
+                process(&mut block);
+                assert_eq!(
+                    block[479],
+                    if score == Some(1.0) && i >= 2 {
+                        256.0
+                    } else {
+                        0.0
+                    }
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn dynamics_leave_the_level_gate_input_unchanged_and_limit_peaks_afterward() {
+        let mut process = capture_processor(
+            crate::MicrophoneDynamics {
+                compressor: true,
+                expander: true,
+            },
+            false,
+            Arc::new(AtomicBool::new(false)),
+        );
+        let mut samples = [32768.0; 480];
+        process(0, 48_000, false, false, &mut samples);
+        assert_eq!(samples, [32768.0; 480]);
+        process(0, 48_000, false, true, &mut samples);
+        assert!(samples.iter().all(|s| *s > 0.0 && *s <= 0.98 * 32768.0));
+    }
+
+    #[test]
+    fn speech_gate_still_rejects_an_impulse_without_suppression() {
+        let mut process = capture_processor(
+            crate::MicrophoneDynamics::default(),
+            true,
+            Arc::new(AtomicBool::new(true)),
+        );
+        let mut samples = [0.0; 480];
+        samples[0] = 30000.0;
+        for _ in 0..6 {
+            process(0, 48_000, false, false, &mut samples);
+            assert_eq!(samples, [0.0; 480]);
+        }
+    }
+
+    #[test]
     fn rnnoise_removes_steady_noise_and_ignores_odd_blocks() {
         removes_steady_noise_and_ignores_odd_blocks(false);
     }
@@ -2523,6 +2600,21 @@ mod tests {
     #[test]
     fn voice_isolation_removes_steady_noise_and_ignores_odd_blocks() {
         removes_steady_noise_and_ignores_odd_blocks(true);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn sharing_sound_keeps_the_microphone_processing() {
+        for (echo_cancellation, automatic_gain) in [(true, false), (false, true)] {
+            let options = super::screen_audio_options(crate::MicrophoneSettings {
+                echo_cancellation,
+                automatic_gain,
+                ..Default::default()
+            });
+            assert_eq!(options.echo_cancellation, echo_cancellation);
+            assert_eq!(options.auto_gain_control, automatic_gain);
+            assert!(!options.noise_suppression);
+        }
     }
 
     #[test]

@@ -101,15 +101,6 @@ impl PeerConnectionFactory {
         }
     }
 
-    /// Observe device PCM before WebRTC processing on a private capture factory.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn set_capture_observer(
-        &self,
-        callback: impl FnMut(u32, usize, &[i16]) + Send + 'static,
-    ) -> bool {
-        self.handle.set_capture_observer(callback)
-    }
-
     /// Install a callback on native speaker output before opening the audio device.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn set_playout_processor(
@@ -497,4 +488,17 @@ pub mod native {
             self.handle.is_platform_adm_active()
         }
     }
+}
+
+/// Blocking, standalone device I/O for a local microphone test. PCM is 48 kHz
+/// mono in the signed 16-bit range. The device is closed before returning.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn private_audio(
+    device: String,
+    samples: &mut [f32],
+    play: bool,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> usize {
+    use webrtc_sys::peer_connection_factory::{ffi, PreviewStop};
+    ffi::private_audio(device, samples, play, &PreviewStop(stop))
 }

@@ -44,6 +44,7 @@ pub enum Icon {
     Crown,
     Shield,
     Users,
+    Menu,
     ChevronRight,
     ChevronLeft,
     ChevronUp,
@@ -172,6 +173,7 @@ impl Icon {
             Icon::Copy => &["M9 9h11v11H9z", "M5 15H4V4h11v1"],
             Icon::Crown => &["M3 8l4 4 5-7 5 7 4-4-2 11H5z"],
             Icon::Shield => &["M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z"],
+            Icon::Menu => &["M3 6h18M3 12h18M3 18h18"],
             Icon::Users => &[
                 "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z",
                 "M2 21v-1a6 6 0 0 1 12 0v1",

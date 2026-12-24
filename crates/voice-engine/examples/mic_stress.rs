@@ -127,20 +127,26 @@ async fn main() -> Result<()> {
                 if round == 1 && bits == 0 && !join_muted {
                     // With a steady test input, moving the threshold during a call
                     // must suppress outgoing audio while the pre-gate meter still reads it.
-                    voice.set_microphone_gate(MicrophoneSettings {
-                        noise_gate: true,
-                        gate_threshold_dbfs: 0,
-                        ..microphone
-                    });
+                    voice.apply_live_microphone(
+                        MicrophoneSettings {
+                            noise_gate: true,
+                            gate_threshold_dbfs: 0,
+                            ..microphone
+                        }
+                        .live(),
+                    );
                     tokio::time::sleep(Duration::from_millis(700)).await;
                     let gated = heard(&listening).await;
                     let input = voice.microphone_input_level();
 
-                    voice.set_microphone_gate(MicrophoneSettings {
-                        noise_gate: true,
-                        gate_threshold_dbfs: -72,
-                        ..microphone
-                    });
+                    voice.apply_live_microphone(
+                        MicrophoneSettings {
+                            noise_gate: true,
+                            gate_threshold_dbfs: -72,
+                            ..microphone
+                        }
+                        .live(),
+                    );
                     tokio::time::sleep(Duration::from_millis(700)).await;
                     let reopened = heard(&listening).await;
                     let failed = gated > 0.005 || input < 0.005 || reopened < 0.005;

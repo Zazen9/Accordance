@@ -10,11 +10,6 @@ class AccordanceNoiseGate extends AudioWorkletProcessor {
 
     constructor({ processorOptions }) {
         super();
-        if (processorOptions?.preview) {
-            this.raw = new Float32Array(sampleRate * 5);
-            this.processed = new Float32Array(sampleRate * 5);
-            this.written = 0;
-        }
         this.clipPending = false;
         this.port.onmessage = () => { this.clipPending = false; };
         this.index = 0;
@@ -30,7 +25,7 @@ class AccordanceNoiseGate extends AudioWorkletProcessor {
         if (module && sampleRate === 48000) {
             try {
                 this.rnnoise = new WebAssembly.Instance(module).exports;
-                const address = this.rnnoise.frame_buffer();
+                const address = this.rnnoise.frame_buffer(this.speechGate ? 1 : 0);
                 // Prime FFT state before the first real-time callback.
                 this.rnnoise.denoise(1, 0);
                 this.frames = new Float32Array(this.rnnoise.memory.buffer, address, 960);
@@ -106,19 +101,6 @@ class AccordanceNoiseGate extends AudioWorkletProcessor {
             }
         }
 
-        // A preview never monitors the microphone or feeds a send track.
-        if (this.raw) {
-            for (let i = 0; i < input.length && this.written < this.raw.length; i++) {
-                this.raw[this.written] = input[i];
-                this.processed[this.written++] = output[i];
-            }
-            output.fill(0);
-            if (this.written === this.raw.length) {
-                this.port.postMessage([this.raw, this.processed],
-                    [this.raw.buffer, this.processed.buffer]);
-                return false;
-            }
-        }
         return true;
     }
 
@@ -161,11 +143,14 @@ export function supportsNoiseGate() {
 
 let compiledDenoiser;
 
-export async function prepareMicrophone(context, threshold, denoise, speechGate, compressor, expander, wasm, preview = false) {
+function compileDenoiser(wasm) {
+    return compiledDenoiser ??= WebAssembly.compile(wasm).catch(() => undefined);
+}
+
+export async function prepareMicrophone(context, threshold, denoise, speechGate, compressor, expander, wasm) {
     let rnnoise;
     if (context.sampleRate === 48000) {
-        compiledDenoiser ??= WebAssembly.compile(wasm).catch(() => undefined);
-        rnnoise = await compiledDenoiser;
+        rnnoise = await compileDenoiser(wasm);
     }
     const url = URL.createObjectURL(new Blob([processor], { type: "text/javascript" }));
     try {
@@ -176,7 +161,7 @@ export async function prepareMicrophone(context, threshold, denoise, speechGate,
 
     const createGate = (module) => new AudioWorkletNode(context, "accordance-noise-gate", {
         parameterData: { threshold, denoise },
-        processorOptions: { rnnoise: module, speechGate, compressor, expander, preview },
+        processorOptions: { rnnoise: module, speechGate, compressor, expander },
         channelCount: 1,
         channelCountMode: "explicit",
         outputChannelCount: [1],
@@ -233,72 +218,138 @@ export function connectPlayback(context, source) {
     return [destination.stream, gain];
 }
 
-export function closePreview(test) {
-    test.closed = true;
-    test.cancel?.();
-    test.source?.stop();
-    test.clips = null;
-    test.stream?.getTracks().forEach(track => track.stop());
-    test.context?.close().catch(() => {});
+// A private recording has one fixed buffer and no connection to any call.
+// The worklet writes silence to its output and transfers the clip only once.
+const recorder = `
+class LocalRecorder extends AudioWorkletProcessor {
+    constructor() {
+        super();
+        this.samples = new Float32Array(5 * sampleRate);
+        this.count = 0;
+        this.port.onmessage = () => this.finish();
+    }
+    finish() {
+        if (!this.samples) return;
+        const data = this.samples;
+        this.samples = null;
+        this.port.postMessage({ data, count: this.count }, [data.buffer]);
+    }
+    process(inputs) {
+        if (!this.samples) return false;
+        const input = inputs[0][0];
+        if (input) {
+            for (let i = 0; i < input.length && this.count < this.samples.length; i++) {
+                this.samples[this.count++] = input[i];
+            }
+            if (this.count === this.samples.length) this.finish();
+        }
+        return Boolean(this.samples);
+    }
+}
+registerProcessor('accordance-recorder', LocalRecorder);
+`;
+
+export function stopPreview(job) {
+    job.stopped = true;
+    job.end?.();
 }
 
-export async function recordPreview(test, device, threshold, denoise, speech, compressor, expander, wasm) {
-    const context = test.context = new AudioContext({ sampleRate: 48000 });
-    const resumed = context.resume();
+export async function recordPreview(job, device) {
+    if (job.stopped) throw new Error('cancelled');
+    const context = new AudioContext({ sampleRate: 48000 });
+    let stream, node, timer;
+    const release = () => {
+        stream?.getTracks().forEach(track => track.stop());
+        node?.disconnect();
+        if (context.state !== 'closed') context.close().catch(() => {});
+    };
+    job.end = release;
     try {
-        // Compile while the Rust slice is still valid.
-        const prepared = prepareMicrophone(context, threshold, denoise, speech, compressor, expander, wasm, true);
-        const [[gate, active]] = await Promise.all([prepared, resumed]);
-        if (test.closed || (!active && (denoise || speech))) throw Error("Processor unavailable");
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: {
-            deviceId: device ? { exact: device } : undefined,
-            echoCancellation: false, autoGainControl: false, noiseSuppression: false,
-        } });
-        if (test.closed) {
-            stream.getTracks().forEach(track => track.stop());
-            return;
+        await context.resume();
+        if (context.sampleRate !== 48000) throw new Error('unsupported sample rate');
+        if (job.stopped) throw new Error('cancelled');
+        const audio = { echoCancellation: false, autoGainControl: false, noiseSuppression: false, channelCount: 1 };
+        if (device) audio.deviceId = { exact: device };
+        // Stop cannot dismiss a permission prompt. Finish the UI operation
+        // immediately and close any tracks that arrive after cancellation.
+        stream = await new Promise((resolve, reject) => {
+            job.end = () => reject(new Error('cancelled'));
+            navigator.mediaDevices.getUserMedia({ audio }).then(result => {
+                if (job.stopped) result.getTracks().forEach(track => track.stop());
+                else resolve(result);
+            }, reject);
+        });
+        job.end = release;
+        if (job.stopped) throw new Error('cancelled');
+        const url = URL.createObjectURL(new Blob([recorder], { type: 'text/javascript' }));
+        try {
+            await context.audioWorklet.addModule(url);
+        } finally {
+            URL.revokeObjectURL(url);
         }
-        test.stream = stream;
-        test.clips = await new Promise((resolve, reject) => {
-            const timer = setTimeout(reject, 8000);
-            test.cancel = () => { clearTimeout(timer); reject(); };
-            gate.port.onmessage = ({ data }) => {
-                if (Array.isArray(data)) {
-                    clearTimeout(timer);
-                    resolve(data);
-                }
+        if (job.stopped) throw new Error('cancelled');
+        node = new AudioWorkletNode(context, 'accordance-recorder', { channelCount: 1, channelCountMode: 'explicit' });
+        return await new Promise((resolve, reject) => {
+            node.port.onmessage = ({data: {data, count}}) => {
+                if (count < 480) reject(new Error('empty'));
+                else resolve(data.subarray(0, count));
             };
-            context.createMediaStreamSource(stream).connect(gate).connect(context.destination);
+            node.onprocessorerror = reject;
+            timer = setTimeout(() => reject(new Error('capture timeout')), 6000);
+            job.end = () => {
+                node.port.postMessage('stop');
+                stream.getTracks().forEach(track => track.stop());
+            };
+            context.createMediaStreamSource(stream).connect(node).connect(context.destination);
         });
     } finally {
-        test.cancel?.();
-        test.cancel = null;
-        test.stream?.getTracks().forEach(track => track.stop());
-        test.stream = null;
-        if (!test.closed) await context.close();
-        test.context = null;
+        clearTimeout(timer);
+        node?.port.close();
+        job.end = null;
+        release();
     }
 }
 
-export async function playPreview(test, processed, device) {
-    const context = test.context = new AudioContext({ sampleRate: 48000 });
+export async function playPreview(job, device, samples, threshold, denoise, speech, compressor, expander, wasm) {
+    if (job.stopped) return;
+    const context = new AudioContext({ sampleRate: 48000 });
+    const processed = threshold || denoise || speech || compressor || expander;
+    // Consume the borrowed WASM bytes before an await can let Rust grow memory.
+    if (processed && context.sampleRate === 48000) compileDenoiser(wasm);
+    let source, gate, timer;
+    const release = () => {
+        source?.disconnect();
+        gate?.disconnect();
+        if (context.state !== 'closed') context.close().catch(() => {});
+    };
+    job.end = release;
     try {
         await context.resume();
         if (device) await context.setSinkId(device);
-        if (test.closed) return;
-        const clip = test.clips[Number(processed)];
-        const source = test.source = context.createBufferSource();
-        source.buffer = context.createBuffer(1, clip.length, 48000);
-        source.buffer.copyToChannel(clip, 0);
-        source.connect(context.destination);
-        await new Promise(resolve => {
-            test.cancel = resolve;
+        if (job.stopped) return;
+        if (processed) {
+            const [processor, ready] = await prepareMicrophone(context, threshold, denoise, speech, compressor, expander, wasm);
+            gate = processor;
+            if (!ready && (denoise || speech)) throw new Error('processing unavailable');
+        }
+        if (job.stopped) return;
+        // Flush the worklet's final RNNoise and lookahead blocks with silence.
+        const buffer = context.createBuffer(1, samples.length + (gate ? 1920 : 0), 48000);
+        buffer.copyToChannel(samples, 0);
+        source = context.createBufferSource();
+        source.buffer = buffer;
+        if (gate) source.connect(gate).connect(context.destination);
+        else source.connect(context.destination);
+        await new Promise((resolve, reject) => {
+            timer = setTimeout(() => reject(new Error('playback timeout')), 6500);
             source.onended = resolve;
+            job.end = () => { release(); resolve(); };
             source.start();
         });
     } finally {
-        test.source = test.cancel = null;
-        if (!test.closed) await context.close();
-        test.context = null;
+        clearTimeout(timer);
+        gate?.port.close();
+        job.end = null;
+        release();
     }
 }

@@ -10,3 +10,4 @@ crate-type = ["cdylib"]
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 nnnoiseless.workspace = true
+speech-gate.workspace = true

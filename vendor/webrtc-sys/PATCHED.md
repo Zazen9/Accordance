@@ -15,3 +15,12 @@ When updating LiveKit, reapply the changes to the peer connection factory
 in both crates and verify that the WebRTC builder still exposes
 `SetCapturePostProcessing`. Test a real microphone call, including echo
 cancellation with speakers, mute and rejoining.
+
+## Private microphone test
+
+Keep the standalone `private_audio` bridge in both factory crates when
+updating LiveKit. It runs on a blocking worker with a separate device
+module and no peer connection. The transport borrows a bounded mono
+buffer from Rust. Stop the device and detach the callback before returning
+the buffer. Exercise selected input and output, cancellation and a muted
+call with a second listener after any device module change.

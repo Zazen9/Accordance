@@ -215,7 +215,7 @@ pub fn FilesPicker(
     {
         let mut version = use_signal(|| 0_u64);
         rsx! {
-            label { class, title,
+            label { class, title, aria_disabled: unavailable,
                 {children}
                 span { class: "visually-hidden", "{title}" }
                 input {

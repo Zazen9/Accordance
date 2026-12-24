@@ -1,7 +1,7 @@
 use crate::{
     Connection,
+    controls::Modal,
     file_picker::{FileKind, FilePicker, PickedFile},
-    server::Modal,
 };
 use accordance_api::types::SoundboardItem;
 use dioxus::prelude::*;
@@ -62,8 +62,13 @@ pub(crate) fn SoundboardSettings(connection: Connection) -> Element {
     };
 
     rsx! {
-        section { class: "appearance-settings", aria_label: "Soundboard",
-            h2 { "Soundboard" }
+        section { class: "settings-section", aria_label: "Soundboard",
+            header { class: "settings-header",
+                div {
+                    h2 { "Soundboard" }
+                    p { class: "secondary", "Add and manage audio clips for this server." }
+                }
+            }
             div { class: "settings-card",
                 h3 { class: "card-title", if replacing().is_some() { "Replace clip" } else { "Add clip" } }
                 p { class: "card-body secondary", "Choose a 16-bit PCM WAV up to 5 seconds and 1 MiB." }
@@ -80,7 +85,7 @@ pub(crate) fn SoundboardSettings(connection: Connection) -> Element {
                 }
                 div { class: "card-body settings-actions",
                     FilePicker {
-                        class: "quiet",
+                        class: "quiet file-button",
                         title: "Choose a WAV clip",
                         kind: WAV,
                         max_bytes: 1_048_576,
