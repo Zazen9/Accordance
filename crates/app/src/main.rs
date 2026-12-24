@@ -21,6 +21,7 @@ mod call_cues;
 mod chat;
 mod clipboard_photo;
 mod clipboard_text;
+mod controls;
 mod escape;
 #[cfg(not(target_arch = "wasm32"))]
 mod exit;
@@ -33,12 +34,16 @@ mod login;
 mod member_activity;
 mod member_idle;
 mod mentions;
+mod mic_test;
+mod microphone;
 mod notifications;
 mod prefs;
+mod push_to_talk;
 mod saved_sign_in;
 mod server;
 mod server_picker;
 mod settings;
+mod sidebars;
 #[cfg(all(
     not(target_arch = "wasm32"),
     any(feature = "desktop", feature = "native")
@@ -231,6 +236,7 @@ fn main() {
         let (width, height) = saved
             .map(|state| (state.width, state.height))
             .unwrap_or(window_state::FALLBACK_SIZE);
+        sidebars::resized(width);
         let window = WindowAttributes::default()
             .with_title("Accordance")
             .with_window_icon(icon)
@@ -251,6 +257,23 @@ fn main() {
 
         blitz_shell::set_window_event_hook(Box::new(move |window, event| {
             match event {
+                WindowEvent::KeyboardInput {
+                    event,
+                    is_synthetic,
+                    ..
+                } if matches!(event.logical_key, Key::Named(NamedKey::F8 | NamedKey::F9)) => {
+                    use push_to_talk::Binding;
+                    let key = if event.logical_key == Key::Named(NamedKey::F8) {
+                        Binding::F8
+                    } else {
+                        Binding::F9
+                    };
+                    push_to_talk::input(
+                        key,
+                        event.state == ElementState::Pressed,
+                        event.repeat || *is_synthetic,
+                    );
+                }
                 WindowEvent::KeyboardInput { event, .. }
                     if event.state == ElementState::Pressed
                         && !event.repeat
@@ -260,6 +283,7 @@ fn main() {
                     escape::pressed();
                 }
                 WindowEvent::Resized(size) => {
+                    sidebars::resized(size.to_logical::<f64>(window.scale_factor()).width);
                     fullscreen::remember(window);
                     // a full-screen share is not the size to reopen at
                     if window.fullscreen().is_some() {
@@ -290,6 +314,7 @@ fn main() {
                     }
                 }
                 WindowEvent::CloseRequested => {
+                    push_to_talk::release();
                     let logical = window.inner_size().to_logical::<f64>(window.scale_factor());
 
                     window_state::on_close((logical.width, logical.height), window.is_maximized());
@@ -301,7 +326,12 @@ fn main() {
                     #[cfg(any(target_os = "linux", windows))]
                     exit::arm_watchdog();
                 }
-                WindowEvent::Focused(focused) => notifications::set_focused(*focused),
+                WindowEvent::Focused(focused) => {
+                    if !focused {
+                        push_to_talk::release();
+                    }
+                    notifications::set_focused(*focused)
+                }
                 _ => {}
             }
             false
@@ -330,7 +360,9 @@ fn main() {
 
 #[component]
 fn App() -> Element {
+    sidebars::use_window_width();
     escape::use_dispatch();
+    push_to_talk::use_listeners();
 
     #[cfg(all(
         feature = "desktop",
@@ -863,8 +895,14 @@ fn use_remembered_window() {
                     None,
                 );
             }
-            WindowEvent::Focused(focused) => notifications::set_focused(*focused),
+            WindowEvent::Focused(focused) => {
+                if !focused {
+                    push_to_talk::release();
+                }
+                notifications::set_focused(*focused)
+            }
             WindowEvent::CloseRequested => {
+                push_to_talk::release();
                 window_state::on_close((logical.width, logical.height), window.is_maximized());
             }
             _ => {}

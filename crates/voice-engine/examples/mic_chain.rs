@@ -1,5 +1,5 @@
 //! Runs speech plus synthetic room noise through the desktop microphone chain's Rust
-//! half (RNNoise, the speech-aware gate, dynamics) offline, writes WAV files to listen
+//! half (noise cancellation, the speech-aware gate, dynamics) offline, writes WAV files to listen
 //! to, and prints how much speech and noise came through.
 //!
 //! `cargo run --release -p voice-engine --example mic_chain -- --out <dir> <speech.wav>...`
@@ -13,6 +13,10 @@
 //! 16-bit) with each configuration and writes the WAVs, without scores.
 //! `--score <name>=<wav>` adds another processor's output for the same `noisy.wav`
 //! (the same arguments make the same mix) to the table.
+//! Timing includes startup blocks and scheduling delays, excluding setup and file I/O.
+//! `--vad <scores.txt>` compares isolation + RNNoise gating against isolation
+//! gated by one external speech probability per 10 ms of this mix. A negative
+//! score means unavailable. See tools/web-voice-check/ten-vad-trial.mjs.
 //! WebRTC's echo canceller, gain control and level gate are not part of the chain.
 
 use std::path::{Path, PathBuf};
@@ -95,6 +99,35 @@ fn db(ratio: f64) -> f64 {
     10.0 * ratio.max(1e-12).log10()
 }
 
+fn process(
+    name: &str,
+    noisy: &[f32],
+    dynamics: MicrophoneDynamics,
+    gate: bool,
+    denoise: bool,
+    isolate: bool,
+) -> Vec<f32> {
+    let mut chain = offline_capture_chain(dynamics, gate, denoise, isolate);
+    let mut processed = noisy.to_vec();
+    let mut times = Vec::with_capacity(noisy.len() / BLOCK);
+    for block in processed.as_chunks_mut::<BLOCK>().0 {
+        let start = std::time::Instant::now();
+        chain(block);
+        times.push(start.elapsed().as_secs_f64() * 1000.0);
+    }
+    if !times.is_empty() {
+        times.sort_unstable_by(f64::total_cmp);
+        let mean = times.iter().sum::<f64>() / times.len() as f64;
+        let p99 = times[(times.len() * 99).div_ceil(100) - 1];
+        let over = times.iter().filter(|&&ms| ms > 10.0).count();
+        eprintln!(
+            "{name}: wall ms/10 ms block, mean {mean:.3}, p99 {p99:.3}, over 10 ms {over}/{}",
+            times.len()
+        );
+    }
+    processed
+}
+
 /// Processes a real microphone recording with each configuration, for listening;
 /// without clean speech there is nothing to score.
 fn process_recording(noisy: &[f32], out: &Path) {
@@ -106,12 +139,14 @@ fn process_recording(noisy: &[f32], out: &Path) {
         ("isolation", true, false, true),
         ("isolation+gate", true, true, true),
     ] {
-        let mut chain =
-            offline_capture_chain(MicrophoneDynamics::default(), gate, denoise, isolate);
-        let mut processed = noisy.to_vec();
-        for block in processed.as_chunks_mut::<BLOCK>().0 {
-            chain(block);
-        }
+        let processed = process(
+            name,
+            noisy,
+            MicrophoneDynamics::default(),
+            gate,
+            denoise,
+            isolate,
+        );
         write_wav(&out.join(format!("{name}.wav")), &processed);
     }
     println!("wrote {}", out.display());
@@ -124,6 +159,7 @@ fn main() {
     let mut recording = None;
     let mut speech = Vec::new();
     let mut scored = Vec::new();
+    let mut vad = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -136,6 +172,7 @@ fn main() {
             }
             "--noise" => noise_file = args.next().map(PathBuf::from),
             "--recording" => recording = args.next().map(PathBuf::from),
+            "--vad" => vad = Some(args.next().expect("--vad <scores.txt>")),
             "--score" => {
                 let arg = args.next().expect("--score <name>=<wav>");
                 let (name, path) = arg.split_once('=').expect("--score <name>=<wav>");
@@ -147,6 +184,7 @@ fn main() {
     let out = out.expect("--out <dir>");
     std::fs::create_dir_all(&out).unwrap();
     if let Some(path) = recording {
+        assert!(vad.is_none(), "--vad requires a scored mix");
         process_recording(&read_wav(&path), &out);
         return;
     }
@@ -259,12 +297,49 @@ fn main() {
         ),
     ];
     let mut outputs = vec![("noisy (unprocessed)".to_owned(), noisy.clone(), false)];
-    for (name, denoise, gate, dynamics, isolate) in configurations {
-        let mut chain = offline_capture_chain(dynamics, gate, denoise, isolate);
+    let compare_vad = vad.is_some();
+    if let Some(path) = vad {
+        let scores: Vec<f32> = std::fs::read_to_string(path)
+            .unwrap()
+            .lines()
+            .map(|line| line.parse().expect("expected one probability per line"))
+            .collect();
+        assert_eq!(
+            scores.len(),
+            noisy.len() / BLOCK,
+            "score count differs from mix length"
+        );
+        let mut scores = scores.into_iter();
+        let mut external = voice_engine::offline_capture_with_detector(
+            MicrophoneDynamics::default(),
+            true,
+            true,
+            true,
+            move |_| scores.next(),
+        );
         let mut processed = noisy.clone();
         for block in processed.as_chunks_mut::<BLOCK>().0 {
-            chain(block);
+            external(block);
         }
+        outputs.push(("isolation+external".to_owned(), processed, true));
+        let mut baseline = voice_engine::offline_capture_with_detector(
+            MicrophoneDynamics::default(),
+            true,
+            true,
+            true,
+            |_| None,
+        );
+        let mut processed = noisy.clone();
+        for block in processed.as_chunks_mut::<BLOCK>().0 {
+            baseline(block);
+        }
+        outputs.push(("isolation+rnnoise-gate".to_owned(), processed, true));
+    }
+    for (name, denoise, gate, dynamics, isolate) in configurations {
+        if compare_vad && !(isolate && gate) {
+            continue;
+        }
+        let processed = process(name, &noisy, dynamics, gate, denoise, isolate);
         outputs.push((name.to_owned(), processed, true));
     }
     // other processors' output for the same noisy.wav, e.g. tools/deepfilter-trial

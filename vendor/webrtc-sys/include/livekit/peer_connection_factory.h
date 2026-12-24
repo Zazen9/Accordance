@@ -34,6 +34,9 @@ class PeerConnectionFactory;
 class AudioDeviceController;
 class PeerConnectionObserverWrapper;
 class VideoEncoderFactory;
+struct PreviewStop;
+size_t private_audio(rust::String device, rust::Slice<float> samples,
+                     bool play, const PreviewStop& stop);
 struct MicrophoneDenoiser;
 std::shared_ptr<PeerConnectionFactory>
 create_peer_connection_factory_with_microphone(

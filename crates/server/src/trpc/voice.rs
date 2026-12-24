@@ -551,10 +551,22 @@ pub struct KindInput {
     kind: StreamKind,
 }
 
+// Permission checks can outlast a client retry. Snapshot only the ID before
+// awaiting them so a delayed request cannot affect a replacement producer.
+fn producer_at_start(session: &Session, kind: StreamKind) -> Option<ProducerId> {
+    session
+        .state()
+        .voice
+        .runtime(session.voice_channel()?)?
+        .producer(session.user.id, kind)
+        .map(|producer| producer.id())
+}
+
 /// `voice.closeProducer`: quietly nothing when the user already left or the stream is
 /// already gone
 pub async fn close_producer(session: &Session, input: KindInput) -> Result<()> {
     let state = session.state();
+    let expected = producer_at_start(session, input.kind);
     permissions::needs_permission(&state.pool, session.user.id, "JOIN_VOICE_CHANNELS").await?;
 
     let Some(channel_id) = session.voice_channel() else {
@@ -566,7 +578,11 @@ pub async fn close_producer(session: &Session, input: KindInput) -> Result<()> {
             "Voice runtime not found for this channel",
         ));
     };
-    let Some(producer) = runtime.remove_producer(session.user.id, input.kind) else {
+    let Some(expected) = expected else {
+        return Ok(());
+    };
+    let Some(producer) = runtime.remove_producer(session.user.id, input.kind, Some(expected))
+    else {
         return Ok(());
     };
 
@@ -590,6 +606,11 @@ pub async fn close_producer(session: &Session, input: KindInput) -> Result<()> {
 pub async fn update_state(session: &Session, input: UserStateUpdate) -> Result<()> {
     let state = session.state();
     let user_id = session.user.id;
+    let screen = if input.sharing_screen == Some(false) {
+        producer_at_start(session, StreamKind::Screen)
+    } else {
+        None
+    };
     let (runtime, channel_id) = current_runtime(session).await?;
 
     let mut update = input;
@@ -604,7 +625,7 @@ pub async fn update_state(session: &Session, input: UserStateUpdate) -> Result<(
         update.sharing_screen = None;
     }
 
-    runtime.update_user_state(user_id, |current| update.apply(current));
+    runtime.update_user_state(user_id, update, screen);
 
     publish_presence(
         state,
@@ -774,7 +795,7 @@ pub async fn stop_revoked_streams(state: &AppState) -> std::result::Result<(), s
                 }
 
                 for kind in *kinds {
-                    if let Some(producer) = runtime.remove_producer(user_id, *kind) {
+                    if let Some(producer) = runtime.remove_producer(user_id, *kind, None) {
                         let producer_id = producer.id().to_string();
                         drop(producer);
 
@@ -791,13 +812,15 @@ pub async fn stop_revoked_streams(state: &AppState) -> std::result::Result<(), s
                     }
                 }
 
-                runtime.update_user_state(user_id, |user_state| {
-                    if *camera {
-                        user_state.webcam_enabled = false;
-                    } else {
-                        user_state.sharing_screen = false;
-                    }
-                });
+                runtime.update_user_state(
+                    user_id,
+                    UserStateUpdate {
+                        webcam_enabled: camera.then_some(false),
+                        sharing_screen: (!camera).then_some(false),
+                        ..Default::default()
+                    },
+                    None,
+                );
 
                 publish_presence(
                     state,

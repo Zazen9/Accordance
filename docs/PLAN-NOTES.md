@@ -3,6 +3,154 @@
 Evidence cited by [PLAN.md](PLAN.md). Finished records are condensed; full
 text is in git history.
 
+## Responsive sidebars
+
+2026-12-20. Channels, members and Settings use a single local width.
+The client temporarily limits the width to leave at least 480 px for
+chat when panels are docked. Explicit grid placement keeps the native
+renderer from allocating a column for a hidden element.
+
+- Rebuilt the web client as below. The temporary Chromium harness
+  (`python3 /tmp/ws-web.py`) passed at 320, 390, 719, 720, 959, 960,
+  1199, 1200 and 1440 px. Checked drawer dismissal, collapsing members,
+  resizing from both edges, reload, keyboard adjustment, reset and
+  restoring the saved width after a temporary clamp. Repeated
+  `python3 /tmp/settings-browser.py` successfully for all 78 cases.
+- `cargo build --locked -p app --bin accordance --no-default-features
+  --features native,vaapi` and `bash /tmp/ws-virtual.sh` exercised
+  Blitz in a temporary Linux KWin/Xwayland session with a local server.
+  A drag from 250 to 300 px persisted 300 px and Settings matched it.
+  Checked the grid at 1280, 1000 and 720 px. At 720 px the members
+  drawer initially opened as a sliver. Spanning the grid and limiting
+  width against the viewport restored the 300 px drawer. Verified
+  Escape dismissal and repeated the Chromium checks with drawer width
+  assertions. In Audio, Escape closed
+  the microphone picker and left Settings open.
+- Repeated the app test command below with 53 passed and two ignored.
+  Strict app Clippy passed for native and wasm web. The default WebView
+  build passed `cargo check --locked -p app`. No live calls, physical
+  touch, Windows, macOS or release builds tested in this pass.
+
+## Shared form controls
+
+2026-12-20. The app shares modal, switch, device and setting pickers in
+`crates/app/src/controls.rs`. Form actions and fields have a 40 px
+minimum height, rising to 44 px below 720 px. The modal body scrolls
+separately from its header. On Blitz, Escape dismisses an open picker
+before the surrounding dialog.
+
+- `cargo build --locked -p app --no-default-features --features web
+  --target wasm32-unknown-unknown` and `wasm-bindgen --target web`
+  produced the browser client for the temporary local harness described
+  below. Rechecked all 78 page and width combinations. Changed Appearance
+  dropdowns and Audio switches, opened and closed the profile and branding
+  dialogs at all six widths, and scrolled branding at 320 × 260. No page
+  overflow or unexpected Settings dismissal was observed.
+- `cargo test --locked -p app --bin accordance --no-default-features
+  --features native,vaapi` passed 51 tests with two ignored. App Clippy
+  with `-D warnings` passed for native and web. `cargo check --locked
+  -p app` passed for the WebView build. See the sidebar checks above
+  for the subsequent native picker test.
+
+## Settings layout
+
+2026-12-20. Settings occupies the full workspace while open. The channel,
+member and Settings sidebars share a width of 22% clamped to 172–250
+logical pixels. Below 720 px the Settings navigation becomes a horizontal
+strip. The title and Close button stay visible above both scroll areas.
+All pages use the same centered content column capped at 960 px including
+padding. Changing pages replaces the scroll container so the next page
+opens at its heading.
+
+- Built with `cargo build --locked -p app --target wasm32-unknown-unknown
+  --no-default-features --features web` and packaged with `wasm-bindgen
+  --target web`. A temporary Playwright harness ran the client in headless
+  Chromium against a disposable local server. A test owner opened all 13
+  pages at 320, 390, 719, 720, 960 and 1440 px. At each width the page
+  dimensions matched, content stayed within the viewport, and switching
+  pages reset vertical scroll. Verified horizontal tab scrolling below
+  720 px, the 720 × 520 desktop minimum, Close and Escape.
+- `cargo test --locked -p app --bin accordance --no-default-features
+  --features native,vaapi` passed 51 tests with two ignored. App Clippy
+  passed with `-D warnings` for native and web. Native window resizing,
+  touch devices, Windows and macOS still need manual verification.
+
+## Push-to-talk
+
+2026-12-20. Settings → Audio saves Off (default), F8 or F9 for the
+next voice join. Bindings apply to the focused app only. A held key
+must not leak speech after a missed release or reconnect. Join muted,
+ignore repeats and synthetic presses, and clear the hold on focus loss,
+deafen, moderator mute and leave. Private preview blocks opening the
+track. Applying the local track change does not wait on signaling. One
+request runs at a time with at most one pending state for the current call.
+
+Linux checks with locked dependencies
+
+- `cargo test --locked -p app --bin accordance --no-default-features --features native,vaapi`
+  passed 51 tests. The network updater and live test were ignored.
+- Ran the same test binary with `push_to_talk::live --ignored` against
+  a temporary local server with two generated test accounts. The Dioxus
+  harness drove the key handlers directly. The listener heard a synthetic
+  tone during each hold and silence after key release and simulated
+  focus loss. Component teardown also muted the local track.
+- `cargo test --locked -p voice-engine --lib` passed 29 tests, with the
+  isolated device test ignored. `cargo check --locked -p app --target
+  wasm32-unknown-unknown --no-default-features --features web` passed.
+  Native and web app Clippy passed with `-D warnings`. The desktop
+  WebView build passed `cargo check --locked -p app`.
+
+Physical key delivery, actual window focus transitions, browser calls,
+moderation, Windows and macOS still need manual checks.
+
+## Private microphone test
+
+2026-12-20. Merged voice recovery, screen shutdown and microphone settings
+into dev, retaining the echo fix. Settings → Audio records up to five
+seconds of mono audio in memory. The original can be replayed with the
+current noise suppression, gates and dynamics. Device echo cancellation
+and automatic gain depend on live capture and are excluded from replay.
+
+The risks are leaking playback into an open microphone or shared system
+audio and keeping a device open after navigation. Require a muted call
+track and no active share. Block join, unmute and sharing during a test.
+Use a separate native device transport or a local browser audio graph.
+Keep the clip out of signaling, logs and files. Drop it on input change,
+deletion or leaving Audio. Stop late browser permission grants as well.
+
+Linux checks used synthetic or public test audio and isolated devices.
+
+- `cargo test --locked -p voice-engine -p speech-gate -p mediasoup-signaling --lib`
+  passed after the merge (39 tests).
+- `cargo check --locked -p app --no-default-features --features native,vaapi`
+  and the same check with `--target wasm32-unknown-unknown --features web`
+  in place of the native features passed. Voice-engine library Clippy
+  passed on both targets with `-D warnings`.
+- `node tools/web-voice-check/check-worklets.mjs` passed with the release
+  worklet. A temporary headless Chromium harness verified a full clip,
+  early stop, selected and missing inputs, both replays, unchanged raw
+  samples and track cleanup with fake capture and muted output.
+- `cargo test --locked -p voice-engine --lib private_device_cycle -- --ignored`
+  with ACCORDANCE_PREVIEW_INPUT and ACCORDANCE_PREVIEW_OUTPUT pointing to
+  isolated PipeWire devices passed full capture, both replays, invalid
+  device and early stop checks.
+- `cargo test --locked -p voice-engine --lib` passed 29 tests. The
+  device test above ran separately. `cargo test --locked -p app --bin
+  accordance --no-default-features --features native,vaapi` passed 50
+  tests with one ignored.
+- Built `accordance-server` locally and ran the test binary from
+  `cargo test --locked -p voice-engine --test live --no-run` with
+  `--ignored --test-threads=1`, two temporary accounts and the virtual
+  devices above. All four passed. During capture and both playbacks,
+  the remote listener stayed below 0.01 RMS and heard voice after
+  unmute. Four screen share cycles preserved the mic state. Failed
+  join recovery and stream recovery passed. After this run, native
+  playback gained 30 ms of silence to drain the processor. The separate
+  device test passed again with that change.
+
+Physical devices, manual Settings interactions, a browser call with
+another listener, Windows and macOS remain unverified.
+
 ## Inline message editing
 
 2026-12-04. Authors can open the pencil beside the reaction button on an
@@ -532,6 +680,11 @@ Rotated-out status entries. Older history:
 `git show 01886e4ada6c0caffbaddb49b29a810df523a666:docs/PLAN.md`; 2026-12-02
 review in [archive](archive/2026-12-02-suggestions.md).
 
+- 2026-12-04: Built RNNoise noise cancellation on the desktop (renamed
+  switch, applies live): removes low rumble almost entirely in a synthetic
+  test, keeps about 60 % of plain white noise. Not heard on a real
+  microphone yet; web half next. Compressor decided: on playback.
+  [Record](#rnnoise-noise-cancellation)
 - 2026-12-04: Screen shares no longer sit in a wider black box: the Blitz
   canvas takes the frame's shape, and the web `<video>` sizes itself (the
   sender never padded). Unchecked live. Voice isolation is wired through on
@@ -1516,6 +1669,84 @@ separate folder; the crate here is now the one to change.
 - **CPU:** 0.48 ms per 16 ms hop, 3 % of a core, on this aarch64 machine, when
   measured in the engine's own folder; RNNoise runs as well. x86 builds use SSE2 only and have not been timed.
 - **Not checked:** a real microphone, a live call, Windows, x86.
+- **Ideas, not decided**, most useful first: (1) the gate costs speech: onset
+  without it is 85 / 91 / 98 % at 0 / 5 / 15 dB, so drive it from the engine's
+  output or turn pauses down less, which may also make RNNoise unnecessary on
+  desktop; (2) time x86 and use AVX2/FMA where available; (3) tune on real
+  microphone recordings; (4) the browser. The engine is not made to remove
+  other people's voices.
+
+## Echo cancellation and shared sound
+
+2026-12-15, after a report that echo cancellation no longer works.
+
+- **Cause found, Linux only:** libwebrtc applies a started sender's audio
+  options to the one processor all tracks share. The screen share's sound
+  source asked for no processing, which turned the microphone's echo
+  cancellation and automatic gain off. Unmuting the microphone turned them
+  back on.
+- **Evidence:** a local two-peer probe against the linked libwebrtc, reading
+  its `ApplyConfig` log: echo canceller on with the first track, off after a
+  share track with default options, on throughout when the share asks for the
+  same as the microphone.
+- **Fix:** `screen_audio_options` in `native.rs` copies the microphone's
+  settings. The share itself is not processed.
+- Soundboard clips were a third cause, fixed [below](#echo-in-every-call).
+
+### Echo in every call
+
+Reported on Linux, 2026-12-15. Measured with two local peers and a private
+PipeWire loop that returns the speaker sound to the microphone, 0.15 s late.
+Levels are what the far end hears of itself.
+
+- **Cause found:** muting closed the microphone (WebRTC's default), and
+  reopening it lost the echo canceller's alignment.
+- **Fix:** in `vendor/webrtc-sys`, `AdmProxy` turns stop-on-mute off and ignores
+  WebRTC's request to mute the system microphone. `WebRTC-MutedStateKillSwitch`
+  keeps the processing running while muted; without it, muting let out about
+  20 ms of raw echo.
+
+| | Before | After |
+|---|---|---|
+| No echo cancellation, for scale | -23 dBFS | |
+| Steady call | -85 to -93 | same |
+| Moment of muting | no burst | no burst |
+| While muted | silent | silent |
+| First 2 s after unmuting | -16 to -24 | -73 or lower |
+
+- **Cost:** while muted, the microphone stays open (the system shows it in use,
+  and a Bluetooth headset probably stays in headset mode) and isolation keeps
+  using CPU. Muted tracks still send silence.
+- **Not explained:** echo that never stops. Nothing measured here causes it
+  except an output delay over 1 s (about 0.5 s before the change below).
+- **Ruled out:** enhanced isolation, RNNoise, the gate, deafening, and software
+  echo cancellation being off on Linux.
+- **Windows:** `create_device_audio_track` now asks for WebRTC's canceller;
+  "automatic" prefers the built-in Windows one. From the m144 sources, not
+  built or run.
+
+Three more changes the same day, same setup but 0.05 s late unless stated:
+
+| | Before | After |
+|---|---|---|
+| Soundboard clip | -18 to -30 dBFS | -87 to -94 |
+| Last person leaves, then one rejoins | -31 for 0.5 s | -87 |
+| Output delay 0.6, 0.8 or 1.0 s | about -24 throughout | about -91, after 3 to 6 s |
+
+- **Soundboard:** `PlayoutMixer` runs the clips inside WebRTC's mix, before
+  the canceller copies it. The device callback no longer adds audio.
+- **Leaving:** `AdmProxy::StopPlayout` keeps the speakers open, playing silence,
+  while platform playout is on. They then stay open while someone is alone in
+  a call. Turning playout off and on still restarts them, and still gives
+  about 3 s of echo. Audio returned after such a restart both with nobody in the
+  call and after a rejoin, and dropping the engine mid-call ended cleanly.
+- **Delay:** 11 delay filters instead of 5. At 0.05 to 0.45 s there was no
+  consistent difference in level or lock-on time, including with a 0.6 s
+  loop as a stand-in for a beat. It cost about 0.7 % of one core. 8 filters
+  reached 0.6 s but not 0.8 s.
+
+- **Not checked:** real speakers and room, a live call, Windows, and the full
+  app build (no GTK 3 development files on this machine).
 
 ## Native microphone capture rates
 
@@ -1583,7 +1814,7 @@ separate folder; the crate here is now the one to change.
   results rejected both Accordance and accordance and accepted Other.
   A missing key still raised an error. The GitHub installer run remains open.
 
-### Private microphone comparison (2026-12-21)
+### Earlier main-branch private microphone comparison (2026-12-21)
 
 - Threats include sending the test to a call, acoustic pickup by a live
   mic, shared system audio and retaining samples after leaving Settings.
@@ -1637,3 +1868,281 @@ separate folder; the crate here is now the one to change.
   updater test was ignored.
 - Interactive desktop and browser checks with live accounts, Windows and
   macOS remain open. See CHECKLIST.md.
+
+### Desktop isolation timing (2026-12-23)
+
+Qualcomm ARM64, Omarchy Linux. Built with
+`cargo +1.100.1 build --locked --release -p voice-engine --example mic_chain`.
+For each SNR (0, 5, 15 dB) ran
+`target/release/examples/mic_chain --snr "$snr" --out "$out" /usr/share/sounds/alsa/*_*.wav`
+with a temporary output directory. The eight 48 kHz mono speech clips mixed
+with synthetic noise reproduced the December 15 quality scores above.
+With the speech gate on, RNNoise averaged 0.026–0.027 ms per 10 ms block
+(p99 0.032–0.033 ms), enhanced isolation including RNNoise 0.090–0.091 ms
+(p99 0.155–0.157 ms). Neither exceeded 10 ms in 18,168 blocks per mode.
+These are offline wall times for Rust processing only. Live CPU, audible
+switching, preference persistence and Windows x86 remain unverified.
+
+Passed `cargo +1.100.1 test --locked -p voice-engine --lib switching_the_engine_in_a_call`
+and `cargo +1.100.1 check --locked -p voice-engine --lib --target wasm32-unknown-unknown`.
+
+## Screen-share shutdown and voice continuity (2026-12-20)
+
+- Manual stop and capture ending use the same voice-engine shutdown. Stop
+  the screen and its sound before signaling. Keep the microphone, mute state
+  and call intact. Remember pending negotiation, producer closes and the
+  sharing indicator until acknowledged. A temporary failure gets two retries
+  after 200 and 600 ms. Each server reply has a five-second deadline. A
+  permanent failure or exhausted retries leaves **Retry stopping share**.
+- A cancelled request releases its tRPC reply slot. Leaving or transferring
+  cancels the UI task. A new share waits for cleanup in both UI and engine.
+  A delayed close could otherwise remove a replacement because the wire
+  request identifies only the kind. The server checks the producer ID it
+  observed before permission checks against the current ID under the room
+  lock. Permission checks still apply, and revocation still removes the
+  current producer. No signaling fields changed.
+- Passed `cargo test --locked -p voice-engine --lib` (16),
+  `cargo test --locked -p trpc-client --lib` (10),
+  `cargo test --locked -p server voice::runtime::tests` (6) and
+  `cargo test --locked -p mediasoup-signaling` (12 including fixtures).
+  Strict Clippy passed for `cargo clippy --locked -p voice-engine --lib --tests -- -D warnings`
+  and `cargo clippy --locked -p voice-engine --target wasm32-unknown-unknown --lib -- -D warnings`.
+- Passed `cargo check --locked -p app --no-default-features --features native,vaapi`
+  and `cargo check --locked -p app --target wasm32-unknown-unknown --no-default-features --features web`.
+- Built the local server with `PYTHON=/tmp/accordance-stop-venv/bin/python cargo build --locked -p server`
+  after creating a temporary Python virtual environment for mediasoup's pip
+  requirement. Ran a disposable loopback server with fresh data and two
+  generated accounts. Passed `cargo test --locked -p voice-engine --test live a_screen_share_starts_stops_and_starts_again -- --ignored --test-threads=1`.
+  Four Linux native test-pattern cycles covered immediate restart, refused
+  close and manual retry, muted stop, and a dropped acknowledgement followed
+  by a second close. The viewer detected the voice tone during pending
+  cleanup and after stop. This checks sampled audio levels, not gap duration.
+- Real microphones, shared system or tab audio, browser controls, device
+  takeover during cleanup, packaged builds, Windows and macOS remain untested.
+
+## Remote stream recovery (2026-12-20)
+
+- Native and browser adapters subscribe before discovery. After the send
+  connection is up, one task owns receive negotiation. Failed discovery or
+  individual streams can recover while the call remains joined. Existing
+  setup failures still roll back the join. No server or wire changes.
+- Discovery uses the existing events and one snapshot on join or remote
+  leave. Match closes by producer ID. If an announcement races a stale
+  negative lookup, keep one fresh attempt. One job per member and kind plus
+  one room lookup can wait. At most four requests run at once, with one
+  slot reserved for voice or discovery. Retry temporary failures after
+  250 ms, 1 s and 3 s. Each lookup attempt has a five-second deadline.
+  Local UI status is checked on the existing half-second tick.
+- Unavailable streams offer Retry and Dismiss. Codec failures explain why
+  playback is unavailable. Stage receive SDP until the offer is accepted.
+  If an accepted offer never gets its answer, preserve established playback
+  and stop further receive negotiation on that connection. A user may need
+  to rejoin. Leaving and takeover cancel the worker and its timers.
+- Passed `cargo test --locked -p voice-engine --lib` (24, including 8 recovery
+  tests), `cargo test --locked -p mediasoup-signaling` (12 including fixtures),
+  `cargo fmt --all -- --check` and `git diff --check`.
+- Passed `cargo clippy --locked -p voice-engine --lib --tests -- -D warnings`,
+  `cargo clippy --locked -p voice-engine --lib --target wasm32-unknown-unknown -- -D warnings`,
+  `cargo check --locked -p app --no-default-features --features native,vaapi`
+  and `cargo check --locked -p app --target wasm32-unknown-unknown --no-default-features --features web`.
+- Ran `cargo test --locked -p voice-engine --test live -- --ignored --test-threads=1`
+  with a fresh local server, two temporary accounts, generated tones and
+  test patterns on Linux. The first suite hit the per-user join limit.
+  Removed redundant sign-ins in the relay setup and all four tests passed
+  with rate limits enabled. Covered rapid rejoins and share restarts,
+  failed initial discovery, manual retry, a dropped consume reply, retained
+  share mute and member gain, and device takeover during recovery.
+  After adding the stale negative lookup regression, reran
+  `cargo test --locked -p voice-engine --test live remote_recovery_keeps_voice_and_retries_missing_streams -- --ignored --test-threads=1`
+  on a fresh server. It passed.
+- Browser playback, packaged desktop clients, Windows, macOS, real devices,
+  audible gain and the rendered controls remain manual checks.
+
+## Microphone settings and processing order (2026-12-20)
+
+The Audio page uses each control's timing for both help text and edits. A join
+keeps its original options across retries. On success, the latest live settings
+refresh the level gate, threshold, noise cancellation and desktop model choice.
+Browser suppression without RNNoise takes effect on the next join, as do the
+speech gate, echo cancellation, automatic gain, compressor and expander.
+
+Keep this order for calls and the planned private mic test wherever capture
+permits it. Platform echo cancellation and gain precede noise suppression,
+speech gating, level gating and combined dynamics. Compression limits peaks.
+Enhanced isolation replaces RNNoise output once ready. RNNoise still supplies
+speech detection when required, even with suppression off.
+
+- Passed `cargo test --locked -p voice-engine --lib` (26) and
+  `cargo check --locked -p voice-engine --example mic_stress`.
+- `cargo test --locked -p app --bin accordance --no-default-features --features native,vaapi`
+  passed 47 including the three microphone tests. One network test was ignored.
+  Three sign-in tests hit read-only storage. All five sign-in tests passed
+  rerunning the command with `saved_sign_in::tests -- --test-threads=1`,
+  a temporary XDG_CONFIG_HOME and DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent.
+- Passed `cargo check --locked -p app --target wasm32-unknown-unknown --no-default-features --features web`
+  and `node tools/web-voice-check/check-worklets.mjs <generated rnnoise_worklet.wasm>`
+  including gate ordering with compression and expansion.
+- Passed `cargo fmt --all -- --check` and `git diff --check`.
+  The retry test compares saved settings with a join snapshot. No live call,
+  physical microphone, interactive browser, Windows or macOS checks were run.
+
+## TEN VAD offline comparison (2026-12-20)
+
+Keep RNNoise as the live detector pending stronger results and clarification
+of [TEN VAD's extra license conditions](https://github.com/TEN-framework/ten-vad/blob/d3bf5b1719f89e81c91d42c9bdc6b23fa5cf6a76/LICENSE)
+on competition with Agora and enabling third-party applications. No upstream
+code, model or dependency was added. The offline trial feeds a detector and
+GigaEdge Enhance the same noisy input. It uses the detector's probability to
+gate the isolated audio, falling back to RNNoise on missing or invalid scores.
+The measured TEN build returned -1 on the first 10 ms block of each run.
+
+- Ryzen 7 8840U, CachyOS Linux 7.3.9, Node 26.13.1, TEN WebAssembly
+  d3bf5b1719f89e81c91d42c9bdc6b23fa5cf6a76. The upstream Linux shared library
+  needed unavailable libc++ and libc++abi. No native TEN measurement.
+- Converted eight ALSA Front, Rear and Side test clips in filename order to
+  48 kHz mono PCM16 with ffmpeg. Ran `cargo build --locked -p voice-engine --example mic_chain`
+  and `target/debug/examples/mic_chain --snr <dB> --out <dir> <clips...>`
+  for 0, 5 and 15 dB. Each mix was 60.56 seconds with fan, hum and clicks.
+  Ran `ffmpeg -i noisy.wav -ar 16000 -ac 1 -f s16le input.pcm` then
+  `node tools/web-voice-check/ten-vad-trial.mjs <lib/Web> input.pcm > scores.txt`.
+  Repeated mic_chain with the same arguments plus `--vad scores.txt`. The
+  RNNoise baseline matched the previous WAV byte for byte at each SNR.
+- Detector loop CPU 454–461 ms per mix, p99 call time 0.159–0.163 ms,
+  16 MiB WASM heap. This excludes ffmpeg resampling and GigaEdge. No live
+  latency, drop, physical mic, real browser, Windows or macOS measurements.
+- At the existing open/continue thresholds of 0.60/0.30, TEN preserved less
+  onset energy and left more pause noise at all three SNRs. Also tested
+  0.50/0.25 by mapping scores into the same gate's open/continue/closed
+  ranges with `awk '{print ($1 < 0 ? -1 : ($1 >= 0.50 ? 1 : ($1 >= 0.25 ? 0.4 : 0)))}' scores.txt > adjusted.txt`
+  and passing `--vad adjusted.txt`. Onset is energy retained in the first
+  50 ms, not a word recognition rate. More negative pause noise is better.
+
+| SNR | RNNoise onset / pause dB | TEN 0.60/0.30 | TEN 0.50/0.25 |
+| --- | --- | --- | --- |
+| 0 dB | 72% / -30.8 | 69% / -29.0 | 84% / -27.5 |
+| 5 dB | 83% / -29.8 | 71% / -27.4 | 85% / -26.1 |
+| 15 dB | 93% / -30.1 | 80% / -27.7 | 96% / -27.1 |
+
+The adjusted thresholds improved SI-SDR by 1.7, 1.8 and 4.3 dB respectively,
+but left 3.0–3.7 dB more noise between phrases on this small sample.
+
+Verified on dev with `cargo test --locked -p voice-engine --lib` (14 passed),
+`cargo clippy --locked -p voice-engine --lib --example mic_chain -- -D warnings`
+and `cargo check --locked -p voice-engine --target wasm32-unknown-unknown`.
+The Node trial reproduced all 6,056 scores for the 5 dB mix.
+Passed `cargo test --locked -p voice-engine --lib` (27),
+`cargo clippy --locked -p voice-engine --lib --example mic_chain -- -D warnings`,
+`cargo check --locked -p app --no-default-features --features native,vaapi`,
+`cargo check --locked -p app --target wasm32-unknown-unknown --no-default-features --features web`,
+`cargo fmt --all -- --check` and `git diff --check`.
+
+## Silero VAD offline comparison (2026-12-20)
+
+Silero at 0.30 open / 0.25 continue is the strongest candidate from this
+small sweep for a live trial. Keep RNNoise live pending validation. At these
+thresholds, Silero kept more onset energy than RNNoise at all three SNRs and
+left less pause noise than adjusted TEN. TEN kept more of the onset at 0 dB.
+The same eight public ALSA clips served for tuning and evaluation. These are
+energy measures, not word accuracy or listener ratings.
+
+| SNR | Detector (open/continue) | First 50 ms | Last 150 ms | Pause noise dB | SI-SDR dB |
+| --- | --- | --- | --- | --- | --- |
+| 0 | RNNoise 0.60/0.30 | 72% | 97% | -30.8 | 10.7 |
+| 0 | TEN 0.50/0.25 | 84% | 98% | -27.5 | 12.4 |
+| 0 | Silero 0.60/0.30 | 76% | 98% | -31.5 | 11.9 |
+| 0 | Silero 0.50/0.25 | 79% | 98% | -31.5 | 12.2 |
+| 0 | Silero 0.30/0.25 | 81% | 98% | -31.3 | 12.3 |
+| 5 | RNNoise 0.60/0.30 | 83% | 96% | -29.8 | 13.6 |
+| 5 | TEN 0.50/0.25 | 85% | 97% | -26.1 | 15.4 |
+| 5 | Silero 0.60/0.30 | 84% | 97% | -29.6 | 15.3 |
+| 5 | Silero 0.50/0.25 | 87% | 97% | -29.5 | 15.7 |
+| 5 | Silero 0.30/0.25 | 90% | 97% | -29.5 | 16.1 |
+| 15 | RNNoise 0.60/0.30 | 93% | 98% | -30.1 | 17.5 |
+| 15 | TEN 0.50/0.25 | 96% | 98% | -27.1 | 21.8 |
+| 15 | Silero 0.60/0.30 | 92% | 98% | -29.1 | 20.2 |
+| 15 | Silero 0.50/0.25 | 94% | 98% | -29.1 | 21.1 |
+| 15 | Silero 0.30/0.25 | 97% | 98% | -29.0 | 21.8 |
+
+- Reused the TEN trial machine, 60.56 s PCM mixes and GigaEdge Enhance
+  harness. More negative pause noise and higher SI-SDR are better. Used
+  [Silero's 16 kHz opset 15 model](https://github.com/snakers4/silero-vad/tree/446da2ad95fc90d67a3b12e12ea3f5410b9b3ec4/src/silero_vad/data)
+  and single-threaded ONNX Runtime Web in Node. No app dependency changes.
+- Ran `npm install --ignore-scripts --no-audit --no-fund --prefix <trial> onnxruntime-web@1.23.2`
+  and `node tools/web-voice-check/silero-vad-trial.mjs <trial> silero_vad_16k_op15.onnx input.pcm > scores.txt`.
+  The 1,892 complete 32 ms windows used 64 samples of history and recurrent
+  state. Each 10 ms gate block used the latest completed prediction. The
+  first three blocks used RNNoise. No future scores or extra audio buffering.
+- Ran `target/debug/examples/mic_chain --snr <dB> --vad <scores> --out <dir> <clips...>`
+  with raw scores, the TEN trial's awk mapping and that mapping with 0.30
+  replacing 0.50. All nine mixes and RNNoise baseline WAVs matched the TEN
+  trial byte for byte. Both detectors reproduced their scores on rerun.
+  `node --check tools/web-voice-check/silero-vad-trial.mjs` and `git diff --check` passed.
+- Fresh Node processes on Ryzen 7 8840U, CachyOS Linux, Node 26.13.1.
+  Silero loop CPU 1,005–1,017 ms per mix, p99 0.43–0.48 ms per window,
+  session initialization 114–118 ms, peak process RSS 265–269 MiB.
+  TEN loop CPU 357–366 ms, p99 0.127–0.132 ms per 10 ms, peak RSS 72–75 MiB
+  measured with process.resourceUsage().maxRSS. RSS includes the runtime.
+  CPU excludes resampling, initialization and isolation. No live latency,
+  deadline misses, native inference, browser, physical mic, Windows or
+  macOS measurements. Test new speakers and real noise before selecting a default.
+
+## Standalone Rust Silero feasibility check (2026-12-20)
+
+Ran the [trial commands](../tools/silero-trial/README.md) against the three
+16 kHz mixes from the Silero comparison above, same Ryzen 7 8840U and CachyOS.
+Both rustc -O builds passed check.mjs against the ONNX reference across
+18,168 gate blocks (5,676 model windows). Maximum absolute probability
+difference was below 0.000004. All decisions matched for fallback and
+thresholds 0.25, 0.30, 0.50 and 0.60.
+
+Each 60.56 s input took 111–113 ms native and 327–331 ms WASM in Node
+for the detector loop, measured as elapsed time. Per-window p99 was
+75–97 microseconds native and 0.210–0.234 ms WASM. The stripped WASM
+module was 1,264,016 bytes with embedded weights. Linear memory was
+3,735,552 bytes. Node process.resourceUsage().maxRSS on check.mjs gave
+75–76 MiB including the harness, versus 265–269 MiB for the earlier ONNX
+runner. These are separate harnesses, not estimates of app memory savings.
+No resampling, real-time deadline, live microphone, browser AudioWorklet,
+Windows or macOS checks. The trial changes no live call behavior.
+
+## Shared Silero speech gate
+
+2026-12-20. Desktop capture and the browser's 48 kHz worklet now use
+`crates/speech-gate`. Silero at 0.30/0.25 analyzes the same raw input used
+for suppression. The gate acts on the selected model's output before the
+level gate and dynamics. The 63-tap decimator adds about 0.65 ms of detector
+delay only. Each channel holds the last completed prediction. RNNoise at
+0.60/0.30 covers startup, failed weight validation or invalid scores.
+Existing browser fallback without a working 48 kHz processor still cannot
+provide the speech gate. Silero's MIT notice is in Settings → About.
+
+- Reproduced the packed weights with `node tools/silero-trial/extract.cjs <trial> <model>`
+  and compared with `cmp`. The [parity check](../tools/silero-trial/README.md)
+  now imports the shared Rust model. Native and WASM matched all threshold
+  decisions for all three 16 kHz mixes, with maximum error under 0.000004.
+- Ran `cargo build --locked -p voice-engine --example mic_chain` then
+  `target/debug/examples/mic_chain --snr <dB> --vad <adjusted-silero-scores> --out <dir> <clips...>`.
+  Same machine and mixes as above. With GigaEdge Enhance and the streaming
+  48 kHz path, onset / tail / pause dB / SI-SDR at 0, 5, 15 dB SNR were
+  81% / 98% / -31.3 / 12.3, 90% / 97% / -29.4 / 16.1 and
+  96% / 98% / -29.0 / 21.7. The offline reference used ffmpeg resampling.
+  The harness also reports the RNNoise baseline and external detector.
+- Passed `cargo test --locked -p speech-gate -p voice-engine --lib` (5 + 26),
+  `cargo clippy --locked -p speech-gate --all-targets -- -D warnings`,
+  `cargo clippy --locked -p rnnoise-worklet --target wasm32-unknown-unknown -- -D warnings`
+  and `cargo clippy --locked -p voice-engine --lib --example mic_chain -- -D warnings`.
+  Both app checks above, `cargo fmt --all -- --check` and `git diff --check` passed.
+- Passed `cargo build --locked -p rnnoise-worklet --release --target wasm32-unknown-unknown`
+  and `node tools/web-voice-check/check-worklets.mjs`. Headless Chromium
+  `node /tmp/accord-silero/browser.mjs` rendered the first 8 s of the 5 dB
+  mix through three separate 48 kHz OfflineAudioContexts with suppression
+  on/off/on. Initial pause RMS was zero, speech region RMS 0.061/0.086/0.061.
+  `node /tmp/accord-silero/measure.cjs` on the 60.56 s mix, RNNoise plus
+  gating, gave 888–898 ms loop CPU, 0.274 ms p99 per 10 ms block, 3.69 MiB
+  linear memory, no measured inference over 2.67 ms in two passes. This is
+  offline timing, not a real-time callback or drop-rate measurement.
+- Passed `cargo test --locked -p voice-engine --test live -- --ignored --test-threads=1`
+  on a fresh local server with generated accounts (4 tests including repeated
+  screen-share shutdown, mute state and voice continuity). Generated tones
+  bypass real microphone capture. Physical mic, live browser calls, Windows
+  and macOS remain unverified.

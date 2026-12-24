@@ -163,7 +163,6 @@ pub fn BrandingDialog(
     on_close: EventHandler<()>,
     on_saved: EventHandler<()>,
 ) -> Element {
-    crate::escape::use_escape(on_close);
     let original_name = branding.name.clone();
     let mut name = use_signal(|| branding.name.clone());
     let mut file = use_signal(|| None::<PickedFile>);
@@ -232,82 +231,70 @@ pub fn BrandingDialog(
     };
 
     rsx! {
-        div {
-            class: "backdrop",
-            div { class: "dialog", role: "dialog", aria_modal: "true", aria_label: "Server branding",
-                div { class: "dialog-header",
-                    h2 { "Server branding" }
-                    button {
-                        class: "icon-button",
-                        aria_label: "Close",
-                        onclick: move |_| on_close.call(()),
-                        Svg { icon: Icon::Close }
-                    }
+        crate::controls::Modal { title: "Server branding", on_close,
+            p { class: "secondary", "The name and emblem everyone sees for this server." }
+            div { class: "branding-preview",
+                if file.read().is_some() {
+                    span { class: "chip", "New image: {file.read().as_ref().map(|f| f.name.clone()).unwrap_or_default()}" }
+                } else {
+                    ServerEmblem { logo_url: preview, size: 56 }
                 }
-                p { class: "secondary", "The name and emblem everyone sees for this server." }
-                div { class: "branding-preview",
-                    if file.read().is_some() {
-                        span { class: "chip", "New image: {file.read().as_ref().map(|f| f.name.clone()).unwrap_or_default()}" }
-                    } else {
-                        ServerEmblem { logo_url: preview, size: 56 }
-                    }
-                    strong { "{trimmed}" }
+                strong { "{trimmed}" }
+            }
+            label { class: "field",
+                "Server name"
+                input {
+                    value: "{name}",
+                    maxlength: "24",
+                    oninput: move |event| name.set(event.value()),
                 }
-                label { class: "field",
-                    "Server name"
-                    input {
-                        value: "{name}",
-                        maxlength: "24",
-                        oninput: move |event| name.set(event.value()),
-                    }
+            }
+            if !name_valid {
+                p { class: "error", "Use 2 to 24 characters." }
+            }
+            div { class: "field",
+                "Emblem image"
+                FilePicker {
+                    class: "quiet file-button",
+                    title: "Choose an emblem image (up to 5 MiB)",
+                    kind: IMAGE,
+                    max_bytes: MAX_LOGO_BYTES,
+                    disabled: saving(),
+                    on_pick: move |picked: Result<PickedFile, String>| match picked {
+                        Ok(picked) => {
+                            error.set(None);
+                            remove_logo.set(false);
+                            file.set(Some(picked));
+                        }
+                        Err(message) => error.set(Some(message)),
+                    },
+                    Svg { icon: Icon::Paperclip }
+                    "Choose image…"
                 }
-                if !name_valid {
-                    p { class: "error", "Use 2 to 24 characters." }
+            }
+            if branding.logo_url.is_some() || file.read().is_some() {
+                crate::controls::Switch {
+                    label: "Use the default Accordance emblem",
+                    checked: remove_logo(),
+                    compact: true,
+                    on_change: move |on| {
+                        remove_logo.set(on);
+                        if on {
+                            file.set(None);
+                        }
+                    },
                 }
-                div { class: "field",
-                    "Emblem image"
-                    FilePicker {
-                        class: "quiet file-button",
-                        title: "Choose an emblem image (up to 5 MiB)",
-                        kind: IMAGE,
-                        max_bytes: MAX_LOGO_BYTES,
-                        disabled: saving(),
-                        on_pick: move |picked: Result<PickedFile, String>| match picked {
-                            Ok(picked) => {
-                                error.set(None);
-                                remove_logo.set(false);
-                                file.set(Some(picked));
-                            }
-                            Err(message) => error.set(Some(message)),
-                        },
-                        Svg { icon: Icon::Paperclip }
-                        "Choose image…"
-                    }
-                }
-                if branding.logo_url.is_some() || file.read().is_some() {
-                    crate::settings::Switch {
-                        label: "Use the default Accordance emblem",
-                        checked: remove_logo(),
-                        compact: true,
-                        on_change: move |on| {
-                            remove_logo.set(on);
-                            if on {
-                                file.set(None);
-                            }
-                        },
-                    }
-                }
-                if let Some(message) = error() {
-                    p { class: "error", role: "alert", "{message}" }
-                }
-                div { class: "dialog-actions",
-                    button { class: "quiet", onclick: move |_| on_close.call(()), "Cancel" }
-                    button {
-                        class: "primary",
-                        disabled: saving() || !name_valid || !changed,
-                        onclick: save,
-                        if saving() { "Saving…" } else { "Save" }
-                    }
+            }
+            if let Some(message) = error() {
+                p { class: "error", role: "alert", "{message}" }
+            }
+            div { class: "dialog-actions",
+                button { class: "quiet", onclick: move |_| on_close.call(()), "Cancel" }
+                button {
+                    class: "primary",
+                    disabled: saving() || !name_valid || !changed,
+                    onclick: save,
+                    if saving() { "Saving…" } else { "Save" }
                 }
             }
         }

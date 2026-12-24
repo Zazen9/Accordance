@@ -41,6 +41,12 @@ fn dev_env() -> HashMap<String, String> {
 }
 
 async fn signed_in(account: u8) -> (Session, JoinedServer) {
+    signed_in_via(account, None).await
+}
+
+// Log in directly, then open only the one socket under test. An unused
+// second join would consume another slot in the server's per-user limit.
+async fn signed_in_via(account: u8, relay: Option<&ServerUrl>) -> (Session, JoinedServer) {
     let env = dev_env();
     let server = ServerUrl::parse(
         &std::env::var("ACCORDANCE_TEST_URL")
@@ -54,7 +60,9 @@ async fn signed_in(account: u8) -> (Session, JoinedServer) {
     )
     .await
     .expect("login");
-    let session = Session::connect(&server, &token).await.expect("connect");
+    let session = Session::connect(relay.unwrap_or(&server), &token)
+        .await
+        .expect("connect");
     let handshake = session.handshake().await.expect("handshake");
     let joined = session
         .join_server(&handshake.handshake_hash, None)
@@ -146,7 +154,54 @@ async fn a_listener_hears_a_speaker_through_mediasoup() {
 
     println!("after muting, RMS {muted:.4}");
 
+    // Optional local-only device test. Point both variables at virtual devices
+    // in an isolated sound server. The test never selects a physical default.
+    if let (Ok(input), Ok(output)) = (
+        std::env::var("ACCORDANCE_PREVIEW_INPUT"),
+        std::env::var("ACCORDANCE_PREVIEW_OUTPUT"),
+    ) {
+        use voice_engine::preview::{Operation, Processing};
+        assert!(!input.is_empty() && !output.is_empty());
+        let monitor = async {
+            loop {
+                assert!(speaker.microphone_muted());
+                assert!(
+                    listener
+                        .levels()
+                        .get(&speaker_id)
+                        .copied()
+                        .unwrap_or_default()
+                        < 0.01
+                );
+                tokio::time::sleep(Duration::from_millis(40)).await;
+            }
+        };
+        let preview = async {
+            let record = Operation::begin(Some(&speaker)).expect("muted call");
+            assert!(speaker.set_mic_muted(false).await.is_err());
+            let clip = record.record(Some(input)).await.expect("private capture");
+            for config in [
+                None,
+                Some(Processing {
+                    microphone: Default::default(),
+                    dynamics: Default::default(),
+                }),
+            ] {
+                Operation::begin(Some(&speaker))
+                    .unwrap()
+                    .play(Some(output.clone()), &clip, config)
+                    .await
+                    .unwrap();
+            }
+        };
+        tokio::select! {
+            _ = monitor => unreachable!(),
+            _ = preview => assert!(speaker.microphone_muted()),
+        }
+    }
+
     speaker.set_mic_muted(false).await.expect("unmute");
+    assert!(voice_engine::preview::Operation::begin(Some(&speaker)).is_none());
     wait_for_level(&listener, speaker_id, |level| level > 0.05, "unmuted").await;
 
     // deafening stops playout only; the received track keeps running, so undeafening
@@ -231,7 +286,9 @@ async fn a_screen_share_starts_stops_and_starts_again() {
         output: AudioOutput::Silent,
         ..VoiceOptions::default()
     };
-    let (sharer_session, sharer_server) = signed_in(1).await;
+    let broken = Arc::new(Mutex::new(None));
+    let url = relay(Arc::clone(&broken), Arc::new(Mutex::new(false))).await;
+    let (sharer_session, sharer_server) = signed_in_via(1, Some(&url)).await;
     let (viewer_session, _) = signed_in(2).await;
     let channel = sharer_server
         .voice_channels()
@@ -252,6 +309,13 @@ async fn a_screen_share_starts_stops_and_starts_again() {
     let sharer = Voice::join(&sharer_session, channel, silent)
         .await
         .expect("sharer joins");
+    wait_for_level(
+        &viewer,
+        sharer_id,
+        |level| level > 0.05,
+        "voice before sharing",
+    )
+    .await;
     let share = VideoSendOptions {
         audio: false,
         kind: StreamKind::Screen,
@@ -267,7 +331,7 @@ async fn a_screen_share_starts_stops_and_starts_again() {
 
     // Round two starts without waiting for the viewer to process the first
     // close. A different size proves the viewer received the replacement.
-    for (round, (width, height)) in [(1280, 720), (960, 540), (1280, 720)]
+    for (round, (width, height)) in [(1280, 720), (960, 540), (1280, 720), (960, 540)]
         .into_iter()
         .enumerate()
     {
@@ -302,12 +366,49 @@ async fn a_screen_share_starts_stops_and_starts_again() {
             viewer.video()
         );
 
+        if round == 1 {
+            // Refuse the close. Voice must still flow while cleanup is pending.
+            *broken.lock().unwrap() = Some("voice.closeProducer");
+            assert!(sharer.stop_video(StreamKind::Screen).await.is_err());
+            assert!(sharer.video_sending().await.is_empty());
+            assert!(sharer.send_video(share.clone()).await.is_err());
+            *broken.lock().unwrap() = None;
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            wait_for_level(
+                &viewer,
+                sharer_id,
+                |level| level > 0.05,
+                "voice during cleanup",
+            )
+            .await;
+        }
+        if round == 2 {
+            sharer.set_mic_muted(true).await.unwrap();
+            wait_for_level(
+                &viewer,
+                sharer_id,
+                |level| level < 0.01,
+                "muted before stop",
+            )
+            .await;
+        }
+        if round == 3 {
+            // Lose the acknowledgement after the server already closed the screen.
+            *broken.lock().unwrap() = Some("?voice.closeProducer");
+        }
         sharer
             .stop_video(StreamKind::Screen)
             .await
             .expect("share stops");
         assert!(sharer.video_sending().await.is_empty());
 
+        if round == 3 {
+            assert!(broken.lock().unwrap().is_none(), "lost reply was retried");
+        }
+        if round == 2 {
+            assert_eq!(sharer.mic_level(), 0.0, "stopping a share must not unmute");
+            sharer.set_mic_muted(false).await.unwrap();
+        }
         if round == 0 {
             continue;
         }
@@ -321,14 +422,152 @@ async fn a_screen_share_starts_stops_and_starts_again() {
             );
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
+        wait_for_level(&viewer, sharer_id, |level| level > 0.05, "voice after stop").await;
     }
 
     sharer.leave().await.expect("sharer leaves");
     viewer.leave().await.expect("viewer leaves");
 }
 
+async fn wait_for_notice(voice: &Voice) -> voice_engine::RecoveryNotice {
+    tokio::time::timeout(Duration::from_secs(12), async {
+        loop {
+            if let Some(notice) = voice.recovery_notice() {
+                return notice;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("recovery notice")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the local Accordance dev server"]
+async fn remote_recovery_keeps_voice_and_retries_missing_streams() {
+    let (speaker_session, server) = signed_in(1).await;
+    let (direct, viewer_server) = signed_in(2).await;
+    let id = server.own_user_id;
+    let channel = server.voice_channels().next().unwrap().id;
+    let tone = VoiceOptions {
+        input: AudioInput::Tone {
+            frequency_hz: 440.0,
+        },
+        output: AudioOutput::Silent,
+        receive_screens: true,
+        ..VoiceOptions::default()
+    };
+    let speaker = Voice::join(&speaker_session, channel, tone.clone())
+        .await
+        .unwrap();
+    // The relay refuses discovery, but the send connection must still join.
+    let broken = Arc::new(Mutex::new(Some("voice.getProducers")));
+    let url = relay(broken.clone(), Arc::new(Mutex::new(false))).await;
+    let session = Session::connect(&url, &direct.token()).await.unwrap();
+    let hello = session.handshake().await.unwrap();
+    session
+        .join_server(&hello.handshake_hash, None)
+        .await
+        .unwrap();
+    let viewer = Voice::join(
+        &session,
+        channel,
+        VoiceOptions {
+            own_user_id: Some(viewer_server.own_user_id),
+            join_attempt: Some(42),
+            ..tone.clone()
+        },
+    )
+    .await
+    .expect("discovery does not block voice");
+    wait_for_level(
+        &speaker,
+        viewer_server.own_user_id,
+        |v| v > 0.05,
+        "viewer sends during discovery failure",
+    )
+    .await;
+    let notice = wait_for_notice(&viewer).await;
+    assert_eq!(notice.stream, None);
+    *broken.lock().unwrap() = None;
+    viewer.set_share_muted(id, true).await;
+    viewer.set_member_volume(id, 0.65).await;
+    viewer.retry_recovery(notice);
+    wait_for_level(&viewer, id, |v| v > 0.05, "initial voice recovered").await;
+    assert!(viewer.recovery_notice().is_none());
+
+    let screen = VideoSendOptions {
+        audio: false,
+        kind: StreamKind::Screen,
+        input: VideoInput::TestPattern,
+        width: 640,
+        height: 360,
+        fps: 15,
+        codec: None,
+        max_bitrate_bps: Some(1_000_000),
+        encoder: VideoEncoder::Software,
+        device: None,
+    };
+    *broken.lock().unwrap() = Some("voice.consume");
+    speaker.send_video(screen.clone()).await.unwrap();
+    let notice = wait_for_notice(&viewer).await;
+    assert_eq!(notice.stream, Some((id, StreamKind::Screen)));
+    assert_eq!(notice.problem, voice_engine::RecoveryProblem::Unavailable);
+    wait_for_level(&viewer, id, |v| v > 0.05, "voice survives a missing screen").await;
+
+    // Lose the first reply to manual recovery. The timed retry must succeed
+    // without requiring another click or replaying the working voice consumer.
+    *broken.lock().unwrap() = Some("?voice.consume");
+    viewer.retry_recovery(notice);
+    tokio::time::timeout(Duration::from_secs(15), async {
+        while screen_frames(&viewer, id).is_none() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("automatic screen recovery");
+    assert!(broken.lock().unwrap().is_none());
+    assert!(viewer.recovery_notice().is_none());
+    assert!(viewer.share_muted(id));
+    assert_eq!(viewer.member_volume(id), 0.65);
+    wait_for_level(&viewer, id, |v| v > 0.05, "voice after screen recovery").await;
+
+    // An in-flight lookup belongs to the old call. Dropping that call after
+    // takeover must leave the new one able to hear and receive the share.
+    let mut taken = session.on_voice_taken_over().unwrap();
+    assert!(taken.wait_started().await);
+    *broken.lock().unwrap() = Some("!voice.getProducers");
+    speaker.stop_video(StreamKind::Screen).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while screen_frames(&viewer, id).is_some() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("old screen removed");
+    let replacement = Voice::join(&direct, channel, tone).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), taken.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    viewer.cancel_recovery();
+    drop(viewer);
+    speaker.send_video(screen).await.unwrap();
+    wait_for_level(&replacement, id, |v| v > 0.05, "voice after takeover").await;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while screen_frames(&replacement, id).is_none() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("replacement screen after takeover");
+    replacement.leave().await.unwrap();
+    speaker.leave().await.unwrap();
+}
+
 /// a WebSocket relay to the dev server that renames the procedure in `broken`, so the
-/// server refuses it
+/// server refuses it. A leading ! drops the request and ? drops just the first reply.
 async fn relay(
     broken: Arc<Mutex<Option<&'static str>>>,
     unreachable: Arc<Mutex<bool>>,
@@ -347,11 +586,20 @@ async fn relay(
                     .unwrap();
             let (to_client, from_client) = client.split();
             let (to_server, from_server) = server.split();
-            let broken = Arc::clone(&broken);
             let unreachable = Arc::clone(&unreachable);
+            let lost_reply = Arc::new(Mutex::new(None::<u64>));
+            let response = Arc::clone(&lost_reply);
+            let request_fault = Arc::clone(&broken);
 
             tokio::spawn(
                 from_server
+                    .filter(move |message| {
+                        let lost = response.lock().unwrap();
+                        let drop_reply = matches!((&*lost, message), (Some(id), Ok(Message::Text(text)))
+                            if serde_json::from_str::<serde_json::Value>(text).ok()
+                                .and_then(|v| v["id"].as_u64()) == Some(*id));
+                        futures::future::ready(!drop_reply)
+                    })
                     .map(move |message| {
                         message.map(|message| match &message {
                             // an address reserved for documentation, where nothing answers
@@ -366,7 +614,22 @@ async fn relay(
             tokio::spawn(
                 from_client
                     .map(move |message| {
-                        message.map(|message| match (&message, *broken.lock().unwrap()) {
+                        let mut fault = request_fault.lock().unwrap();
+                        message.map(|message| match (&message, *fault) {
+                            (Message::Text(text), Some(path))
+                                if path.starts_with('?') && text.contains(&path[1..]) =>
+                            {
+                                let mut lost = lost_reply.lock().unwrap();
+                                if lost.is_none() {
+                                    let request: serde_json::Value =
+                                        serde_json::from_str(text).unwrap();
+                                    *lost = Some(request["id"].as_u64().unwrap());
+                                } else {
+                                    // Only a second request counts as a retry.
+                                    *fault = None;
+                                }
+                                message
+                            }
                             // a request the server never sees, so never answers
                             (Message::Text(text), Some(path))
                                 if path
@@ -393,18 +656,9 @@ async fn relay(
 #[ignore = "needs the local Accordance dev server"]
 async fn a_failed_join_leaves_the_channel_and_can_be_retried() {
     let broken = Arc::new(Mutex::new(None));
-    let (direct, server) = signed_in(1).await;
     let unreachable = Arc::new(Mutex::new(false));
     let url = relay(Arc::clone(&broken), Arc::clone(&unreachable)).await;
-    let session = Session::connect(&url, &direct.token())
-        .await
-        .expect("connect through the relay");
-    let handshake = session.handshake().await.expect("handshake");
-    session
-        .join_server(&handshake.handshake_hash, None)
-        .await
-        .expect("joinServer");
-
+    let (session, server) = signed_in_via(1, Some(&url)).await;
     let (watcher, _) = signed_in(2).await;
     let mut leaves = watcher.on_user_leave_voice().expect("subscribe");
     assert!(leaves.wait_started().await);
@@ -422,7 +676,6 @@ async fn a_failed_join_leaves_the_channel_and_can_be_retried() {
         "voice.createProducerTransport",
         "voice.produce",
         "voice.createConsumerTransport",
-        "voice.getProducers",
     ] {
         *broken.lock().unwrap() = Some(path);
         assert!(

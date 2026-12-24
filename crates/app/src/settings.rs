@@ -1,14 +1,12 @@
-//! The Settings view (`docs/design/archsage-sapphire-voice-settings.png`): a settings
-//! list beside the page it opens, in place of the main pane. The Server group holds the
-//! administration pages, each shown only to members with the permission it needs.
-//! Overview is the first page.
+//! Full-workspace settings with shared personal and permission-filtered server navigation.
 
 use crate::{
     Connection,
     brand::{Branding, ServerEmblem},
+    controls::{DevicePicker, Modal, SettingPicker, Switch},
     file_picker::{FilePicker, FilesPicker, IMAGE, PickedFile},
     icons::{Icon, Svg},
-    server::SettingPicker,
+    microphone::Control as Mic,
 };
 use accordance_api::{
     AdminMember, GeneralSettings, Invite, MemberSession, NewInvite, OverrideTarget, RoleDetails,
@@ -99,6 +97,14 @@ impl SettingsPage {
     }
 }
 
+const PERSONAL_PAGES: &[SettingsPage] = &[
+    SettingsPage::Profile,
+    SettingsPage::Appearance,
+    SettingsPage::Audio,
+    SettingsPage::Notifications,
+    SettingsPage::About,
+];
+
 const SERVER_PAGES: &[SettingsPage] = &[
     SettingsPage::Overview,
     SettingsPage::Channels,
@@ -133,8 +139,8 @@ pub fn SettingsView(
     categories: Categories,
     page: SettingsPage,
     voice: Signal<Option<Rc<voice_engine::Voice>>>,
+    test_blocked: Option<&'static str>,
     mic_clipping: bool,
-    test_blocked: bool,
     /// the microphones and speakers, as the voice controls list them
     devices: Resource<voice_engine::Result<voice_engine::AudioDevices>>,
     on_page: EventHandler<SettingsPage>,
@@ -154,104 +160,79 @@ pub fn SettingsView(
 
     rsx! {
         div { class: "settings",
+            header { class: "settings-titlebar",
+                h1 { "Settings" }
+                button {
+                    class: "quiet settings-close",
+                    aria_label: "Close settings",
+                    title: "Close settings (Esc)",
+                    onclick: move |_| on_close.call(()),
+                    Svg { icon: Icon::Close, size: 16 }
+                    "Close"
+                }
+            }
             nav { class: "settings-nav", aria_label: "Settings",
-                div { class: "settings-nav-header",
-                    h1 { "Settings" }
-                    button {
-                        class: "icon-button",
-                        aria_label: "Close settings",
-                        title: "Close settings",
-                        onclick: move |_| on_close.call(()),
-                        Svg { icon: Icon::Close }
-                    }
-                }
-                h3 { "Personal" }
-                button {
-                    class: if page == SettingsPage::Profile { "row selected" } else { "row" },
-                    aria_current: if page == SettingsPage::Profile { "page" } else { "false" },
-                    onclick: move |_| on_page.call(SettingsPage::Profile),
-                    Svg { icon: Icon::Users }
-                    span { "Profile" }
-                }
-                button {
-                    class: if page == SettingsPage::Appearance { "row selected" } else { "row" },
-                    aria_current: if page == SettingsPage::Appearance { "page" } else { "false" },
-                    onclick: move |_| on_page.call(SettingsPage::Appearance),
-                    Svg { icon: Icon::Palette }
-                    span { "Appearance" }
-                }
-                button {
-                    class: if page == SettingsPage::Audio { "row selected" } else { "row" },
-                    aria_current: if page == SettingsPage::Audio { "page" } else { "false" },
-                    onclick: move |_| on_page.call(SettingsPage::Audio),
-                    Svg { icon: Icon::Mic }
-                    span { "Audio" }
-                }
-                button {
-                    class: if page == SettingsPage::Notifications { "row selected" } else { "row" },
-                    aria_current: if page == SettingsPage::Notifications { "page" } else { "false" },
-                    onclick: move |_| on_page.call(SettingsPage::Notifications),
-                    Svg { icon: Icon::Bell }
-                    span { "Notifications" }
-                }
-                button {
-                    class: if page == SettingsPage::About { "row selected" } else { "row" },
-                    aria_current: if page == SettingsPage::About { "page" } else { "false" },
-                    onclick: move |_| on_page.call(SettingsPage::About),
-                    Svg { icon: Icon::Overview }
-                    span { "About" }
-                }
-                if !pages.is_empty() {
-                    h3 { "Server" }
-                }
-                for item in pages {
-                    button {
-                        key: "{item.label()}",
-                        class: if item == page { "row selected" } else { "row" },
-                        aria_current: if item == page { "page" } else { "false" },
-                        onclick: move |_| on_page.call(item),
-                        Svg { icon: item.icon() }
-                        span { "{item.label()}" }
+                for (group, items) in [("Personal", PERSONAL_PAGES), ("Server", pages.as_slice())] {
+                    if !items.is_empty() {
+                        div { class: "settings-group", key: "{group}", role: "group", aria_label: group,
+                            h3 { "{group}" }
+                            for item in items.iter().copied() {
+                                button {
+                                    key: "{item.label()}",
+                                    class: if item == page { "row selected" } else { "row" },
+                                    aria_current: if item == page { "page" } else { "false" },
+                                    onclick: move |_| on_page.call(item),
+                                    Svg { icon: item.icon() }
+                                    span { "{item.label()}" }
+                                }
+                            }
+                        }
                     }
                 }
             }
-            div { class: "settings-page",
-                match page {
-                    SettingsPage::Profile => rsx! {
-                        ProfilePage { connection: connection.clone(), members, on_edit_profile }
-                    },
-                    SettingsPage::Appearance => rsx! { crate::appearance::AppearancePage {} },
-                    SettingsPage::Audio => rsx! { AudioPage { voice, devices, mic_clipping, test_blocked } },
-                    SettingsPage::Notifications => rsx! { NotificationsPage {} },
-                    SettingsPage::About => rsx! { AboutPage { connection: connection.clone(), in_call: voice.read().is_some() } },
-                    SettingsPage::Overview => rsx! {
-                        OverviewPage { connection: connection.clone(), branding, on_edit_branding }
-                    },
-                    SettingsPage::Channels => rsx! {
-                        ChannelsPage { connection: connection.clone(), channels, categories, members }
-                    },
-                    SettingsPage::Roles => rsx! {
-                        RolesPage {
-                            connection: connection.clone(),
-                            members,
-                            on_channel_permissions: move |_| on_page.call(SettingsPage::Channels),
+            // Key the scroll container itself so changing pages starts at the
+            // heading without resetting the navigation's scroll position.
+            for page in [page] {
+                div { class: "settings-page", key: "{page.label()}",
+                    div { class: "settings-content",
+                        match page {
+                            SettingsPage::Profile => rsx! {
+                                ProfilePage { connection: connection.clone(), members, on_edit_profile }
+                            },
+                            SettingsPage::Appearance => rsx! { crate::appearance::AppearancePage {} },
+                            SettingsPage::Audio => rsx! { AudioPage { voice, devices, mic_clipping, test_blocked } },
+                            SettingsPage::Notifications => rsx! { NotificationsPage {} },
+                            SettingsPage::About => rsx! { AboutPage { connection: connection.clone(), in_call: voice.read().is_some() } },
+                            SettingsPage::Overview => rsx! {
+                                OverviewPage { connection: connection.clone(), branding: branding.clone(), on_edit_branding }
+                            },
+                            SettingsPage::Channels => rsx! {
+                                ChannelsPage { connection: connection.clone(), channels, categories, members }
+                            },
+                            SettingsPage::Roles => rsx! {
+                                RolesPage {
+                                    connection: connection.clone(),
+                                    members,
+                                    on_channel_permissions: move |_| on_page.call(SettingsPage::Channels),
+                                }
+                            },
+                            SettingsPage::Invites => rsx! {
+                                InvitesPage { connection: connection.clone() }
+                            },
+                            SettingsPage::Moderation => rsx! {
+                                ModerationPage { connection: connection.clone() }
+                            },
+                            SettingsPage::Soundboard => rsx! {
+                                crate::soundboard_settings::SoundboardSettings { connection: connection.clone() }
+                            },
+                            SettingsPage::Emojis => rsx! {
+                                EmojisPage { connection: connection.clone() }
+                            },
+                            SettingsPage::Storage => rsx! {
+                                StoragePage { connection: connection.clone() }
+                            },
                         }
-                    },
-                    SettingsPage::Invites => rsx! {
-                        InvitesPage { connection: connection.clone() }
-                    },
-                    SettingsPage::Moderation => rsx! {
-                        ModerationPage { connection: connection.clone() }
-                    },
-                    SettingsPage::Soundboard => rsx! {
-                        crate::soundboard_settings::SoundboardSettings { connection: connection.clone() }
-                    },
-                    SettingsPage::Emojis => rsx! {
-                        EmojisPage { connection: connection.clone() }
-                    },
-                    SettingsPage::Storage => rsx! {
-                        StoragePage { connection: connection.clone() }
-                    },
+                    }
                 }
             }
         }
@@ -273,8 +254,13 @@ fn NotificationsPage() -> Element {
         (minutes.to_string(), label)
     });
     rsx! {
-        header { class: "settings-header", h2 { "Notifications" } }
-        section { class: "settings-card",
+        header { class: "settings-header",
+            div {
+                h2 { "Notifications" }
+                p { class: "secondary", "Choose how often you receive alerts." }
+            }
+        }
+        section { class: "settings-card notification-options",
             if cfg!(any(target_arch = "wasm32", all(feature = "native", any(target_os = "linux", windows)))) {
                 SettingPicker {
                     label: "Notification cooldown",
@@ -317,8 +303,13 @@ fn AboutPage(connection: Connection, in_call: bool) -> Element {
     let server = connection.session.server().as_str().to_owned();
 
     rsx! {
-        section { class: "appearance-settings", aria_label: "About",
-            h2 { "About" }
+        section { class: "settings-section", aria_label: "About",
+            header { class: "settings-header",
+                div {
+                    h2 { "About" }
+                    p { class: "secondary", "App version, platform and server information." }
+                }
+            }
             div { class: "settings-card",
                 ul { class: "settings-list",
                     li { class: "list-row",
@@ -354,6 +345,12 @@ fn AboutPage(connection: Connection, in_call: bool) -> Element {
             }
             if !cfg!(target_arch = "wasm32") {
                 UpdateSettings { in_call }
+            }
+            details { class: "settings-card",
+                summary { class: "card-title", "Silero VAD license" }
+                p { class: "secondary card-body", style: "white-space: pre-wrap;",
+                    {include_str!("../../speech-gate/SILERO-LICENSE")}
+                }
             }
             if cfg!(windows) {
                 p { class: "secondary",
@@ -529,8 +526,8 @@ fn UpdateSettings(in_call: bool) -> Element {
 #[component]
 fn AudioPage(
     voice: Signal<Option<Rc<voice_engine::Voice>>>,
+    test_blocked: Option<&'static str>,
     mic_clipping: bool,
-    test_blocked: bool,
     devices: Resource<voice_engine::Result<voice_engine::AudioDevices>>,
 ) -> Element {
     let mut preferences = use_context::<Signal<crate::prefs::Preferences>>();
@@ -542,27 +539,30 @@ fn AudioPage(
     let joined = voice.read().is_some();
     let microphone = preferences.read().microphone;
     let supported = voice_engine::microphone_controls();
+    use crate::push_to_talk::Binding;
+    let selected_key = preferences.read().push_to_talk;
+    let test_key = format!("{:?}", preferences.read().input_device);
     let isolation_help = if cfg!(target_arch = "wasm32") {
-        "Uses RNNoise to reduce background noise. If RNNoise is unavailable, browser noise suppression applies on the next join."
+        "Reduces background noise using RNNoise when available."
     } else {
         "Removes background noise such as keyboards, fans and traffic. Voices near your microphone still come through."
     };
 
     rsx! {
-        section { class: "appearance-settings", aria_label: "Audio",
-            h2 { "Audio" }
-            if cfg!(target_arch = "wasm32") {
-                p { class: "secondary", "Saved in this browser. Automatic gain, speech-aware gating, and microphone dynamics apply the next time you join voice." }
-            } else {
-                p { class: "secondary", "Saved on this device. Automatic gain, speech-aware gating, and microphone dynamics apply the next time you join voice." }
+        section { class: "settings-section", aria_label: "Audio",
+            header { class: "settings-header",
+                div {
+                    h2 { "Audio" }
+                    p { class: "secondary", "Choose devices and adjust how your microphone sounds." }
+                }
             }
             div { class: "settings-card",
                 h3 { class: "card-title", "Devices" }
                 p { class: "secondary card-body",
                     if joined { "Changes apply the next time you join voice." } else { "Used when you join a voice channel." }
                 }
-                div { class: "card-body",
-                    crate::server::DevicePicker {
+                div { class: "card-body device-options",
+                    DevicePicker {
                         label: "Microphone",
                         devices: found.as_ref().map(|found| found.inputs.clone()),
                         selected: preferences.read().input_device.clone(),
@@ -573,7 +573,7 @@ fn AudioPage(
                             current.save();
                         },
                     }
-                    crate::server::DevicePicker {
+                    DevicePicker {
                         label: "Speakers",
                         devices: found.as_ref().map(|found| found.outputs.clone()),
                         selected: preferences.read().output_device.clone(),
@@ -590,11 +590,33 @@ fn AudioPage(
                 }
             }
             div { class: "settings-card",
+                h3 { class: "card-title", "Push-to-talk" }
+                p { class: "secondary card-body",
+                    "Hold the selected key while Accordance has focus. Releasing it or switching windows mutes your microphone."
+                    if joined { " Changes apply the next time you join voice." }
+                }
+                div { class: "card-body settings-actions talk-keys", role: "group", aria_label: "Push-to-talk key",
+                    for (key, label) in [(Binding::Off, "Off"), (Binding::F8, "F8"), (Binding::F9, "F9")] {
+                        button {
+                            class: if selected_key == key { "primary" } else { "quiet" },
+                            aria_label: key.hint(),
+                            aria_pressed: selected_key == key,
+                            onclick: move |_| {
+                                let mut current = preferences.write();
+                                current.push_to_talk = key;
+                                current.save();
+                            },
+                            "{label}"
+                        }
+                    }
+                }
+            }
+            div { class: "settings-card",
                 h3 { class: "card-title", "Private microphone test" }
-                if test_blocked || voice.read().as_ref().is_some_and(|v| !v.microphone_muted()) {
-                    p { class: "secondary card-body", "Mute your call microphone and stop sharing before testing." }
+                if let Some(reason) = test_blocked {
+                    p { class: "secondary card-body", "{reason}" }
                 } else {
-                    MicPreview {}
+                    crate::mic_test::MicTest { key: "{test_key}", voice }
                 }
             }
             div { class: "settings-card switch-list",
@@ -613,19 +635,10 @@ fn AudioPage(
                 }
                 Switch {
                     label: "Noise gate",
-                    help: "Silences the microphone below the threshold. With the speech-aware gate on, both must open, which keeps out quieter voices such as a TV or someone across the room.",
+                    help: Mic::NoiseGate.help("Silences the microphone below the threshold. With the speech-aware gate on, both must open, which keeps out quieter voices such as a TV or someone across the room."),
                     checked: microphone.noise_gate,
                     supported: supported.noise_gate,
-                    on_change: move |checked| {
-                        let mut current = preferences.write();
-                        current.microphone.noise_gate = checked;
-                        current.save();
-                        let settings = current.microphone;
-                        drop(current);
-                        if let Some(voice) = voice.peek().as_ref() {
-                            voice.set_microphone_gate(settings);
-                        }
-                    },
+                    on_change: move |checked| Mic::NoiseGate.set(preferences, voice, checked),
                 }
                 if supported.noise_gate {
                     NoiseGateThreshold { voice, mic_clipping }
@@ -634,70 +647,39 @@ fn AudioPage(
                 }
                 Switch {
                     label: "Speech-aware gate",
-                    help: "Sends your microphone only while RNNoise hears speech, holding through brief pauses, so keyboards, clicks and other sounds between sentences stay out. Applies on the next join.",
+                    help: Mic::SpeechGate.help("Opens the microphone when Silero detects speech and stays open through brief pauses. RNNoise covers startup and takes over if Silero is unavailable."),
                     checked: microphone.speech_gate,
                     supported: supported.speech_gate,
-                    on_change: move |checked| {
-                        let mut current = preferences.write();
-                        current.microphone.speech_gate = checked;
-                        current.save();
-                    },
+                    on_change: move |checked| Mic::SpeechGate.set(preferences, voice, checked),
                 }
                 Switch {
                     label: "Acoustic echo cancellation",
-                    help: "Reduces sound from your speakers that feeds back into your microphone. Applies on the next join.",
+                    help: Mic::EchoCancellation.help("Reduces sound from your speakers that feeds back into your microphone."),
                     checked: microphone.echo_cancellation,
                     supported: supported.echo_cancellation,
-                    on_change: move |checked| {
-                        let mut current = preferences.write();
-                        current.microphone.echo_cancellation = checked;
-                        current.save();
-                    },
+                    on_change: move |checked| Mic::EchoCancellation.set(preferences, voice, checked),
                 }
                 Switch {
                     label: "Automatic mic gain",
-                    help: "Adjusts microphone gain as you speak. Turn it off to use the input level set on your device. Applies on the next join.",
+                    help: Mic::AutomaticGain.help("Adjusts microphone gain as you speak. Turn it off to use the input level set on your device."),
                     checked: microphone.automatic_gain,
                     supported: supported.automatic_gain,
-                    on_change: move |checked| {
-                        let mut current = preferences.write();
-                        current.microphone.automatic_gain = checked;
-                        current.save();
-                    },
+                    on_change: move |checked| Mic::AutomaticGain.set(preferences, voice, checked),
                 }
                 Switch {
                     label: "Noise cancellation",
-                    help: isolation_help,
+                    help: Mic::NoiseCancellation.help(isolation_help),
                     checked: microphone.voice_isolation,
                     supported: supported.voice_isolation,
-                    on_change: move |checked| {
-                        let mut current = preferences.write();
-                        current.microphone.voice_isolation = checked;
-                        current.save();
-                        let settings = current.microphone;
-                        drop(current);
-                        // RNNoise switches live. The browser fallback applies on join.
-                        if let Some(voice) = voice.peek().as_ref() {
-                            voice.set_microphone_gate(settings);
-                        }
-                    },
+                    on_change: move |checked| Mic::NoiseCancellation.set(preferences, voice, checked),
                 }
                 if supported.enhanced_isolation {
                     Switch {
                         label: "Enhanced voice isolation",
-                        help: "Noise cancellation uses a larger speech model, which keeps your voice clearer in noise. It uses more CPU and adds 10 ms of delay. Off uses RNNoise. Switches immediately, so you can compare them in a call.",
+                        help: Mic::EnhancedIsolation.help("Noise cancellation uses a larger speech model, which keeps your voice clearer in noise. It uses more CPU and adds 10 ms of delay. Off uses RNNoise."),
                         checked: microphone.enhanced_isolation,
                         supported: microphone.voice_isolation,
-                        on_change: move |checked| {
-                            let mut current = preferences.write();
-                            current.microphone.enhanced_isolation = checked;
-                            current.save();
-                            let settings = current.microphone;
-                            drop(current);
-                            if let Some(voice) = voice.peek().as_ref() {
-                                voice.set_microphone_gate(settings);
-                            }
-                        },
+                        on_change: move |checked| Mic::EnhancedIsolation.set(preferences, voice, checked),
                     }
                 }
             }
@@ -705,28 +687,19 @@ fn AudioPage(
                 h3 { class: "card-title", "Microphone dynamics" }
                 Switch {
                     label: "Compressor",
-                    help: "Tames loud peaks in the microphone audio you send.",
+                    help: Mic::Compressor.help("Tames loud peaks in the microphone audio you send."),
                     checked: preferences.read().microphone_dynamics.compressor,
                     supported: !cfg!(target_arch = "wasm32") || supported.noise_gate,
-                    on_change: move |checked| {
-                        let mut current = preferences.write();
-                        current.microphone_dynamics.compressor = checked;
-                        current.save();
-                    },
+                    on_change: move |checked| Mic::Compressor.set(preferences, voice, checked),
                 }
                 Switch {
                     label: "Expander",
-                    help: "Turns down quiet background sound in the microphone audio you send.",
+                    help: Mic::Expander.help("Turns down quiet background sound in the microphone audio you send."),
                     checked: preferences.read().microphone_dynamics.expander,
                     supported: !cfg!(target_arch = "wasm32") || supported.noise_gate,
-                    on_change: move |checked| {
-                        let mut current = preferences.write();
-                        current.microphone_dynamics.expander = checked;
-                        current.save();
-                    },
+                    on_change: move |checked| Mic::Expander.set(preferences, voice, checked),
                 }
             }
-
         }
     }
 }
@@ -740,7 +713,7 @@ fn NoiseGateThreshold(
     use voice_engine::{MAX_GATE_DBFS, MIN_GATE_DBFS};
 
     const STEP: i32 = 3;
-    let mut preferences = use_context::<Signal<crate::prefs::Preferences>>();
+    let preferences = use_context::<Signal<crate::prefs::Preferences>>();
     let threshold = preferences
         .read()
         .microphone
@@ -763,20 +736,7 @@ fn NoiseGateThreshold(
         }
     });
 
-    let mut set_threshold = move |dbfs: i32| {
-        let dbfs = dbfs.clamp(MIN_GATE_DBFS, MAX_GATE_DBFS);
-        if preferences.peek().microphone.gate_threshold_dbfs == dbfs {
-            return;
-        }
-        let mut current = preferences.write();
-        current.microphone.gate_threshold_dbfs = dbfs;
-        current.save();
-        let settings = current.microphone;
-        drop(current);
-        if let Some(voice) = voice.peek().as_ref() {
-            voice.set_microphone_gate(settings);
-        }
-    };
+    let set_threshold = move |dbfs| crate::microphone::set_threshold(preferences, voice, dbfs);
     let selected = ((threshold - MIN_GATE_DBFS + STEP / 2) / STEP) * STEP + MIN_GATE_DBFS;
     let input = input();
     rsx! {
@@ -841,47 +801,6 @@ fn NoiseGateThreshold(
 pub(crate) fn MicClipWarning() -> Element {
     rsx! {
         span { class: "mic-clip-warning", role: "status", "Mic clipping. Lower input gain." }
-    }
-}
-
-/// A yes/no choice as a button: checkboxes do not respond in the desktop renderer.
-#[component]
-pub(crate) fn Switch(
-    #[props(into)] label: String,
-    #[props(into, default)] help: String,
-    checked: bool,
-    #[props(default = true)] supported: bool,
-    /// without the padding of a row in a settings card
-    #[props(default)]
-    compact: bool,
-    on_change: EventHandler<bool>,
-) -> Element {
-    rsx! {
-        button {
-            class: if compact { "switch-row switch compact" } else { "switch-row switch" },
-            r#type: "button",
-            role: "switch",
-            aria_label: "{label}",
-            aria_checked: checked,
-            disabled: !supported,
-            onclick: move |_| {
-                if supported {
-                    on_change.call(!checked);
-                }
-            },
-            span { class: "switch-state", aria_hidden: "true",
-                if checked { "On" } else { "Off" }
-            }
-            span { class: "switch-text",
-                if compact { span { "{label}" } } else { strong { "{label}" } }
-                if !help.is_empty() {
-                    small { class: "secondary", "{help}" }
-                }
-                if !supported && cfg!(target_arch = "wasm32") {
-                    small { class: "secondary", "Unavailable in this browser" }
-                }
-            }
-        }
     }
 }
 
@@ -2160,7 +2079,7 @@ fn MemberDetail(
                 }
             }
             if confirm_transfer() {
-                crate::server::Modal {
+                Modal {
                     title: "Verify ownership transfer",
                     on_close: move |_| confirm_transfer.set(false),
                     p { "Transfer sole ownership to {member.name}? Every other owner will lose ownership." }
@@ -4222,85 +4141,5 @@ mod tests {
         assert!(valid_code("friends-2026"));
         assert!(!valid_code("abc"));
         assert!(!valid_code("has space"));
-    }
-}
-
-#[component]
-fn MicPreview() -> Element {
-    let preferences = use_context::<Signal<crate::prefs::Preferences>>();
-    let mut clip = use_signal(|| None::<voice_engine::MicTest>);
-    let mut task = use_signal(|| None::<dioxus::core::Task>);
-    let mut status = use_signal(|| "");
-    let busy = task.read().is_some();
-    let ready = clip.read().is_some();
-    let mut play = move |processed: bool| {
-        if task.peek().is_some() {
-            return;
-        }
-        let Some(recording) = clip.write().take() else {
-            return;
-        };
-        let output = preferences.peek().output_device.clone();
-        status.set(if processed {
-            "Playing processed audio…"
-        } else {
-            "Playing raw audio…"
-        });
-        task.set(Some(spawn(async move {
-            let ok = recording.play(processed, output).await;
-            clip.set(Some(recording));
-            status.set(if ok {
-                ""
-            } else {
-                "Couldn’t play the clip. Check your speaker selection."
-            });
-            task.set(None);
-        })));
-    };
-    rsx! {
-        p { class: "secondary card-body",
-            "Record five seconds locally. Compare the original with noise cancellation, gates and dynamics as set when you recorded. Echo cancellation and automatic gain are excluded."
-        }
-        div { class: "card-body settings-actions",
-            button { class: "quiet", disabled: busy,
-                onclick: move |_| {
-                    if task.peek().is_some() { return; }
-                    let prefs = preferences.peek();
-                    let input = prefs.input_device.clone();
-                    let settings = prefs.microphone;
-                    let dynamics = prefs.microphone_dynamics;
-                    clip.set(None);
-                    status.set("Recording… Speak for five seconds.");
-                    task.set(Some(spawn(async move {
-                        let result = voice_engine::MicTest::record(input, settings, dynamics).await;
-                        status.set(if result.is_some() {
-                            "Ready. Closing Audio deletes the clip."
-                        } else {
-                            "Couldn’t record. Check microphone access, selected input and audio processing support."
-                        });
-                        clip.set(result);
-                        task.set(None);
-                    })));
-                },
-                if ready { "Record again" } else { "Record 5 seconds" }
-            }
-            if ready {
-                button { class: "quiet", onclick: move |_| play(false), "Play raw" }
-                button { class: "quiet", onclick: move |_| play(true), "Play processed" }
-            }
-            if busy || ready {
-                button { class: "quiet", onclick: move |_| {
-                    let active = task.write().take();
-                    if let Some(active) = active {
-                        active.cancel();
-                    }
-                    clip.set(None);
-                    status.set("");
-                }, "Discard" }
-            }
-        }
-        if !status().is_empty() {
-            p { class: "secondary card-body", role: "status", "{status}" }
-        }
     }
 }

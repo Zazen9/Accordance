@@ -2,6 +2,7 @@ use std::{env, path::PathBuf, process::Command};
 
 fn main() {
     println!("cargo:rerun-if-changed=../rnnoise-worklet");
+    println!("cargo:rerun-if-changed=../speech-gate");
     println!("cargo:rerun-if-changed=../../Cargo.lock");
     if env::var("CARGO_CFG_TARGET_ARCH").as_deref() != Ok("wasm32") {
         return;

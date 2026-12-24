@@ -3,7 +3,6 @@
 #![cfg(target_arch = "wasm32")]
 
 use nnnoiseless::DenoiseState;
-mod speech_gate;
 
 const FRAME: usize = DenoiseState::FRAME_SIZE;
 
@@ -16,14 +15,21 @@ struct Processor {
 thread_local! {
     static PROCESSOR: std::cell::RefCell<Processor> = std::cell::RefCell::new(Processor {
         denoiser: DenoiseState::new(),
-        gate: speech_gate::SpeechGate::default(),
+        gate: speech_gate::SpeechGate::rnnoise(),
         frame: [0.0; FRAME * 2],
     });
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn frame_buffer() -> *mut f32 {
-    PROCESSOR.with(|processor| processor.borrow_mut().frame.as_mut_ptr())
+pub extern "C" fn frame_buffer(speech_gate: u32) -> *mut f32 {
+    PROCESSOR.with(|processor| {
+        let mut processor = processor.borrow_mut();
+        // Initialize before JS borrows linear memory and before rendering starts.
+        if speech_gate != 0 {
+            processor.gate = speech_gate::SpeechGate::default();
+        }
+        processor.frame.as_mut_ptr()
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -35,11 +41,11 @@ pub extern "C" fn denoise(suppress_noise: u32, speech_gate: u32) {
             gate,
             frame,
         } = &mut *processor;
-        let (input, output) = frame.split_at_mut(FRAME);
+        let (input, output) = frame.split_first_chunk_mut::<FRAME>().unwrap();
         let speech_probability = denoiser.process_frame(output, input);
         if speech_gate != 0 {
-            gate.delay(input, output, suppress_noise != 0);
-            gate.apply(output, speech_probability);
+            gate.prepare(input, output, suppress_noise != 0, speech_probability);
+            gate.apply(output);
         }
     });
 }

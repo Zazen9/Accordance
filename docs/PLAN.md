@@ -49,6 +49,9 @@ Real-device and in-call privacy checks remain open. Message search and pins
 are built for desktop and web. Live checks remain open in the
 [client checklist](../CHECKLIST.md#web-and-linux-clients).
 
+Settings → Audio also offers push-to-talk with F8 or F9 while the app
+has focus. The selection applies on the next voice join.
+
 **In progress (2026-12-13):** Windows update shutdown hardening is built,
 compiled and committed; next, a release candidate exercising the
 [update checks](../CHECKLIST.md#updates) on Windows, including an update
@@ -56,9 +59,21 @@ from the previous release.
 
 **In progress (2026-12-15):** "Enhanced voice isolation" (GigaEdge Enhance,
 our own Rust engine) is built into the desktop microphone chain, on by
-default and uncommitted. Next: compare it with RNNoise in a live call by
+default and committed on `dev`. Next: compare it with RNNoise in a live call by
 switching it in Settings → Audio ([checks](../CHECKLIST.md)), and check CPU
 on an x86 machine. If it wins, plan the browser half; otherwise default it off.
+Proposed, not decided: a [gentler gate](PLAN-NOTES.md#enhanced-voice-isolation)
+when isolation is on.
+
+**In progress (2026-12-15):** echo cancellation reported not working in
+ordinary calls on Linux. Fixed and committed on `dev`: about two seconds of echo
+[after every unmute](PLAN-NOTES.md#echo-in-every-call), echo after
+[sharing sound](PLAN-NOTES.md#echo-cancellation-and-shared-sound), echo of
+soundboard clips, echo when someone rejoins, and speakers up to 1 s late. The report
+was "all the time", so this may not be all of it. Next: run a new build on the
+Linux machine that echoes, on speakers ([check](../CHECKLIST.md)). If it still
+echoes, look at its output delay first. The remaining gap is in
+[CLEANUP](../CLEANUP.md#voice-and-sharing). The Windows half is unbuilt.
 
 The operator reports that the v0.2.0 Windows microphone dropout is resolved.
 Close any High items in [CLEANUP](../CLEANUP.md) before promotion.
@@ -172,10 +187,11 @@ implemented work that still needs acceptance checks.
     and the speech-aware gate. [Capture-rate probe](PLAN-NOTES.md#native-microphone-capture-rates)
     **Enhanced voice isolation, desktop, built, untested live** (decided
     2026-12-15, instead of DeepFilterNet3): `crates/rustyedge-ultra` cleans
-    the voice and the speech-aware gate handles the pauses. RNNoise still
-    runs, to tell the gate when someone speaks, and takes over when the
-    switch is off. The browser stays on RNNoise: the model would be a 9 MB
-    download. [Record](PLAN-NOTES.md#enhanced-voice-isolation)
+    the voice and the speech-aware gate handles the pauses. RNNoise
+    suppresses noise on the web and on desktop when enhanced isolation is
+    off. Silero detects speech on both platforms, with RNNoise covering
+    startup and invalid scores (2026-12-20). Live microphone checks remain
+    open. [Silero integration](PLAN-NOTES.md#shared-silero-speech-gate) [Record](PLAN-NOTES.md#enhanced-voice-isolation)
     [DeepFilterNet trial](PLAN-NOTES.md#deepfilternet-desktop-trial)
 11. **Appear offline.** Implemented as an account presence mode. Verify
     cross-device visibility and ring suppression on the packaged clients.
@@ -313,6 +329,13 @@ From the 2026-12-02 review; an answer becomes a decision.
 
 ## Status log
 
+- 2026-12-15: Fixed echo after every unmute: the microphone now stays open and
+  processed while muted. Measured on Linux through a simulated speaker; no
+  real call yet. Also: sharing sound on Linux no longer turns echo
+  cancellation off, and Windows keeps WebRTC's canceller (not built there).
+  Later that day: soundboard clips are cancelled, the speakers stay open when
+  the last person leaves, and the canceller reaches 1 s of delay, up from 0.5.
+  [Record](PLAN-NOTES.md#echo-in-every-call)
 - 2026-12-15: Built "Enhanced voice isolation" on the desktop: our Rust
   engine for GigaEdge Enhance replaces RNNoise's audio, with a live switch.
   Offline with the speech-aware gate at 5 dB SNR: SI-SDR 13.6 vs 9.5 dB and
@@ -343,9 +366,4 @@ From the 2026-12-02 review; an answer becomes a decision.
   `tools/blitz-mp4` played looping H.264 MP4s in Blitz with FFmpeg: 4
   clips at 30 fps for 27 % of one core, with flat memory. Linux only so far.
   [Record](PLAN-NOTES.md#gif-picker-research-and-blitz-mp4-spike)
-- 2026-12-04: Built RNNoise noise cancellation on the desktop (renamed
-  switch, applies live): removes low rumble almost entirely in a synthetic
-  test, keeps about 60 % of plain white noise. Not heard on a real
-  microphone yet; web half next. Compressor decided: on playback.
-  [Record](PLAN-NOTES.md#rnnoise-noise-cancellation)
 Older: [PLAN-NOTES](PLAN-NOTES.md#earlier-status).

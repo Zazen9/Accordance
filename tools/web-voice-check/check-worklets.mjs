@@ -15,8 +15,23 @@ const context = {
   WebAssembly, Float32Array, Math, sampleRate: 48000,
   registerProcessor: (name, implementation) => { processors[name] = implementation; },
 };
-for (const match of source.matchAll(/const (?:processor|playbackProcessor) = `([\s\S]+?)`;/g)) {
+for (const match of source.matchAll(/const (?:processor|playbackProcessor|recorder) = `([\s\S]+?)`;/g)) {
   vm.runInNewContext(match[1], context);
+}
+// Even a final partial block must produce just one bounded recording.
+for (const early of [false, true]) {
+  const recorder = new processors['accordance-recorder']();
+  const block = [[new Float32Array(256).fill(0.25)]];
+  assert.equal(recorder.process(block), true);
+  if (early) recorder.port.onmessage();
+  else for (let i = 1; i < 938; ++i) recorder.process(block);
+  recorder.port.onmessage();
+  assert.equal(recorder.process(block), false);
+  assert.equal(recorder.port.messages.length, 1);
+  const {data, count} = recorder.port.messages[0];
+  assert.equal(data.length, 240000);
+  assert.equal(count, early ? 256 : 240000);
+  assert.equal(data[count - 1], 0.25);
 }
 const mic = new processors['accordance-noise-gate']({ processorOptions: { rnnoise: wasm } });
 assert(mic.rnnoise);
@@ -87,6 +102,14 @@ for (let block = 0; block < 510; block++) {
   gatedExpander.process([[input]], [[output]], { threshold: [0.0018 ** 2], denoise: [0] });
 }
 assert(output[127] > 0.001 && output[127] < 0.0018, 'expansion must follow the level gate');
+// Sustained loud input opens the gate even when compression brings the
+// output below its threshold. Reversing the stages would close the gate.
+const gatedCompressor = new Microphone({ processorOptions: { compressor: true, expander: true } });
+input.fill(0.8);
+for (let block = 0; block < 510; block++) {
+  gatedCompressor.process([[input]], [[output]], { threshold: [0.5 ** 2], denoise: [0] });
+}
+assert(output[127] > 0.1 && output[127] < 0.5, 'compression must follow the level gate');
 const clipping = new Microphone({ processorOptions: { compressor: true } });
 assert.equal(clipping.port.messages.shift().rnnoise, false);
 const openGate = { threshold: [0], denoise: [0] };
@@ -153,25 +176,3 @@ context.sampleRate = 44100;
 const [, fallback] = await prepare({ sampleRate: 44100, audioWorklet }, 0, true, false, false, false, bytes);
 assert.equal(fallback, false);
 console.log('Microphone setup reports RNNoise readiness and the sample-rate fallback.');
-
-// The private comparison captures one bounded pair, even when a render
-// quantum does not divide the duration. Never monitor it on the speakers.
-for (const rate of [44100, 48000]) {
-  context.sampleRate = rate;
-  const blocks = Math.ceil(rate * 5 / input.length);
-  const preview = new Microphone({ processorOptions: { preview: true } });
-  preview.port.messages.length = 0;
-  input.fill(0.01);
-  for (let i = 0; i < blocks; i++) {
-    const running = preview.process([[input]], [[output]], { threshold: [0.5], denoise: [0] });
-    assert.equal(running, i < blocks - 1);
-    assert(output.every(sample => sample === 0));
-  }
-  assert.equal(preview.port.messages.length, 1);
-  const [raw, processed] = preview.port.messages[0];
-  assert.equal(raw.length, rate * 5);
-  assert.equal(processed.length, raw.length);
-  assert(raw.every(sample => sample === input[0]));
-  assert(processed.every(sample => sample === 0));
-}
-console.log('Private five-second microphone comparison passed.');

@@ -25,8 +25,6 @@ pub mod ffi {
 
     extern "Rust" {
         type PlayoutProcessor;
-        fn is_capture(self: &PlayoutProcessor) -> bool;
-        fn capture(self: &mut PlayoutProcessor, rate: u32, channels: usize, samples: &[i16]);
         fn process(self: &mut PlayoutProcessor, rate: u32, channels: usize, samples: &mut [i16]);
     }
 
@@ -88,36 +86,15 @@ pub mod ffi {
 
 pub type PlayoutCallback = dyn FnMut(u32, usize, &mut [i16]) + Send;
 
-type CaptureCallback = dyn FnMut(u32, usize, &[i16]) + Send;
-
-pub enum PlayoutProcessor {
-    Output(Box<PlayoutCallback>),
-    Capture(Box<CaptureCallback>),
-}
+pub struct PlayoutProcessor(Box<PlayoutCallback>);
 
 impl PlayoutProcessor {
     pub fn new(callback: impl FnMut(u32, usize, &mut [i16]) + Send + 'static) -> Self {
-        Self::Output(Box::new(callback))
-    }
-
-    pub fn for_capture(callback: impl FnMut(u32, usize, &[i16]) + Send + 'static) -> Self {
-        Self::Capture(Box::new(callback))
-    }
-
-    fn is_capture(&self) -> bool {
-        matches!(self, Self::Capture(_))
-    }
-
-    fn capture(&mut self, rate: u32, channels: usize, samples: &[i16]) {
-        if let Self::Capture(callback) = self {
-            callback(rate, channels, samples);
-        }
+        Self(Box::new(callback))
     }
 
     fn process(&mut self, rate: u32, channels: usize, samples: &mut [i16]) {
-        if let Self::Output(callback) = self {
-            callback(rate, channels, samples);
-        }
+        (self.0)(rate, channels, samples);
     }
 }
 
