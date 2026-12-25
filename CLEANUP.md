@@ -6,12 +6,6 @@ as of `f427faf`.
 
 ## Release and recovery
 
-- [ ] **Medium — Shut down cleanly on `SIGTERM`.** The
-  [entrypoint](docker/entrypoint.sh#L31) runs the server as PID 1, and
-  [the server](crates/server/src/main.rs#L93) waits only for Ctrl-C, so a
-  container stop ends with exit 137. Handle `SIGTERM` on Unix and verify
-  shutdown with active HTTP and WebSocket clients.
-
 - [ ] **Medium — Verify updates against an independently signed manifest.**
   The [updater](crates/app/src/update.rs) currently downloads the installer
   and checksum from the same release. Keep the signing key offline and embed
@@ -40,15 +34,10 @@ as of `f427faf`.
   unlinking and only logs failures, and [cleanup](crates/server/src/jobs.rs#L28)
   sees only database rows. Make failed saves and deletes recoverable across
   restarts.
-- [ ] **Medium — Keep `config.ini` and the database in sync.**
-  [The settings mutation](crates/server/src/trpc/procedures.rs#L773) commits
-  before taking the file lock, and [the mirror](crates/server/src/settings_file.rs#L177)
-  treats a failed read as an empty file and writes the live path directly.
-  Serialize the updates, tell a missing file from a failed read, and replace
-  the file atomically.
 - [ ] **Medium — Implement or hide image recompression.**
-  [Settings](crates/app/src/settings.rs#L2010) offers it, but
-  [the server](crates/server/src/files.rs#L454) stores the original.
+  [Settings](crates/app/src/settings.rs#L2840) now explains that
+  [the Rust server](crates/server/src/files.rs#L487) stores the original.
+  Keep compatibility with servers that support these settings.
 
 ## Voice and sharing
 
@@ -58,9 +47,6 @@ as of `f427faf`.
 - [ ] **Low — Echo after platform playout is turned off and on.** Reopening the
   speakers gives about 3 s of echo
   ([record](docs/PLAN-NOTES.md#echo-in-every-call)).
-- [ ] **Medium — Bound Linux share-audio helpers.** `pactl` and `parec` have
-  no subprocess deadlines, and `parec --version` ignores its exit status.
-  Document the host requirements.
 
 ## Low
 

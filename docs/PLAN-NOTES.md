@@ -3,6 +3,183 @@
 Evidence cited by [PLAN.md](PLAN.md). Finished records are condensed; full
 text is in git history.
 
+## Linux audio probes, settings writes and server shutdown
+
+2026-12-24. Linux ARM64, Rust 1.100.1, working tree based on `c25f064`.
+The server build used `cargo build --locked -p server` with `PYTHON`
+pointing to a temporary virtual environment for mediasoup.
+
+### Linux share audio
+
+- A helper that slept for three seconds used to pass the recorder check.
+  Both `parec --version` and `pactl` now have a two-second deadline per
+  invocation and a 4 MiB output limit. A share permits one background
+  scan at a time and cancels it on stop. Live recorders run for the life
+  of their stream.
+- `cargo test --locked -p voice-engine --lib share_audio` passed 5 tests.
+  A 256 KiB pipe drained, and stalled and oversized helpers were killed
+  and reaped. `cargo test --locked -p voice-engine --lib` passed 32 tests
+  with the private microphone device test ignored.
+- A temporary integration test ran five share cycles against a disposable
+  server, with private PipeWire sockets, silent output, a test pattern and
+  a microphone tone. Verified normal start, stop during a stalled rescan,
+  a stalled recorder probe, a stalled list probe and successful restart.
+  Checked helper PIDs disappeared, the viewer received picture and voice
+  during both startup failures, and the server removed both producers on
+  stop. No physical devices or desktop audio were captured.
+
+### Server settings
+
+- Previously, saving a name over an invalid UTF-8 file removed the original
+  contents. One bounded worker now orders admin saves and watcher reloads.
+  A save stages a synced file in the same directory and checks the original
+  contents again before renaming. Missing files use no-clobber creation.
+  Invalid files, read-only targets and symlinks are never replaced.
+- The SQLite update stays uncommitted until replacement succeeds. The
+  rename and database commit are separate operations. After interruption
+  between them the file is authoritative for mirrored keys on reload or
+  restart. A separate editor can still race the final comparison and rename.
+  Mount the writable data directory so the filesystem can replace the file.
+- `cargo test --locked -p server settings_file` reproduced the overwrite
+  before the fix. The final suite covered invalid files, permissions,
+  simultaneous panel writes, pending external edits, stale snapshots,
+  interrupted staging, SQL failure and recovery after rename.
+
+### Server shutdown
+
+- A temporary Linux harness ran the binary as PID 1 with
+  `unshare --user --map-root-user --pid --fork --kill-child`, local
+  sockets and fresh data. The original process ignored SIGTERM. After
+  the fix SIGTERM and SIGINT each finished an in-flight HTTP request,
+  sent close code 1001 to both signed-in and pre-login WebSockets and
+  exited 0 in about 0.16 s. With an intentionally incomplete HTTP body
+  the server exited 0 after 7.04 s. The seven-second drain budget leaves
+  room for process teardown before a ten-second container stop deadline.
+- `cargo test --locked -p server --test shutdown` exercises the signal,
+  a pending WebSocket login and an HTTP request paused after 100 Continue.
+  `cargo test --locked -p server` passed 86 unit tests and this integration
+  test. Docker socket access was denied. The packaged image still needs
+  the [stop and restart check](../CHECKLIST.md#server-and-docker).
+
+### Build and rollback
+
+The following passed. Windows, macOS, live browser media and a production
+deployment were not exercised.
+
+```sh
+cargo check --locked -p app --no-default-features --features native,vaapi
+cargo check --locked -p app --no-default-features --features web --target wasm32-unknown-unknown
+cargo clippy --locked -p server -p voice-engine --all-targets -- -D warnings
+cargo fmt --all --check
+git diff --check
+```
+
+No schema, protocol or dependency version changes. If the audio probes
+regress, use the previous Linux client. For a server regression, stop
+promotion, retain the database and configuration together, and return
+to the previous compatible server image. Check the last saved settings
+before restart and verify sign-in afterward.
+
+## Settings Close button after scrolling
+
+2026-12-24, Linux ARM64. Blitz added the scroll offset before checking
+the pointer against the visible pane. A hidden control could then take
+the click on **Close**. Hit testing now checks the fixed bounds first
+and still allows children to receive clicks where overflow is visible.
+
+- `cargo test --locked -p blitz-dom --lib scrolled_controls_cannot_intercept_the_close_button`
+  initially selected the clipped control (node 4) instead of Close
+  (node 2). After the fix `cargo test --locked -p blitz-dom --lib`
+  passed all 13 tests.
+- A temporary headless Blitz fixture using `crates/app/assets/main.css`
+  and the Settings grid reproduced the issue with the old renderer at
+  360 px. With the fix, Close kept its hover and click target through
+  five scroll steps at 360, 719, 720, 1024, 1200 and 1600 px widths.
+- `cargo test --locked -p app --no-default-features --features native,vaapi`
+  with a temporary config directory passed 55 tests, 2 ignored.
+- `cargo check --locked -p app --no-default-features --features native,vaapi`,
+  `cargo fmt --all --check` and `git diff --check` passed. The browser
+  build does not use Blitz. No packaged desktop or browser UI was tested.
+
+## Screen-share failures and client checks
+
+2026-12-24, Linux ARM64, working tree based on `c25f064`, Rust 1.100.1.
+On the original native path, rejecting `voice.produce` left the synthetic
+screen source running. Dropping the reply after publication left the
+start pending at the test's 12 s limit. A user could believe sharing
+had stopped while the client was still capturing.
+
+Native screen publication now has a 5 s reply deadline. On failure the
+same operation stops capture, detaches the sender and closes the producer.
+The client blocks replacement until cleanup completes and offers **Retry
+stopping share** if cleanup fails. A duplicate start leaves a working
+share alone. No change to signaling messages or browser capture.
+
+- `cargo build --locked -p server -j 6` with a temporary Python environment
+  and target directory, then `cargo test --locked -p voice-engine --test
+  live -- --ignored --test-threads=1` against a disposable local server
+  and two test users. All 7 passed, including rejection, reply loss after
+  observed server publication and a refused close. The viewer received the
+  microphone tone and a different-sized replacement screen. Synthetic
+  video and silent output do not verify an OS capture indicator.
+- `cargo test --locked -p voice-engine --lib` passed 30 tests, 1 ignored.
+  The recorder probe covers success, failure and a missing executable.
+  A temporary integration test used private PipeWire and pipewire-pulse
+  sockets with no desktop streams. Two cycles added and removed a screen
+  audio producer. On the third, a wrapper exited 1 for `parec --version`.
+  The picture and microphone continued without a screen audio producer.
+  Real system sound and hung subprocesses remain untested.
+- `cargo test --locked -p app --no-default-features --features native,vaapi`
+  passed 55 tests, 2 ignored. Three saved sign-in tests first failed on
+  a read-only config directory. The suite passed with a temporary
+  `XDG_CONFIG_HOME` and an isolated D-Bus address. Storage help now
+  describes original image retention. Keys and save logic are unchanged.
+  Desktop and web form layout and the retry button still need UI checks.
+- `cargo fmt --all --check`, `git diff --check` and both Clippy commands passed.
+
+```sh
+cargo clippy --locked -p app -p voice-engine --no-default-features --features app/native,app/vaapi --all-targets -- -D warnings
+cargo clippy --locked --target wasm32-unknown-unknown -p app --no-default-features --features web -- -D warnings
+```
+
+The new Wasm CI step passed locally with Node 24.22.3 and 26.13.1.
+An empty target directory took 2.4 s to build with dependencies cached
+and the harness took 0.2 s. Hosted CI duration remains unknown. The
+harness checks RNNoise, gating, microphone dynamics, playback gain,
+48 kHz readiness and the 44.1 kHz fallback.
+
+```sh
+cargo build --locked --release -p rnnoise-worklet --target wasm32-unknown-unknown
+node tools/web-voice-check/check-worklets.mjs target/wasm32-unknown-unknown/release/rnnoise_worklet.wasm
+```
+
+### Linux ARM64 AppImage size experiment
+
+Compared two private repacks of the same installed AppImage. Its source
+revision was unverified. The original SHA-256 was
+`6003c10d32673621e86b88df41256fd7a406690e6a52d59ac1b1a4fb3657c80b`.
+Used `unsquashfs -o 936456` for this runtime, `llvm-strip --strip-all`
+on the candidate's `usr/bin/accordance` only, then `mksquashfs` 4.7.5
+with `-all-root -comp gzip -b 131072 -all-time 0 -mkfs-time 0` for both.
+Both used the original runtime prefix. `diff --no-dereference -qr` on
+the unpacked copies found only the executable differed.
+
+| ARM64 artifact | Baseline bytes | Stripped bytes | Reduction |
+|---|---:|---:|---:|
+| Executable | 105,650,144 | 74,426,600 | 29.55% |
+| AppImage | 130,226,696 | 122,976,776 | 5.57% |
+
+Both kept build ID `823be9df562a221966743afdf3e7a99d0e841e30`.
+`addr2line -Cfe` on the original resolved `0x68e7f4` to
+`accordance::main`, without source lines. Both returned
+`--appimage-version` and kept a window open for 3 s after launch under
+headless Sway with `APPIMAGE_EXTRACT_AND_RUN=1`.
+
+Keep release packaging unchanged. Repeat on a known release build for
+ARM64 and x64, retain matching symbols, and verify crash diagnosis,
+sign-in, updates, repeated calls and 1080p30 sharing before adoption.
+No Windows, macOS, physical capture or packaged call checks were run.
+
 ## Responsive sidebars
 
 2026-12-20. Channels, members and Settings use a single local width.
