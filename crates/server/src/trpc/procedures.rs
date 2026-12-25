@@ -1150,99 +1150,6 @@ async fn write_reaction(
     Ok(())
 }
 
-#[cfg(test)]
-mod reaction_tests {
-    use super::*;
-
-    async fn fixture() -> sqlx::SqlitePool {
-        let pool = crate::db::memory().await;
-        sqlx::raw_sql(
-            "INSERT INTO users (id, identity, name, password, created_at, last_login_at)
-             VALUES (90, 'one', 'One', 'unused', 0, 0),
-                    (91, 'two', 'Two', 'unused', 0, 0);
-             INSERT INTO channels (id, type, name, private, position, created_at, is_dm_channel)
-             VALUES (90, 'TEXT', 'Chat', 0, 0, 0, 0);
-             INSERT INTO messages (id, channel_id, content, user_id, created_at)
-             VALUES (90, 90, 'reaction target', 90, 0);",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        pool
-    }
-
-    #[tokio::test]
-    async fn reactions_replace_and_toggle_per_member() {
-        let pool = fixture().await;
-        write_reaction(&pool, 90, 90, "👍").await.unwrap();
-        write_reaction(&pool, 90, 91, "👍").await.unwrap();
-        write_reaction(&pool, 90, 90, "🎉").await.unwrap();
-        assert!(
-            write_reaction(&pool, 90, 90, "invalid reaction")
-                .await
-                .is_err()
-        );
-
-        let reactions = || {
-            sqlx::query_as::<_, (i64, String)>(
-                "SELECT user_id, emoji FROM message_reactions WHERE message_id = 90 ORDER BY user_id",
-            )
-            .fetch_all(&pool)
-        };
-        assert_eq!(
-            reactions().await.unwrap(),
-            [(90, "🎉".into()), (91, "👍".into())]
-        );
-        write_reaction(&pool, 90, 90, "🎉").await.unwrap();
-        assert_eq!(reactions().await.unwrap(), [(91, "👍".into())]);
-
-        let (first, second) = tokio::join!(
-            write_reaction(&pool, 90, 90, "👍"),
-            write_reaction(&pool, 90, 90, "🎉"),
-        );
-        first.unwrap();
-        second.unwrap();
-        assert_eq!(reactions().await.unwrap().len(), 2);
-    }
-
-    #[tokio::test]
-    async fn reaction_migration_retains_newest_member_and_all_app_reactions() {
-        let pool = fixture().await;
-        sqlx::raw_sql(
-            "DROP INDEX reaction_message_user_unique_idx;
-             INSERT INTO message_reactions (message_id, user_id, plugin_id, emoji, created_at)
-             VALUES (90, 90, NULL, '👍', 1), (90, 90, NULL, '🎉', 2),
-                    (90, 90, NULL, '🔥', 2), (90, 91, NULL, '👍', 1),
-                    (90, NULL, 'test-app', '👍', 1), (90, NULL, 'test-app', '🎉', 2);",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::raw_sql(include_str!(
-            "../../migrations/0048_one_reaction_per_member.sql"
-        ))
-        .execute(&pool)
-        .await
-        .unwrap();
-
-        let rows: Vec<(Option<i64>, String)> = sqlx::query_as(
-            "SELECT user_id, emoji FROM message_reactions WHERE message_id = 90 ORDER BY rowid",
-        )
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-        assert_eq!(
-            rows,
-            [
-                (Some(90), "🔥".into()),
-                (Some(91), "👍".into()),
-                (None, "👍".into()),
-                (None, "🎉".into())
-            ]
-        );
-    }
-}
-
 /// `messages.togglePin` (`setMessagePinned`)
 pub async fn toggle_pin(session: &Session, input: MessageIdInput) -> Result<()> {
     let state = session.state();
@@ -1600,4 +1507,97 @@ pub async fn mark_thread_as_read(session: &Session, input: ParentInput) -> Resul
         json!({ "parentMessageId": parent_id, "channelId": channel_id, "unreadCount": 0, "hasUnreadMention": false, "thread": thread }),
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod reaction_tests {
+    use super::*;
+
+    async fn fixture() -> sqlx::SqlitePool {
+        let pool = crate::db::memory().await;
+        sqlx::raw_sql(
+            "INSERT INTO users (id, identity, name, password, created_at, last_login_at)
+             VALUES (90, 'one', 'One', 'unused', 0, 0),
+                    (91, 'two', 'Two', 'unused', 0, 0);
+             INSERT INTO channels (id, type, name, private, position, created_at, is_dm_channel)
+             VALUES (90, 'TEXT', 'Chat', 0, 0, 0, 0);
+             INSERT INTO messages (id, channel_id, content, user_id, created_at)
+             VALUES (90, 90, 'reaction target', 90, 0);",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        pool
+    }
+
+    #[tokio::test]
+    async fn reactions_replace_and_toggle_per_member() {
+        let pool = fixture().await;
+        write_reaction(&pool, 90, 90, "👍").await.unwrap();
+        write_reaction(&pool, 90, 91, "👍").await.unwrap();
+        write_reaction(&pool, 90, 90, "🎉").await.unwrap();
+        assert!(
+            write_reaction(&pool, 90, 90, "invalid reaction")
+                .await
+                .is_err()
+        );
+
+        let reactions = || {
+            sqlx::query_as::<_, (i64, String)>(
+                "SELECT user_id, emoji FROM message_reactions WHERE message_id = 90 ORDER BY user_id",
+            )
+            .fetch_all(&pool)
+        };
+        assert_eq!(
+            reactions().await.unwrap(),
+            [(90, "🎉".into()), (91, "👍".into())]
+        );
+        write_reaction(&pool, 90, 90, "🎉").await.unwrap();
+        assert_eq!(reactions().await.unwrap(), [(91, "👍".into())]);
+
+        let (first, second) = tokio::join!(
+            write_reaction(&pool, 90, 90, "👍"),
+            write_reaction(&pool, 90, 90, "🎉"),
+        );
+        first.unwrap();
+        second.unwrap();
+        assert_eq!(reactions().await.unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn reaction_migration_retains_newest_member_and_all_app_reactions() {
+        let pool = fixture().await;
+        sqlx::raw_sql(
+            "DROP INDEX reaction_message_user_unique_idx;
+             INSERT INTO message_reactions (message_id, user_id, plugin_id, emoji, created_at)
+             VALUES (90, 90, NULL, '👍', 1), (90, 90, NULL, '🎉', 2),
+                    (90, 90, NULL, '🔥', 2), (90, 91, NULL, '👍', 1),
+                    (90, NULL, 'test-app', '👍', 1), (90, NULL, 'test-app', '🎉', 2);",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::raw_sql(include_str!(
+            "../../migrations/0048_one_reaction_per_member.sql"
+        ))
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let rows: Vec<(Option<i64>, String)> = sqlx::query_as(
+            "SELECT user_id, emoji FROM message_reactions WHERE message_id = 90 ORDER BY rowid",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            rows,
+            [
+                (Some(90), "🔥".into()),
+                (Some(91), "👍".into()),
+                (None, "👍".into()),
+                (None, "🎉".into())
+            ]
+        );
+    }
 }

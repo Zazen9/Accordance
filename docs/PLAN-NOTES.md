@@ -3,6 +3,18 @@
 Evidence cited by [PLAN.md](PLAN.md). Finished records are condensed; full
 text is in git history.
 
+## Reaction tests and CI
+
+2026-12-24. [CI on dev](https://github.com/Zazen9/Accordance/actions/runs/51694740254)
+reported `clippy::items_after_test_module` with Rust 1.101. Moved the
+reaction tests to the end of `trpc/procedures.rs` without changing the
+test bodies or production code. On Linux ARM64 with Rust 1.100.1,
+`cargo test --locked -p server --bin accordance-server reaction_tests`
+passed both tests. The standalone server lint build needed pip. The
+existing combined build passed with `cargo clippy --locked -p server
+-p voice-engine --all-targets -- -D warnings`. Formatting and
+`git diff --check` passed.
+
 ## Linux audio probes, settings writes and server shutdown
 
 2026-12-24. Linux ARM64, Rust 1.100.1, working tree based on `c25f064`.
