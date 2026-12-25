@@ -70,6 +70,12 @@ chmod +x accordance-linux-x64.AppImage
 
 On ARM64, substitute `accordance-linux-arm64.AppImage` in both examples.
 
+To share computer audio on Linux, install the PulseAudio command-line tools
+(`pactl` and `parec`). They work with PulseAudio or PipeWire's PulseAudio
+compatibility server. If either startup check takes longer than two seconds,
+the client reports the problem and continues sharing the picture without
+computer audio.
+
 <details>
 <summary>Optional · Add Accordance to the Linux application menu</summary>
 

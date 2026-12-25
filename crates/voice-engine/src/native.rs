@@ -1932,10 +1932,7 @@ fn screen_audio_options(microphone: crate::MicrophoneSettings) -> AudioSourceOpt
 /// the computer's sound as a second audio producer, live while the screen share is
 #[cfg(target_os = "linux")]
 async fn send_screen_audio(inner: &Inner) -> Result<bool> {
-    tokio::task::spawn_blocking(crate::share_audio::check)
-        .await
-        .map_err(|error| Error::WebRtc(error.to_string()))?
-        .map_err(Error::WebRtc)?;
+    crate::share_audio::check().await.map_err(Error::WebRtc)?;
 
     let mut sending = inner.sending.lock().await;
 

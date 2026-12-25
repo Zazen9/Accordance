@@ -33,6 +33,7 @@ ffmpeg-sys-next = { version = "9.1", default-features = false, features = ["avco
 libloading = { version = "0.8.9", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+tokio = { workspace = true, features = ["process", "io-util"] }
 # webcam capture through Video4Linux (the `camera` feature); libwebrtc has no camera
 # capturer. MJPEG frames are decoded with zune-jpeg, since UVC cameras only reach 720p30
 # in MJPEG
