@@ -862,8 +862,30 @@ impl Voice {
                 "Stop the microphone test before sharing.".into(),
             ));
         }
-        let _operation = self.shutdown.start()?;
-        send_video(&self.inner, &options).await
+        let operation = self.shutdown.start()?;
+        let (transport_id, parameters) = prepare_video(&self.inner, &options).await?;
+        let publish = async {
+            self.inner
+                .session
+                .produce(&transport_id, options.kind, parameters)
+                .await?;
+            Ok(())
+        };
+        if options.kind != StreamKind::Screen {
+            return publish.await;
+        }
+        // Only unwind a screen installed by this start. A rejected duplicate
+        // never reaches publication and must leave the existing share alone.
+        if let Err(start) = server_reply(publish).await {
+            return match operation.stop(self).await {
+                Ok(()) => Err(start),
+                Err(cleanup) => Err(Error::ShareCleanup {
+                    start: Box::new(start),
+                    cleanup: Box::new(cleanup),
+                }),
+            };
+        }
+        Ok(())
     }
 
     /// stops sending `kind` (a no-op when it is not being sent), as mediasoup-client's
@@ -1586,17 +1608,17 @@ async fn stop_video(inner: &Inner, kind: StreamKind) -> Result<()> {
 
 /// `produce()` of a video track on the existing sending transport: a new `sendonly`
 /// transceiver, renegotiated as `Chrome111.send()` does for a second producer
-async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
-    if inner
-        .sending
-        .lock()
-        .await
-        .video
-        .iter()
-        .any(|sent| sent.kind == options.kind)
-    {
-        return Err(Error::WebRtc(format!("already sending {:?}", options.kind)));
-    }
+async fn prepare_video(
+    inner: &Inner,
+    options: &VideoSendOptions,
+) -> Result<(String, serde_json::Value)> {
+    let transport_id = {
+        let sending = inner.sending.lock().await;
+        if sending.video.iter().any(|sent| sent.kind == options.kind) {
+            return Err(Error::WebRtc(format!("already sending {:?}", options.kind)));
+        }
+        sending.transport_id.clone()
+    };
 
     let codec = match &options.codec {
         Some(mime_type) => Some(send_codec(&inner.device, mime_type)?),
@@ -1654,7 +1676,6 @@ async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
         && tokio::task::spawn_blocking(crate::screen::nvenc_available)
             .await
             .unwrap_or(false);
-    let mut sending = inner.sending.lock().await;
     #[cfg(all(target_os = "linux", feature = "vaapi"))]
     let encoded = hardware.is_some() || options.input == VideoInput::Screen;
     #[cfg(all(target_os = "linux", feature = "vaapi"))]
@@ -1677,7 +1698,7 @@ async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
     let track = inner
         .factory
         .create_video_track(&format!("{:?}", options.kind), source.clone());
-    let stream_id = format!("accordance-{:?}-{}", options.kind, sending.transport_id);
+    let stream_id = format!("accordance-{:?}-{transport_id}", options.kind);
     let transceiver = inner
         .send_pc
         .add_transceiver(
@@ -1720,7 +1741,7 @@ async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
         .await
         .map_err(webrtc)?;
     let offer_sdp = offer.to_string();
-    let prepared = sending.handler.prepare_send_with_codec(
+    let prepared = inner.sending.lock().await.handler.prepare_send_with_codec(
         &inner.device,
         "video",
         &offer_sdp,
@@ -1743,10 +1764,14 @@ async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
     let mid = transceiver
         .mid()
         .ok_or_else(|| Error::WebRtc("the video transceiver has no mid".into()))?;
-    let completed =
-        sending
-            .handler
-            .complete_send(prepared, &offer_sdp, &mid, &stream_id, &track.id(), None)?;
+    let completed = inner.sending.lock().await.handler.complete_send(
+        prepared,
+        &offer_sdp,
+        &mid,
+        &stream_id,
+        &track.id(),
+        None,
+    )?;
 
     inner
         .send_pc
@@ -1768,6 +1793,8 @@ async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
         })
         .map_err(webrtc)?;
 
+    // Register the source without a cancellation point after spawning its task.
+    let mut sending = inner.sending.lock().await;
     let stop = Arc::new(AtomicBool::new(false));
     // a chosen screen sets it with its first frame; other sources have nothing to pick
     let live = Arc::new(AtomicBool::new(options.input != VideoInput::Screen));
@@ -1874,8 +1901,6 @@ async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
         VideoInput::Screen => unreachable!("refused above without the vaapi feature"),
         VideoInput::Camera => camera_task(options, source, &stop, &inner.video_errors),
     };
-    let transport_id = sending.transport_id.clone();
-
     sending.video.push(SentTrack {
         removal: Removal::Sending,
         kind: options.kind,
@@ -1887,12 +1912,8 @@ async fn send_video(inner: &Inner, options: &VideoSendOptions) -> Result<()> {
         live,
         capture_report,
     });
-    inner
-        .session
-        .produce(&transport_id, options.kind, completed.rtp_parameters)
-        .await?;
-
-    Ok(())
+    // Release the sending lock before waiting for the server or stopping capture.
+    Ok((transport_id, completed.rtp_parameters))
 }
 
 /// The processing a screen share's source asks for: what the microphone was given at the

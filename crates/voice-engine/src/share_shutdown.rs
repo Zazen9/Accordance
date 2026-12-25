@@ -24,11 +24,13 @@ struct Pending {
 
 // Reject concurrent changes instead of queuing a late stop behind a new start.
 // No mutex guard crosses a media operation or retry delay.
-pub(super) struct Operation<'a>(&'a AtomicBool);
+pub(super) struct Operation<'a> {
+    shutdown: &'a Shutdown,
+}
 
 impl Drop for Operation<'_> {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
+        self.shutdown.busy.store(false, Ordering::Release);
     }
 }
 
@@ -61,7 +63,7 @@ impl Shutdown {
         if self.busy.swap(true, Ordering::Acquire) {
             return Err(Error::WebRtc("a video change is in progress".into()));
         }
-        Ok(Operation(&self.busy))
+        Ok(Operation { shutdown: self })
     }
 
     pub(super) fn start(&self) -> Result<Operation<'_>> {
@@ -75,8 +77,15 @@ impl Shutdown {
     }
 
     pub(super) async fn stop(&self, share: &impl Share) -> Result<()> {
-        let _operation = self.enter()?;
-        let saved = *self.pending.lock().unwrap();
+        self.enter()?.stop(share).await
+    }
+}
+
+impl Operation<'_> {
+    // A failed publication already owns the operation. Keep it through cleanup
+    // so a late close cannot target a replacement share.
+    pub(super) async fn stop(self, share: &impl Share) -> Result<()> {
+        let saved = *self.shutdown.pending.lock().unwrap();
         let mut pending = match saved {
             Some(progress) => progress,
             None => {
@@ -87,7 +96,7 @@ impl Shutdown {
                     next_track: Some(StreamKind::ScreenAudio),
                     presence: true,
                 };
-                *self.pending.lock().unwrap() = Some(progress);
+                *self.shutdown.pending.lock().unwrap() = Some(progress);
                 progress
             }
         };
@@ -102,7 +111,7 @@ impl Shutdown {
                 }
                 pending.next_track =
                     (kind == StreamKind::ScreenAudio).then_some(StreamKind::Screen);
-                *self.pending.lock().unwrap() = Some(pending);
+                *self.shutdown.pending.lock().unwrap() = Some(pending);
             }
             if pending.presence {
                 match share.clear_presence().await {
@@ -111,7 +120,7 @@ impl Shutdown {
                     Err(_) => {}
                 }
             }
-            *self.pending.lock().unwrap() = result.is_err().then_some(pending);
+            *self.shutdown.pending.lock().unwrap() = result.is_err().then_some(pending);
             match result {
                 Err(error) if transient(&error) => {
                     let Some(ms) = delays.next() else {

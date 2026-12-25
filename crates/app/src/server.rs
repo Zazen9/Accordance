@@ -1412,8 +1412,7 @@ pub fn ServerView(
             };
 
             let started = joined.send_video(options).await;
-            let active = started.is_ok();
-            match started {
+            let control = match started {
                 Ok(()) => {
                     if let Err(message) = joined
                         .set_state(VoiceStateUpdate {
@@ -1437,14 +1436,23 @@ pub fn ServerView(
                             ))),
                         }
                     }
+                    ShareControl::Sharing
                 }
-                // the browser's picker dismissed: nothing to report
-                Err(failure) if failure.to_string().contains("Permission denied") => {}
-                Err(failure) => error.set(Some(format!("Could not share the screen: {failure}"))),
-            }
+                Err(failure @ voice_engine::Error::ShareCleanup { .. }) => {
+                    error.set(Some(format!("Could not share the screen: {failure}")));
+                    ShareControl::Retry
+                }
+                Err(failure) => {
+                    // The browser's picker was dismissed.
+                    if !failure.to_string().contains("Permission denied") {
+                        error.set(Some(format!("Could not share the screen: {failure}")));
+                    }
+                    ShareControl::Idle
+                }
+            };
 
             share_task.set(None);
-            share.set(if active { ShareControl::Sharing } else { ShareControl::Idle });
+            share.set(control);
         })));
     };
 

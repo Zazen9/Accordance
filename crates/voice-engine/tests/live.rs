@@ -276,9 +276,7 @@ fn screen_frames(voice: &Voice, user_id: i64) -> Option<u64> {
         .map(|video| video.frames)
 }
 
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs the local Accordance dev server"]
-async fn a_screen_share_starts_stops_and_starts_again() {
+async fn screen_call(broken: Arc<Mutex<Option<&'static str>>>) -> (Voice, Voice, Session, i64) {
     let silent = VoiceOptions {
         input: AudioInput::Tone {
             frequency_hz: 440.0,
@@ -286,8 +284,7 @@ async fn a_screen_share_starts_stops_and_starts_again() {
         output: AudioOutput::Silent,
         ..VoiceOptions::default()
     };
-    let broken = Arc::new(Mutex::new(None));
-    let url = relay(Arc::clone(&broken), Arc::new(Mutex::new(false))).await;
+    let url = relay(broken, Arc::new(Mutex::new(false))).await;
     let (sharer_session, sharer_server) = signed_in_via(1, Some(&url)).await;
     let (viewer_session, _) = signed_in(2).await;
     let channel = sharer_server
@@ -316,7 +313,11 @@ async fn a_screen_share_starts_stops_and_starts_again() {
         "voice before sharing",
     )
     .await;
-    let share = VideoSendOptions {
+    (sharer, viewer, viewer_session, sharer_id)
+}
+
+fn test_screen() -> VideoSendOptions {
+    VideoSendOptions {
         audio: false,
         kind: StreamKind::Screen,
         input: VideoInput::TestPattern,
@@ -327,7 +328,138 @@ async fn a_screen_share_starts_stops_and_starts_again() {
         max_bitrate_bps: Some(2_500_000),
         encoder: VideoEncoder::Software,
         device: None,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the local Accordance dev server"]
+async fn a_rejected_screen_start_can_be_retried() {
+    retry_screen_start(StartFault::Rejected).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the local Accordance dev server"]
+async fn a_lost_screen_start_reply_allows_retry() {
+    retry_screen_start(StartFault::LostReply).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the local Accordance dev server"]
+async fn a_failed_screen_start_blocks_restart_until_cleanup_succeeds() {
+    retry_screen_start(StartFault::LostReplyAndRefusedClose).await;
+}
+
+enum StartFault {
+    Rejected,
+    LostReply,
+    LostReplyAndRefusedClose,
+}
+
+async fn retry_screen_start(fault: StartFault) {
+    let broken = Arc::new(Mutex::new(None));
+    let (sharer, viewer, session, sharer_id) = screen_call(Arc::clone(&broken)).await;
+    *broken.lock().unwrap() = Some(match fault {
+        StartFault::Rejected => "voice.produce",
+        _ => "?voice.produce",
+    });
+    let start = sharer.send_video(test_screen());
+    let check = async {
+        // A lost acknowledgement is only meaningful if the server published the screen.
+        if !matches!(fault, StartFault::Rejected) {
+            while !session
+                .get_producers()
+                .await
+                .unwrap()
+                .remote_screen_ids
+                .contains(&sharer_id)
+            {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            if matches!(fault, StartFault::LostReplyAndRefusedClose) {
+                *broken.lock().unwrap() = Some("voice.closeProducer");
+            }
+        }
     };
+    let (result, ()) = tokio::time::timeout(Duration::from_secs(12), async {
+        tokio::join!(start, check)
+    })
+    .await
+    .expect("screen start must finish even with a lost reply");
+    *broken.lock().unwrap() = None;
+    let error = result.expect_err("the relay broke publication");
+    assert!(
+        sharer.video_sending().await.is_empty(),
+        "capture still running after {error}"
+    );
+    match fault {
+        StartFault::Rejected => assert!(
+            matches!(
+                error,
+                voice_engine::Error::Server(accordance_api::Error::Server(_))
+            ),
+            "{error}"
+        ),
+        StartFault::LostReply => assert!(matches!(error, voice_engine::Error::TimedOut), "{error}"),
+        StartFault::LostReplyAndRefusedClose => {
+            assert!(
+                matches!(error, voice_engine::Error::ShareCleanup { .. }),
+                "{error}"
+            );
+            assert!(sharer.send_video(test_screen()).await.is_err());
+            sharer
+                .stop_video(StreamKind::Screen)
+                .await
+                .expect("retry cleanup");
+        }
+    }
+    let producers = session.get_producers().await.unwrap();
+    assert!(!producers.remote_screen_ids.contains(&sharer_id));
+    assert!(producers.remote_audio_ids.contains(&sharer_id));
+    wait_for_level(
+        &viewer,
+        sharer_id,
+        |level| level > 0.05,
+        "voice after failed start",
+    )
+    .await;
+
+    // A different size distinguishes the replacement from frames sent before timeout.
+    sharer
+        .send_video(VideoSendOptions {
+            width: 960,
+            height: 540,
+            ..test_screen()
+        })
+        .await
+        .expect("share restarts");
+    // A duplicate request must leave the working share intact.
+    assert!(sharer.send_video(test_screen()).await.is_err());
+    tokio::time::timeout(Duration::from_secs(15), async {
+        while !viewer.video().iter().any(|v| {
+            v.user_id == sharer_id
+                && v.kind == StreamKind::Screen
+                && (v.width, v.height) == (960, 540)
+                && v.frames >= 30
+        }) {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("replacement reaches viewer");
+    sharer
+        .stop_video(StreamKind::Screen)
+        .await
+        .expect("share stops");
+    sharer.leave().await.expect("sharer leaves");
+    viewer.leave().await.expect("viewer leaves");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the local Accordance dev server"]
+async fn a_screen_share_starts_stops_and_starts_again() {
+    let broken = Arc::new(Mutex::new(None));
+    let (sharer, viewer, _session, sharer_id) = screen_call(Arc::clone(&broken)).await;
+    let share = test_screen();
 
     // Round two starts without waiting for the viewer to process the first
     // close. A different size proves the viewer received the replacement.
