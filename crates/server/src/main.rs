@@ -27,8 +27,25 @@ mod thumbnails;
 mod trpc;
 mod voice;
 
-use std::net::SocketAddr;
+use std::{net::SocketAddr, time::Duration};
 use tracing_subscriber::EnvFilter;
+
+// Leave time for the runtime to exit before Docker's usual 10 s kill deadline.
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(7);
+
+async fn shutdown_signal() -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let mut terminate = signal(SignalKind::terminate())?;
+        tokio::select! {
+            result = tokio::signal::ctrl_c() => result,
+            _ = terminate.recv() => Ok(()),
+        }
+    }
+    #[cfg(not(unix))]
+    tokio::signal::ctrl_c().await
+}
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -70,7 +87,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .log("SERVER_STARTED", None, activity_log::empty());
     settings_file::start(&state).await?;
     jobs::start(state.clone());
-    let app = http::router(state);
+    let app = http::router(state.clone());
     let host = if config.server.host.is_empty() {
         "0.0.0.0"
     } else {
@@ -86,14 +103,33 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         paths.storage.display()
     );
 
-    axum::serve(
+    let server = axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
-    .with_graceful_shutdown(async {
-        let _ = tokio::signal::ctrl_c().await;
-    })
-    .await?;
+    .with_graceful_shutdown(state.shutdown.clone().cancelled_owned())
+    .into_future();
+    tokio::pin!(server);
+    tokio::select! {
+        result = shutdown_signal() => result?,
+        result = &mut server => return Ok(result?),
+    }
 
+    tracing::info!("Stopping the server");
+    state.shutdown.cancel();
+    // Axum drains HTTP, but upgraded WebSockets and background workers
+    // live outside the HTTP server. Finish them before closing SQLite.
+    let drain = async {
+        server.await?;
+        state.tasks.close();
+        state.tasks.wait().await;
+        state.activity.shutdown().await;
+        state.pool.close().await;
+        Ok::<_, std::io::Error>(())
+    };
+    match tokio::time::timeout(DRAIN_TIMEOUT, drain).await {
+        Ok(result) => result?,
+        Err(_) => tracing::warn!("Shutdown deadline reached, dropping remaining connections"),
+    }
     Ok(())
 }

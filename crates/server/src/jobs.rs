@@ -16,8 +16,9 @@ const CLEANUP_EVERY_MS: i64 = 15 * 60 * 1000;
 
 /// `loadCrons`: the cleanup runs at start, then on every quarter hour
 pub fn start(state: AppState) {
-    tokio::spawn(async move {
-        loop {
+    let tasks = state.tasks.clone();
+    tasks.spawn(async move {
+        while !state.shutdown.is_cancelled() {
             if let Err(error) = cleanup_files(&state).await {
                 tracing::error!("file cleanup: {error}");
             }
@@ -30,6 +31,7 @@ pub fn start(state: AppState) {
                 let delay = Duration::from_millis(next.saturating_sub(now_millis()).max(0) as u64);
                 tokio::select! {
                     biased;
+                    _ = state.shutdown.cancelled() => return,
                     _ = tokio::time::sleep(delay) => break,
                     _ = state.account_file_cleanup.notified() => {}
                 }

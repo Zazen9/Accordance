@@ -7,6 +7,10 @@ remove an item once it passes and the plan's status log links its record.
 
 ## Server and Docker
 
+- [ ] Run `docker stop --time 10` on the candidate with an HTTP request
+  in progress and a WebSocket open. Verify the request finishes, the socket
+  receives code 1001 and the container exits 0. Restart with the same
+  disposable volumes and verify the saved settings and sign-in.
 - [ ] Upgrade a copy of the Unraid database and upload volumes. The legacy
   deleted-user placeholder and its content disappear; other accounts remain.
 - [ ] First-owner claim and restart on a fresh instance.

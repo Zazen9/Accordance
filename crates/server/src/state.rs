@@ -21,6 +21,8 @@ use tokio::sync::broadcast;
 pub struct AppState(Arc<Inner>);
 
 pub struct Inner {
+    pub shutdown: tokio_util::sync::CancellationToken,
+    pub tasks: tokio_util::task::TaskTracker,
     pub pool: SqlitePool,
     pub config: Config,
     pub paths: Paths,

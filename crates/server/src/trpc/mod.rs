@@ -279,6 +279,7 @@ pub async fn serve(
     let (mut sink, mut stream) = socket.split();
     let (outgoing, mut queue) = Outgoing::channel();
     let overload = outgoing.overload.clone();
+    let shutdown = state.shutdown.clone();
 
     let mut writer = tokio::spawn(async move {
         let drain = async {
@@ -289,16 +290,17 @@ pub async fn serve(
                 }
             }
         };
-        tokio::select! {
+        let (code, reason) = tokio::select! {
             biased;
-            _ = overload.ready.notified() => {}
+            _ = shutdown.cancelled() => (1001, "Server shutting down."),
+            _ = overload.ready.notified() => (1013, "Outgoing queue full. Reconnect to reload."),
             _ = drain => return,
-        }
+        };
         queue.close();
         drop(queue);
         let frame = Message::Close(Some(axum::extract::ws::CloseFrame {
-            code: 1013,
-            reason: "Outgoing queue full. Reconnect to reload.".into(),
+            code,
+            reason: reason.into(),
         }));
         let _ = tokio::time::timeout(REFUSAL_WAIT, sink.send(frame)).await;
     });
@@ -319,7 +321,11 @@ pub async fn serve(
                 Err(error) => Err(error),
             })
         };
-        match tokio::time::timeout(SIGN_IN_DEADLINE, sign_in_attempt).await {
+        let login = tokio::select! {
+            _ = &mut writer => return,
+            result = tokio::time::timeout(SIGN_IN_DEADLINE, sign_in_attempt) => result,
+        };
+        match login {
             Ok(Some(result)) => result,
             Ok(None) => {
                 writer.abort();
@@ -555,7 +561,8 @@ async fn handle(
                 return;
             };
             let session = session.clone();
-            tokio::spawn(async move {
+            let tasks = session.state.tasks.clone();
+            tasks.spawn(async move {
                 let _slot = slot;
                 let result = run_request(&session, &request.method, &params.path, params.input, &id).await;
                 let Some(result) = result else {
