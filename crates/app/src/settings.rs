@@ -2839,7 +2839,7 @@ const STORAGE_FIELDS: &[(&str, &str, &str, &str, StorageKind)] = &[
         "Images",
         "storageImageOptimizationEnabled",
         "Recompress images",
-        "Shrink uploaded images to save space.",
+        "The current Rust server keeps original uploads. Only servers that support recompression use this setting and the quality below.",
         StorageKind::Toggle,
     ),
     (
