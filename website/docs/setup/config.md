@@ -20,4 +20,6 @@ Keep the data volume when replacing a container. It holds the database and confi
 
 The `[settings]` and `[storage]` sections mirror the corresponding admin settings. The server applies edits to those sections while running and writes changes from Server Settings back to the file.
 
+Mount the data directory as a writable volume. The server saves mirrored settings by writing a temporary file in that directory and renaming it over `config.ini`. A read-only file, a symbolic link, or a mount of the file alone can prevent replacement. If a save fails, check permissions and INI syntax before retrying. Avoid editing the same setting from the file and admin panel simultaneously.
+
 See the [reverse proxy examples](https://github.com/Zazen9/Accordance/blob/main/docs/REVERSE_PROXY.md) and [Docker deployment notes](docs.html?page=clients%2Fdocker.md).

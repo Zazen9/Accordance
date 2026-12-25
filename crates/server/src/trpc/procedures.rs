@@ -773,8 +773,7 @@ pub async fn update_settings(session: &Session, input: Option<Value>) -> Result<
         permissions::needs_permission(&state.pool, session.user.id, "MANAGE_SETTINGS").await?;
     }
 
-    update_settings_row(state, &values).await?;
-    state.settings_file.write_back(&values);
+    state.settings_file.update(&values).await?;
 
     if values.contains_key("enablePlugins") {
         tracing::warn!("plugins are not supported by this server yet; the setting is stored only");
@@ -796,7 +795,7 @@ pub async fn update_settings(session: &Session, input: Option<Value>) -> Result<
 /// `updateSettings` (`db/mutations/server.ts`): camelCase keys to columns through the
 /// schema, booleans stored as 0/1
 pub(crate) async fn update_settings_row(
-    state: &crate::state::AppState,
+    connection: &mut sqlx::SqliteConnection,
     values: &Map<String, Value>,
 ) -> Result<()> {
     let columns = schema::columns("settings");
@@ -832,7 +831,7 @@ pub(crate) async fn update_settings_row(
         };
     }
 
-    query.execute(&state.pool).await?;
+    query.execute(connection).await?;
     Ok(())
 }
 

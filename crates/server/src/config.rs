@@ -227,7 +227,7 @@ pub fn load(paths: &Paths) -> Result<Config, String> {
     // but only its `[settings]` and `[storage]` lines are ever rewritten
     // (`settings_file.rs`), so both servers can share a volume
     if !paths.config_ini.exists() {
-        if let Err(error) = fs::write(&paths.config_ini, TEMPLATE) {
+        if let Err(error) = crate::settings_file::create(&paths.config_ini, TEMPLATE) {
             tracing::warn!("config.ini not written: {error}");
         }
         ini = read_ini(&paths.config_ini);

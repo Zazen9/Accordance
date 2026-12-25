@@ -92,10 +92,10 @@ impl AppState {
 
         let activity = crate::activity_log::ActivityLog::start(pool.clone());
 
-        let settings_file = crate::settings_file::SettingsFile::new(paths.config_ini.clone());
-
         Ok(Self(Arc::new(Inner {
-            settings_file,
+            shutdown: Default::default(),
+            tasks: Default::default(),
+            settings_file: Default::default(),
             activity,
             pool,
             login_limits,
