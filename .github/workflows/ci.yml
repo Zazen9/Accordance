@@ -171,3 +171,12 @@ jobs:
         run: cargo clippy --locked --target wasm32-unknown-unknown -p app --no-default-features --features web
         env:
           RUSTFLAGS: -D warnings
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      - name: Test browser audio worklets
+        run: |
+          cargo build --locked --release -p rnnoise-worklet --target wasm32-unknown-unknown
+          node tools/web-voice-check/check-worklets.mjs target/wasm32-unknown-unknown/release/rnnoise_worklet.wasm
