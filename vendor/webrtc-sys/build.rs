@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Modified by Accordance (2026-12-26): use an external, opt-in NvCodec source directory.
 use std::path::Path;
 use std::path::PathBuf;
 use std::{env, path, process::Command};
@@ -274,41 +275,58 @@ fn main() {
                 }
             }
 
-            if x86 || arm {
+            println!("cargo:rerun-if-env-changed=ACCORDANCE_NVCODEC_DIR");
+            println!("cargo:rerun-if-env-changed=CUDA_HOME");
+            if let Some(sdk) = env::var_os("ACCORDANCE_NVCODEC_DIR").filter(|_| x86 || arm) {
+                let sdk = PathBuf::from(sdk);
+                assert!(
+                    sdk.is_absolute(),
+                    "ACCORDANCE_NVCODEC_DIR must be an absolute path"
+                );
+                let include = sdk.join("include");
+                let samples = sdk.join("NvCodec");
+                for dir in [&include, &samples] {
+                    assert!(dir.is_dir(), "Missing NvCodec directory: {}", dir.display());
+                    println!("cargo:rerun-if-changed={}", dir.display());
+                }
                 let cuda_home = PathBuf::from(match env::var("CUDA_HOME") {
                     Ok(p) => p,
                     Err(_) => "/usr/local/cuda".to_owned(),
                 });
                 let cuda_include_dir = cuda_home.join("include");
 
+                assert!(
+                    cuda_include_dir.join("cuda.h").is_file(),
+                    "NvCodec requested but cuda.h is missing. Set CUDA_HOME to the CUDA toolkit directory."
+                );
+                println!(
+                    "cargo:rerun-if-changed={}",
+                    cuda_include_dir.join("cuda.h").display()
+                );
                 // libcuda and libnvcuvid are dlopened, so do not link them.
-                if cuda_include_dir.join("cuda.h").exists() {
-                    builder
-                        .include(cuda_include_dir)
-                        .flag("-Isrc/nvidia/NvCodec/include")
-                        .flag("-Isrc/nvidia/NvCodec/NvCodec")
-                        .file("src/nvidia/NvCodec/NvCodec/NvDecoder/NvDecoder.cpp")
-                        .file("src/nvidia/NvCodec/NvCodec/NvEncoder/NvEncoder.cpp")
-                        .file("src/nvidia/NvCodec/NvCodec/NvEncoder/NvEncoderCuda.cpp")
-                        .file("src/nvidia/h264_encoder_impl.cpp")
-                        .file("src/nvidia/h265_encoder_impl.cpp")
-                        .file("src/nvidia/av1_encoder_impl.cpp")
-                        .file("src/nvidia/h264_decoder_impl.cpp")
-                        .file("src/nvidia/h265_decoder_impl.cpp")
-                        .file("src/nvidia/nvidia_decoder_factory.cpp")
-                        .file("src/nvidia/nvidia_encoder_factory.cpp")
-                        .file("src/nvidia/cuda_context.cpp")
-                        .flag("-Wno-deprecated-declarations")
-                        .flag("-DUSE_NVIDIA_VIDEO_CODEC=1");
+                builder
+                    .include(cuda_include_dir)
+                    .include(include)
+                    .include(&samples)
+                    .file(samples.join("NvDecoder/NvDecoder.cpp"))
+                    .file(samples.join("NvEncoder/NvEncoder.cpp"))
+                    .file(samples.join("NvEncoder/NvEncoderCuda.cpp"))
+                    .file("src/nvidia/h264_encoder_impl.cpp")
+                    .file("src/nvidia/h265_encoder_impl.cpp")
+                    .file("src/nvidia/av1_encoder_impl.cpp")
+                    .file("src/nvidia/h264_decoder_impl.cpp")
+                    .file("src/nvidia/h265_decoder_impl.cpp")
+                    .file("src/nvidia/nvidia_decoder_factory.cpp")
+                    .file("src/nvidia/nvidia_encoder_factory.cpp")
+                    .file("src/nvidia/cuda_context.cpp")
+                    .flag("-Wno-deprecated-declarations")
+                    .flag("-DUSE_NVIDIA_VIDEO_CODEC=1");
 
-                    add_lazy_load_so(
-                        &mut builder,
-                        "nvidia",
-                        ["cuda", "nvcuvid"].map(String::from).to_vec(),
-                    );
-                } else {
-                    println!("cargo:warning=cuda.h not found; building without hardware accelerated video codec support for NVidia GPUs");
-                }
+                add_lazy_load_so(
+                    &mut builder,
+                    "nvidia",
+                    ["cuda", "nvcuvid"].map(String::from).to_vec(),
+                );
             }
 
             builder

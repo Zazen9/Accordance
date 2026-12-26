@@ -37,6 +37,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
+      - name: Check public build excludes private SDK sources
+        run: |
+          test ! -e vendor/webrtc-sys/src/nvidia/NvCodec
+          test -z "${ACCORDANCE_NVCODEC_DIR+x}"
+
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
 

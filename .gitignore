@@ -1,3 +1,6 @@
 target/
 # local post-deployment checklist, kept off GitHub
 docs/POST_DEPLOY_TESTING.md
+
+# Optional SDK sources belong outside the public tree.
+/vendor/webrtc-sys/src/nvidia/NvCodec/

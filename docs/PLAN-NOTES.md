@@ -2583,3 +2583,45 @@ passed. Live portrait checks are listed in CHECKLIST.md.
   Headless Chrome at 375 and 1280 pixels found mediasoup, NVIDIA and
   OpenH264, handled empty results and clearing the search, and expanded
   a notice without horizontal overflow. No production deployment.
+
+### 2026-12-26 — GPLv3 and private NvCodec build
+
+The maintainer selected GPL-3.0-only for Accordance, superseding the MIT
+recommendation above. Earlier grants and upstream terms remain intact.
+See [LICSPLIT](../LICSPLIT.md) for the NVIDIA distribution restrictions,
+Linux ZVBI conflict and unresolved source and relinking work.
+
+- `git show 5a851d1:licenses/GPL-3.0.txt | cmp - LICENSE` passed.
+  `cargo +1.100.1 metadata --locked --offline --no-deps --format-version 1`
+  reported GPL-3.0-only for 13 workspace packages and, separately, the
+  deepfilter trial. No dependency or lockfile changes.
+- Verified private visibility and sole owner access with `gh repo view`
+  and the collaborators API. Fetched private revision `9b0147a` through
+  `tools/with-nvcodec.sh` from GitHub. `git rev-parse HEAD:` matched
+  the original tree `49c95f21a06947e4dc693bbc473bab7ef692f96a`.
+  `diff -qr --exclude=.git` confirmed all 12 files unchanged. A modified
+  checkout and an unavailable repository each failed closed.
+- On Linux ARM64 with CUDA 12.6.77 headers, ran
+  `tools/with-nvcodec.sh cargo +1.100.1 build --locked --offline -p app --no-default-features --features native,vaapi`
+  and the corresponding `test` for `settings::licenses`. The test passed.
+  `ar t` showed three private codec objects. `nm -C` and a binary text
+  check found the decoder and NVIDIA attribution. Repeated the public
+  build without the wrapper in the same target directory with CUDA
+  headers installed. The archive and executable excluded the private
+  codecs and the optional attribution. The full public app tests passed
+  57 with 2 ignored using isolated XDG config and D-Bus.
+- `cargo +1.100.1 fmt --all --check` and `cargo +1.100.1 clippy --locked --offline -p app --no-default-features`
+  passed with `--features native,vaapi` and with
+  `--features web --target wasm32-unknown-unknown`. Standalone rustfmt
+  reports existing layout differences in the excluded LiveKit build script.
+  `rustc +1.100.1 --edition=2024 --test tools/product-notices.rs` passed
+  for all four products. The Docker selector emitted 272 server packages.
+- `makensis -WX` and `7z` verified the Windows payload with and without
+  FFmpeg. `cmp` verified the GPL in both and the LGPL with FFmpeg.
+  `python3 -B tools/website/package.py --refresh-docs target/accordance-website.zip`
+  and `python3 -B tools/website/check_guides.py target/accordance-website.zip`
+  verified 25 notices and 13 guides. Chrome search and layout passed at
+  375 and 1280 pixels. Checked local document links.
+- No GPU playback, live calls, Windows installation, macOS build, Docker
+  image build, library relinking, website deployment or release was tested
+  or performed in this step.

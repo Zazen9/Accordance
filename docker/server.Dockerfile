@@ -60,6 +60,8 @@ RUN --mount=type=cache,id=accordance-server-registry-${TARGETARCH},target=/usr/l
     --mount=type=cache,id=accordance-server-target-${TARGETARCH},target=/src/target,sharing=locked \
     cargo build --locked --release -p server \
     && cp target/release/accordance-server /accordance-server
+RUN rustc --edition=2024 tools/product-notices.rs -o /tmp/product-notices \
+    && /tmp/product-notices > /rust.txt
 
 FROM debian:bookworm-slim
 
@@ -73,8 +75,8 @@ RUN apt-get update \
 
 COPY --from=build /accordance-server /usr/local/bin/accordance-server
 COPY --from=web /web /usr/local/share/accordance/web
-COPY LICENSE LICSPLIT.md licenses/mediasoup.txt licenses/worker.txt licenses/rust.txt /usr/local/share/accordance/licenses/
-COPY crates/mediasoup-signaling/NOTICE licenses/nnnoiseless.txt crates/speech-gate/SILERO-LICENSE /usr/local/share/accordance/licenses/
+COPY LICENSE NOTICE licenses/mediasoup.txt licenses/worker.txt /usr/local/share/accordance/licenses/
+COPY --from=build /rust.txt /usr/local/share/accordance/licenses/rust.txt
 COPY docker/entrypoint.sh /entrypoint.sh
 
 ENV ACCORDANCE_DATA_PATH=/home/bun/.config/accordance

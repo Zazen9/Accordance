@@ -25,6 +25,7 @@ def check_guides(root):
     sources = re.findall(r'notice!\(\s*"[^"]+"\s*,\s*"([^"]+)"', about)
     if not sources or len(sources) != about.count("notice!("):
         raise SystemExit("Could not read all notice paths from Settings → About")
+    sources.append("licenses/rust.txt")  # About embeds a subset for each product.
     missing = set(sources).difference(NOTICES.values())
     if missing:
         raise SystemExit(f"About notices missing from the website: {sorted(missing)}")

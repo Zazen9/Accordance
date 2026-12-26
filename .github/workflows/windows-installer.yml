@@ -90,10 +90,10 @@ jobs:
           if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Accordance.lnk")) { throw 'No Start menu entry' }
           $license = "$folder\FFmpeg-LICENSE.txt"
           $licenseHash = (Get-FileHash $license).Hash
-          $gpl = "$folder\FFmpeg-GPL-3.0.txt"
+          $gpl = "$folder\Accordance-LICENSE.txt"
           if ($licenseHash -ne (Get-FileHash "$env:FFMPEG_DIR\LICENSE.txt").Hash -or
-              (Get-FileHash $gpl).Hash -ne (Get-FileHash "licenses\GPL-3.0.txt").Hash) {
-            throw 'Installed FFmpeg license files do not match their sources'
+              (Get-FileHash $gpl).Hash -ne (Get-FileHash "LICENSE").Hash) {
+            throw 'Installed license files do not match their sources'
           }
           if (-not (Select-String -Path $license -SimpleMatch 'Version 3, 29 June 2007' -Quiet)) {
             throw 'FFmpeg license changed. Review the DLLs and About notices.'
@@ -141,7 +141,7 @@ jobs:
           Start-Process "$folder\uninstall.exe" -ArgumentList '/S', "_?=$folder" -Wait
           if (Test-Path "$folder\accordance.exe") { throw 'The program was not removed' }
           if (Test-Path "$folder\avcodec-63.dll") { throw 'FFmpeg was not removed' }
-          if ((Test-Path $license) -or (Test-Path $gpl)) { throw 'FFmpeg licenses were not removed' }
+          if ((Test-Path $license) -or (Test-Path $gpl)) { throw 'License files were not removed' }
           if ((Get-Item -LiteralPath $runKey -ErrorAction Stop).GetValueNames() -contains 'Accordance') {
             throw 'The uninstaller left the sign-in startup entry'
           }

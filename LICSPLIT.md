@@ -1,30 +1,33 @@
 # Accordance license decisions and redistribution review
 
-Reviewed 2026-12-26. Scope includes the source tree based on `2dca7a1`, the
-locked release configurations and selected [v0.2.5 artifacts](https://github.com/Zazen9/Accordance/releases/tag/v0.2.5).
+Reviewed 2026-12-26. The original audit covered `2dca7a1`, the locked
+release configurations and selected [v0.2.5 artifacts](https://github.com/Zazen9/Accordance/releases/tag/v0.2.5).
 See the [artifact report](docs/UPSTREAM-LICENSES.md) for hashes and inspection limits.
 
-**Keep [MIT](LICENSE) for Accordance-authored work, copyright © 2026 Zazen9.**
-Retain all upstream copyrights, license texts and file-specific terms.
-A repository license cannot grant rights in third-party components. No single
-license clears every build reviewed here.
+**Project decision.** Copyright © 2026 Zazen9. Accordance-authored code in
+this revision is licensed under [GNU GPL version 3 only](LICENSE)
+(`GPL-3.0-only`). See [NOTICE](NOTICE). The maintainer chose GPLv3 after
+the initial review to support GPL-compatible linked builds, including
+GPL-2.0-or-later components used under version 3. Copies already released
+under [MIT](https://github.com/Zazen9/Accordance/blob/5a851d1/LICENSE)
+retain that grant. All third-party copyrights and file-specific terms remain.
 
-**Hold further redistribution of the two v0.2.5 Linux AppImages pending review.**
-Also resolve the native source and relinking requirements and the NVIDIA
-source grant below before relying on these builds or republishing source
-archives. This is a technical recommendation. Existing releases, tags,
-distribution services and build features have not been changed by this review.
+**Release decision.** Hold further redistribution of both v0.2.5 Linux
+AppImages pending the ZVBI review below. Resolve the native source and
+relinking requirements for each release. Keep the optional NVIDIA sample
+build private. No existing release, tag or public commit history was rewritten.
 
 ## Review conference
 
-Four AI review roles compared findings and agreed on the source license and
-the need for a separate decision for each distributed artifact. None represents
+Four AI review roles originally recommended retaining MIT and assessing
+each distributed artifact separately. The maintainer’s GPLv3 decision
+supersedes the original project license recommendation. None represents
 an upstream rights holder. This record provides technical evidence for legal
 review and does not certify compliance.
 
 | Review role | Terms represented | Finding agreed in review |
 | --- | --- | --- |
-| Project and server | MIT, ISC, BSD, Apache-2.0, Unicode, data, fonts, artwork and remaining Cargo terms | Keep MIT for original work. Deliver upstream notices with each relevant copy, including browser downloads and server images. |
+| Project and server | MIT, ISC, BSD, Apache-2.0, Unicode, data, fonts, artwork and remaining Cargo terms | Deliver upstream notices with each relevant copy, including browser downloads and server images. |
 | Copyleft and packaging | GPL, LGPL, MPL, AppImage and NSIS | A GPLv3 switch leaves a GPLv2-only dependency unresolved. Verify matching source, replacement and relinking for each artifact. |
 | Native dependencies | WebRTC, codec credits, Apache-2.0, Blitz MIT option, Mozilla assets | Match each platform to its actual archive and preserve its notice. All three contain a separate static LGPL FFmpeg. |
 | GPU integration | NVIDIA header grants, SDK sample EULA, binary terms | Distinguish the three header grants, eight sample files and FFmpeg’s independent NVENC path. Public terms do not establish permission to post the samples. |
@@ -46,17 +49,23 @@ the client, WebAssembly, source archives, installer or Docker image.
 | Distribution | Evidence and obligations |
 | --- | --- |
 | Linux x64 and ARM64 AppImages v0.2.5 | Both link directly to `libavcodec.so.60`, built with GPL, x264 and x265 enabled. It reports GPL 2 or later and needs `libzvbi.so.0`. Both ZVBI binaries export `vbi_decode_teletext_8301_cni` from [GPLv2-only packet-830.c](https://github.com/zapping-vbi/zvbi/blob/v0.2.42/src/packet-830.c#L3-L17). The ARM64 [package notices](licenses/native/linux-media-v0.2.5.txt) also identify `pdc.c`. The [Apache position](https://www.apache.org/licenses/GPL-compatibility.html) allows Apache-2.0 code in GPLv3 works but identifies incompatibility with GPLv2. Neither GPL version alone resolves this combination without additional rights or a different build. |
-| Windows x64 installer v0.2.5 | The six replaceable screen-sharing DLLs come from BtbN. The extracted avcodec reports LGPL 3 or later and enables version 3. Include [LGPLv3](licenses/LGPL-3.0.txt) and [GPLv3](licenses/GPL-3.0.txt), FFmpeg copyright and library notice. The updated installer supplies both files. Verify replacement with an interface-compatible modified library, allow debugging of changes, and provide matching DLL sources, dependencies, patches and build instructions. Capture the exact archive and hash because the [download](packaging/windows/get-ffmpeg.ps1) floats. Retain the [NSIS component terms and LZMA linking exception](https://nsis.sourceforge.io/Docs/AppendixI.html). |
+| Windows x64 installer v0.2.5 | The six replaceable screen-sharing DLLs come from BtbN. The extracted avcodec reports LGPL 3 or later and enables version 3. Include [LGPLv3](licenses/LGPL-3.0.txt) and [GPLv3](LICENSE), FFmpeg copyright and library notice. The updated installer supplies both files. Verify replacement with an interface-compatible modified library, allow debugging of changes, and provide matching DLL sources, dependencies, patches and build instructions. Capture the exact archive and hash because the [download](packaging/windows/get-ffmpeg.ps1) floats. Retain the [NSIS component terms and LZMA linking exception](https://nsis.sourceforge.io/Docs/AppendixI.html). |
 | All three native WebRTC archives | The [per-target notices and digests](licenses/native/README.md) cover LiveKit release `webrtc-a545de4`. Library strings say LGPL 2.1 or later. Chrome FFmpeg configuration headers set GPL, NONFREE and VERSION3 to zero. Provide [LGPL 2.1](licenses/LGPL-2.1.txt) and exact FFmpeg source with changes, plus the application and WebRTC source and/or objects, scripts and tools needed to relink with a modified FFmpeg. Test the relink from a clean checkout and permit debugging. Replacing the external FFmpeg libraries leaves the static copy unchanged. Use the actual generated license for a custom WebRTC build. |
 
-**Linux build recommendation.** Build a pinned FFmpeg without GPL, nonfree,
-x264, x265, ZVBI or other incompatible dependencies and verify the complete
-linked and bundled library list. The [Linux screen encoder](crates/voice-engine/src/screen/linux.rs)
-uses libx264 for software selection and hardware failure. First implement and
-test a compatible software path, including CPU-only screen sharing, readability
-at 1080p30, hardware fallback and reconnects. Removing x264 alone would break
-that behavior. Recheck VA-API and FFmpeg NVENC. An alternative needs documented
-compatible grants for every component of the actual linked work.
+**Linux build recommendation.** Pin an FFmpeg build without ZVBI, nonfree
+code or any other GPLv3-incompatible dependency. Check each linked library
+and its actual license options. Retain a compatible libx264 for the
+[Linux software encoder and hardware fallback](crates/voice-engine/src/screen/linux.rs).
+Test CPU-only sharing, 1080p30 readability, hardware fallback, VA-API,
+FFmpeg NVENC and reconnects before adopting a replacement. The existing
+AppImage workflow still uses distribution packages.
+
+The [ZVBI project summary](https://github.com/zapping-vbi/zvbi/blob/v0.2.42/README.md#L119-L137)
+says GPL-2+. The file-specific exception in the package copyright record
+and the grant in `packet-830.c` require separate review. Under the
+[Debian copyright format](https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/),
+the last matching files paragraph applies. Providing the copyright and GPLv2
+text preserves notices but cannot supply a missing GPLv3 grant.
 
 For AppImages, ship the [runtime notice](licenses/native/appimage-runtime.txt),
 its linked library notices and applicable source and relinking materials,
@@ -79,11 +88,23 @@ A new About page cannot update previously distributed copies.
 
 ## NVIDIA
 
-This software contains source code provided by NVIDIA Corporation.
+Attribution for an opt-in build with NvCodec follows.
+
+> This software contains source code provided by NVIDIA Corporation.
+
+The public checkout no longer includes the 12 NvCodec files. An authorized
+developer can [build privately](README.md#nvidia-video-codec-sdk) with
+[the wrapper](tools/with-nvcodec.sh). It fetches revision
+`9b0147a89320236f9e7e4d11dd5a3c61e2ec1ce2` from the private
+`Zazen9/Accordance-NvCodec` repository, checks the cached revision and
+working tree, and sets `ACCORDANCE_NVCODEC_DIR` for the build. Authenticate
+through Git. Never put credentials in URLs, logs or release bundles.
+Restrict source, caches and build access to authorized users. Removing
+the directory leaves prior commits, tags, forks and downloads accessible.
 
 - [Three API headers](licenses/native/nvidia.txt) carry “Copyright (c) 2010-2022 NVIDIA Corporation” and MIT-style permission expressly scoped to each header. Preserve each notice and disclaimer.
 - The six encoder and decoder files plus `include/Utils/Logger.h` and `include/Utils/NvCodecUtils.h` carry “Copyright 2017-2022 NVIDIA Corporation. All rights reserved.” They refer to the associated EULA. All original headers and notices remain intact.
-- All 12 files including the README match [LiveKit webrtc-sys 0.3.55](https://github.com/livekit/rust-sdks/tree/2811b4be194b091868ed83cca0603842179fed36/webrtc-sys/src/nvidia/NvCodec). The [vendored tree](vendor/webrtc-sys/src/nvidia/NvCodec/) has Git tree ID `49c95f21a06947e4dc693bbc473bab7ef692f96a` in v0.2.5 and the audited checkout. The encode API identifies version 12.0. The README points to an [older sample distribution](https://github.com/NVIDIA/video-sdk-samples/blob/aa3544dcea2fe63122e4feb83bf805ea40e58dbe/Samples/LicenseAgreement.pdf). This evidence does not establish which agreement was accepted.
+- All 12 files including the README match [LiveKit webrtc-sys 0.3.55](https://github.com/livekit/rust-sdks/tree/2811b4be194b091868ed83cca0603842179fed36/webrtc-sys/src/nvidia/NvCodec). The original directory has Git tree ID `49c95f21a06947e4dc693bbc473bab7ef692f96a` in v0.2.5 and the audited checkout. The encode API identifies version 12.0. The README points to an [older sample distribution](https://github.com/NVIDIA/video-sdk-samples/blob/aa3544dcea2fe63122e4feb83bf805ea40e58dbe/Samples/LicenseAgreement.pdf). This evidence does not establish which agreement was accepted.
 
 The [NVIDIA archive](https://developer.nvidia.com/video-codec-sdk-archive)
 links SDK 12.0 to the [Video Codec SDK agreement](https://developer.nvidia.com/nvidia-video-codec-sdk-license-agreement).
@@ -96,6 +117,13 @@ separately require attribution and added functionality, restrict distribution
 to integrated object code and prohibit imposing open-source obligations on
 SDK material. Their applicability to these exact samples remains unverified.
 
+Under [GPLv3 §§1, 6, 10 and 12](https://spdx.org/licenses/GPL-3.0-only.html),
+object code includes executables and compiled libraries. For a combined
+GPL work, check corresponding source access and the prohibition on further
+restrictions. Private Git access cannot solve a conflict between those
+obligations and the SDK’s distribution conditions. Do not distribute a
+combined binary where both sets of terms cannot be met.
+
 **Open issue.** Obtain the original applicable agreement or a written grant
 from NVIDIA covering public sample source, modifications and the intended
 binary distribution. Confirm any required downstream terms and grant-back
@@ -103,8 +131,9 @@ before relying on it. Public availability and attribution alone do not supply
 that grant. Counsel should review the existing public history and tags.
 Review codec patents separately, including [Cisco’s OpenH264 binary terms](https://www.openh264.org/BINARY_LICENSE.txt).
 
-The [LiveKit build script](vendor/webrtc-sys/build.rs) can compile sample code
-on Linux when it finds `cuda.h`, independently of Accordance's media features.
+The [LiveKit build script](vendor/webrtc-sys/build.rs) requires explicit
+opt-in and `cuda.h` for the Linux sample build. Previously CUDA headers alone
+could enable it.
 Both v0.2.5 Linux executables have the factory diagnostic for NVENC support
 compiled out and lack the sample symbols checked. Windows excludes that
 LiveKit path. FFmpeg can still use NVENC independently. Verify each future
@@ -124,7 +153,10 @@ build log and binary and keep all source notices regardless of detection.
 | MPL 2.0, Unicode and data | Obtain unchanged MPL crate sources from the versioned links in the inventory. Distribute covered files and changes under [MPL 2.0](licenses/supplemental/MPL-2.0.txt), keep notices, and identify matching source locations to recipients. Retain the [Unicode copyright and permission](https://www.unicode.org/license.txt) and include the [CDLA-Permissive-2.0 agreement](https://cdla.dev/permissive-2-0/) for webpki-roots data. |
 | Platform assets and software | Steam and the Steam logo are trademarks of Valve Corporation. Verify rights for the [activity icon](crates/app/assets/icons/steam.png) against [Valve’s branding guidelines](https://partner.steamgames.com/doc/marketing/branding). Check platform runtimes, generated assets, Rust standard library notices and codec patent coverage per release. |
 
-The Docker recipe places project and server notices in
+The [build selector](tools/product-notices.rs) retains the Rust entries and
+referenced texts for the relevant Linux, Windows, browser or server build.
+The website carries the complete inventory. The Docker recipe places
+project and server notices in
 `/usr/local/share/accordance/licenses/`. The browser client carries its own
 notices. Preserve Debian package notices, common licenses and corresponding
 source access for packages conveyed in both platform images. Review the

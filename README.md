@@ -362,7 +362,9 @@ See the [release checklist](CHECKLIST.md) for live checks and the
 
 ## License
 
-Accordance’s original source is [MIT licensed](LICENSE), copyright © 2026 Zazen9.
+Copyright © 2026 Zazen9. You may redistribute and modify Accordance under the
+[GNU General Public License, version 3 only](LICENSE) (`GPL-3.0-only`).
+Accordance comes without warranty. Earlier MIT releases retain their original terms.
 Third-party code, media, fonts and models retain their own terms. See
 [LICSPLIT.md](LICSPLIT.md) for the license decisions, source locations and
 open redistribution issues. In the client, open **Settings → About → Licenses and credits**.
@@ -385,8 +387,22 @@ Copyright © 2015, Iñaki Baz Castillo &lt;ibc@aliax.net&gt;, José Luis Millán
 
 ### NVIDIA Video Codec SDK
 
-This software contains source code provided by NVIDIA Corporation.
+Optional Linux NvCodec builds contain source code provided by NVIDIA Corporation.
 The [NVIDIA notices](licenses/native/nvidia.txt) distinguish the three API
 headers, copyright (c) 2010-2022 NVIDIA Corporation, from the SDK sample files,
 copyright 2017-2022 NVIDIA Corporation. All rights reserved for the samples.
 See the [SDK distribution terms and open questions](LICSPLIT.md#nvidia).
+
+Public builds omit the LiveKit CUDA samples, even if CUDA is installed.
+Linux VA-API and FFmpeg NVENC work independently. For an authorized private
+Linux build, install the CUDA headers, set `CUDA_HOME` if the toolkit is
+outside `/usr/local/cuda`, and authenticate Git for read access to
+`Zazen9/Accordance-NvCodec`. Run from the Accordance root.
+
+```sh
+tools/with-nvcodec.sh cargo build --locked -p app --no-default-features --features native,vaapi
+```
+
+The wrapper fetches a pinned commit into the user cache. To use an authorized
+local mirror, set `ACCORDANCE_NVCODEC_REPO=../Accordance-NvCodec` before the
+first fetch. Keep private builds and their caches out of public artifacts.

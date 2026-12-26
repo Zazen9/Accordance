@@ -14,7 +14,7 @@ SITE = Path(__file__).resolve().parents[2] / "website"
 
 # Only these public files may be included from outside the website.
 NOTICES = {
-    "Accordance source · MIT": "LICENSE",
+    "Accordance · GNU GPL version 3 only": "LICENSE",
     "mediasoup server · ISC": "licenses/mediasoup.txt",
     "mediasoup worker dependencies": "licenses/worker.txt",
     "mediasoup-client, sdp-transform and H.264 signaling": "crates/mediasoup-signaling/NOTICE",
@@ -39,8 +39,6 @@ NOTICES = {
     "GNU LGPL 2.1": "licenses/LGPL-2.1.txt",
     "GNU LGPL 3": "licenses/LGPL-3.0.txt",
     "GNU GPL 2": "licenses/GPL-2.0.txt",
-    "GNU GPL 3": "licenses/GPL-3.0.txt",
-    "Distribution review and source locations": "LICSPLIT.md",
 }
 
 

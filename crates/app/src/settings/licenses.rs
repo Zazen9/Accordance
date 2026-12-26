@@ -11,7 +11,7 @@ macro_rules! notice {
 
 #[rustfmt::skip]
 const NOTICES: &[(&str, &str)] = &[
-    notice!("Accordance source · MIT", "LICENSE"),
+    notice!("Accordance · GNU GPL version 3 only", "LICENSE"),
     notice!("mediasoup server · ISC", "licenses/mediasoup.txt"),
     notice!("mediasoup-client, sdp-transform and H.264 signaling · ISC and MIT", "crates/mediasoup-signaling/NOTICE"),
     notice!("Silero VAD · MIT", "crates/speech-gate/SILERO-LICENSE"),
@@ -22,9 +22,9 @@ const NOTICES: &[(&str, &str)] = &[
     notice!("Atkinson Hyperlegible Next · OFL", "crates/app/assets/fonts/atkinsonhyperlegiblenext-OFL.txt"),
     notice!("Inter · OFL", "crates/app/assets/fonts/inter-OFL.txt"),
     notice!("Source Sans 3 · OFL", "crates/app/assets/fonts/sourcesans3-OFL.txt"),
-    notice!("mediasoup worker dependencies", "licenses/worker.txt"),
+    #[cfg(feature = "native")]
     notice!("Mozilla Public License 2.0", "licenses/supplemental/MPL-2.0.txt"),
-    notice!("Rust dependencies and source downloads", "licenses/rust.txt"),
+    ("Rust dependencies and source downloads", include_str!(concat!(env!("OUT_DIR"), "/rust.txt"))),
     #[cfg(feature = "native")]
     notice!("Blitz · MIT", "licenses/native/blitz-MIT.txt"),
     #[cfg(not(target_arch = "wasm32"))]
@@ -47,8 +47,7 @@ const NOTICES: &[(&str, &str)] = &[
     notice!("AppImage runtime · MIT and dependencies", "licenses/native/appimage-runtime.txt"),
     #[cfg(all(target_os = "linux", feature = "vaapi"))]
     notice!("Linux media libraries · GPL 2", "licenses/GPL-2.0.txt"),
-    #[cfg(any(all(windows, feature = "nvenc"), all(target_os = "linux", feature = "vaapi")))]
-    notice!("FFmpeg license terms · GPL 3", "licenses/GPL-3.0.txt"),
+    #[cfg(accordance_nvcodec)]
     notice!("NVIDIA · API headers and SDK samples", "licenses/native/nvidia.txt"),
 ];
 
@@ -83,11 +82,13 @@ pub(super) fn Notices() -> Element {
         section { class: "settings-card",
             h3 { class: "card-title", "Licenses and credits" }
             p { class: "secondary",
-                "Accordance source © 2026 Zazen9. Third-party components retain their own licenses."
+                "Accordance © 2026 Zazen9. You may redistribute and modify it under the GNU General Public License, version 3 only. There is no warranty. Select Accordance below for the full license. Third-party components retain their own terms."
             }
             p { class: "secondary", "mediasoup server · ISC License. {mediasoup_credit}" }
-            p { class: "secondary",
-                "NVIDIA Corporation © 2010–2022 (API headers) and © 2017–2022 (SDK samples in the repository). All rights reserved for the samples."
+            if cfg!(accordance_nvcodec) {
+                p { class: "secondary",
+                    "This software contains source code provided by NVIDIA Corporation. © 2010–2022 (API headers) and © 2017–2022 (SDK samples). All rights reserved for the samples."
+                }
             }
             p { class: "secondary",
                 "Steam and the Steam logo are trademarks of Valve Corporation."
@@ -99,7 +100,7 @@ pub(super) fn Notices() -> Element {
             }
             if cfg!(all(windows, feature = "nvenc")) {
                 p { class: "secondary",
-                    "Screen sharing uses separate FFmpeg DLLs under LGPL 3 or later. See FFmpeg-LICENSE.txt and FFmpeg-GPL-3.0.txt in the app folder."
+                    "Screen sharing uses separate FFmpeg DLLs under LGPL 3 or later. See FFmpeg-LICENSE.txt and Accordance-LICENSE.txt in the app folder."
                 }
             }
             if cfg!(all(target_os = "linux", feature = "vaapi")) {

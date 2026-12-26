@@ -84,8 +84,8 @@ Close any High items in [CLEANUP](../CLEANUP.md) before promotion.
 Try listing Accordance in both NAS app catalogs. First verify a fresh install
 and a backup and upgrade on each platform with disposable data.
 
-- [ ] **Unraid Community Apps.** Use the existing Docker XML. Add a root
-  MIT license file and `ca_profile.xml` with project and support metadata,
+- [ ] **Unraid Community Apps.** Use the existing Docker XML. Keep the root
+  GPLv3 license file and add `ca_profile.xml` with project and support metadata,
   make the template available from the public submission branch, then use
   Validate and Scan in the submission portal. [Submission requirements](https://ca.unraid.net/submit/help)
 - [ ] **TrueNAS Apps.** Open a forum feature request. If invited to contribute,

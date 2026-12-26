@@ -13,7 +13,7 @@
   <WebUI>http://[IP]:[PORT:4991]/</WebUI>
   <Icon>https://raw.githubusercontent.com/Zazen9/Accordance/main/crates/app/assets/icons/256x256.png</Icon>
   <TemplateURL>https://raw.githubusercontent.com/Zazen9/Accordance/main/templates/accordance.xml</TemplateURL>
-  <License>MIT</License>
+  <License>GPL-3.0-only</License>
   <Config Name="Web UI" Target="4991" Default="4991" Mode="tcp" Description="HTTP port for the web client and API. Put it behind your reverse proxy; do not expose it to the internet directly." Type="Port" Display="always" Required="true" Mask="false">4991</Config>
   <Config Name="WebRTC TCP" Target="40000" Default="40000" Mode="tcp" Description="TCP media port for voice and screen sharing. Keep the host and container media ports the same." Type="Port" Display="always" Required="true" Mask="false">40000</Config>
   <Config Name="WebRTC UDP" Target="40000" Default="40000" Mode="udp" Description="UDP media port for voice and screen sharing. Keep the host and container media ports the same." Type="Port" Display="always" Required="true" Mask="false">40000</Config>
