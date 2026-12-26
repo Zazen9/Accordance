@@ -181,13 +181,10 @@ fn main() {
             // In order to avoid any ABI mismatches we use the sysroot's headers.
             add_gio_headers(&mut builder);
 
-            // Do not use pkg_config::probe_library, because we only require headers.
-            for lib_name in ["glib-2.0", "gobject-2.0", "gio-2.0"] {
-                let lib = pkg_config::Config::new().cargo_metadata(false).probe(lib_name).unwrap();
-                for path in lib.include_paths {
-                    builder.include(path);
-                }
-            }
+            // The prebuilt portal capturer calls GIO directly. Emit GIO, GObject and
+            // GLib after static WebRTC so --as-needed keeps them in test binaries too.
+            let gio = pkg_config::probe_library("gio-2.0").unwrap();
+            builder.includes(gio.include_paths);
 
             add_lazy_load_so(
                 &mut builder,

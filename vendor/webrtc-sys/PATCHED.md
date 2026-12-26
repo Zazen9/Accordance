@@ -24,3 +24,9 @@ module and no peer connection. The transport borrows a bounded mono
 buffer from Rust. Stop the device and detach the callback before returning
 the buffer. Exercise selected input and output, cancellation and a muted
 call with a second listener after any device module change.
+
+## Linux screen capture
+
+Keep the Linux `gio-2.0` pkg-config probe after static WebRTC. The portal
+capturer needs its link libraries even in headless test binaries. Verify
+with `cargo test --locked -p voice-engine --features vaapi` on Linux.
