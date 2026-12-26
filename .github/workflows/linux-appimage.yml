@@ -2,6 +2,11 @@ name: Linux AppImage
 
 on:
   workflow_dispatch:
+    inputs:
+      verify_only:
+        description: Build and smoke-test both images without uploading or releasing them
+        type: boolean
+        default: false
   push:
     tags: ["v*"]
 
@@ -11,6 +16,15 @@ permissions:
 jobs:
   appimage:
     name: AppImage (${{ matrix.arch }})
+    # Match the protected codec check, plus the existing v* release tags.
+    if: >-
+      github.repository_id == '1481207178' &&
+      github.repository == 'Zazen9/Accordance' &&
+      github.actor_id == '150198564' &&
+      github.triggering_actor == 'Zazen9' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref_type == 'branch') ||
+       (github.ref_type == 'tag' && startsWith(github.ref_name, 'v')))
+    environment: nvcodec
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -29,21 +43,19 @@ jobs:
     env:
       TARGET_ARCH: ${{ matrix.target_arch }}
       APPIMAGE: accordance-linux-${{ matrix.arch }}.AppImage
-    timeout-minutes: 60
+    timeout-minutes: 90
     defaults:
       run:
         shell: bash
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Check public build excludes private SDK sources
-        run: |
-          test ! -e vendor/webrtc-sys/src/nvidia/NvCodec
-          test -z "${ACCORDANCE_NVCODEC_DIR+x}"
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: accordance
+          persist-credentials: false
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        run: rustup default stable
 
       - name: Install Linux dependencies
         run: |
@@ -61,17 +73,12 @@ jobs:
       # webrtc-sys ships a hermetic libc++ that needs clang 21 or later; Ubuntu 24.04 has 18
       - name: Install clang 21
         run: |
-          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc
-          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" | sudo tee /etc/apt/sources.list.d/llvm-21.list
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/keyrings/llvm.asc
+          echo "deb [signed-by=/etc/apt/keyrings/llvm.asc] https://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" | sudo tee /etc/apt/sources.list.d/llvm-21.list
           sudo apt-get update
           sudo apt-get install -y clang-21 lld-21
           echo "CC=clang-21" >> "$GITHUB_ENV"
           echo "CXX=clang++-21" >> "$GITHUB_ENV"
-
-      - name: Cache Rust build
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: linux-${{ matrix.arch }}-appimage
 
       - name: Install Dioxus CLI
         env:
@@ -88,13 +95,21 @@ jobs:
           tar -xzf "$archive" -C "$cli_dir" dx
           echo "$cli_dir" >> "$GITHUB_PATH"
 
+      # No shared build cache. Keep the SDK outside the app checkout.
+      - name: Prepare Linux NvCodec
+        uses: ./accordance/.github/actions/nvcodec
+        with:
+          deploy-key: ${{ secrets.NVCODEC_DEPLOY_KEY }}
+
       # a tag's build reports that version and looks for updates
       - name: Build AppImage
         env:
           RUNTIME_SHA256: ${{ matrix.runtime_sha256 }}
           ACCORDANCE_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
           ACCORDANCE_COMMIT: ${{ github.sha }}
-        working-directory: crates/app
+          ACCORDANCE_NVCODEC_DIR: ${{ github.workspace }}/nvcodec
+          CUDA_HOME: ${{ runner.temp }}/cuda/nvidia/cuda_runtime
+        working-directory: accordance/crates/app
         run: |
           runtime="${RUNNER_TEMP}/appimage-runtime-${TARGET_ARCH}"
           curl --fail --silent --show-error --location --retry 3 \
@@ -103,20 +118,13 @@ jobs:
           printf '%s  %s\n' "$RUNTIME_SHA256" "$runtime" | sha256sum --check
 
           build_args=(--locked --release --no-default-features --features "native vaapi")
-          if LDAI_RUNTIME_FILE="$runtime" dx bundle "${build_args[@]}" \
+          # Compiler errors can quote the private source. Never print the raw log.
+          if ! LDAI_RUNTIME_FILE="$runtime" dx bundle "${build_args[@]}" \
               --platform desktop --renderer native --package-types appimage \
-              --out-dir "${RUNNER_TEMP}/accordance-appimage"; then
-            exit 0
-          else
-            bundle_status=$?
+              --out-dir "${RUNNER_TEMP}/accordance-appimage" > "$RUNNER_TEMP/bundle.log" 2>&1; then
+            echo "::error::AppImage build failed. Compiler output is private."
+            exit 1
           fi
-
-          # dx can omit Cargo's build-script errors from the job log.
-          echo "::group::Direct Cargo build diagnostics"
-          cargo build "${build_args[@]}" --bin accordance \
-            --target "${TARGET_ARCH}-unknown-linux-gnu" || true
-          echo "::endgroup::"
-          exit "$bundle_status"
 
       - name: Verify AppImage and generate checksum
         working-directory: ${{ runner.temp }}/accordance-appimage
@@ -128,6 +136,8 @@ jobs:
             exit 1
           fi
           "./$APPIMAGE" --appimage-version
+          "./$APPIMAGE" --appimage-extract > /dev/null
+          bash "$GITHUB_WORKSPACE/accordance/tools/ci/check-nvcodec.sh" squashfs-root
           xvfb-run -a bash -e -u -o pipefail <<'SMOKE'
           export APPIMAGE_EXTRACT_AND_RUN=1
           export LIBGL_ALWAYS_SOFTWARE=1
@@ -135,12 +145,12 @@ jobs:
           app_pid=$!
           trap 'kill "$app_pid" 2>/dev/null || true' EXIT
           if ! window_ids=$(timeout 30s xdotool search --sync --onlyvisible --name '^Accordance$'); then
-            cat startup.log
+            echo "::error::Packaged app failed the startup check."
             exit 1
           fi
           sleep 3
           if ! kill -0 "$app_pid" || ! xdotool search --onlyvisible --name '^Accordance$'; then
-            cat startup.log
+            echo "::error::Packaged app failed the startup check."
             exit 1
           fi
           window_icon=$(xprop -id "${window_ids%%$'\n'*}" -notype -len 2 _NET_WM_ICON)
@@ -152,7 +162,8 @@ jobs:
           sha256sum -- "$APPIMAGE" > SHA256SUMS
 
       - name: Upload AppImage
-        uses: actions/upload-artifact@v7
+        if: ${{ !inputs.verify_only }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: accordance-linux-${{ matrix.arch }}-appimage
           path: |
@@ -163,7 +174,7 @@ jobs:
 
   release:
     name: Attach AppImages to release
-    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !inputs.verify_only
     needs: appimage
     runs-on: ubuntu-24.04
     permissions:
@@ -171,7 +182,7 @@ jobs:
     concurrency:
       group: linux-appimage-release-${{ github.ref }}
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: accordance-linux-*-appimage
           path: artifacts
