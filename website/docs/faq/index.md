@@ -16,6 +16,10 @@ Check that clients can resolve the WebRTC announced hostname and reach the confi
 
 Check that you're unmuted and the browser can access the selected microphone. If another participant also can't hear or receive screen shares, check the media port steps above.
 
+## The picture works but screen audio is missing
+
+Check the share’s sound control separately from the microphone. For web sharing, choose a separate tab and enable audio in the picker. See [Share sound](docs.html?page=web%2Fbrowser-support.md#share-sound). If a received stream disappears and Accordance offers **Retry**, select it to reconnect the stream while remaining in the call.
+
 ## The Claim server form is missing
 
 The form appears after sign-in on an unclaimed Rust server. If an owner already claimed it, ask that owner for access. Check that the web client and server came from the same image if you are testing a new deployment.

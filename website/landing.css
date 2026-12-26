@@ -55,7 +55,9 @@
 .get-section { padding-block: 65px; background: #161b24; border-block: 1px solid #262f40; }
 .get-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
 .get-card { display: block; min-width: 0; padding: 20px; }
-.get-card:hover { border-color: #68789c; background: #212938; }
+a.get-card:hover { border-color: #68789c; background: #212938; }
+.get-card a, .showcase-copy a { display: block; width: fit-content; margin-top: 10px; font-size: .95rem; }
+.landing p a, .get-card a, .showcase-copy a { text-decoration: underline; text-underline-offset: 3px; }
 .get-card h3 { display: flex; justify-content: space-between; gap: 10px; }
 .get-card h3 span { color: var(--highlight); }
 .platform-note { color: var(--muted); margin-top: 19px; font-size: .9rem; }

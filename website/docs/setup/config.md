@@ -18,7 +18,13 @@ Accordance creates `config.ini` in the data directory on first start. In the sta
 
 Keep the data volume when replacing a container. It holds the database and configuration. If the Compose file uses `ACCORDANCE_STORAGE_PATH` for a separate uploads volume, back up that volume with the data volume and reuse both for upgrades.
 
-## Live settings
+## Live settings in v0.2.5
+
+The server watches `[settings]` and `[storage]` for edits. If the panel saves a change but cannot write the file, the server logs a warning. Confirm important changes such as registration restrictions in the file and check the logs before restarting.
+
+## Changes in development after v0.2.5
+
+The following behavior applies to builds with the live configuration update. Check your server’s [release notes](https://github.com/Zazen9/Accordance/releases) before relying on it.
 
 `config.ini` is the source of truth for the server options in `[settings]` and `[storage]`. On startup, the server reads those values and fills missing keys from the current database settings when the file is writable. The join password stays out of the file.
 

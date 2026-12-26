@@ -56,7 +56,12 @@ def validate(files):
         errors.append("docs/docs.json: duplicate guide")
     for name in sorted(set(indexed) ^ actual):
         errors.append(f"docs/docs.json: {name} is missing from the index or the site")
+    viewer = SITE / "docs/docs.html"
+    fallback = re.search(r"<noscript>(.*?)</noscript>", viewer.read_text(encoding="utf-8"), re.S)
+    fallback_links = HtmlLinks(fallback[1]).links if fallback else []
     for name in sorted(actual):
+        if name not in fallback_links:
+            errors.append(f"docs/docs.html: missing no-script link for {name}")
         if not (SITE / "docs" / name).read_text(encoding="utf-8").startswith("# "):
             errors.append(f"docs/{name}: expected a document title")
 

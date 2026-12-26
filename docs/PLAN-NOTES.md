@@ -3,6 +3,23 @@
 Evidence cited by [PLAN.md](PLAN.md). Finished records are condensed; full
 text is in git history.
 
+## Website preview and offline guides
+
+2026-12-26, Linux ARM64. The public v0.2.5 release asset list matched
+the three desktop download links. Docker Hub reported the same digest
+for `latest` and `0.2.5`. The configuration guide separates later changes.
+
+- `python3 tools/website/package.py /tmp/accordance-website.zip` validated
+  13 guides and local links. `python3 -B tools/website/check_guides.py /tmp/accordance-website.zip`
+  caught a missing offline link with the previous renderer and passed with
+  the new renderer. Both commands used temporary ZIP paths.
+- Headless Chrome 159 on loopback and from the extracted ZIP rendered
+  26 inline guide links and three tables in each mode. Checked page widths
+  from 320 to 1440 pixels, the theme picker and screenshot dialog.
+- `node --check website/docs/docs.js` and `actionlint .github/workflows/ci.yml`
+  passed. Production HTTPS was unreachable from the review environment.
+  Hosted CI, physical mobile devices and other browsers remain unverified.
+
 ## Node.js tooling
 
 2026-12-26, Linux ARM64. The Node 20 warning came from `actions/setup-python@v5`.

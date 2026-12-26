@@ -15,7 +15,7 @@
     <a class="skip-link" href="#main">Skip to content</a>
     <header class="site-header">
         <div class="shell header-content">
-            <a class="wordmark" href="./" aria-label="Accordance home">
+            <a class="wordmark" href="index.html" aria-label="Accordance home">
                 <img src="assets/accordance.png" width="34" height="34" alt="">
                 <span>Accordance</span>
             </a>
@@ -34,7 +34,7 @@
             <div class="shell hero-layout">
                 <div class="hero-copy">
                     <h1 id="hero-title">Chat and voice on your own <span>server.</span></h1>
-                    <p>Run text channels, voice calls, and screen sharing on your own server with Docker. Join from a browser or the Linux and Windows desktop apps.</p>
+                    <p>Host text channels, voice calls, and screen sharing with Docker. Join from a browser or the Linux and Windows desktop apps. Accordance is open source under the <a href="https://github.com/Zazen9/Accordance/blob/main/LICENSE">MIT license</a>.</p>
                     <div class="actions">
                         <a class="action action-primary" href="docs/docs.html?page=setup%2Findex.md">Set up a server <span aria-hidden="true">↗</span></a>
                         <a class="action action-secondary" href="#download">Get the client</a>
@@ -168,7 +168,8 @@
                     </a>
                     <div class="showcase-copy">
                         <h3>Voice and screen sharing</h3>
-                        <p>Join a call, adjust each member’s volume, or play a soundboard clip. Share your screen with audio where your device supports it.</p>
+                        <p>Ring a member, adjust individual voices, or use noise cancellation to cut keyboard noise. Share your screen with sound where supported. Desktop sharing offers automatic bitrate selection and hardware encoding on compatible devices.</p>
+                        <a href="docs/docs.html?page=web%2Fbrowser-support.md">Set up your microphone and screen audio →</a>
                     </div>
                 </article>
                 <article class="showcase-card">
@@ -177,7 +178,8 @@
                     </a>
                     <div class="showcase-copy">
                         <h3>Settings and server controls</h3>
-                        <p>Manage channels, roles, invites, and uploads. Pick a theme or check for desktop updates in the same settings menu.</p>
+                        <p>Make a channel private, assign roles, and set upload limits. Members can choose a theme, tune notifications, and decide whether to show their game or music.</p>
+                        <a href="docs/docs.html?page=setup%2Fadmin.md">Manage channels, invites, and storage →</a>
                     </div>
                 </article>
             </div>
@@ -191,25 +193,33 @@
             <div class="shell">
                 <div class="section-intro">
                     <h2 id="download-title">Get Accordance</h2>
-                    <p>Join an existing server from the web or desktop, or run your own with Docker.</p>
+                    <p>For the desktop preview, choose the version that matches your server. See <a href="https://github.com/Zazen9/Accordance/releases">all releases and checksums</a> for other versions.</p>
                 </div>
                 <div class="get-grid">
                     <a class="get-card" href="docs/docs.html?page=web%2Findex.md">
                         <h3>Web client <span aria-hidden="true">↗</span></h3>
                         <p>Open your server’s HTTPS address in a browser.</p>
                     </a>
-                    <a class="get-card" href="https://github.com/Zazen9/Accordance/releases">
-                        <h3>Linux desktop <span aria-hidden="true">↗</span></h3>
-                        <p>AppImages for x64 and ARM64.</p>
-                    </a>
-                    <a class="get-card" href="https://github.com/Zazen9/Accordance/releases">
-                        <h3>Windows desktop <span aria-hidden="true">↗</span></h3>
-                        <p>Unsigned preview installer for x64.</p>
-                    </a>
-                    <a class="get-card" href="docs/docs.html?page=setup%2Findex.md">
-                        <h3>Docker server <span aria-hidden="true">↗</span></h3>
-                        <p>Install the server and web client with Docker Compose.</p>
-                    </a>
+                    <div class="get-card">
+                        <h3>Linux desktop</h3>
+                        <p>v0.2.5 preview</p>
+                        <a href="https://github.com/Zazen9/Accordance/releases/download/v0.2.5/accordance-linux-x64.AppImage">x64 AppImage ↓</a>
+                        <a href="https://github.com/Zazen9/Accordance/releases/download/v0.2.5/accordance-linux-arm64.AppImage">ARM64 AppImage ↓</a>
+                        <a href="docs/docs.html?page=clients%2Findex.md#linux-desktop">Verify and install</a>
+                    </div>
+                    <div class="get-card">
+                        <h3>Windows desktop</h3>
+                        <p>v0.2.5 unsigned preview. Windows may show a SmartScreen warning.</p>
+                        <a href="https://github.com/Zazen9/Accordance/releases/download/v0.2.5/accordance-windows-x64-setup.exe">x64 installer ↓</a>
+                        <a href="docs/docs.html?page=clients%2Findex.md#windows-desktop">Verify and install</a>
+                    </div>
+                    <div class="get-card">
+                        <h3>Docker server</h3>
+                        <p>Includes the web client. Supports x64 and ARM64.</p>
+                        <a href="docs/docs.html?page=setup%2Findex.md">Docker Compose →</a>
+                        <a href="docs/docs.html?page=setup%2Funraid.md">Unraid →</a>
+                        <a href="docs/docs.html?page=setup%2Ftruenas.md">TrueNAS SCALE →</a>
+                    </div>
                 </div>
                 <p class="platform-note">Native macOS and mobile builds are on the roadmap.</p>
             </div>
@@ -218,7 +228,7 @@
 
     <footer class="site-footer">
         <div class="shell footer-row">
-            <a class="wordmark" href="./">
+            <a class="wordmark" href="index.html">
                 <img src="assets/accordance.png" width="30" height="30" alt="">
                 <span>Accordance</span>
             </a>

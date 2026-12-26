@@ -18,6 +18,16 @@ env:
   RUSTFLAGS: -D warnings
 
 jobs:
+  website:
+    name: Website and offline guides
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Validate links and package the website
+        run: python3 tools/website/package.py "$RUNNER_TEMP/website.zip"
+      - name: Test the extracted guides in Chrome
+        run: python3 tools/website/check_guides.py "$RUNNER_TEMP/website.zip"
+
   checks:
     name: Checks (${{ matrix.os }})
     strategy:
