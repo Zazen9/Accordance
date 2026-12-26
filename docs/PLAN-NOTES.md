@@ -3,6 +3,20 @@
 Evidence cited by [PLAN.md](PLAN.md). Finished records are condensed; full
 text is in git history.
 
+## Node.js tooling
+
+2026-12-26, Linux ARM64. The Node 20 warning came from `actions/setup-python@v5`.
+The updated action uses GitHub's Node 24 runtime. The web job selects
+Node 26 LTS separately for the repository's scripts.
+
+- With Node 26.15.1, `git ls-files -z -- 'tools/*.mjs' 'tools/*.cjs' | xargs -0 -n1 node --check`
+  passed for all five scripts. The four offline trials had syntax checks only.
+- `cargo build --locked --release -p rnnoise-worklet --target wasm32-unknown-unknown`
+  and `node --throw-deprecation tools/web-voice-check/check-worklets.mjs target/wasm32-unknown-unknown/release/rnnoise_worklet.wasm`
+  passed. The default Wasm path also passed.
+- `actionlint .github/workflows/*.yml` passed with actionlint 1.7.12.
+  Hosted workflow execution remains unverified for these changes.
+
 ## Live configuration and upload cleanup
 
 2026-12-26, Linux ARM64, Rust 1.100.1. A symlinked configuration previously
