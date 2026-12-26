@@ -68,6 +68,11 @@ const ENTRIES: &[(&str, &str, &str)] = &[
     ),
     (
         "settings",
+        "showShareDiagnostics",
+        "Show the Share diagnostics button in voice chats for troubleshooting.",
+    ),
+    (
+        "settings",
         "showWelcomeDialog",
         "Show the welcome dialog on a member's first join.",
     ),
@@ -692,6 +697,44 @@ mod tests {
         })
         .await
         .expect("watcher missed a pending edit");
+        state.shutdown.cancel();
+        state.tasks.close();
+        state.tasks.wait().await;
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(&state.paths.data).unwrap();
+    }
+
+    #[tokio::test]
+    async fn share_diagnostics_defaults_off_and_follows_panel_and_live_file_edits() {
+        let state = crate::state::test_state().await;
+        std::fs::create_dir_all(&state.paths.data).unwrap();
+        let path = &state.paths.config_ini;
+        create(path, "[settings]\n").unwrap();
+        start(&state).await.unwrap();
+        let key = "showShareDiagnostics";
+        let current = crate::settings::get(&state).await.unwrap();
+        assert_eq!(crate::settings::public(&state, &current)[key], false);
+        assert_eq!(
+            configured_values(&read_config(path).unwrap()).unwrap()[key],
+            false
+        );
+
+        let values = Map::from_iter([(key.into(), Value::Bool(true))]);
+        state.settings_file.update(&values).await.unwrap();
+        let text = read_config(path).unwrap();
+        assert_eq!(configured_values(&text).unwrap()[key], true);
+        let current = crate::settings::get(&state).await.unwrap();
+        assert_eq!(crate::settings::public(&state, &current)[key], true);
+
+        let mut events = state.pubsub.receiver();
+        std::fs::write(path, set_line(&text, "settings", key, "false", None)).unwrap();
+        state.settings_file.refresh().await.unwrap();
+        let event = tokio::time::timeout(Duration::from_secs(2), events.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(event.topic, crate::state::events::SERVER_SETTINGS_UPDATE);
+        assert_eq!(event.payload[key], false);
         state.shutdown.cancel();
         state.tasks.close();
         state.tasks.wait().await;

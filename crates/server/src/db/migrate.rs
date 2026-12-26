@@ -214,7 +214,7 @@ mod tests {
 
     #[test]
     fn embeds_every_migration_in_journal_order() {
-        assert_eq!(MIGRATIONS.len(), 49);
+        assert_eq!(MIGRATIONS.len(), 50);
         assert!(
             MIGRATIONS
                 .windows(2)

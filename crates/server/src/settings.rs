@@ -46,6 +46,7 @@ pub fn public(state: &AppState, settings: &Map<String, Value>) -> Value {
         "storageOverflowAction": field(settings, "storageOverflowAction"),
         "enablePlugins": field(settings, "enablePlugins"),
         "webRtcSimulcastEnabled": field(settings, "webRtcSimulcastEnabled"),
+        "showShareDiagnostics": field(settings, "showShareDiagnostics"),
         "webRtcMaxBitrate": state.config.web_rtc.max_bitrate,
         "enableSearch": field(settings, "enableSearch"),
         "showWelcomeDialog": field(settings, "showWelcomeDialog"),

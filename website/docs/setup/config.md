@@ -30,6 +30,8 @@ The following behavior applies to builds with the live configuration update. Che
 
 Opening Server Settings reads the latest configuration. Saving changes updates the file and applies the resulting settings before the server confirms the save. Direct edits are picked up within three seconds. Use one entry per setting, with either `key=value` or `key: value`. For example, `allowNewUsers=false` requires an invitation for new accounts.
 
+For troubleshooting, enable **Show share diagnostics** in **Server Settings → Overview** or set `showShareDiagnostics=true` under `[settings]`. Everyone in voice chats on updated clients can then open **Share diagnostics**. Reports stay local unless someone copies and shares them. The setting defaults to `false`. Turning it off closes open reports and hides the button without interrupting the call.
+
 If the file is unreadable or malformed, or a supported setting is invalid or appears twice, startup fails. During a live edit the server keeps its last valid settings until you fix the file. If an older version left two entries for the same option, keep only the value you intend to use.
 
 Mount the data directory as a writable volume. The server saves changes by replacing `config.ini` with a temporary file from the same directory. It can read a symbolic link or a read-only file, but the panel cannot replace either. Mounting just the file can also prevent replacement. Avoid editing the same setting from the file and panel simultaneously.

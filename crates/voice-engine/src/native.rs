@@ -43,7 +43,6 @@ use libwebrtc::{
     video_frame::{I420Buffer, VideoBuffer, VideoFrame as LibVideoFrame, VideoRotation},
     video_source::{VideoResolution, native::NativeVideoSource},
     video_stream::native::NativeVideoStream,
-    video_track::RtcVideoTrack,
 };
 use mediasoup_signaling::{Device, RecvHandler, SendHandler, TransportParameters};
 use std::{
@@ -2394,8 +2393,9 @@ impl Receiver for RemoteMedia {
                 let generation = Arc::clone(&meter.generation);
                 inner.video.lock().unwrap().insert(key, meter);
                 (
+                    // Install the sink before recovery asks the server to resume.
                     tokio::spawn(measure_video(
-                        track,
+                        NativeVideoStream::new(track),
                         key,
                         generation,
                         Arc::clone(&inner.video),
@@ -2455,13 +2455,11 @@ impl Receiver for RemoteMedia {
 
 /// counts the decoded frames of a remote video track and keeps their size
 async fn measure_video(
-    track: RtcVideoTrack,
+    mut stream: NativeVideoStream,
     key: StreamKey,
     generation: Arc<()>,
     video: Arc<Mutex<HashMap<StreamKey, VideoMeter>>>,
 ) {
-    let mut stream = NativeVideoStream::new(track);
-
     let mut sequence = 0;
 
     while let Some(frame) = stream.next().await {

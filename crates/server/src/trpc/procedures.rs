@@ -663,6 +663,7 @@ const GENERAL_SETTINGS: &[(&str, Rule)] = &[
     ("directMessagesEnabled", Rule::Bool),
     ("enablePlugins", Rule::Bool),
     ("webRtcSimulcastEnabled", Rule::Bool),
+    ("showShareDiagnostics", Rule::Bool),
     ("enableSearch", Rule::Bool),
     ("enableLinkPreviews", Rule::Bool),
     ("metricsEnabled", Rule::Bool),

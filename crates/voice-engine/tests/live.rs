@@ -276,7 +276,10 @@ fn screen_frames(voice: &Voice, user_id: i64) -> Option<u64> {
         .map(|video| video.frames)
 }
 
-async fn screen_call(broken: Arc<Mutex<Option<&'static str>>>) -> (Voice, Voice, Session, i64) {
+async fn screen_call(
+    broken: Arc<Mutex<Option<&'static str>>>,
+    viewer_url: Option<&ServerUrl>,
+) -> (Voice, Voice, Session, i64) {
     let silent = VoiceOptions {
         input: AudioInput::Tone {
             frequency_hz: 440.0,
@@ -286,7 +289,7 @@ async fn screen_call(broken: Arc<Mutex<Option<&'static str>>>) -> (Voice, Voice,
     };
     let url = relay(broken, Arc::new(Mutex::new(false))).await;
     let (sharer_session, sharer_server) = signed_in_via(1, Some(&url)).await;
-    let (viewer_session, _) = signed_in(2).await;
+    let (viewer_session, _) = signed_in_via(2, viewer_url).await;
     let channel = sharer_server
         .voice_channels()
         .next()
@@ -357,7 +360,7 @@ enum StartFault {
 
 async fn retry_screen_start(fault: StartFault) {
     let broken = Arc::new(Mutex::new(None));
-    let (sharer, viewer, session, sharer_id) = screen_call(Arc::clone(&broken)).await;
+    let (sharer, viewer, session, sharer_id) = screen_call(Arc::clone(&broken), None).await;
     *broken.lock().unwrap() = Some(match fault {
         StartFault::Rejected => "voice.produce",
         _ => "?voice.produce",
@@ -458,7 +461,7 @@ async fn retry_screen_start(fault: StartFault) {
 #[ignore = "needs the local Accordance dev server"]
 async fn a_screen_share_starts_stops_and_starts_again() {
     let broken = Arc::new(Mutex::new(None));
-    let (sharer, viewer, _session, sharer_id) = screen_call(Arc::clone(&broken)).await;
+    let (sharer, viewer, _session, sharer_id) = screen_call(Arc::clone(&broken), None).await;
     let share = test_screen();
 
     // Round two starts without waiting for the viewer to process the first
@@ -559,6 +562,100 @@ async fn a_screen_share_starts_stops_and_starts_again() {
 
     sharer.leave().await.expect("sharer leaves");
     viewer.leave().await.expect("viewer leaves");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the local Accordance dev server"]
+async fn screen_waits_for_viewer_and_recovers_a_lost_resume_reply() {
+    let broken = Arc::new(Mutex::new(Some("voice.setConsumerPaused")));
+    let url = relay(Arc::clone(&broken), Arc::new(Mutex::new(false))).await;
+    let (sharer, viewer, _session, id) = screen_call(Default::default(), Some(&url)).await;
+    sharer.send_video(test_screen()).await.unwrap();
+    let notice = wait_for_notice(&viewer).await;
+    assert_eq!(notice.stream, Some((id, StreamKind::Screen)));
+    assert_eq!(notice.problem, voice_engine::RecoveryProblem::Unavailable);
+    assert!(screen_frames(&viewer, id).is_none());
+    // Require fresh audio level changes so a stale reading cannot pass this test.
+    sharer.set_mic_muted(true).await.unwrap();
+    wait_for_level(&viewer, id, |v| v < 0.01, "mute during refused resume").await;
+    sharer.set_mic_muted(false).await.unwrap();
+    wait_for_level(&viewer, id, |v| v > 0.05, "voice during refused resume").await;
+
+    *broken.lock().unwrap() = Some("?voice.setConsumerPaused");
+    viewer.retry_recovery(notice);
+    tokio::time::timeout(Duration::from_secs(15), async {
+        while broken.lock().unwrap().is_some() || screen_frames(&viewer, id).unwrap_or(0) < 30 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("resume retried and screen visible");
+    assert!(viewer.recovery_notice().is_none());
+    wait_for_level(&viewer, id, |v| v > 0.05, "voice after screen recovery").await;
+    sharer.stop_video(StreamKind::Screen).await.unwrap();
+    sharer.leave().await.unwrap();
+    viewer.leave().await.unwrap();
+}
+
+// Forward the first resume normally, then replay its input for the replacement.
+const REPLAY_FIRST_RESUME: &str = "replay first screen resume";
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the local Accordance dev server"]
+async fn stale_screen_resume_cannot_start_a_replacement() {
+    let fault = Arc::new(Mutex::new(Some(REPLAY_FIRST_RESUME)));
+    let url = relay(Arc::clone(&fault), Default::default()).await;
+    let (sharer, viewer, _, id) = screen_call(Default::default(), Some(&url)).await;
+    sharer.send_video(test_screen()).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(15), async {
+        while screen_frames(&viewer, id).unwrap_or(0) < 5 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("first consumer received video");
+    sharer.stop_video(StreamKind::Screen).await.unwrap();
+    sharer
+        .send_video(VideoSendOptions {
+            width: 960,
+            height: 540,
+            ..test_screen()
+        })
+        .await
+        .unwrap();
+    let replacement_visible = || {
+        viewer.video().iter().any(|v| {
+            v.user_id == id && v.kind == StreamKind::Screen && (v.width, v.height) == (960, 540)
+        })
+    };
+    let notice = tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            assert!(
+                !replacement_visible(),
+                "stale resume started the replacement"
+            );
+            if let Some(notice) = viewer.recovery_notice() {
+                break notice;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("stale resumes refused");
+    assert_eq!(notice.stream, Some((id, StreamKind::Screen)));
+    assert_eq!(notice.problem, voice_engine::RecoveryProblem::Unavailable);
+    *fault.lock().unwrap() = None;
+    viewer.retry_recovery(notice);
+    tokio::time::timeout(Duration::from_secs(15), async {
+        while !replacement_visible() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("replacement resumed with its own ID");
+    sharer.stop_video(StreamKind::Screen).await.unwrap();
+    sharer.leave().await.unwrap();
+    viewer.leave().await.unwrap();
 }
 
 async fn wait_for_notice(voice: &Voice) -> voice_engine::RecoveryNotice {
@@ -743,11 +840,27 @@ async fn relay(
                     })
                     .forward(to_client),
             );
+            let mut first_resume: Option<serde_json::Value> = None;
             tokio::spawn(
                 from_client
                     .map(move |message| {
                         let mut fault = request_fault.lock().unwrap();
                         message.map(|message| match (&message, *fault) {
+                            (Message::Text(text), Some(REPLAY_FIRST_RESUME))
+                                if text.contains("voice.setConsumerPaused") =>
+                            {
+                                let mut request: serde_json::Value =
+                                    serde_json::from_str(text).unwrap();
+                                let input = &mut request["params"]["input"];
+                                if let Some(previous) = &mut first_resume {
+                                    *input = previous.clone();
+                                    // Replay the stale ID once, then the ID-less legacy request.
+                                    previous.as_object_mut().unwrap().remove("consumerId");
+                                } else {
+                                    first_resume = Some(input.clone());
+                                }
+                                Message::text(request.to_string())
+                            }
                             (Message::Text(text), Some(path))
                                 if path.starts_with('?') && text.contains(&path[1..]) =>
                             {

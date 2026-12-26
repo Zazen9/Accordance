@@ -5,7 +5,7 @@
 use crate::{
     Connection,
     call_cues::{Cue, Player as CallCuePlayer},
-    controls::{DevicePicker, Modal, SettingPicker, Switch},
+    controls::{DevicePicker, Modal, SettingPicker},
     icons::{Icon, Svg},
     notifications::{self, AlertKind, ChatIndicator, Conversation, MuteChat},
     prefs::ScreenShareSettings,
@@ -136,15 +136,14 @@ fn initial_commanders(connection: &Connection) -> BTreeMap<i64, i64> {
 /// tries a voice join gets in all when it fails for a transient reason
 const JOIN_ATTEMPTS: u32 = 3;
 
-/// the voice session to put back after a reconnect: the channel, and the mute, deafen
-/// and test tone choices as they were when the connection dropped
+/// the voice session to put back after a reconnect: the channel, mute and deafen
+/// choices as they were when the connection dropped
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct VoiceResume {
     pub channel_id: i64,
     pub mic_muted: bool,
     pub sound_muted: bool,
     pub restore_mic: Option<bool>,
-    pub test_tone: bool,
 }
 
 /// what a join starts with
@@ -360,7 +359,6 @@ pub fn ServerView(
     let mut mic_clipping = use_signal(|| false);
     let mut busy = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
-    let mut test_tone = use_signal(|| false);
     // the mic state to put back on undeafen when deafening muted it, as the React client does
     let mut restore_mic = use_signal(|| None::<bool>);
     // `None` is the system default; used from the next join and kept between runs
@@ -475,13 +473,18 @@ pub fn ServerView(
     let branding = crate::brand::use_branding(
         connection.session.clone(),
         connection.server.server_name.clone(),
-        connection
-            .server
-            .public_settings
-            .storage_upload_max_file_size,
+        &connection.server.public_settings,
     );
     use_effect(move || on_name.call(branding.read().name.clone()));
 
+    use_effect(move || {
+        if !branding.read().show_share_diagnostics
+            && *dialog.peek() == Some(Dialog::ShareDiagnostics)
+        {
+            dialog.set(None);
+        }
+    });
+    let show_share_diagnostics = branding.read().show_share_diagnostics;
     let attachment_limit = branding.read().attachment_limit;
     let own_id = connection.server.own_user_id;
     let can_claim = connection.server.can_claim_ownership
@@ -902,7 +905,6 @@ pub fn ServerView(
                     mic_muted: state.mic_muted,
                     sound_muted: state.sound_muted,
                     restore_mic: *restore_mic.peek(),
-                    test_tone: *test_tone.peek(),
                 }
             });
 
@@ -1187,20 +1189,13 @@ pub fn ServerView(
             view.set(View::Voice);
             leave().await;
 
-            let input = if test_tone() {
-                AudioInput::Tone {
-                    frequency_hz: 440.0,
-                }
-            } else {
-                AudioInput::Microphone
-            };
             let call_attempt = voice_attempt.peek().wrapping_add(1);
             voice_attempt.set(call_attempt);
             let key = preferences.peek().push_to_talk;
             let mut options = VoiceOptions {
                 join_attempt: Some(call_attempt),
                 resume_only,
-                input,
+                input: AudioInput::Microphone,
                 microphone: preferences.peek().microphone,
                 microphone_dynamics: preferences.peek().microphone_dynamics,
                 output: AudioOutput::Speakers,
@@ -1251,9 +1246,7 @@ pub fn ServerView(
                 // the browser (or its embedding) refused the microphone
                 Err(failure) if failure.to_string().contains("Permission denied") => {
                     error.set(Some(
-                        "Microphone access was blocked. Allow it for this site, or turn on \
-                         the test tone in Voice devices."
-                            .into(),
+                        "Microphone access was blocked. Allow access and try joining again.".into(),
                     ))
                 }
                 Err(message) => error.set(Some(format!("Could not join: {message}"))),
@@ -1276,7 +1269,6 @@ pub fn ServerView(
             return;
         }
 
-        test_tone.set(resume.test_tone);
         restore_mic.set(resume.restore_mic);
         spawn(rejoin(
             resume.channel_id,
@@ -2140,13 +2132,15 @@ pub fn ServerView(
                                                     if muted { "Unmute share audio" } else { "Mute share audio" }
                                                 }
                                             }
-                                            button {
-                                                class: "control labeled",
-                                                title: "Share diagnostics",
-                                                aria_label: "Share diagnostics",
-                                                onclick: move |_| dialog.set(Some(Dialog::ShareDiagnostics)),
-                                                Svg { icon: Icon::Activity }
-                                                "Share diagnostics"
+                                            if show_share_diagnostics {
+                                                button {
+                                                    class: "control labeled",
+                                                    title: "Share diagnostics",
+                                                    aria_label: "Share diagnostics",
+                                                    onclick: move |_| dialog.set(Some(Dialog::ShareDiagnostics)),
+                                                    Svg { icon: Icon::Activity }
+                                                    "Share diagnostics"
+                                                }
                                             }
                                             button {
                                                 class: "control labeled",
@@ -2291,7 +2285,7 @@ pub fn ServerView(
                     Soundboard { connection: connection.clone(), on_close: move |_| dialog.set(None) }
                 },
                 Some(Dialog::Soundboard) => rsx! {},
-                Some(Dialog::ShareDiagnostics) if connected => rsx! {
+                Some(Dialog::ShareDiagnostics) if connected && show_share_diagnostics => rsx! {
                     ShareDiagnostics { voice, on_close: move |_| dialog.set(None) }
                 },
                 Some(Dialog::ShareDiagnostics) => rsx! {},
@@ -2304,7 +2298,7 @@ pub fn ServerView(
                             label: "Microphone",
                             devices: devices.read().as_ref().and_then(|found| found.as_ref().ok()).map(|found| found.inputs.clone()),
                             selected: preferences.read().input_device.clone(),
-                            disabled: test_tone(),
+                            disabled: false,
                             on_change: move |id| {
                                 let mut current = preferences.write();
                                 current.input_device = id;
@@ -2321,12 +2315,6 @@ pub fn ServerView(
                                 current.output_device = id;
                                 current.save();
                             },
-                        }
-                        Switch {
-                            label: "Send a test tone instead of the microphone",
-                            checked: test_tone(),
-                            compact: true,
-                            on_change: move |on| test_tone.set(on),
                         }
                         div { class: "dialog-actions",
                             button { class: "quiet", onclick: move |_| devices.restart(), "Refresh devices" }

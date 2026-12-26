@@ -845,6 +845,11 @@ const SWITCHES: &[(&str, &str, &str)] = &[
         "Video layers",
         "Send several video qualities so each viewer gets one that fits.",
     ),
+    (
+        "showShareDiagnostics",
+        "Show share diagnostics",
+        "Let everyone in voice chats open Share diagnostics for troubleshooting.",
+    ),
 ];
 
 fn switch_value(settings: &GeneralSettings, key: &str) -> bool {
@@ -855,6 +860,7 @@ fn switch_value(settings: &GeneralSettings, key: &str) -> bool {
         "enableLinkPreviews" => settings.enable_link_previews,
         "showWelcomeDialog" => settings.show_welcome_dialog,
         "webRtcSimulcastEnabled" => settings.web_rtc_simulcast_enabled,
+        "showShareDiagnostics" => settings.show_share_diagnostics,
         _ => false,
     }
 }
@@ -4078,6 +4084,23 @@ fn ProfilePage(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diagnostics_visibility_agrees_between_overview_and_voice_chat() {
+        use accordance_api::types::PublicSettings;
+        let key = "showShareDiagnostics";
+        assert!(SWITCHES.iter().any(|entry| entry.0 == key));
+        for enabled in [None, Some(false), Some(true)] {
+            let mut data = serde_json::json!({"name": "Example"});
+            if let Some(value) = enabled {
+                data[key] = Value::Bool(value);
+            }
+            let admin: GeneralSettings = serde_json::from_value(data.clone()).unwrap();
+            let public: PublicSettings = serde_json::from_value(data).unwrap();
+            assert_eq!(switch_value(&admin, key), enabled.unwrap_or_default());
+            assert_eq!(public.show_share_diagnostics, switch_value(&admin, key));
+        }
+    }
 
     #[test]
     fn expiry_reads_rounded_up() {

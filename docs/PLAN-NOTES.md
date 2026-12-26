@@ -3,6 +3,89 @@
 Evidence cited by [PLAN.md](PLAN.md). Finished records are condensed; full
 text is in git history.
 
+## A delayed screen resume after replacement
+
+Linux ARM64, 2026-12-26. The live test
+`stale_screen_resume_cannot_start_a_replacement` replayed the first
+screen's resume after the same sharer published a 960×540 replacement.
+Before the fix the viewer received replacement frames on the stale request.
+Checking an ID only when supplied also failed when the relay replayed an
+older client's request without an ID.
+
+Native viewers now ask for `resumeById` in `voice.consume`. A supporting
+server pauses that screen consumer and acknowledges the opt-in. After
+installing the video sink, the viewer sends the returned consumer ID on
+every resume attempt. The server first looks up the consumer in the
+viewer's room and stream slot, then checks the ID on the handle it will
+resume. A replacement cannot inherit a delayed request. Older servers
+ignore the opt-in and forward immediately. Legacy consumers still accept
+their original pause and resume requests.
+
+- `python3 tools/ci/live-tests.py` passed all 14 cases, including the
+  stale-ID and missing-ID replays, mute and unmute during a refused resume,
+  repeated screen restarts and push-to-talk.
+- `cargo test --locked -p server` and
+  `cargo test --locked -p mediasoup-signaling -p accordance-api -p voice-engine`
+  passed 153 tests including the protocol fixtures.
+- The CI loopback harness ran the pre-fix viewer's lost-resume test on the
+  updated server. The updated viewer completed four start/stop cycles on
+  the pre-fix server. Both passed with temporary accounts.
+- `cargo clippy --locked -p voice-engine -p server -p accordance-api --all-targets -- -D warnings`,
+  `cargo check --locked -p app --target wasm32-unknown-unknown --no-default-features --features web`,
+  and `cargo fmt --all --check` passed. Live browser calls, Windows, macOS,
+  GPU encoding and physical audio devices were not exercised in this run.
+
+## Native screen restarts and voice troubleshooting controls
+
+2026-12-26, Linux ARM64. [Ubuntu CI](https://github.com/Zazen9/Accordance/actions/runs/51977395176/job/160705804250)
+timed out waiting for 30 replacement frames at 960×540 after a lost share
+start reply. The CI log has no decoder counters. Locally, a failing viewer
+decoded hundreds of frames but delivered none to the native display handler.
+The same symptom occurred on `eafff48`, before `830d831` added automatic
+cleanup and the retry test. That older reproduction stopped the first share
+explicitly. The introducing commit is unknown.
+
+- `cargo test --locked -p voice-engine --test live -- --ignored --color=never --exact a_lost_screen_start_reply_allows_retry`
+  with the local server and temporary accounts from `tools/ci/live-tests.py`.
+  With each pair of clients and server pinned to one CPU, the original
+  failed once in 12 runs. Earlier attachment alone still failed once in
+  64. Requesting a paused native screen, installing the video handler and
+  resuming just that consumer passed 64/64 in eight batches of eight and
+  another 16/16 with the final scheduling checks. Two server startups
+  failed in a separate higher-concurrency run, excluded from those counts.
+- `python3 tools/ci/live-tests.py` passed all 13 cases. The new test
+  `screen_waits_for_viewer_and_recovers_a_lost_resume_reply` failed before
+  the change and passed after. It verifies mute and unmute during a refused
+  resume, then loses one resume reply and requires a retry and visible
+  video. Audio, camera and web subscriptions keep their existing requests.
+- `cargo test --locked -p server` passed 93 tests. A temporary two-account
+  loopback check confirmed a member could not change `showShareDiagnostics`,
+  an owner could save it, and a live INI edit and a panel save both reached
+  a subscribed client. The control defaults to hidden. The client no longer
+  offers the synthetic test input on join or reconnect.
+- `cargo test --locked -p app -p voice-engine --no-default-features --features app/native,app/vaapi`
+  passed 56 client and 40 voice tests. Separately, an isolated PipeWire
+  source and sink passed `private_device_cycle` and the live muted-call
+  preview check. The listener heard the speaker again after unmute.
+  A temporary variant of the lost-start and refused-resume tests also
+  passed with `AudioInput::Microphone` fed by a synthetic PipeWire source.
+  Speech filtering, echo cancellation and automatic gain were off in
+  that variant so the test signal would pass through.
+- `cargo test --workspace --locked` passed 230 tests with 15 ignored.
+  All 15 passed separately across the live suite, device check and
+  `update::tests::real_releases_have_the_updater_files`. The default
+  desktop build here required temporary WebKitGTK and libxdo libraries
+  and an explicit link to the installed libXtst for `XTestQueryExtension`.
+  No system packages or repository linker settings changed.
+- `cargo fmt --all --check` and Clippy with `-D warnings` passed for the
+  changed native crates (all targets, native and VA-API features) and the
+  web client, API and voice engine on `wasm32-unknown-unknown`.
+  `cargo build --locked --release -p rnnoise-worklet --target wasm32-unknown-unknown`
+  and `node --throw-deprecation tools/web-voice-check/check-worklets.mjs target/wasm32-unknown-unknown/release/rnnoise_worklet.wasm`
+  passed. Website packaging and the Chrome offline check passed all 13 guides.
+  Physical devices, live browser sharing, Windows, macOS, GPU encoding
+  and the rendered settings and diagnostics dialogs remain manual checks.
+
 ## Website preview and offline guides
 
 2026-12-26, Linux ARM64. The public v0.2.5 release asset list matched
