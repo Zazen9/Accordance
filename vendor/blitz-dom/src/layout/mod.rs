@@ -532,6 +532,43 @@ mod tests {
     use markup5ever::{QualName, ns};
 
     #[test]
+    fn scrolled_controls_cannot_intercept_the_close_button() {
+        let mut doc = BaseDocument::new(crate::DocumentConfig {
+            viewport: Some(Viewport::new(500, 400, 1.0, ColorScheme::Light)),
+            ..Default::default()
+        });
+        let style = || QualName::new(None, ns!(), "style".into());
+        let (close, page, control) = {
+            let mut dom = doc.mutate();
+            let html = dom.create_element(crate::qual_name!("html", html), vec![]);
+            let close = dom.create_element(crate::qual_name!("button", html), vec![]);
+            let page = dom.create_element(crate::qual_name!("div", html), vec![]);
+            let control = dom.create_element(crate::qual_name!("button", html), vec![]);
+            dom.set_attribute(close, style(), "display:block; width:100px; height:40px");
+            dom.set_attribute(page, style(), "height:120px; overflow:visible");
+            dom.set_attribute(control, style(), "display:block; width:100px; height:300px");
+            dom.append_children(0, &[html]);
+            dom.append_children(html, &[close, page]);
+            dom.append_children(page, &[control]);
+            (close, page, control)
+        };
+        doc.resolve(0.0);
+        let button = doc.nodes[close].absolute_position(50.0, 20.0);
+        let inside = doc.nodes[page].absolute_position(50.0, 20.0);
+        let below = doc.nodes[page].absolute_position(50.0, 140.0);
+        assert_eq!(doc.hit(below.x, below.y).unwrap().node_id, control);
+
+        doc.mutate().set_attribute(page, style(), "height:120px; overflow-y:auto");
+        doc.resolve(0.0);
+        assert_ne!(doc.hit(below.x, below.y).map(|hit| hit.node_id), Some(control));
+        assert_eq!(doc.hit(button.x, button.y).unwrap().node_id, close);
+        doc.scroll_node_by(page, 0.0, -80.0);
+        assert_eq!(doc.nodes[page].scroll_offset.y, 80.0);
+        assert_eq!(doc.hit(inside.x, inside.y).unwrap().node_id, control);
+        assert_eq!(doc.hit(button.x, button.y).unwrap().node_id, close);
+    }
+
+    #[test]
     fn timeline_follows_growth_only_at_the_bottom() {
         let mut doc = BaseDocument::new(crate::DocumentConfig {
             viewport: Some(Viewport::new(500, 400, 1.0, ColorScheme::Light)),

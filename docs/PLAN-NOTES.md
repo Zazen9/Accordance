@@ -3,43 +3,367 @@
 Evidence cited by [PLAN.md](PLAN.md). Finished records are condensed; full
 text is in git history.
 
-## Linux to Windows
+## A delayed screen resume after replacement
 
-2026-12-25. A user reported that app audio and screen sharing both
-worked wonderfully from Linux to Windows.
+Linux ARM64, 2026-12-26. The live test
+`stale_screen_resume_cannot_start_a_replacement` replayed the first
+screen's resume after the same sharer published a 960×540 replacement.
+Before the fix the viewer received replacement frames on the stale request.
+Checking an ID only when supplied also failed when the relay replayed an
+older client's request without an ID.
 
-## Linux screen picker after switching desktops
+Native viewers now ask for `resumeById` in `voice.consume`. A supporting
+server pauses that screen consumer and acknowledges the opt-in. After
+installing the video sink, the viewer sends the returned consumer ID on
+every resume attempt. The server first looks up the consumer in the
+viewer's room and stream slot, then checks the ID on the handle it will
+resume. A replacement cannot inherit a delayed request. Older servers
+ignore the opt-in and forward immediately. Legacy consumers still accept
+their original pause and resume requests.
 
-2026-12-25. The x64 AppImage and the systemd user manager were on the
-current KDE display. The running desktop portal and its GNOME backend
-were still on the previous niri display. The KDE backend was inactive.
-The [display check](../website/docs/faq/index.md#the-linux-app-closes-the-share-settings-but-no-screen-picker-appears)
-reproduced the mismatch. `systemctl --user show-environment` and the
-process environments were filtered to desktop and display names.
+- `python3 tools/ci/live-tests.py` passed all 14 cases, including the
+  stale-ID and missing-ID replays, mute and unmute during a refused resume,
+  repeated screen restarts and push-to-talk.
+- `cargo test --locked -p server` and
+  `cargo test --locked -p mediasoup-signaling -p accordance-api -p voice-engine`
+  passed 153 tests including the protocol fixtures.
+- The CI loopback harness ran the pre-fix viewer's lost-resume test on the
+  updated server. The updated viewer completed four start/stop cycles on
+  the pre-fix server. Both passed with temporary accounts.
+- `cargo clippy --locked -p voice-engine -p server -p accordance-api --all-targets -- -D warnings`,
+  `cargo check --locked -p app --target wasm32-unknown-unknown --no-default-features --features web`,
+  and `cargo fmt --all --check` passed. Live browser calls, Windows, macOS,
+  GPU encoding and physical audio devices were not exercised in this run.
 
-- `cargo build --locked -p voice-engine --example screen_capture --features vaapi`
-  passed. On a private D-Bus the probe requested both monitors and windows
-  and reached `ScreenCast.Start` with host and AppImage libraries.
-- Ran the extracted AppImage on a temporary KWin Wayland desktop with a
-  loopback server, a test account and virtual audio. A filtered
-  `dbus-monitor --session` trace counted three picker requests. Canceled
-  one, shared the test window, stopped, left and rejoined, then shared the
-  virtual display and stopped. Both selections reached
-  `OpenPipeWireRemote` and encoded with libx264 after VA-API failed.
-  No remote viewer or performance test.
-- On the affected desktop, `systemctl --user restart xdg-desktop-portal.service`
-  brought up the KDE backend. Both services now matched the AppImage's
-  display. A D-Bus probe issued `CreateSession` and `SelectSources` for
-  screens and windows, verified the session on the KDE backend with
-  `busctl --user tree --list org.freedesktop.impl.portal.desktop.kde`,
-  then closed it before `Start`. No capture or call on the user's desktop.
-- In v0.2.5 the sharing indicator appeared while the test picker was
-  open. `send_video` returns once the server accepts the producer.
-  Linux capture waits for a source independently, so the indicator
-  alone cannot confirm a frame was sent.
-- `python3 tools/website/package.py "$tmp/accordance-website.zip" --refresh-docs`
-  validated 13 guides and local links. Only the troubleshooting guide
-  changed in the offline bundle.
+## Native screen restarts and voice troubleshooting controls
+
+2026-12-26, Linux ARM64. [Ubuntu CI](https://github.com/Zazen9/Accordance/actions/runs/51977395176/job/160705804250)
+timed out waiting for 30 replacement frames at 960×540 after a lost share
+start reply. The CI log has no decoder counters. Locally, a failing viewer
+decoded hundreds of frames but delivered none to the native display handler.
+The same symptom occurred on `eafff48`, before `830d831` added automatic
+cleanup and the retry test. That older reproduction stopped the first share
+explicitly. The introducing commit is unknown.
+
+- `cargo test --locked -p voice-engine --test live -- --ignored --color=never --exact a_lost_screen_start_reply_allows_retry`
+  with the local server and temporary accounts from `tools/ci/live-tests.py`.
+  With each pair of clients and server pinned to one CPU, the original
+  failed once in 12 runs. Earlier attachment alone still failed once in
+  64. Requesting a paused native screen, installing the video handler and
+  resuming just that consumer passed 64/64 in eight batches of eight and
+  another 16/16 with the final scheduling checks. Two server startups
+  failed in a separate higher-concurrency run, excluded from those counts.
+- `python3 tools/ci/live-tests.py` passed all 13 cases. The new test
+  `screen_waits_for_viewer_and_recovers_a_lost_resume_reply` failed before
+  the change and passed after. It verifies mute and unmute during a refused
+  resume, then loses one resume reply and requires a retry and visible
+  video. Audio, camera and web subscriptions keep their existing requests.
+- `cargo test --locked -p server` passed 93 tests. A temporary two-account
+  loopback check confirmed a member could not change `showShareDiagnostics`,
+  an owner could save it, and a live INI edit and a panel save both reached
+  a subscribed client. The control defaults to hidden. The client no longer
+  offers the synthetic test input on join or reconnect.
+- `cargo test --locked -p app -p voice-engine --no-default-features --features app/native,app/vaapi`
+  passed 56 client and 40 voice tests. Separately, an isolated PipeWire
+  source and sink passed `private_device_cycle` and the live muted-call
+  preview check. The listener heard the speaker again after unmute.
+  A temporary variant of the lost-start and refused-resume tests also
+  passed with `AudioInput::Microphone` fed by a synthetic PipeWire source.
+  Speech filtering, echo cancellation and automatic gain were off in
+  that variant so the test signal would pass through.
+- `cargo test --workspace --locked` passed 230 tests with 15 ignored.
+  All 15 passed separately across the live suite, device check and
+  `update::tests::real_releases_have_the_updater_files`. The default
+  desktop build here required temporary WebKitGTK and libxdo libraries
+  and an explicit link to the installed libXtst for `XTestQueryExtension`.
+  No system packages or repository linker settings changed.
+- `cargo fmt --all --check` and Clippy with `-D warnings` passed for the
+  changed native crates (all targets, native and VA-API features) and the
+  web client, API and voice engine on `wasm32-unknown-unknown`.
+  `cargo build --locked --release -p rnnoise-worklet --target wasm32-unknown-unknown`
+  and `node --throw-deprecation tools/web-voice-check/check-worklets.mjs target/wasm32-unknown-unknown/release/rnnoise_worklet.wasm`
+  passed. Website packaging and the Chrome offline check passed all 13 guides.
+  Physical devices, live browser sharing, Windows, macOS, GPU encoding
+  and the rendered settings and diagnostics dialogs remain manual checks.
+
+## Website preview and offline guides
+
+2026-12-26, Linux ARM64. The public v0.2.5 release asset list matched
+the three desktop download links. Docker Hub reported the same digest
+for `latest` and `0.2.5`. The configuration guide separates later changes.
+
+- `python3 tools/website/package.py /tmp/accordance-website.zip` validated
+  13 guides and local links. `python3 -B tools/website/check_guides.py /tmp/accordance-website.zip`
+  caught a missing offline link with the previous renderer and passed with
+  the new renderer. Both commands used temporary ZIP paths.
+- Headless Chrome 159 on loopback and from the extracted ZIP rendered
+  26 inline guide links and three tables in each mode. Checked page widths
+  from 320 to 1440 pixels, the theme picker and screenshot dialog.
+- `node --check website/docs/docs.js` and `actionlint .github/workflows/ci.yml`
+  passed. Production HTTPS was unreachable from the review environment.
+  Hosted CI, physical mobile devices and other browsers remain unverified.
+
+## Node.js tooling
+
+2026-12-26, Linux ARM64. The Node 20 warning came from `actions/setup-python@v5`.
+The updated action uses GitHub's Node 24 runtime. The web job selects
+Node 26 LTS separately for the repository's scripts.
+
+- With Node 26.15.1, `git ls-files -z -- 'tools/*.mjs' 'tools/*.cjs' | xargs -0 -n1 node --check`
+  passed for all five scripts. The four offline trials had syntax checks only.
+- `cargo build --locked --release -p rnnoise-worklet --target wasm32-unknown-unknown`
+  and `node --throw-deprecation tools/web-voice-check/check-worklets.mjs target/wasm32-unknown-unknown/release/rnnoise_worklet.wasm`
+  passed. The default Wasm path also passed.
+- `actionlint .github/workflows/*.yml` passed with actionlint 1.7.12.
+  Hosted workflow execution remains unverified for these changes.
+
+## Live configuration and upload cleanup
+
+2026-12-26, Linux ARM64, Rust 1.100.1. A symlinked configuration previously
+left registration open on a fresh database despite `allowNewUsers=false`.
+A panel save over a colon-separated key reverted at the next watcher tick.
+The server now validates one snapshot for file edits and panel saves.
+SQLite serves the applied values. After an interruption between file
+replacement and database commit, the file wins on startup. Administrators
+must resolve duplicate keys left by an older version before startup.
+
+The server follows configuration links for reading only. Existing permission
+checks precede panel reads and writes. The join password stays out of the
+file. An invalid edit cannot partially change registration or storage policy.
+Temporary upload recovery accepts only regular files with the generated
+UUIDv7 naming format under `tmp/`. The embedded timestamp supplies the
+creation time. Retiring an asset checks references and queues its disk
+name for retry in the same transaction. Interrupted saves before the
+database insert remain open in [CLEANUP.md](../CLEANUP.md).
+
+- `cargo test --locked -p server` passed 91 unit tests and the Unix
+  shutdown integration test. Cases include symlinks, ambiguous keys,
+  pending edits, upload expiration, queue rollback and failed unlink retry.
+- `cargo fmt -p server -- --check` and
+  `cargo clippy --locked -p server --all-targets -- -D warnings` passed.
+- A disposable loopback server with a symlinked file applied registration
+  restrictions on startup and a live name edit. Restart with a synthetic
+  expired upload and a queued asset removed both and kept an unrelated file.
+  The `accordance-api` live suite in `tools/ci/live-tests.py` passed all four
+  tests. No Docker lifecycle or desktop capture checks were run.
+- `python3 tools/docs/check_links.py` and
+  `python3 tools/website/package.py --refresh-docs <output.zip>` passed.
+
+## CI coverage on dev
+
+2026-12-26, Linux ARM64, Rust 1.100.1. Run CI on pushes to `dev` as
+well as `main` and pull requests. Keep the Ubuntu workspace build so
+the live tests can use its server executable. The Docker publishing
+workflow stays separate.
+
+- `cargo test --locked -p blitz-dom --lib` passed 13 tests including
+  the Settings scroll regression. The workspace excludes this dependency.
+- `cargo test --locked -p voice-engine --features vaapi --lib` failed
+  to link `g_object_unref` on both branches. Moving GIO and GObject linkage
+  to the Linux WebRTC build after the static archive fixed it. The
+  native Linux commands in the [README](../README.md) passed Clippy
+  with warnings denied, 55 app tests and 38 voice tests. GPU probes,
+  microphone preview and the public release check stay outside this job.
+- `python3 tools/ci/live-tests.py` passed 4 API, 7 voice and screen
+  sharing tests and 1 push-to-talk test against the debug server. In a
+  trial sharing one server per suite, failed-start cleanup and remote
+  recovery failed once and then passed on a fresh server. The cause
+  was inconclusive. Each test now gets a fresh server and accounts to
+  isolate sessions and rate limits. Verified that a missing test name
+  fails the run. Video uses test patterns and audio uses synthetic tones.
+- `cargo clippy --locked --target wasm32-unknown-unknown -p app
+  --no-default-features --features web -- -D warnings` passed.
+  `cargo tree` for that target and feature set excludes `webrtc-sys`.
+  Windows and real browser screen capture were not exercised locally.
+
+## Reaction tests and CI
+
+2026-12-24. [CI on dev](https://github.com/Zazen9/Accordance/actions/runs/51694740254)
+reported `clippy::items_after_test_module` with Rust 1.101. Moved the
+reaction tests to the end of `trpc/procedures.rs` without changing the
+test bodies or production code. On Linux ARM64 with Rust 1.100.1,
+`cargo test --locked -p server --bin accordance-server reaction_tests`
+passed both tests. The standalone server lint build needed pip. The
+existing combined build passed with `cargo clippy --locked -p server
+-p voice-engine --all-targets -- -D warnings`. Formatting and
+`git diff --check` passed.
+
+## Linux audio probes, settings writes and server shutdown
+
+2026-12-24. Linux ARM64, Rust 1.100.1, working tree based on `c25f064`.
+The server build used `cargo build --locked -p server` with `PYTHON`
+pointing to a temporary virtual environment for mediasoup.
+
+### Linux share audio
+
+- A helper that slept for three seconds used to pass the recorder check.
+  Both `parec --version` and `pactl` now have a two-second deadline per
+  invocation and a 4 MiB output limit. A share permits one background
+  scan at a time and cancels it on stop. Live recorders run for the life
+  of their stream.
+- `cargo test --locked -p voice-engine --lib share_audio` passed 5 tests.
+  A 256 KiB pipe drained, and stalled and oversized helpers were killed
+  and reaped. `cargo test --locked -p voice-engine --lib` passed 32 tests
+  with the private microphone device test ignored.
+- A temporary integration test ran five share cycles against a disposable
+  server, with private PipeWire sockets, silent output, a test pattern and
+  a microphone tone. Verified normal start, stop during a stalled rescan,
+  a stalled recorder probe, a stalled list probe and successful restart.
+  Checked helper PIDs disappeared, the viewer received picture and voice
+  during both startup failures, and the server removed both producers on
+  stop. No physical devices or desktop audio were captured.
+
+### Server settings
+
+- Previously, saving a name over an invalid UTF-8 file removed the original
+  contents. One bounded worker now orders admin saves and watcher reloads.
+  A save stages a synced file in the same directory and checks the original
+  contents again before renaming. Missing files use no-clobber creation.
+  Invalid files, read-only targets and symlinks are never replaced.
+- The SQLite update stays uncommitted until replacement succeeds. The
+  rename and database commit are separate operations. After interruption
+  between them the file is authoritative for mirrored keys on reload or
+  restart. A separate editor can still race the final comparison and rename.
+  Mount the writable data directory so the filesystem can replace the file.
+- `cargo test --locked -p server settings_file` reproduced the overwrite
+  before the fix. The final suite covered invalid files, permissions,
+  simultaneous panel writes, pending external edits, stale snapshots,
+  interrupted staging, SQL failure and recovery after rename.
+
+### Server shutdown
+
+- A temporary Linux harness ran the binary as PID 1 with
+  `unshare --user --map-root-user --pid --fork --kill-child`, local
+  sockets and fresh data. The original process ignored SIGTERM. After
+  the fix SIGTERM and SIGINT each finished an in-flight HTTP request,
+  sent close code 1001 to both signed-in and pre-login WebSockets and
+  exited 0 in about 0.16 s. With an intentionally incomplete HTTP body
+  the server exited 0 after 7.04 s. The seven-second drain budget leaves
+  room for process teardown before a ten-second container stop deadline.
+- `cargo test --locked -p server --test shutdown` exercises the signal,
+  a pending WebSocket login and an HTTP request paused after 100 Continue.
+  `cargo test --locked -p server` passed 86 unit tests and this integration
+  test. Docker socket access was denied. The packaged image still needs
+  the [stop and restart check](../CHECKLIST.md#server-and-docker).
+
+### Build and rollback
+
+The following passed. Windows, macOS, live browser media and a production
+deployment were not exercised.
+
+```sh
+cargo check --locked -p app --no-default-features --features native,vaapi
+cargo check --locked -p app --no-default-features --features web --target wasm32-unknown-unknown
+cargo clippy --locked -p server -p voice-engine --all-targets -- -D warnings
+cargo fmt --all --check
+git diff --check
+```
+
+No schema, protocol or dependency version changes. If the audio probes
+regress, use the previous Linux client. For a server regression, stop
+promotion, retain the database and configuration together, and return
+to the previous compatible server image. Check the last saved settings
+before restart and verify sign-in afterward.
+
+## Settings Close button after scrolling
+
+2026-12-24, Linux ARM64. Blitz added the scroll offset before checking
+the pointer against the visible pane. A hidden control could then take
+the click on **Close**. Hit testing now checks the fixed bounds first
+and still allows children to receive clicks where overflow is visible.
+
+- `cargo test --locked -p blitz-dom --lib scrolled_controls_cannot_intercept_the_close_button`
+  initially selected the clipped control (node 4) instead of Close
+  (node 2). After the fix `cargo test --locked -p blitz-dom --lib`
+  passed all 13 tests.
+- A temporary headless Blitz fixture using `crates/app/assets/main.css`
+  and the Settings grid reproduced the issue with the old renderer at
+  360 px. With the fix, Close kept its hover and click target through
+  five scroll steps at 360, 719, 720, 1024, 1200 and 1600 px widths.
+- `cargo test --locked -p app --no-default-features --features native,vaapi`
+  with a temporary config directory passed 55 tests, 2 ignored.
+- `cargo check --locked -p app --no-default-features --features native,vaapi`,
+  `cargo fmt --all --check` and `git diff --check` passed. The browser
+  build does not use Blitz. No packaged desktop or browser UI was tested.
+
+## Screen-share failures and client checks
+
+2026-12-24, Linux ARM64, working tree based on `c25f064`, Rust 1.100.1.
+On the original native path, rejecting `voice.produce` left the synthetic
+screen source running. Dropping the reply after publication left the
+start pending at the test's 12 s limit. A user could believe sharing
+had stopped while the client was still capturing.
+
+Native screen publication now has a 5 s reply deadline. On failure the
+same operation stops capture, detaches the sender and closes the producer.
+The client blocks replacement until cleanup completes and offers **Retry
+stopping share** if cleanup fails. A duplicate start leaves a working
+share alone. No change to signaling messages or browser capture.
+
+- `cargo build --locked -p server -j 6` with a temporary Python environment
+  and target directory, then `cargo test --locked -p voice-engine --test
+  live -- --ignored --test-threads=1` against a disposable local server
+  and two test users. All 7 passed, including rejection, reply loss after
+  observed server publication and a refused close. The viewer received the
+  microphone tone and a different-sized replacement screen. Synthetic
+  video and silent output do not verify an OS capture indicator.
+- `cargo test --locked -p voice-engine --lib` passed 30 tests, 1 ignored.
+  The recorder probe covers success, failure and a missing executable.
+  A temporary integration test used private PipeWire and pipewire-pulse
+  sockets with no desktop streams. Two cycles added and removed a screen
+  audio producer. On the third, a wrapper exited 1 for `parec --version`.
+  The picture and microphone continued without a screen audio producer.
+  Real system sound and hung subprocesses remain untested.
+- `cargo test --locked -p app --no-default-features --features native,vaapi`
+  passed 55 tests, 2 ignored. Three saved sign-in tests first failed on
+  a read-only config directory. The suite passed with a temporary
+  `XDG_CONFIG_HOME` and an isolated D-Bus address. Storage help now
+  describes original image retention. Keys and save logic are unchanged.
+  Desktop and web form layout and the retry button still need UI checks.
+- `cargo fmt --all --check`, `git diff --check` and both Clippy commands passed.
+
+```sh
+cargo clippy --locked -p app -p voice-engine --no-default-features --features app/native,app/vaapi --all-targets -- -D warnings
+cargo clippy --locked --target wasm32-unknown-unknown -p app --no-default-features --features web -- -D warnings
+```
+
+The new Wasm CI step passed locally with Node 24.22.3 and 26.13.1.
+An empty target directory took 2.4 s to build with dependencies cached
+and the harness took 0.2 s. Hosted CI duration remains unknown. The
+harness checks RNNoise, gating, microphone dynamics, playback gain,
+48 kHz readiness and the 44.1 kHz fallback.
+
+```sh
+cargo build --locked --release -p rnnoise-worklet --target wasm32-unknown-unknown
+node tools/web-voice-check/check-worklets.mjs target/wasm32-unknown-unknown/release/rnnoise_worklet.wasm
+```
+
+### Linux ARM64 AppImage size experiment
+
+Compared two private repacks of the same installed AppImage. Its source
+revision was unverified. The original SHA-256 was
+`6003c10d32673621e86b88df41256fd7a406690e6a52d59ac1b1a4fb3657c80b`.
+Used `unsquashfs -o 936456` for this runtime, `llvm-strip --strip-all`
+on the candidate's `usr/bin/accordance` only, then `mksquashfs` 4.7.5
+with `-all-root -comp gzip -b 131072 -all-time 0 -mkfs-time 0` for both.
+Both used the original runtime prefix. `diff --no-dereference -qr` on
+the unpacked copies found only the executable differed.
+
+| ARM64 artifact | Baseline bytes | Stripped bytes | Reduction |
+|---|---:|---:|---:|
+| Executable | 105,650,144 | 74,426,600 | 29.55% |
+| AppImage | 130,226,696 | 122,976,776 | 5.57% |
+
+Both kept build ID `823be9df562a221966743afdf3e7a99d0e841e30`.
+`addr2line -Cfe` on the original resolved `0x68e7f4` to
+`accordance::main`, without source lines. Both returned
+`--appimage-version` and kept a window open for 3 s after launch under
+headless Sway with `APPIMAGE_EXTRACT_AND_RUN=1`.
+
+Keep release packaging unchanged. Repeat on a known release build for
+ARM64 and x64, retain matching symbols, and verify crash diagnosis,
+sign-in, updates, repeated calls and 1080p30 sharing before adoption.
+No Windows, macOS, physical capture or packaged call checks were run.
 
 ## Responsive sidebars
 
@@ -2224,3 +2548,110 @@ passed. Live portrait checks are listed in CHECKLIST.md.
   ID and a child pw-play process was observed. No account or call was used.
 - Removed the temporary test entry point. `cargo +1.100.1 build --locked --release -p app --no-default-features --features native,vaapi --bin accordance`
   passed. Live call, panel restart, other compositors and Windows remain open.
+
+## License review and redistribution evidence (2026-12-26)
+
+- [LICSPLIT.md](../LICSPLIT.md) records the decision to keep MIT for original
+  source, the review roles, distribution issues and open permissions.
+  [Release findings](UPSTREAM-LICENSES.md) identify the inspected v0.2.5
+  artifacts. `sha256sum`, `unsquashfs`, `7z`, `readelf -d`, `nm -D` and
+  `strings` identified GPL-enabled FFmpeg and the ZVBI dependency in both
+  AppImages, and LGPLv3-or-later FFmpeg DLLs on Windows. The three LiveKit
+  WebRTC archives have separate LGPL FFmpeg code. Python `zipfile` and
+  `hashlib` verified all three archive hashes and the exact extracted
+  notices against `licenses/native/webrtc-archives.json`.
+- After `cargo +1.100.1 fetch --locked` for missing targets,
+  `RUSTUP_TOOLCHAIN=1.100.1 python3 tools/rust-notices.py` enumerated 620
+  registry versions across seven configurations. Regeneration produced
+  the same SHA-256. No lockfile change.
+- `cargo +1.100.1 fmt --all --check` passed. Both `check` and `clippy`
+  passed with `--locked --offline -p app --no-default-features` for
+  `--features native,vaapi` on Linux ARM64 and
+  `--target wasm32-unknown-unknown --features web`. CUDA headers were absent.
+  `cargo +1.100.1 test --locked --offline -p app --no-default-features --features native,vaapi`
+  passed 57 with 2 ignored, including notice pagination. The initial run
+  hit sandbox restrictions in saved sign-in tests. The passing run used
+  temporary XDG config and an isolated D-Bus address.
+- Linux cross-packaging with `makensis -WX` succeeded with and without
+  FFmpeg. `7z` extraction and `cmp` verified the installer payload and
+  both license texts. Checked Docker notice COPY inputs and documentation
+  links. Windows install and uninstall, Docker builds, live app UI, media
+  sessions, replacement and relinking remain unverified.
+- `python3 -B tools/website/package.py --refresh-docs` produced the website ZIP.
+  `python3 -B tools/website/check_guides.py target/accordance-website.zip`
+  verified the 26 About sources plus LICSPLIT.md and 13 offline guides.
+  Headless Chrome at 375 and 1280 pixels found mediasoup, NVIDIA and
+  OpenH264, handled empty results and clearing the search, and expanded
+  a notice without horizontal overflow. No production deployment.
+
+### 2026-12-26 — GPLv3 and private NvCodec build
+
+The maintainer selected GPL-3.0-only for Accordance, superseding the MIT
+recommendation above. Earlier grants and upstream terms remain intact.
+See [LICSPLIT](../LICSPLIT.md) for the NVIDIA distribution restrictions,
+Linux ZVBI conflict and unresolved source and relinking work.
+
+- `git show 5a851d1:licenses/GPL-3.0.txt | cmp - LICENSE` passed.
+  `cargo +1.100.1 metadata --locked --offline --no-deps --format-version 1`
+  reported GPL-3.0-only for 13 workspace packages and, separately, the
+  deepfilter trial. No dependency or lockfile changes.
+- Verified private visibility and sole owner access with `gh repo view`
+  and the collaborators API. Fetched private revision `9b0147a` through
+  `tools/with-nvcodec.sh` from GitHub. `git rev-parse HEAD:` matched
+  the original tree `49c95f21a06947e4dc693bbc473bab7ef692f96a`.
+  `diff -qr --exclude=.git` confirmed all 12 files unchanged. A modified
+  checkout and an unavailable repository each failed closed.
+- On Linux ARM64 with CUDA 12.6.77 headers, ran
+  `tools/with-nvcodec.sh cargo +1.100.1 build --locked --offline -p app --no-default-features --features native,vaapi`
+  and the corresponding `test` for `settings::licenses`. The test passed.
+  `ar t` showed three private codec objects. `nm -C` and a binary text
+  check found the decoder and NVIDIA attribution. Repeated the public
+  build without the wrapper in the same target directory with CUDA
+  headers installed. The archive and executable excluded the private
+  codecs and the optional attribution. The full public app tests passed
+  57 with 2 ignored using isolated XDG config and D-Bus.
+- `cargo +1.100.1 fmt --all --check` and `cargo +1.100.1 clippy --locked --offline -p app --no-default-features`
+  passed with `--features native,vaapi` and with
+  `--features web --target wasm32-unknown-unknown`. Standalone rustfmt
+  reports existing layout differences in the excluded LiveKit build script.
+  `rustc +1.100.1 --edition=2024 --test tools/product-notices.rs` passed
+  for all four products. The Docker selector emitted 272 server packages.
+- `makensis -WX` and `7z` verified the Windows payload with and without
+  FFmpeg. `cmp` verified the GPL in both and the LGPL with FFmpeg.
+  `python3 -B tools/website/package.py --refresh-docs target/accordance-website.zip`
+  and `python3 -B tools/website/check_guides.py target/accordance-website.zip`
+  verified 25 notices and 13 guides. Chrome search and layout passed at
+  375 and 1280 pixels. Checked local document links.
+- No GPU playback, live calls, Windows installation, macOS build, Docker
+  image build, library relinking, website deployment or release was tested
+  or performed in this step.
+
+### 2026-12-26 — Protected NvCodec build on GitHub Actions
+
+- The public workflow runs only on `cleanup` behind the `nvcodec`
+  environment. Reviewed the GitHub environment, branch policy and deploy
+  key metadata with `gh api`. Verified required review, disabled admin
+  bypass and read-only access to the private repository. The environment
+  secret is scoped to the SDK checkout. A strict host-key SSH check with
+  `git ls-remote` using only the deploy key returned the pinned revision.
+- The workflow excludes pull requests, caches and artifact uploads.
+  Compiler output may contain private source and stays on the runner.
+  Review the complete code and dependency changes before approval.
+  `actionlint` passed for the protected build, AppImage and Windows
+  workflows. Ruby YAML parsing and `bash -n` passed for the new job.
+  A successful remote compilation still requires an approved run.
+
+### 2026-12-26 — Automatic NvCodec builds on Accordance branches
+
+- The owner requested automatic approval on every branch. This supersedes
+  the manual review and cleanup-only settings above. GitHub ended the old
+  waiting job before runner startup when the manual requirement changed.
+- `gh api` verified the branch-only environment patterns `*` and `**/*`,
+  no required reviewers, admin bypass disabled, and a read-only deploy key.
+  Ruby `File.fnmatch` with `FNM_PATHNAME` matched all six current branches
+  and a nested branch. The workflow keeps the existing path triggers and
+  limits dispatch, pushes and reruns to the repository owner. Any workflow
+  on an allowed branch could request this environment. Restrict write access.
+- `actionlint .github/workflows/nvcodec.yml`, shell syntax checks for the
+  workflow steps, and `git diff --check` passed. The all-branch policy
+  does not copy the workflow or the SDK integration to older branches.

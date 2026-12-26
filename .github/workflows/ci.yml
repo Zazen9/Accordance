@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
   pull_request:
   workflow_dispatch:
 
@@ -18,6 +18,16 @@ env:
   RUSTFLAGS: -D warnings
 
 jobs:
+  website:
+    name: Website and offline guides
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Validate links and package the website
+        run: python3 tools/website/package.py "$RUNNER_TEMP/website.zip"
+      - name: Test the extracted guides in Chrome
+        run: python3 tools/website/check_guides.py "$RUNNER_TEMP/website.zip"
+
   checks:
     name: Checks (${{ matrix.os }})
     strategy:
@@ -44,7 +54,7 @@ jobs:
           df -h /
 
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -55,7 +65,9 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang pkg-config libasound2-dev libwebkit2gtk-4.1-dev libxdo-dev
+          sudo apt-get install -y clang libclang-dev pkg-config libglib2.0-dev \
+            libasound2-dev libwebkit2gtk-4.1-dev libxdo-dev \
+            libavcodec-dev libavfilter-dev libavutil-dev libswscale-dev
 
       # webrtc-sys ships a hermetic libc++ that needs clang 21 or later; Ubuntu 24.04 has 18
       - name: Install clang 21
@@ -72,7 +84,7 @@ jobs:
       # runner's system Python is externally managed
       - name: Install Python for the mediasoup build
         id: python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -88,8 +100,23 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked
 
-      - name: Test
+      - name: Test server, desktop client and shared crates
         run: cargo test --workspace --locked
+
+      # The patched renderer is a dependency outside the workspace.
+      - name: Test Blitz DOM regressions
+        run: cargo test --locked -p blitz-dom --lib
+
+      - name: Lint native Linux client with VA-API
+        run: cargo clippy --locked -p app -p voice-engine --no-default-features --features app/native,app/vaapi --all-targets
+
+      - name: Test native Linux client with VA-API
+        run: cargo test --locked -p app -p voice-engine --no-default-features --features app/native,app/vaapi
+
+      # The workspace shutdown test also builds the server executable.
+      - name: Test API, voice, screen sharing and push-to-talk on loopback
+        timeout-minutes: 20
+        run: python3 tools/ci/live-tests.py
 
   windows:
     name: Windows client
@@ -102,7 +129,7 @@ jobs:
       CARGO_INCREMENTAL: "0"
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -113,7 +140,7 @@ jobs:
       # Blitz's styling library, stylo, runs Python while building
       - name: Install Python
         id: python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -153,7 +180,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -171,3 +198,15 @@ jobs:
         run: cargo clippy --locked --target wasm32-unknown-unknown -p app --no-default-features --features web
         env:
           RUSTFLAGS: -D warnings
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+
+      - name: Check Node.js script syntax
+        run: git ls-files -z -- 'tools/*.mjs' 'tools/*.cjs' | xargs -0 -n1 node --check
+
+      - name: Test browser audio worklets
+        run: |
+          cargo build --locked --release -p rnnoise-worklet --target wasm32-unknown-unknown
+          node --throw-deprecation tools/web-voice-check/check-worklets.mjs target/wasm32-unknown-unknown/release/rnnoise_worklet.wasm

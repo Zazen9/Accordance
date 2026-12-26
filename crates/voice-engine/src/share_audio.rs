@@ -16,6 +16,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
+use tokio::io::AsyncReadExt;
 
 pub(crate) const RATE: u32 = 48_000;
 pub(crate) const CHANNELS: u32 = 2;
@@ -27,6 +28,8 @@ const FRAME_SAMPLES: usize = (RATE / 100 * CHANNELS) as usize;
 const PREBUFFER: usize = FRAME_SAMPLES * 4;
 const LIMIT: usize = FRAME_SAMPLES * 12;
 const RESCAN: Duration = Duration::from_secs(1);
+const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+const MAX_LIST_BYTES: u64 = 4 * 1024 * 1024;
 
 #[derive(Default)]
 struct Queue {
@@ -124,32 +127,65 @@ fn others(list: &serde_json::Value, own: u32) -> HashSet<u64> {
         .collect()
 }
 
-fn playing() -> Result<HashSet<u64>, String> {
-    let output = Command::new("pactl")
-        .env("LC_ALL", "C")
-        .args(["--format=json", "list", "sink-inputs"])
+// Drain while the child runs. A full pipe must not block the child before
+// wait(), and an inherited pipe must not keep the probe alive after exit.
+async fn probe(command: Command, name: &str) -> Result<Vec<u8>, String> {
+    let mut child = tokio::process::Command::from(command)
         .stdin(Stdio::null())
-        .output()
-        .map_err(|error| format!("pactl (from PulseAudio's tools) is needed: {error}"))?;
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|error| format!("{name} (from PulseAudio's tools) is needed: {error}"))?;
+    read_probe(&mut child, PROBE_TIMEOUT)
+        .await
+        .map_err(|error| format!("{name} {error}. Check your PulseAudio tools."))
+}
 
-    if !output.status.success() {
-        return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
-    }
-    let list = serde_json::from_slice(&output.stdout).map_err(|error| error.to_string())?;
+async fn read_probe(child: &mut tokio::process::Child, limit: Duration) -> Result<Vec<u8>, String> {
+    let mut stdout = child.stdout.take().unwrap().take(MAX_LIST_BYTES + 1);
+    let mut bytes = Vec::new();
+    let result = tokio::time::timeout(limit, async {
+        stdout.read_to_end(&mut bytes).await?;
+        if bytes.len() as u64 > MAX_LIST_BYTES {
+            return Err(std::io::Error::other("too much output"));
+        }
+        child.wait().await
+    })
+    .await;
+    let error = match result {
+        Ok(Ok(status)) if status.success() => return Ok(bytes),
+        Ok(Ok(status)) => return Err(format!("failed ({status})")),
+        Ok(Err(error)) => format!("failed: {error}"),
+        Err(_) => "timed out".into(),
+    };
+    // Reap even if the child exited between the deadline and the kill.
+    // kill_on_drop also covers cancellation of an in-progress scan.
+    let _ = child.start_kill();
+    let _ = child.wait().await;
+    Err(error)
+}
+
+async fn playing() -> Result<HashSet<u64>, String> {
+    let mut command = Command::new("pactl");
+    command
+        .env("LC_ALL", "C")
+        .args(["--format=json", "list", "sink-inputs"]);
+    let output = probe(command, "pactl").await?;
+    let list = serde_json::from_slice(&output).map_err(|error| error.to_string())?;
 
     Ok(others(&list, std::process::id()))
 }
 
+async fn check_recorder(mut recorder: Command) -> Result<(), String> {
+    recorder.arg("--version");
+    probe(recorder, "parec --version").await.map(drop)
+}
+
 /// whether sound can be captured here
-pub(crate) fn check() -> Result<(), String> {
-    Command::new("parec")
-        .arg("--version")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map_err(|error| format!("parec (from PulseAudio's tools) is needed: {error}"))?;
-    playing().map(|_| ())
+pub(crate) async fn check() -> Result<(), String> {
+    check_recorder(Command::new("parec")).await?;
+    playing().await.map(drop)
 }
 
 /// captures until `stop`; only while `live`, so nothing is heard before a screen was
@@ -162,32 +198,25 @@ pub(crate) fn capture(
 ) {
     let mut recordings: HashMap<u64, Recording> = HashMap::new();
     // listing takes a moment, so it must not hold up the frames
-    let found = Arc::new(Mutex::new(None));
-    let scanning = Arc::new(AtomicBool::new(false));
+    // Dropping the set on exit also cancels the one outstanding scan.
+    let mut scans = tokio::task::JoinSet::new();
     let mut scanned: Option<Instant> = None;
     let mut next = Instant::now();
 
     while !stop.load(Ordering::Relaxed) {
         if live.load(Ordering::Relaxed) {
-            if scanned.is_none_or(|at| at.elapsed() >= RESCAN)
-                && !scanning.swap(true, Ordering::Relaxed)
-            {
+            if scanned.is_none_or(|at| at.elapsed() >= RESCAN) && scans.is_empty() {
                 scanned = Some(Instant::now());
-                let (found, scanning) = (Arc::clone(&found), Arc::clone(&scanning));
-                std::thread::spawn(move || {
-                    match playing() {
-                        Ok(streams) => *found.lock().unwrap() = Some(streams),
-                        Err(error) => {
-                            *found.lock().unwrap() = Some(HashSet::new());
-                            tracing::warn!(%error, "could not list what is playing");
-                        }
-                    }
-                    scanning.store(false, Ordering::Relaxed);
-                });
+                scans.spawn_on(playing(), runtime);
             }
 
-            let update = found.lock().unwrap().take();
-            if let Some(streams) = update {
+            if let Some(result) = scans.try_join_next() {
+                let streams = result
+                    .unwrap_or_else(|error| Err(error.to_string()))
+                    .unwrap_or_else(|error| {
+                        tracing::warn!(%error, "could not list what is playing");
+                        HashSet::new()
+                    });
                 recordings.retain(|index, recording| {
                     streams.contains(index) && matches!(recording.child.try_wait(), Ok(None))
                 });
@@ -204,6 +233,8 @@ pub(crate) fn capture(
                 }
             }
         } else {
+            scans.abort_all();
+            while scans.try_join_next().is_some() {}
             recordings.clear();
             scanned = None;
         }
@@ -232,6 +263,67 @@ pub(crate) fn capture(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn stalled_recorder_probe_times_out() {
+        let mut recorder = Command::new("/bin/sh");
+        recorder.args(["-c", "exec sleep 3", "parec"]);
+        let error = check_recorder(recorder).await.unwrap_err();
+        assert!(error.contains("timed out"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn list_probe_drains_the_pipe_and_reaps_stalled_or_oversized_helpers() {
+        let child = |script: &str| {
+            tokio::process::Command::new("/bin/sh")
+                .args(["-c", script])
+                .stdout(Stdio::piped())
+                .kill_on_drop(true)
+                .spawn()
+                .unwrap()
+        };
+        let mut large = child("exec head -c 262144 /dev/zero");
+        assert_eq!(
+            read_probe(&mut large, PROBE_TIMEOUT).await.unwrap().len(),
+            262144
+        );
+        for (script, limit, message) in [
+            ("exec sleep 30", Duration::from_millis(100), "timed out"),
+            (
+                "exec head -c 4194305 /dev/zero",
+                PROBE_TIMEOUT,
+                "too much output",
+            ),
+        ] {
+            let mut process = child(script);
+            let pid = process.id().unwrap();
+            let error = read_probe(&mut process, limit).await.unwrap_err();
+            assert!(error.contains(message), "{error}");
+            assert!(process.id().is_none());
+            assert!(!std::path::Path::new(&format!("/proc/{pid}")).exists());
+        }
+    }
+
+    #[tokio::test]
+    async fn recorder_probe_requires_a_successful_exit() {
+        let probe = |script: &str| {
+            let mut cmd = Command::new("/bin/sh");
+            cmd.args(["-c", script, "parec"]);
+            check_recorder(cmd)
+        };
+        probe(r#"test "$1" = "--version""#).await.unwrap();
+        assert!(
+            probe("exit 1")
+                .await
+                .unwrap_err()
+                .contains("parec --version failed")
+        );
+        assert!(
+            check_recorder(Command::new("/dev/null/parec"))
+                .await
+                .is_err()
+        );
+    }
 
     #[test]
     fn leaves_out_our_own_and_unknown_streams() {

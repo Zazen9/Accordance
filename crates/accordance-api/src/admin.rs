@@ -23,6 +23,7 @@ pub struct GeneralSettings {
     pub enable_link_previews: bool,
     pub show_welcome_dialog: bool,
     pub web_rtc_simulcast_enabled: bool,
+    pub show_share_diagnostics: bool,
     /// the join password, kept in plain text by the server so owners can see it
     pub password: Option<String>,
 }

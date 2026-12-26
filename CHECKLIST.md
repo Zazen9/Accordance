@@ -7,6 +7,10 @@ remove an item once it passes and the plan's status log links its record.
 
 ## Server and Docker
 
+- [ ] Run `docker stop --time 10` on the candidate with an HTTP request
+  in progress and a WebSocket open. Verify the request finishes, the socket
+  receives code 1001 and the container exits 0. Restart with the same
+  disposable volumes and verify the saved settings and sign-in.
 - [ ] Upgrade a copy of the Unraid database and upload volumes. The legacy
   deleted-user placeholder and its content disappear; other accounts remain.
 - [ ] First-owner claim and restart on a fresh instance.
@@ -281,10 +285,18 @@ then Firefox. Repeat the smoke test on ARM64 when hardware is available.
   Check participant cards on the left at wide widths, both shares updating,
   entering and leaving full screen, and one share ending. Disable the
   layout and confirm the usual view returns.
+- [ ] In Voice devices, confirm that microphone and speaker selection still
+  work and the option to transmit a test tone is gone. Verify mute, deafen,
+  push-to-talk and the private microphone test across a reconnect.
+- [ ] With a desktop and a web client in voice, confirm Share diagnostics
+  is hidden by default. Enable Show share diagnostics in Server Settings
+  → Overview and save. Check both clients without leaving the call.
 - [ ] While a 1080p30 screen share is active, open Share diagnostics on the
   sender and a viewer. Check the capture and encoder figures, the receive
   and drop counters, and both copy buttons. Confirm the copied reports
-  contain no user names, capture titles, addresses or credentials.
+  contain no user names, capture titles, addresses or credentials. Set
+  `showShareDiagnostics=false` under `[settings]` in `config.ini`. Check that
+  the dialogs close and buttons disappear while voice and sharing continue.
 - [ ] NVENC on a real share: `ACCORDANCE_DEBUG_ENCODE=1` shows
   `h264_nvenc, CUDA scaling`; a browser shows readable 1080p30 with fast
   motion. Without an NVIDIA GPU or FFmpeg's DLLs, sharing still works

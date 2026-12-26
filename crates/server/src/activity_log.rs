@@ -23,7 +23,7 @@ struct Entry {
 }
 
 pub struct ActivityLog {
-    sender: mpsc::Sender<Entry>,
+    sender: mpsc::Sender<Option<Entry>>,
     /// `usersIpMap`: each joined user's address, set on join and cleared when their last
     /// connection closes
     ips: Mutex<HashMap<i64, String>>,
@@ -32,10 +32,10 @@ pub struct ActivityLog {
 impl ActivityLog {
     /// starts the writer; must run inside the Tokio runtime
     pub fn start(pool: SqlitePool) -> Self {
-        let (sender, mut receiver) = mpsc::channel::<Entry>(QUEUE_CAPACITY);
+        let (sender, mut receiver) = mpsc::channel::<Option<Entry>>(QUEUE_CAPACITY);
 
         tokio::spawn(async move {
-            while let Some(entry) = receiver.recv().await {
+            while let Some(Some(entry)) = receiver.recv().await {
                 let details = entry.details.to_string();
                 let result = sqlx::query(
                     "INSERT INTO activity_log (user_id, type, details, ip, created_at) VALUES (?, ?, ?, ?, ?)",
@@ -60,6 +60,12 @@ impl ActivityLog {
             sender,
             ips: Mutex::default(),
         }
+    }
+
+    /// Called once after the last session and worker have finished logging.
+    pub async fn shutdown(&self) {
+        let _ = self.sender.send(None).await;
+        self.sender.closed().await;
     }
 
     pub fn save_user_ip(&self, user_id: i64, ip: String) {
@@ -94,7 +100,7 @@ impl ActivityLog {
             created_at: crate::db::now_millis(),
         };
 
-        if self.sender.try_send(entry).is_err() {
+        if self.sender.try_send(Some(entry)).is_err() {
             tracing::warn!("activity log queue full, dropped {kind}");
         }
     }

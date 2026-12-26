@@ -413,6 +413,11 @@ pub enum Error {
     Unreachable,
     #[error("the server did not answer in time")]
     TimedOut,
+    #[error("{start}. Capture stopped. Retry stopping the share: {cleanup}")]
+    ShareCleanup {
+        start: Box<Error>,
+        cleanup: Box<Error>,
+    },
 }
 
 impl Error {
@@ -424,7 +429,11 @@ impl Error {
                 accordance_api::Error::Connect(_) | accordance_api::Error::Closed { .. },
             ) => true,
             // the wait was already long
-            Error::Server(_) | Error::Signaling(_) | Error::Unreachable | Error::TimedOut => false,
+            Error::Server(_)
+            | Error::Signaling(_)
+            | Error::Unreachable
+            | Error::TimedOut
+            | Error::ShareCleanup { .. } => false,
             Error::WebRtc(message) => {
                 let message = message.to_lowercase();
 

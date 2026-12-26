@@ -109,12 +109,17 @@ pub(super) struct Worker {
     capabilities: serde_json::Value,
 }
 
+struct ActiveStream {
+    producer_id: String,
+    resume_consumer_id: Option<String>,
+}
+
 struct State {
     channel: i64,
     own: Option<i64>,
     cameras: bool,
     screens: bool,
-    active: HashMap<Key, String>,
+    active: HashMap<Key, ActiveStream>,
     jobs: Vec<Job>,
     notices: Notices,
     // Dismissal hides a notice. It must not restart work on duplicate events.
@@ -124,6 +129,7 @@ struct State {
 enum Reply {
     Snapshot(RemoteProducerIds),
     Stream(Consumed),
+    Resumed,
     Gone,
 }
 
@@ -132,10 +138,24 @@ type Work<T> = futures::future::BoxFuture<'static, T>;
 #[cfg(target_arch = "wasm32")]
 type Work<T> = futures::future::LocalBoxFuture<'static, T>;
 
+// Only native screen video needs the sink installed before packets flow.
+// Keep browser, webcam and audio subscriptions on their existing wire path.
+fn start_paused(kind: StreamKind) -> bool {
+    cfg!(not(target_arch = "wasm32")) && kind == StreamKind::Screen
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum Action {
+    Discover,
+    Consume,
+    Check,
+    Resume(String),
+}
+
 struct Job {
     target: Target,
     attempt: usize,
-    check: bool,
+    action: Action,
     closed: Option<String>,
     announced: bool,
     request: Option<Work<Result<Reply>>>,
@@ -159,11 +179,17 @@ impl State {
         self.notices.lock().unwrap().retain(|n| n.stream != target);
     }
 
-    fn schedule(&mut self, target: Target, check: bool) {
-        if let Some(key) = target
-            && (!self.wants(key) || self.active.contains_key(&key))
-        {
-            return;
+    fn schedule(&mut self, target: Target, action: Action) {
+        if let Some(key) = target {
+            // Only resume can operate on a track that is already attached.
+            let eligible = match action {
+                Action::Resume(_) => self.active.contains_key(&key),
+                Action::Consume | Action::Check => !self.active.contains_key(&key),
+                Action::Discover => false,
+            };
+            if !self.wants(key) || !eligible {
+                return;
+            }
         }
         if self.failed.contains(&target) || self.jobs.iter().any(|j| j.target == target) {
             return;
@@ -171,12 +197,22 @@ impl State {
         self.jobs.push(Job {
             target,
             attempt: 0,
-            check,
+            action,
             closed: None,
             announced: false,
             request: None,
             delay: None,
         });
+    }
+
+    fn schedule_resume(&mut self, key: Key) {
+        if let Some(id) = self
+            .active
+            .get(&key)
+            .and_then(|stream| stream.resume_consumer_id.clone())
+        {
+            self.schedule(Some(key), Action::Resume(id));
+        }
     }
 
     fn announced(&mut self, key: Key) {
@@ -185,14 +221,14 @@ impl State {
         if let Some(job) = self.jobs.iter_mut().find(|j| j.target == Some(key)) {
             job.announced = job.request.is_some();
         } else {
-            self.schedule(Some(key), false);
+            self.schedule(Some(key), Action::Consume);
         }
     }
 
     fn gone(&mut self, job: Job) {
         self.clear(job.target);
         if job.announced {
-            self.schedule(job.target, false);
+            self.schedule(job.target, Action::Consume);
         }
     }
 
@@ -205,14 +241,14 @@ impl State {
             (Video, ids.remote_video_ids),
         ] {
             for id in users {
-                self.schedule(Some((id, kind)), false);
+                self.schedule(Some((id, kind)), Action::Consume);
             }
         }
     }
 
     fn closed(&mut self, key: Key, producer: &str) -> bool {
-        if let Some(id) = self.active.get(&key) {
-            if id != producer {
+        if let Some(stream) = self.active.get(&key) {
+            if stream.producer_id != producer {
                 return false;
             }
         } else if let Some(job) = self.jobs.iter_mut().find(|j| j.target == Some(key)) {
@@ -220,7 +256,7 @@ impl State {
             // retry budget or send another consume for the same replacement.
             if job.closed.as_deref() != Some(producer) {
                 job.closed = Some(producer.to_owned());
-                job.check = true;
+                job.action = Action::Check;
                 job.announced = false;
                 job.request = None;
             }
@@ -230,7 +266,7 @@ impl State {
         }
         let remove = self.active.remove(&key).is_some();
         self.clear(Some(key));
-        self.schedule(Some(key), true);
+        self.schedule(Some(key), Action::Check);
         if let Some(job) = self.jobs.last_mut().filter(|j| j.target == Some(key)) {
             job.closed = Some(producer.to_owned());
         }
@@ -256,7 +292,7 @@ impl State {
             self.active.remove(key);
         }
         // A new announcement may already have been skipped as a duplicate.
-        self.schedule(None, false);
+        self.schedule(None, Action::Discover);
         keys
     }
 
@@ -274,7 +310,11 @@ impl State {
             && self.notices.lock().unwrap().contains(&notice)
         {
             self.clear(notice.stream);
-            self.schedule(notice.stream, true);
+            match notice.stream {
+                None => self.schedule(None, Action::Discover),
+                Some(key) if self.active.contains_key(&key) => self.schedule_resume(key),
+                Some(key) => self.schedule(Some(key), Action::Check),
+            }
         }
     }
 }
@@ -323,7 +363,7 @@ impl Recovery {
             failed: Default::default(),
             notices: self.notices.clone(),
         };
-        state.schedule(None, false);
+        state.schedule(None, Action::Discover);
         Ok(Worker {
             events: Events {
                 new,
@@ -342,15 +382,26 @@ async fn request(
     session: Session,
     caps: serde_json::Value,
     target: Target,
-    check: bool,
+    action: Action,
 ) -> Result<Reply> {
     let Some((id, kind)) = target else {
         return Ok(Reply::Snapshot(session.get_producers().await?));
     };
-    if check && !crate::streams_for(&session.get_producers().await?, id).any(|k| k == kind) {
+    if let Action::Resume(consumer_id) = action {
+        session.resume_screen(id, &consumer_id).await?;
+        return Ok(Reply::Resumed);
+    }
+    if action == Action::Check
+        && !crate::streams_for(&session.get_producers().await?, id).any(|k| k == kind)
+    {
         return Ok(Reply::Gone);
     }
-    match session.consume(kind, id, caps).await {
+    let result = if start_paused(kind) {
+        session.consume_paused_screen(id, caps).await
+    } else {
+        session.consume(kind, id, caps).await
+    };
+    match result {
         Ok(consumed) => Ok(Reply::Stream(consumed)),
         // NOT_FOUND can also mean the transport is missing. Check the actual
         // producer list before deciding that the member stopped sharing.
@@ -379,7 +430,9 @@ impl State {
             job.delay = Some(Box::pin(sleep(Duration::from_millis(*ms))));
             job.attempt += 1;
             job.announced = false;
-            job.check = true;
+            if job.action == Action::Consume {
+                job.action = Action::Check;
+            }
             job.request = None;
             self.jobs.push(job);
         } else {
@@ -392,7 +445,7 @@ impl State {
     fn poll(
         &mut self,
         cx: &mut Context<'_>,
-        mut start: impl FnMut(Target, bool) -> Work<Result<Reply>>,
+        mut start: impl FnMut(Target, Action) -> Work<Result<Reply>>,
     ) -> Poll<(Job, Result<Reply>)> {
         let mut running = self.jobs.iter().filter(|j| j.request.is_some()).count();
         for priority in [true, false] {
@@ -412,7 +465,7 @@ impl State {
                         continue;
                     }
                     running += 1;
-                    job.request = Some(start(job.target, job.check));
+                    job.request = Some(start(job.target, job.action.clone()));
                 }
                 if let Poll::Ready(result) = job.request.as_mut().unwrap().as_mut().poll(cx) {
                     return Poll::Ready((self.jobs.remove(i), result));
@@ -426,12 +479,18 @@ impl State {
         match result {
             Ok(Reply::Snapshot(ids)) => self.snapshot(ids),
             Ok(Reply::Gone) => self.gone(job),
+            Ok(Reply::Resumed) => {}
             Ok(Reply::Stream(consumed)) => {
                 let key = job.target.expect("stream request");
-                let id = consumed.producer_id.clone();
+                let stream = ActiveStream {
+                    producer_id: consumed.producer_id.clone(),
+                    resume_consumer_id: (start_paused(key.1) && consumed.resume_by_id)
+                        .then(|| consumed.consumer_id.clone()),
+                };
                 match receiver.attach(key, consumed).await {
                     Ok(()) => {
-                        self.active.insert(key, id);
+                        self.active.insert(key, stream);
+                        self.schedule_resume(key);
                     }
                     // Once WebRTC has accepted an offer, replaying consume may
                     // corrupt the shared receive transport. Never restart the call.
@@ -486,8 +545,8 @@ impl Worker {
                     Some(notice) => state.manual(notice),
                     None => break,
                 },
-                (job, result) = poll_fn(|cx| state.poll(cx, |target, check| {
-                    Box::pin(server_reply(request(session.clone(), capabilities.clone(), target, check)))
+                (job, result) = poll_fn(|cx| state.poll(cx, |target, action| {
+                    Box::pin(server_reply(request(session.clone(), capabilities.clone(), target, action)))
                 })).fuse() => {
                     state.finish(&mut receiver, job, result).await;
                 }
@@ -499,6 +558,13 @@ impl Worker {
 mod tests {
     use super::*;
     use StreamKind::*;
+
+    fn active(producer_id: &str) -> ActiveStream {
+        ActiveStream {
+            producer_id: producer_id.into(),
+            resume_consumer_id: None,
+        }
+    }
 
     fn state() -> State {
         State {
@@ -514,27 +580,70 @@ mod tests {
     }
 
     #[test]
+    fn only_native_screen_video_starts_paused() {
+        for kind in [Audio, ScreenAudio, Video] {
+            assert!(!start_paused(kind));
+        }
+        assert_eq!(start_paused(Screen), cfg!(not(target_arch = "wasm32")));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn resume_retries_in_place_and_cancels_on_close_or_leave() {
+        for leave in [false, true] {
+            let mut s = state();
+            let key = (2, Screen);
+            s.active.insert((2, Audio), active("voice"));
+            s.active.insert(
+                key,
+                ActiveStream {
+                    producer_id: "screen".into(),
+                    resume_consumer_id: Some("consumer".into()),
+                },
+            );
+            s.schedule_resume(key);
+            let job = s.jobs.pop().unwrap();
+            s.failed(job, Error::TimedOut);
+            s.announced(key);
+            assert!(!s.closed(key, "previous"));
+            assert_eq!(s.jobs.len(), 1);
+            assert_eq!(s.jobs[0].action, Action::Resume("consumer".into()));
+            assert_eq!(s.jobs[0].attempt, 1);
+            if leave {
+                assert!(s.left(2).contains(&key));
+                assert_eq!(s.jobs[0].action, Action::Discover);
+            } else {
+                assert!(s.closed(key, "screen"));
+                assert_eq!(s.jobs[0].action, Action::Check);
+                assert_eq!(s.active[&(2, Audio)].producer_id, "voice");
+            }
+            assert_eq!(s.jobs.len(), 1);
+            assert!(!s.active.contains_key(&key));
+        }
+    }
+
+    #[test]
     fn replacement_before_close_and_late_duplicate() {
         let mut s = state();
         let key = (2, Screen);
-        s.active.insert(key, "old".into());
+        s.active.insert(key, active("old"));
         s.announced(key);
         assert!(s.jobs.is_empty());
         assert!(s.closed(key, "old"));
-        assert!(s.jobs[0].check);
+        assert_eq!(s.jobs[0].action, Action::Check);
         s.jobs.clear();
-        s.active.insert(key, "new".into());
+        s.active.insert(key, active("new"));
         assert!(!s.closed(key, "old"));
         assert!(s.jobs.is_empty());
-        assert_eq!(s.active[&key], "new");
+        assert_eq!(s.active[&key].producer_id, "new");
     }
 
     #[test]
     fn rapid_rejoin_preserves_other_members_and_prioritizes_voice() {
         let mut s = state();
-        s.active.insert((2, Audio), "old".into());
-        s.active.insert((3, Audio), "other".into());
-        s.schedule(Some((2, Screen)), false);
+        s.active.insert((2, Audio), active("old"));
+        s.active.insert((3, Audio), active("other"));
+        s.schedule(Some((2, Screen)), Action::Consume);
         s.report(Some((2, ScreenAudio)), RecoveryProblem::Unavailable);
         assert_eq!(s.left(2), [(2, Audio)]);
         assert!(s.notices.lock().unwrap().is_empty());
@@ -556,18 +665,18 @@ mod tests {
     async fn three_retries_then_manual_recovery_and_no_retry_after_leave() {
         let mut s = state();
         let key = (4, Screen);
-        s.schedule(Some(key), false);
+        s.schedule(Some(key), Action::Consume);
         for attempt in 0..=3 {
             let job = s.jobs.pop().unwrap();
             assert_eq!(job.attempt, attempt);
             assert_eq!(job.delay.is_some(), attempt != 0);
-            assert_eq!(job.check, attempt != 0);
+            assert_eq!(job.action == Action::Check, attempt != 0);
             s.failed(job, Error::TimedOut);
         }
         assert!(s.jobs.is_empty());
         let notice = s.notices.lock().unwrap()[0];
         assert_eq!(notice.problem, RecoveryProblem::Unavailable);
-        s.schedule(Some(key), false);
+        s.schedule(Some(key), Action::Consume);
         assert!(
             s.jobs.is_empty(),
             "duplicate announcement reset retry budget"
@@ -576,7 +685,7 @@ mod tests {
         assert!(s.notices.lock().unwrap().is_empty());
         assert_eq!(s.jobs.len(), 1);
         assert_eq!(s.jobs[0].attempt, 0);
-        assert!(s.jobs[0].check);
+        assert_eq!(s.jobs[0].action, Action::Check);
         let job = s.jobs.pop().unwrap();
         s.failed(job, Error::TimedOut);
         s.left(key.0);
@@ -590,7 +699,7 @@ mod tests {
         let mut s = state();
         let mut cx = Context::from_waker(futures::task::noop_waker_ref());
         for id in 2..12 {
-            s.schedule(Some((id, Screen)), false);
+            s.schedule(Some((id, Screen)), Action::Consume);
         }
         assert!(
             s.poll(&mut cx, |_, _| Box::pin(futures::future::pending()))
@@ -600,7 +709,7 @@ mod tests {
             s.jobs.iter().filter(|j| j.request.is_some()).count(),
             MAX_REQUESTS - 1
         );
-        s.schedule(Some((2, Audio)), false);
+        s.schedule(Some((2, Audio)), Action::Consume);
         let Poll::Ready((job, _)) = s.poll(&mut cx, |target, _| {
             assert_eq!(target, Some((2, Audio)));
             Box::pin(async { Ok(Reply::Gone) })
@@ -614,7 +723,7 @@ mod tests {
     fn codec_failure_is_explained_once_and_clears_on_close() {
         let mut s = state();
         let key = (2, Screen);
-        s.schedule(Some(key), false);
+        s.schedule(Some(key), Action::Consume);
         let job = s.jobs.pop().unwrap();
         let error = accordance_api::Error::Server(accordance_api::ErrorShape {
             message: String::new(),
@@ -625,18 +734,18 @@ mod tests {
         let notice = s.notices.lock().unwrap()[0];
         assert_eq!(notice.problem, RecoveryProblem::UnsupportedCodec);
         s.manual(notice);
-        s.schedule(Some(key), false);
+        s.schedule(Some(key), Action::Consume);
         assert!(s.jobs.is_empty());
         assert!(!s.closed(key, "old"));
         assert!(s.notices.lock().unwrap().is_empty());
-        assert!(s.jobs[0].check);
+        assert_eq!(s.jobs[0].action, Action::Check);
     }
 
     #[test]
     fn duplicate_close_keeps_the_in_flight_replacement_lookup() {
         let mut s = state();
         let key = (2, Screen);
-        s.active.insert(key, "old".into());
+        s.active.insert(key, active("old"));
         assert!(s.closed(key, "old"));
         s.jobs[0].request = Some(Box::pin(futures::future::pending()));
         assert!(!s.closed(key, "old"));
@@ -659,7 +768,7 @@ mod tests {
     fn restart_during_a_stale_lookup_gets_one_fresh_attempt() {
         let mut s = state();
         let key = (2, Screen);
-        s.active.insert(key, "previous".into());
+        s.active.insert(key, active("previous"));
         assert!(s.closed(key, "previous"));
         s.jobs[0].request = Some(Box::pin(futures::future::pending()));
         s.announced(key);

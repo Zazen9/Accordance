@@ -5,6 +5,10 @@ Rules that prevent recurring mistakes. Goal, decisions and status are in
 
 ## Product
 
+- Preserving existing functionality is a top priority. Before changing any
+  code, trace its callers and shared dependencies across features and
+  platforms. Identify the behavior each relies on and plan regression
+  checks. Run those checks after the change and flag any unverified impact.
 - Never trade the plan's hard requirements (one Rust client for web and
   desktop, native desktop media, browser-native web media, Windows/macOS
   viability, readable 1080p30 sharing, Docker server) for a local benchmark.

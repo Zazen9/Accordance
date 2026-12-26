@@ -241,8 +241,12 @@ async fn root(
         .and_then(|value| value.to_str().ok())
         .map(str::to_owned);
 
-    upgrade
-        .on_upgrade(move |socket| trpc::serve(state, socket, address, user_agent, expects_params))
+    // Register before handing the socket off so shutdown cannot miss an upgrade.
+    let connection = state.tasks.token();
+    upgrade.on_upgrade(move |socket| async move {
+        let _connection = connection;
+        trpc::serve(state, socket, address, user_agent, expects_params).await;
+    })
 }
 
 async fn healthz() -> Json<Value> {

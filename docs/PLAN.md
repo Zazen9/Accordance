@@ -1,6 +1,6 @@
 # Accordance in Rust
 
-Last updated 2026-12-13
+Last updated 2026-12-24
 
 Goal, next steps, decisions. Checks: [CHECKLIST.md](../CHECKLIST.md).
 Defects: [CLEANUP.md](../CLEANUP.md). Evidence: [PLAN-NOTES.md](PLAN-NOTES.md).
@@ -84,8 +84,8 @@ Close any High items in [CLEANUP](../CLEANUP.md) before promotion.
 Try listing Accordance in both NAS app catalogs. First verify a fresh install
 and a backup and upgrade on each platform with disposable data.
 
-- [ ] **Unraid Community Apps.** Use the existing Docker XML. Add a root
-  MIT license file and `ca_profile.xml` with project and support metadata,
+- [ ] **Unraid Community Apps.** Use the existing Docker XML. Keep the root
+  GPLv3 license file and add `ca_profile.xml` with project and support metadata,
   make the template available from the public submission branch, then use
   Validate and Scan in the submission portal. [Submission requirements](https://ca.unraid.net/submit/help)
 - [ ] **TrueNAS Apps.** Open a forum feature request. If invited to contribute,
@@ -332,6 +332,15 @@ From the 2026-12-02 review; an answer becomes a decision.
 
 ## Status log
 
+- 2026-12-24. Added Linux audio probe deadlines, serialized atomic
+  `config.ini` replacement and graceful Unix shutdown. PID 1 passed
+  active connection tests. The packaged Docker stop and restart check
+  is still open. [Record](PLAN-NOTES.md#linux-audio-probes-settings-writes-and-server-shutdown)
+- 2026-12-24. Native screen sharing now stops capture if publication
+  fails or times out. A failed close can be retried before restarting.
+  Added Linux recorder checks and a web audio CI step. The AppImage
+  size experiment left release settings unchanged.
+  [Record](PLAN-NOTES.md#screen-share-failures-and-client-checks)
 - 2026-12-15: Fixed echo after every unmute: the microphone now stays open and
   processed while muted. Measured on Linux through a simulated speaker; no
   real call yet. Also: sharing sound on Linux no longer turns echo

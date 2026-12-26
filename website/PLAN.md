@@ -21,11 +21,17 @@ To package locally, run
 preview. Extract the ZIP into the host's public directory with `index.html`
 at the root and `assets/` and `docs/` beside it.
 
-## Next actions
+The packager fills `licenses.html` from the public files listed in
+`tools/website/package.py`. Preview the extracted ZIP to see and search the
+complete notices offline. The source template contains the summary credits.
 
-- [ ] Verify the GitHub release and Docker links once the first release is
-  published.
+## Checks before publishing
+
+- [ ] Run `python3 -B tools/website/check_guides.py /tmp/accordance-website.zip`
+  with Google Chrome installed. Regular CI also packages the site and checks
+  the offline bundle, navigation, guide headings and tables.
+- [ ] Check the preview labels and direct asset URLs in `index.html` against
+  the intended GitHub release. Verify the matching Docker tag and confirm
+  which configuration changes have shipped.
 - [ ] Verify the ZIP on the production static host.
-- [ ] Add the Windows download when the installer is signed.
-- [ ] Expand platform docs as native builds ship. Maybe docs search, a demo
-  video, and distro packages later.
+- [ ] Update the Windows preview warning when the installer is signed.

@@ -21,7 +21,7 @@ VIProductVersion "${VERSION}.0"
 VIAddVersionKey ProductName "Accordance"
 VIAddVersionKey FileDescription "Accordance installer"
 VIAddVersionKey FileVersion "${VERSION}"
-VIAddVersionKey LegalCopyright ""
+VIAddVersionKey LegalCopyright "Copyright (c) 2026 Zazen9"
 
 !define MUI_ICON "..\..\crates\app\assets\icons\accordance.ico"
 !define MUI_UNICON "..\..\crates\app\assets\icons\accordance.ico"
@@ -148,14 +148,16 @@ Section
   ClearErrors
   SetOutPath "$INSTDIR"
   File "/oname=accordance.exe" "${EXE}"
+  File "/oname=Accordance-LICENSE.txt" "..\..\LICENSE"
 !ifdef FFMPEG
-  ; loaded at run time for NVENC screen sharing (LGPL; see FFmpeg-LICENSE.txt)
+  ; Loaded at run time for NVENC screen sharing.
   File "${FFMPEG}\bin\avutil-61.dll"
   File "${FFMPEG}\bin\avcodec-63.dll"
   File "${FFMPEG}\bin\avfilter-12.dll"
   File "${FFMPEG}\bin\avformat-63.dll"
   File "${FFMPEG}\bin\swresample-7.dll"
   File "${FFMPEG}\bin\swscale-10.dll"
+  ; Accordance-LICENSE.txt also supplies GPLv3 as required by LGPLv3 section 4(b).
   File "/oname=FFmpeg-LICENSE.txt" "${FFMPEG}\LICENSE.txt"
 !endif
   IfErrors install_failed
@@ -201,6 +203,8 @@ Section Uninstall
   Delete "$INSTDIR\swresample-7.dll"
   Delete "$INSTDIR\swscale-10.dll"
   Delete "$INSTDIR\FFmpeg-LICENSE.txt"
+  Delete "$INSTDIR\Accordance-LICENSE.txt"
+  Delete "$INSTDIR\FFmpeg-GPL-3.0.txt"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\Accordance.lnk"

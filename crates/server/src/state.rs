@@ -21,6 +21,8 @@ use tokio::sync::broadcast;
 pub struct AppState(Arc<Inner>);
 
 pub struct Inner {
+    pub shutdown: tokio_util::sync::CancellationToken,
+    pub tasks: tokio_util::task::TaskTracker,
     pub pool: SqlitePool,
     pub config: Config,
     pub paths: Paths,
@@ -90,10 +92,10 @@ impl AppState {
 
         let activity = crate::activity_log::ActivityLog::start(pool.clone());
 
-        let settings_file = crate::settings_file::SettingsFile::new(paths.config_ini.clone());
-
         Ok(Self(Arc::new(Inner {
-            settings_file,
+            shutdown: Default::default(),
+            tasks: Default::default(),
+            settings_file: Default::default(),
             activity,
             pool,
             login_limits,
@@ -811,7 +813,6 @@ pub mod events {
     pub const USER_UPDATE: &str = "userUpdate";
     pub const USER_DELETE: &str = "userDelete";
     pub const SERVER_SETTINGS_UPDATE: &str = "serverSettingsUpdate";
-    pub const PLUGIN_LOG: &str = "pluginLog";
     pub const PLUGIN_COMMANDS_CHANGE: &str = "pluginCommandsChange";
     pub const PLUGIN_COMPONENTS_CHANGE: &str = "pluginComponentsChange";
     pub const PLUGIN_CAPABILITY_ACCESS_CHANGE: &str = "pluginCapabilityAccessChange";

@@ -1,9 +1,6 @@
 //! Probe the native desktop capturer without encoding, transmitting, or saving pixels.
 
-// The prebuilt WebRTC portal capture objects use GIO and GLib directly.
 #[cfg(target_os = "linux")]
-#[link(name = "gio-2.0")]
-#[link(name = "gobject-2.0")]
 #[link(name = "glib-2.0")]
 unsafe extern "C" {
     fn g_main_context_iteration(context: *mut std::ffi::c_void, may_block: i32) -> i32;

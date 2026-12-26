@@ -483,7 +483,12 @@ pub struct ConsumeInput {
     remote_id: i64,
     rtp_capabilities: Value,
     paused: Option<bool>,
+    #[serde(default)]
+    resume_by_id: bool,
 }
+
+/// Marks screen consumers that require their own ID on pause/resume requests.
+struct ResumeById;
 
 /// `voice.consume`: a stream of someone in the room, for this user
 pub async fn consume(session: &Session, input: ConsumeInput) -> Result<Value> {
@@ -513,14 +518,18 @@ pub async fn consume(session: &Session, input: ConsumeInput) -> Result<Value> {
     }
 
     let mut options = ConsumerOptions::new(producer.id(), capabilities);
-    options.paused = input.paused.unwrap_or(false);
+    let resume_by_id = input.resume_by_id && input.kind == StreamKind::Screen;
+    options.paused = resume_by_id || input.paused.unwrap_or(false);
+    if resume_by_id {
+        options.app_data = AppData::new(ResumeById);
+    }
 
     let consumer = transport
         .consume(options)
         .await
         .map_err(|error| TrpcError::new("INTERNAL_SERVER_ERROR", &error.to_string()))?;
 
-    let answer = json!({
+    let mut answer = json!({
         "producerId": producer.id().to_string(),
         "consumerId": consumer.id().to_string(),
         "consumerKind": input.kind.as_str(),
@@ -528,6 +537,10 @@ pub async fn consume(session: &Session, input: ConsumeInput) -> Result<Value> {
         "consumerType": consumer.r#type(),
         "qualityLayers": runtime.quality_layers(input.remote_id, input.kind),
     });
+
+    if resume_by_id {
+        answer["resumeById"] = Value::Bool(true);
+    }
 
     runtime.add_consumer(
         user_id,
@@ -641,6 +654,7 @@ pub async fn update_state(session: &Session, input: UserStateUpdate) -> Result<(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PausedInput {
+    consumer_id: Option<ConsumerId>,
     remote_id: i64,
     kind: StreamKind,
     paused: bool,
@@ -658,6 +672,15 @@ pub async fn set_consumer_paused(session: &Session, input: PausedInput) -> Resul
     let Some(consumer) = runtime.consumer(session.user.id, input.remote_id, input.kind) else {
         return Err(TrpcError::new("NOT_FOUND", "Consumer not found"));
     };
+
+    // Check the same handle we operate on, even if the room replaces its entry.
+    let matches_consumer = match input.consumer_id {
+        Some(id) => id == consumer.id(),
+        None => !consumer.app_data().is::<ResumeById>(),
+    };
+    if !matches_consumer {
+        return Err(TrpcError::new("NOT_FOUND", "Consumer was replaced"));
+    }
 
     let result = if input.paused {
         consumer.pause().await

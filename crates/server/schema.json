@@ -1014,6 +1014,11 @@
       "type": "boolean"
     },
     {
+      "key": "showShareDiagnostics",
+      "column": "show_share_diagnostics",
+      "type": "boolean"
+    },
+    {
       "key": "showWelcomeDialog",
       "column": "show_welcome_dialog",
       "type": "boolean"

@@ -5,3 +5,5 @@ tools/web-voice-check/pkg
 tools/video-sender/*.webm
 website
 tools/website
+
+vendor/webrtc-sys/src/nvidia/NvCodec

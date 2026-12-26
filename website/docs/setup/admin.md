@@ -18,4 +18,10 @@ In **Roles**, give members only the server permissions they need. Use **Invites*
 - **Storage** controls upload sizes, quotas, and signed links. If uploads fail for one member, check the server limits and any quota applied to their role.
 - **Overview** controls the server name, sign-ups, direct messages, and other server-wide settings.
 
+## Interrupted uploads and file cleanup
+
+If an upload stops before you send a message, check whether the attachment appeared before trying again. Temporary uploads expire after a minute. If files linger, check write access to the storage volume and review the server logs. Keep a backup of both volumes and avoid manually deleting files that messages may still reference.
+
+Development builds after v0.2.5 also check for expired temporary uploads on startup and keep failed deletions of retired assets queued for retry across restarts.
+
 For network and storage paths, see [Configuration](docs.html?page=setup%2Fconfig.md). For common problems, see [Troubleshooting](docs.html?page=faq%2Findex.md).

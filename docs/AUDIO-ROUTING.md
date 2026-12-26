@@ -3,7 +3,7 @@
 ```mermaid
 flowchart LR
     Mic["Selected microphone"] --> DSP["Microphone processing<br/>voice isolation or RNNoise, gate, dynamics"]
-    Tone["Test tone"] --> VoiceTX
+    Tone["Automated tests only<br/>synthetic tone"] --> VoiceTX
     DSP --> VoiceTX["Voice track<br/>mic mute"]
     VoiceTX --> SFU["Server forwards separate tracks"]
     Share["Linux program audio<br/>or web tab audio"] --> Filter["Exclude Accordance audio<br/>share mute"]
@@ -32,7 +32,9 @@ flowchart LR
     linkStyle 10,11,12,13,14 stroke:#a66616,stroke-width:2px
 ```
 
-The test tone replaces microphone capture and bypasses microphone processing.
+Calls use the selected microphone. Automated tests can substitute a synthetic
+tone that bypasses microphone processing. The private microphone test plays
+back locally and never sends the recording to the call.
 The microphone path does not take audio from the call playback mix. Soundboard
 clips from other members obey deafen. Your own clip plays once through the local
 cue player, including when deafened.

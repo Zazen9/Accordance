@@ -1,5 +1,7 @@
 //! Full-workspace settings with shared personal and permission-filtered server navigation.
 
+mod licenses;
+
 use crate::{
     Connection,
     brand::{Branding, ServerEmblem},
@@ -301,9 +303,6 @@ fn AboutPage(connection: Connection, in_call: bool) -> Element {
         format!("{} {}", std::env::consts::OS, std::env::consts::ARCH)
     };
     let server = connection.session.server().as_str().to_owned();
-    // Show the terms under the product heading. Keep the distributed LICENSE intact.
-    const LICENSE: &str = include_str!("../../../LICENSE");
-    let license_terms = &LICENSE[LICENSE.find("Permission is hereby granted").unwrap_or(0)..];
 
     rsx! {
         section { class: "settings-section", aria_label: "About",
@@ -311,12 +310,6 @@ fn AboutPage(connection: Connection, in_call: bool) -> Element {
                 div {
                     h2 { "About" }
                     p { class: "secondary", "App version, platform and server information." }
-                }
-            }
-            details { class: "settings-card",
-                summary { class: "card-title", "Accordance MIT License" }
-                p { class: "secondary card-body", style: "white-space: pre-wrap;",
-                    "{license_terms}"
                 }
             }
             div { class: "settings-card",
@@ -355,17 +348,7 @@ fn AboutPage(connection: Connection, in_call: bool) -> Element {
             if !cfg!(target_arch = "wasm32") {
                 UpdateSettings { in_call }
             }
-            if cfg!(windows) {
-                p { class: "secondary",
-                    "Screen sharing uses FFmpeg (LGPL 2.1 or later), whose licence is in the app's folder."
-                }
-            }
-            details { class: "settings-card",
-                summary { class: "card-title", "Silero VAD license" }
-                p { class: "secondary card-body", style: "white-space: pre-wrap;",
-                    {include_str!("../../speech-gate/SILERO-LICENSE")}
-                }
-            }
+            licenses::Notices {}
         }
     }
 }
@@ -845,6 +828,11 @@ const SWITCHES: &[(&str, &str, &str)] = &[
         "Video layers",
         "Send several video qualities so each viewer gets one that fits.",
     ),
+    (
+        "showShareDiagnostics",
+        "Show share diagnostics",
+        "Let everyone in voice chats open Share diagnostics for troubleshooting.",
+    ),
 ];
 
 fn switch_value(settings: &GeneralSettings, key: &str) -> bool {
@@ -855,6 +843,7 @@ fn switch_value(settings: &GeneralSettings, key: &str) -> bool {
         "enableLinkPreviews" => settings.enable_link_previews,
         "showWelcomeDialog" => settings.show_welcome_dialog,
         "webRtcSimulcastEnabled" => settings.web_rtc_simulcast_enabled,
+        "showShareDiagnostics" => settings.show_share_diagnostics,
         _ => false,
     }
 }
@@ -2839,7 +2828,7 @@ const STORAGE_FIELDS: &[(&str, &str, &str, &str, StorageKind)] = &[
         "Images",
         "storageImageOptimizationEnabled",
         "Recompress images",
-        "Shrink uploaded images to save space.",
+        "The current Rust server keeps original uploads. Only servers that support recompression use this setting and the quality below.",
         StorageKind::Toggle,
     ),
     (
@@ -4078,6 +4067,23 @@ fn ProfilePage(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diagnostics_visibility_agrees_between_overview_and_voice_chat() {
+        use accordance_api::types::PublicSettings;
+        let key = "showShareDiagnostics";
+        assert!(SWITCHES.iter().any(|entry| entry.0 == key));
+        for enabled in [None, Some(false), Some(true)] {
+            let mut data = serde_json::json!({"name": "Example"});
+            if let Some(value) = enabled {
+                data[key] = Value::Bool(value);
+            }
+            let admin: GeneralSettings = serde_json::from_value(data.clone()).unwrap();
+            let public: PublicSettings = serde_json::from_value(data).unwrap();
+            assert_eq!(switch_value(&admin, key), enabled.unwrap_or_default());
+            assert_eq!(public.show_share_diagnostics, switch_value(&admin, key));
+        }
+    }
 
     #[test]
     fn expiry_reads_rounded_up() {

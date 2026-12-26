@@ -62,6 +62,11 @@
 #doc-content code { font-family: ui-monospace, monospace; font-size: .86em; color: #d7e1ff; background: #27324a; padding: 2px 4px; border-radius: 4px; }
 #doc-content pre { overflow: auto; padding: 14px 16px; margin: 16px 0 22px; border: 1px solid var(--stroke); background: #0d1118; border-radius: 8px; }
 #doc-content pre code { background: none; padding: 0; }
+#doc-content table { border-collapse: collapse; width: 100%; margin: 18px 0; font-size: .94rem; }
+#doc-content th, #doc-content td { border: 1px solid var(--stroke); padding: 10px; text-align: left; vertical-align: top; }
+#doc-content th { background: var(--surface); color: #f4f6fd; }
+#doc-content td { color: var(--muted); }
+#doc-content td:first-child { color: #edf1ff; font-weight: 600; }
 #doc-content blockquote { border-left: 2px solid var(--highlight); padding-left: 14px; }
 .docs-pagination { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 35px; }
 .docs-pagination a { display: block; padding: 11px 14px; border: 1px solid var(--stroke); border-radius: 8px; color: #edf1ff; }
@@ -81,6 +86,7 @@
     .docs-sidebar details[open] nav { margin-top: 12px; }
     .docs-sidebar summary { display: list-item; cursor: pointer; color: #edf1ff; padding-block: 4px; }
     .docs-main { padding-block: 26px 45px; }
+    #doc-content th, #doc-content td { padding: 6px; font-size: .86rem; }
     .docs-pagination { font-size: .86rem; }
 }
 @media (max-width: 360px) {

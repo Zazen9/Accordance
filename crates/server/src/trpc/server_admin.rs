@@ -17,6 +17,7 @@ type Result<T> = std::result::Result<T, TrpcError>;
 pub async fn get_settings(session: &Session) -> Result<Value> {
     let state = &session.state;
     permissions::needs_permission(&state.pool, session.user.id, "MANAGE_SETTINGS").await?;
+    state.settings_file.refresh().await?;
     let mut settings = settings::get(state).await?;
     settings.remove("secretToken");
     Ok(Value::Object(settings))
@@ -48,6 +49,7 @@ pub async fn get_storage_settings(session: &Session) -> Result<Value> {
     let state = &session.state;
     permissions::needs_permission(&state.pool, session.user.id, "MANAGE_STORAGE").await?;
 
+    state.settings_file.refresh().await?;
     let settings = settings::get(state).await?;
     let storage_settings: Map<String, Value> = STORAGE_KEYS
         .iter()

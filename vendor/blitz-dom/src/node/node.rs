@@ -707,34 +707,28 @@ impl Node {
             .unwrap_or(0)
     }
 
-    /// Takes an (x, y) position (relative to the *parent's* top-left corner) and returns:
-    ///    - None if the position is outside of this node's bounds
-    ///    - Some(HitResult) if the position is within the node but doesn't match any children
-    ///    - The result of recursively calling child.hit() on the the child element that is
-    ///      positioned at that position if there is one.
-    ///
-    /// TODO: z-index
-    /// (If multiple children are positioned at the position then a random one will be recursed into)
+    /// Find the topmost target at a point relative to the parent's top-left corner.
+    /// Visit children in reverse paint order, including overflow only where visible.
     pub fn hit(&self, x: f32, y: f32) -> Option<HitResult> {
-        let mut x = x - self.final_layout.location.x + self.scroll_offset.x as f32;
-        let mut y = y - self.final_layout.location.y + self.scroll_offset.y as f32;
-
+        // Test the fixed viewport before translating into scrolled content.
+        // Otherwise a clipped child can intercept clicks on an adjacent toolbar.
+        let x = x - self.final_layout.location.x;
+        let y = y - self.final_layout.location.y;
         let size = self.final_layout.size;
-        let matches_self = !(x < 0.0
-            || x > size.width + self.scroll_offset.x as f32
-            || y < 0.0
-            || y > size.height + self.scroll_offset.y as f32);
-
-        let content_size = self.final_layout.content_size;
-        let matches_content = !(x < 0.0
-            || x > content_size.width + self.scroll_offset.x as f32
-            || y < 0.0
-            || y > content_size.height + self.scroll_offset.y as f32);
-
-        if !matches_self && !matches_content {
-            return None;
+        let matches_self = x >= 0.0 && x < size.width && y >= 0.0 && y < size.height;
+        if !matches_self {
+            let overflow = self.style.overflow;
+            if overflow.x != taffy::Overflow::Visible || overflow.y != taffy::Overflow::Visible {
+                return None;
+            }
+            let content = self.final_layout.content_size;
+            if x < 0.0 || x >= content.width || y < 0.0 || y >= content.height {
+                return None;
+            }
         }
 
+        let mut x = x + self.scroll_offset.x as f32;
+        let mut y = y + self.scroll_offset.y as f32;
         if self.flags.is_inline_root() {
             let content_box_offset = taffy::Point {
                 x: self.final_layout.padding.left + self.final_layout.border.left,
@@ -744,7 +738,6 @@ impl Node {
             y -= content_box_offset.y;
         }
 
-        // Call `.hit()` on each child in turn. If any return `Some` then return that value. Else return `Some(self.id).
         self.paint_children
             .borrow()
             .iter()

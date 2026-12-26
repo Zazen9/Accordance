@@ -8,16 +8,17 @@ use crate::{
     icons::{BrandMark, Icon, Svg},
     sleep,
 };
-use accordance_api::Session;
+use accordance_api::{Session, types::PublicSettings};
 use dioxus::prelude::*;
 use std::time::Duration;
 
-/// the server's name and logo as shown in the workspace
+/// The server's branding and live settings used by the workspace.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Branding {
     pub name: String,
     pub logo_url: Option<String>,
     pub attachment_limit: Option<u64>,
+    pub show_share_diagnostics: bool,
 }
 
 /// the server's own limits apply too (`storageMaxAvatarSize`); this only stops an
@@ -51,14 +52,11 @@ pub fn ServerEmblem(logo_url: Option<String>, #[props(default = 36)] size: u32) 
 
 /// fetches the server's branding: the name from `joinServer` straight away, the logo from
 /// `GET /info`; again whenever an owner changes the settings
-pub fn use_branding(
-    session: Session,
-    name: String,
-    attachment_limit: Option<u64>,
-) -> Signal<Branding> {
+pub fn use_branding(session: Session, name: String, settings: &PublicSettings) -> Signal<Branding> {
     let mut branding = use_signal(|| Branding {
         name,
-        attachment_limit,
+        attachment_limit: settings.storage_upload_max_file_size,
+        show_share_diagnostics: settings.show_share_diagnostics,
         ..Branding::default()
     });
 
@@ -66,20 +64,19 @@ pub fn use_branding(
         let session = session.clone();
 
         async move {
+            let updates = session.on_server_settings_update();
             refresh(&session, &mut branding).await;
 
-            let Ok(mut updates) = session.on_server_settings_update() else {
+            let Ok(mut updates) = updates else {
                 return;
             };
 
-            while let Some(update) = updates
-                .next_as::<accordance_api::types::PublicSettings>()
-                .await
-            {
+            while let Some(update) = updates.next_as::<PublicSettings>().await {
                 if let Ok(settings) = update {
                     let mut current = branding.write();
                     current.name = settings.name;
                     current.attachment_limit = settings.storage_upload_max_file_size;
+                    current.show_share_diagnostics = settings.show_share_diagnostics;
                 }
 
                 // the logo is not in the public settings; a change to it publishes the
