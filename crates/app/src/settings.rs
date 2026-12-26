@@ -361,6 +361,12 @@ fn AboutPage(connection: Connection, in_call: bool) -> Element {
                 }
             }
             details { class: "settings-card",
+                summary { class: "card-title", "mediasoup ISC License" }
+                p { class: "secondary card-body", style: "white-space: pre-wrap;",
+                    {include_str!("../../../licenses/mediasoup.txt")}
+                }
+            }
+            details { class: "settings-card",
                 summary { class: "card-title", "Silero VAD license" }
                 p { class: "secondary card-body", style: "white-space: pre-wrap;",
                     {include_str!("../../speech-gate/SILERO-LICENSE")}

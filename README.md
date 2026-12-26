@@ -363,3 +363,9 @@ See the [release checklist](CHECKLIST.md) for live checks and the
 ## License
 
 Accordance is released under the [MIT License](https://opensource.org/license/mit).
+
+### mediasoup ISC License
+
+Accordance uses mediasoup on the server. Its [ISC License](licenses/mediasoup.txt) applies to mediasoup.
+
+Copyright © 2015, Iñaki Baz Castillo &lt;ibc@aliax.net&gt;, José Luis Millán &lt;jmillan@aliax.net&gt;
