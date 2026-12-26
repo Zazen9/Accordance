@@ -43,7 +43,8 @@ jobs:
           echo "deb [signed-by=/etc/apt/keyrings/llvm.asc] https://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" | sudo tee /etc/apt/sources.list.d/llvm-21.list
           sudo apt-get update
           sudo apt-get install -y clang-21 lld-21 libclang-dev pkg-config libglib2.0-dev \
-            libasound2-dev libavcodec-dev libavfilter-dev libavutil-dev libswscale-dev libxkbcommon-x11-0
+            libasound2-dev libavcodec-dev libavfilter-dev libavutil-dev libswscale-dev libva-dev libxkbcommon-x11-0
+          pkg-config --modversion libva libva-drm
           rustup default stable
           echo 'nvidia-cuda-runtime-cu12==12.6.77 --hash=sha256:ba3b56a4f896141e25e19ab287cd71e52a6a0f4b29d0d31609f60e3b4d5219b7 --hash=sha256:a84d15d5e1da416dd4774cb42edf5e954a3e60cc945698dc1d5be02321c44dc8' > "$RUNNER_TEMP/cuda.txt"
           python3 -m pip install --require-hashes --no-deps --only-binary=:all: \
@@ -77,4 +78,5 @@ jobs:
           nm -C target/debug/accordance > "$RUNNER_TEMP/symbols.txt"
           grep -q 'NvEncoder::' "$RUNNER_TEMP/symbols.txt"
           grep -q 'NvDecoder::' "$RUNNER_TEMP/symbols.txt"
+          grep -Fq 'webrtc::VAAPIVideoEncoderFactory::IsSupported()' "$RUNNER_TEMP/symbols.txt"
           grep -aFq 'This software contains source code provided by NVIDIA Corporation' target/debug/accordance

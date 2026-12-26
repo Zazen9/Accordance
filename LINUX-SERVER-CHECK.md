@@ -49,7 +49,7 @@ run `git fetch /path/accordance-windows.bundle windows:windows-check` and
 sudo apt-get update
 sudo apt-get install -y clang pkg-config libasound2-dev libwebkit2gtk-4.1-dev \
   libxdo-dev python3-venv python3-pip \
-  libavcodec-dev libavfilter-dev libavutil-dev libswscale-dev libclang-dev
+  libavcodec-dev libavfilter-dev libavutil-dev libswscale-dev libva-dev libclang-dev
 # webrtc-sys needs clang 21+; Ubuntu 24.04 ships 18
 wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc
 echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" | sudo tee /etc/apt/sources.list.d/llvm-21.list
