@@ -3,6 +3,11 @@
 Evidence cited by [PLAN.md](PLAN.md). Finished records are condensed; full
 text is in git history.
 
+## Linux to Windows
+
+2026-12-25. A user reported that app audio and screen sharing both
+worked wonderfully from Linux to Windows.
+
 ## Linux screen picker after switching desktops
 
 2026-12-25. The x64 AppImage and the systemd user manager were on the
