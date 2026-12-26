@@ -3,6 +3,39 @@
 Evidence cited by [PLAN.md](PLAN.md). Finished records are condensed; full
 text is in git history.
 
+## Linux screen picker after switching desktops
+
+2026-12-25. The x64 AppImage and the systemd user manager were on the
+current KDE display. The running desktop portal and its GNOME backend
+were still on the previous niri display. The KDE backend was inactive.
+The [display check](../website/docs/faq/index.md#the-linux-app-closes-the-share-settings-but-no-screen-picker-appears)
+reproduced the mismatch. `systemctl --user show-environment` and the
+process environments were filtered to desktop and display names.
+
+- `cargo build --locked -p voice-engine --example screen_capture --features vaapi`
+  passed. On a private D-Bus the probe requested both monitors and windows
+  and reached `ScreenCast.Start` with host and AppImage libraries.
+- Ran the extracted AppImage on a temporary KWin Wayland desktop with a
+  loopback server, a test account and virtual audio. A filtered
+  `dbus-monitor --session` trace counted three picker requests. Canceled
+  one, shared the test window, stopped, left and rejoined, then shared the
+  virtual display and stopped. Both selections reached
+  `OpenPipeWireRemote` and encoded with libx264 after VA-API failed.
+  No remote viewer or performance test.
+- On the affected desktop, `systemctl --user restart xdg-desktop-portal.service`
+  brought up the KDE backend. Both services now matched the AppImage's
+  display. A D-Bus probe issued `CreateSession` and `SelectSources` for
+  screens and windows, verified the session on the KDE backend with
+  `busctl --user tree --list org.freedesktop.impl.portal.desktop.kde`,
+  then closed it before `Start`. No capture or call on the user's desktop.
+- In v0.2.5 the sharing indicator appeared while the test picker was
+  open. `send_video` returns once the server accepts the producer.
+  Linux capture waits for a source independently, so the indicator
+  alone cannot confirm a frame was sent.
+- `python3 tools/website/package.py "$tmp/accordance-website.zip" --refresh-docs`
+  validated 13 guides and local links. Only the troubleshooting guide
+  changed in the offline bundle.
+
 ## Responsive sidebars
 
 2026-12-20. Channels, members and Settings use a single local width.
