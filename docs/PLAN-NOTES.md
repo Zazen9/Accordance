@@ -2673,3 +2673,35 @@ Linux ZVBI conflict and unresolved source and relinking work.
   validated 13 guides. `cargo +1.100.1 check --locked --offline -p app --no-default-features --features native,vaapi`
   passed on Linux ARM64. That target skips the x86 WebRTC probe. Runtime
   acceleration still needs a compatible GPU, driver and device access.
+
+### Website license verification after branch cleanup
+
+- `gh api repos/Zazen9/Accordance/contents/LICSPLIT.md?ref=main` confirmed
+  the review is available on `main`. Updated the website link after the
+  `cleanup` branch was deleted.
+- `python3 -B tools/website/package.py target/accordance-website.zip` validated
+  13 guides and local links. A Python ZIP and HTML comparison matched all
+  25 notice sections to their source files, including all app notice sources
+  and the server worker. Of these sections, 24 cover components other than
+  NVIDIA. The release issues in [LICSPLIT.md](../LICSPLIT.md) remain open.
+- `curl` could not connect to `https://accordance.chat/licenses.html` from
+  this environment. Live deployment remains unverified.
+
+### 2026-12-26 — NvCodec in GitHub Linux AppImages
+
+- The owner requested automatic private SDK checkout and downloadable x64
+  and ARM64 binaries. Windows retains FFmpeg NVENC. The server uses
+  mediasoup, confirmed by `cargo +1.100.1 tree --locked --offline -p server`.
+  Neither workflow needs SDK credentials.
+- `gh api` confirmed the existing branch rules and the added version tag
+  rule for the `nvcodec` environment. Limit access to trusted code on these
+  refs. Use a pinned checkout, suppress compiler output that could quote
+  source, disable build cache uploads and check the extracted AppImage.
+- `actionlint`, `bash -n`, Ruby YAML parsing and `git diff --check` passed.
+  `bash tools/ci/check-nvcodec.sh` accepted a synthetic executable with
+  codec and attribution markers, rejected a source file alongside it and
+  rejected the extracted v0.2.5 ARM64 executable without NvEncoder.
+- The [first packaging run](https://github.com/Zazen9/Accordance/actions/runs/52024010398)
+  caught a missing ARM64 wheel hash. Verified both Linux architectures
+  and both wheel tags against PyPI 12.6.77 using Python `hashlib` and
+  `zipfile`, including the CUDA header path. Kept pip hash checks enabled.

@@ -20,7 +20,8 @@ if ! grep -aFq 'This software contains source code provided by NVIDIA Corporatio
     echo "::error::Missing NVIDIA attribution"
     exit 1
 fi
-unexpected=$(find "$root" \( -iname '*.h' -o -iname '*.cpp' -o -iname '*.cu' \
+unexpected=$(find "$root" \( -iname '*.h' -o -iname '*.hpp' -o -iname '*.cpp' \
+    -o -iname '*.c' -o -iname '*.cc' -o -iname '*.cu' -o -iname '*.cxx' \
     -o -iname '*.cuh' -o -iname '*.o' -o -iname '*.a' -o -iname '*.log' \
     -o -iname 'NvCodec' -o -name '.git' \) -print -quit)
 if [[ -n "$unexpected" ]]; then

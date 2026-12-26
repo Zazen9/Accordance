@@ -14,8 +14,9 @@ retain that grant. All third-party copyrights and file-specific terms remain.
 
 **Release decision.** Hold further redistribution of both v0.2.5 Linux
 AppImages pending the ZVBI review below. Resolve the native source and
-relinking requirements for each release. Keep the optional NVIDIA sample
-build private. No existing release, tag or public commit history was rewritten.
+relinking requirements for each release. The maintainer chose to publish compiled Linux AppImages
+with NvCodec while keeping the SDK source private. The NVIDIA distribution
+questions below remain open. No existing release, tag or public commit history was rewritten.
 
 ## Review conference
 
@@ -88,7 +89,7 @@ A new About page cannot update previously distributed copies.
 
 ## NVIDIA
 
-Attribution for an opt-in build with NvCodec follows.
+Linux builds with NvCodec include this attribution.
 
 > This software contains source code provided by NVIDIA Corporation.
 
@@ -102,20 +103,28 @@ through Git. Never put credentials in URLs, logs or release bundles.
 Restrict source, caches and build access to authorized users. Removing
 the directory leaves prior commits, tags, forks and downloads accessible.
 
-The [protected GitHub Actions build](.github/workflows/nvcodec.yml) checks
-the optional Linux x64 build on any Accordance branch containing the
-workflow. It runs automatically for owner pushes changing the workflow
-or wrapper and supports owner dispatch on a branch. Tags, forks and pull
-request events are excluded. The `nvcodec` environment allows all branches
-without a manual approval step. Its read-only key is scoped to the private
-repository. Any workflow on an allowed branch can request the environment,
-and build code can read the private checkout. Review changes before pushing
-and reassess this policy before granting additional write access.
-The workflow pins the SDK
-revision and checkout action, disables persisted credentials, and keeps
-compiler diagnostics on the temporary runner. It uploads no cache,
-private source or binary. Use the local wrapper to investigate failures.
-Keep the workflow and wrapper pins in sync when updating the SDK.
+The [Linux AppImage workflow](.github/workflows/linux-appimage.yml) includes
+the WebRTC NVIDIA encoder and decoder on x64 and ARM64. Owner dispatches
+on branches upload images and checksums as downloadable Actions artifacts.
+Version tags matching `v*` also attach the files to a release. Manual runs
+with `verify_only` skip both uploads. The workflow extracts each AppImage,
+checks the executable for the codec implementations and credit, rejects
+source and build files, and smoke-tests startup without an NVIDIA GPU.
+Only the image and checksum are selected for upload.
+
+The separate [protected check](.github/workflows/nvcodec.yml) still tests
+the x64 debug build on owner dispatch or changes to the workflow, shared
+action or wrapper. It uploads nothing. Both jobs use a [shared action](.github/actions/nvcodec/action.yml)
+with pinned CUDA wheel hashes, SDK revision and checkout action. Keep the
+wrapper revision in sync. The read-only deploy key is used for checkout.
+Private files stay outside the application tree. Compiler diagnostics and
+build caches stay on the ephemeral runner.
+
+The `nvcodec` environment permits all branches and `v*` tags without review.
+The jobs check the repository and owner, including reruns, and exclude
+pull requests. Other workflows on eligible refs can request the environment,
+and build code can read the checkout. Restrict write and tag access and
+review changes before running builds or creating release tags.
 
 - [Three API headers](licenses/native/nvidia.txt) carry “Copyright (c) 2010-2022 NVIDIA Corporation” and MIT-style permission expressly scoped to each header. Preserve each notice and disclaimer.
 - The six encoder and decoder files plus `include/Utils/Logger.h` and `include/Utils/NvCodecUtils.h` carry “Copyright 2017-2022 NVIDIA Corporation. All rights reserved.” They refer to the associated EULA. All original headers and notices remain intact.
@@ -123,10 +132,12 @@ Keep the workflow and wrapper pins in sync when updating the SDK.
 
 The [NVIDIA archive](https://developer.nvidia.com/video-codec-sdk-archive)
 links SDK 12.0 to the [Video Codec SDK agreement](https://developer.nvidia.com/nvidia-video-codec-sdk-license-agreement).
-It permits development and modification subject to its terms. Its distribution
-grant covers integrated object code for supported NVIDIA GPUs, with written,
-enforceable downstream protections at least as restrictive as the agreement.
-It also addresses source confidentiality and rights in modifications. The
+It permits development and derivative works subject to its terms. Its
+distribution grant covers integrated object code for supported NVIDIA GPUs,
+including derivative works. It requires written, enforceable downstream
+protections at least as restrictive as the agreement.
+Section 1.1(ii) of the older sample agreement also requires enforceable
+recipient terms for binary distribution. The
 [DesignWorks terms dated May 10, 2022](https://docs.nvidia.com/PDF/license.pdf)
 separately require attribution and added functionality, restrict distribution
 to integrated object code and prohibit imposing open-source obligations on
