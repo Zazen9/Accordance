@@ -61,7 +61,7 @@ pub async fn delete(session: &Session, input: FileIdInput) -> Result<()> {
     if detached.rows_affected() == 0 {
         return Err(TrpcError::new("NOT_FOUND", "File not found"));
     }
-    files::retire_attachment(&mut tx, input.file_id).await?;
+    files::retire_file(&mut tx, input.file_id).await?;
 
     let remaining: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM message_files WHERE message_id = ?")

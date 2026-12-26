@@ -813,7 +813,6 @@ pub mod events {
     pub const USER_UPDATE: &str = "userUpdate";
     pub const USER_DELETE: &str = "userDelete";
     pub const SERVER_SETTINGS_UPDATE: &str = "serverSettingsUpdate";
-    pub const PLUGIN_LOG: &str = "pluginLog";
     pub const PLUGIN_COMMANDS_CHANGE: &str = "pluginCommandsChange";
     pub const PLUGIN_COMPONENTS_CHANGE: &str = "pluginComponentsChange";
     pub const PLUGIN_CAPABILITY_ACCESS_CHANGE: &str = "pluginCapabilityAccessChange";

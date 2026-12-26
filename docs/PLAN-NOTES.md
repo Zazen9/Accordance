@@ -3,6 +3,38 @@
 Evidence cited by [PLAN.md](PLAN.md). Finished records are condensed; full
 text is in git history.
 
+## Live configuration and upload cleanup
+
+2026-12-26, Linux ARM64, Rust 1.100.1. A symlinked configuration previously
+left registration open on a fresh database despite `allowNewUsers=false`.
+A panel save over a colon-separated key reverted at the next watcher tick.
+The server now validates one snapshot for file edits and panel saves.
+SQLite serves the applied values. After an interruption between file
+replacement and database commit, the file wins on startup. Administrators
+must resolve duplicate keys left by an older version before startup.
+
+The server follows configuration links for reading only. Existing permission
+checks precede panel reads and writes. The join password stays out of the
+file. An invalid edit cannot partially change registration or storage policy.
+Temporary upload recovery accepts only regular files with the generated
+UUIDv7 naming format under `tmp/`. The embedded timestamp supplies the
+creation time. Retiring an asset checks references and queues its disk
+name for retry in the same transaction. Interrupted saves before the
+database insert remain open in [CLEANUP.md](../CLEANUP.md).
+
+- `cargo test --locked -p server` passed 91 unit tests and the Unix
+  shutdown integration test. Cases include symlinks, ambiguous keys,
+  pending edits, upload expiration, queue rollback and failed unlink retry.
+- `cargo fmt -p server -- --check` and
+  `cargo clippy --locked -p server --all-targets -- -D warnings` passed.
+- A disposable loopback server with a symlinked file applied registration
+  restrictions on startup and a live name edit. Restart with a synthetic
+  expired upload and a queued asset removed both and kept an unrelated file.
+  The `accordance-api` live suite in `tools/ci/live-tests.py` passed all four
+  tests. No Docker lifecycle or desktop capture checks were run.
+- `python3 tools/docs/check_links.py` and
+  `python3 tools/website/package.py --refresh-docs <output.zip>` passed.
+
 ## CI coverage on dev
 
 2026-12-26, Linux ARM64, Rust 1.100.1. Run CI on pushes to `dev` as

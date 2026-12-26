@@ -18,8 +18,14 @@ Accordance creates `config.ini` in the data directory on first start. In the sta
 
 Keep the data volume when replacing a container. It holds the database and configuration. If the Compose file uses `ACCORDANCE_STORAGE_PATH` for a separate uploads volume, back up that volume with the data volume and reuse both for upgrades.
 
-The `[settings]` and `[storage]` sections mirror the corresponding admin settings. The server applies edits to those sections while running and writes changes from Server Settings back to the file.
+## Live settings
 
-Mount the data directory as a writable volume. The server saves mirrored settings by writing a temporary file in that directory and renaming it over `config.ini`. A read-only file, a symbolic link, or a mount of the file alone can prevent replacement. If a save fails, check permissions and INI syntax before retrying. Avoid editing the same setting from the file and admin panel simultaneously.
+`config.ini` is the source of truth for the server options in `[settings]` and `[storage]`. On startup, the server reads those values and fills missing keys from the current database settings when the file is writable. The join password stays out of the file.
+
+Opening Server Settings reads the latest configuration. Saving changes updates the file and applies the resulting settings before the server confirms the save. Direct edits are picked up within three seconds. Use one entry per setting, with either `key=value` or `key: value`. For example, `allowNewUsers=false` requires an invitation for new accounts.
+
+If the file is unreadable or malformed, or a supported setting is invalid or appears twice, startup fails. During a live edit the server keeps its last valid settings until you fix the file. If an older version left two entries for the same option, keep only the value you intend to use.
+
+Mount the data directory as a writable volume. The server saves changes by replacing `config.ini` with a temporary file from the same directory. It can read a symbolic link or a read-only file, but the panel cannot replace either. Mounting just the file can also prevent replacement. Avoid editing the same setting from the file and panel simultaneously.
 
 See the [reverse proxy examples](https://github.com/Zazen9/Accordance/blob/main/docs/REVERSE_PROXY.md) and [Docker deployment notes](docs.html?page=clients%2Fdocker.md).
