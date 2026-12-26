@@ -167,6 +167,9 @@ pub struct ServerInfo {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PublicSettings {
+    /// Older servers omit the troubleshooting control.
+    #[serde(default)]
+    pub show_share_diagnostics: bool,
     pub name: String,
     pub direct_messages_enabled: Option<bool>,
     pub storage_file_sharing_in_direct_messages: Option<bool>,
@@ -456,6 +459,9 @@ pub struct RemoteProducerIds {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Consumed {
+    /// The server held this screen for a resume addressed to its consumer ID.
+    #[serde(default)]
+    pub resume_by_id: bool,
     pub producer_id: String,
     pub consumer_id: String,
     pub consumer_kind: StreamKind,

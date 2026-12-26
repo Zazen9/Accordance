@@ -5,11 +5,7 @@
 //! missing), and `ACCORDANCE_*` environment variables override it. S1 uses `server` and `webRtc`;
 //! the other sections are kept as they are so nothing in an existing file is lost.
 
-use ini::Ini;
-use std::{
-    env, fs,
-    path::{Path, PathBuf},
-};
+use std::{env, fs, path::PathBuf};
 
 #[derive(Debug, Clone)]
 pub struct Paths {
@@ -221,17 +217,17 @@ const ENV_OVERRIDES: &[(&str, &str, &str)] = &[
 ];
 
 pub fn load(paths: &Paths) -> Result<Config, String> {
-    let mut ini = read_ini(&paths.config_ini);
-
-    // a missing file is created from the commented template. An existing one is read
-    // but only its `[settings]` and `[storage]` lines are ever rewritten
-    // (`settings_file.rs`), so both servers can share a volume
-    if !paths.config_ini.exists() {
-        if let Err(error) = crate::settings_file::create(&paths.config_ini, TEMPLATE) {
-            tracing::warn!("config.ini not written: {error}");
-        }
-        ini = read_ini(&paths.config_ini);
+    // Only create a new file when the directory entry is absent. A broken
+    // link or an unreadable configuration must never silently enable defaults.
+    if fs::symlink_metadata(&paths.config_ini)
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    {
+        crate::settings_file::create(&paths.config_ini, TEMPLATE)
+            .map_err(|error| format!("cannot create config.ini: {error}"))?;
     }
+    let text = crate::settings_file::read_config(&paths.config_ini)
+        .map_err(|error| format!("cannot read config.ini: {error}"))?;
+    let mut ini = crate::settings_file::parse(&text).map_err(|error| error.to_string())?;
 
     for (section, key, value) in DEFAULTS {
         if ini.get_from(Some(*section), key).is_none() {
@@ -304,15 +300,4 @@ pub fn load(paths: &Paths) -> Result<Config, String> {
                 .map(str::to_owned),
         },
     })
-}
-
-fn read_ini(path: &Path) -> Ini {
-    match Ini::load_from_file(path) {
-        Ok(ini) => ini,
-        Err(ini::Error::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => Ini::new(),
-        Err(error) => {
-            tracing::error!("config.ini unreadable, using the defaults: {error}");
-            Ini::new()
-        }
-    }
 }

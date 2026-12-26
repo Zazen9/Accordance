@@ -663,6 +663,7 @@ const GENERAL_SETTINGS: &[(&str, Rule)] = &[
     ("directMessagesEnabled", Rule::Bool),
     ("enablePlugins", Rule::Bool),
     ("webRtcSimulcastEnabled", Rule::Bool),
+    ("showShareDiagnostics", Rule::Bool),
     ("enableSearch", Rule::Bool),
     ("enableLinkPreviews", Rule::Bool),
     ("metricsEnabled", Rule::Bool),
@@ -1027,7 +1028,7 @@ pub(super) async fn remove_message(
         .await?;
 
     for file_id in file_ids {
-        files::retire_attachment(&mut tx, file_id).await?;
+        files::retire_file(&mut tx, file_id).await?;
     }
     tx.commit().await?;
     state.account_file_cleanup.notify_one();

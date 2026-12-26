@@ -28,12 +28,11 @@ as of `f427faf`.
 
 ## Attachments and settings
 
-- [ ] **Medium — Reconcile disk bytes with attachment records.**
-  [Saving](crates/server/src/files.rs#L485) moves bytes before inserting the
-  row, [deleting](crates/server/src/files.rs#L635) drops the row before
-  unlinking and only logs failures, and [cleanup](crates/server/src/jobs.rs#L28)
-  sees only database rows. Make failed saves and deletes recoverable across
-  restarts.
+- [ ] **Medium — Recover interrupted attachment saves.**
+  [Saving](crates/server/src/files.rs#L559) moves bytes before inserting the
+  row. An interruption or failed rollback can leave a public file without
+  a database record. Add recovery for these files. [Deletion](crates/server/src/files.rs#L737)
+  already queues failed unlinks for retry.
 - [ ] **Medium — Implement or hide image recompression.**
   [Settings](crates/app/src/settings.rs#L2840) now explains that
   [the Rust server](crates/server/src/files.rs#L487) stores the original.

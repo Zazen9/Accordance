@@ -28,7 +28,17 @@ function makeLink(text, href) {
     return link;
 }
 
-// These guides use headings, paragraphs, lists, fenced code, emphasis, and links.
+// Offline guides may link back to this viewer, never to arbitrary local files.
+function guideHref(href) {
+    const url = new URL(href, location.href);
+    if (["https:", "http:"].includes(url.protocol)) return url.href;
+    if (location.protocol === "file:" && url.protocol === "file:" &&
+        url.host === location.host && url.pathname === location.pathname &&
+        pages.some(page => page.page === (url.searchParams.get("page") || "index.md"))) {
+        return url.href;
+    }
+}
+
 function inline(text) {
     const fragment = document.createDocumentFragment();
     const pattern = /`([^`]+)`|\*\*([^*]+)\*\*|\[([^\]]+)\]\(([^)]+)\)/g;
@@ -41,8 +51,7 @@ function inline(text) {
         else {
             let safeHref;
             try {
-                const url = new URL(href, location.href);
-                if (["https:", "http:"].includes(url.protocol)) safeHref = url.href;
+                safeHref = guideHref(href);
             } catch {
                 // A malformed link still displays its label.
             }
@@ -52,6 +61,11 @@ function inline(text) {
     }
     fragment.append(text.slice(offset));
     return fragment;
+}
+
+// The setup guides use simple pipe tables with a header and a separator row.
+function tableCells(line) {
+    return line.slice(1, -1).split("|").map(cell => cell.trim());
 }
 
 function render(markdown) {
@@ -65,6 +79,24 @@ function render(markdown) {
     for (let index = 0; index < lines.length;) {
         const line = lines[index++];
         if (!line.trim()) continue;
+        if (/^\|.*\|$/.test(line) && /^\|(?:\s*---+\s*\|)+$/.test(lines[index])) {
+            const table = element("table");
+            const header = table.createTHead().insertRow();
+            for (const label of tableCells(line)) {
+                const cell = element("th");
+                cell.scope = "col";
+                cell.append(inline(label));
+                header.append(cell);
+            }
+            index++;
+            const body = table.createTBody();
+            while (/^\|.*\|$/.test(lines[index])) {
+                const row = body.insertRow();
+                for (const value of tableCells(lines[index++])) row.insertCell().append(inline(value));
+            }
+            fragment.append(table);
+            continue;
+        }
         if (line.startsWith("```")) {
             const code = [];
             while (index < lines.length && !lines[index].startsWith("```")) code.push(lines[index++]);

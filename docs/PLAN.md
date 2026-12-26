@@ -84,8 +84,8 @@ Close any High items in [CLEANUP](../CLEANUP.md) before promotion.
 Try listing Accordance in both NAS app catalogs. First verify a fresh install
 and a backup and upgrade on each platform with disposable data.
 
-- [ ] **Unraid Community Apps.** Use the existing Docker XML. Add a root
-  MIT license file and `ca_profile.xml` with project and support metadata,
+- [ ] **Unraid Community Apps.** Use the existing Docker XML. Keep the root
+  GPLv3 license file and add `ca_profile.xml` with project and support metadata,
   make the template available from the public submission branch, then use
   Validate and Scan in the submission portal. [Submission requirements](https://ca.unraid.net/submit/help)
 - [ ] **TrueNAS Apps.** Open a forum feature request. If invited to contribute,
@@ -199,7 +199,10 @@ implemented work that still needs acceptance checks.
     server's soundboard. Roles with Manage soundboard can add, replace and
     remove short WAV clips in Settings. A room can play one clip at a time.
     Playback requires permission to speak. Deafen silences clips from other
-    members. Your own clip is previewed locally once, including while deafened.
+    members. **Members should hear their own soundboard clips** locally
+    exactly once, even while deafened. Verify in a live call on desktop
+    and web that both the member who plays the clip and a second listener
+    hear it.
 13. **Collapsible sidebar sections.** Let members collapse and expand the
     Direct Messages, Text Channels, and Voice Channels lists from their
     headers.

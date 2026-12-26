@@ -362,4 +362,47 @@ See the [release checklist](CHECKLIST.md) for live checks and the
 
 ## License
 
-Accordance is released under the [MIT License](https://opensource.org/license/mit).
+Copyright © 2026 Zazen9. You may redistribute and modify Accordance under the
+[GNU General Public License, version 3 only](LICENSE) (`GPL-3.0-only`).
+Accordance comes without warranty. Earlier MIT releases retain their original terms.
+Third-party code, media, fonts and models retain their own terms. See
+[LICSPLIT.md](LICSPLIT.md) for the license decisions, source locations and
+open redistribution issues. In the client, open **Settings → About → Licenses and credits**.
+
+- [Rust dependencies and source downloads](licenses/rust.txt) · [Server worker](licenses/worker.txt) · [Client signaling](crates/mediasoup-signaling/NOTICE)
+- [WebRTC, codecs and Blitz](licenses/native/README.md) · [Fonts](crates/app/assets/fonts/) · [OpenMoji](crates/app/assets/openmoji/README.md)
+- [Silero VAD](crates/speech-gate/SILERO-LICENSE) · [GigaEdge](crates/rustyedge-ultra/weights/LICENSE-GigaEdge.txt) · [nnnoiseless](licenses/nnnoiseless.txt)
+
+Desktop builds use FFmpeg © the FFmpeg developers. The reviewed WebRTC archives
+include LGPL 2.1 or later FFmpeg. The separate v0.2.5 Windows DLLs use LGPL 3 or
+later. Both v0.2.5 Linux AppImages include GPL-enabled FFmpeg and a dependency
+with GPLv2-only files. [Review the distribution issues](LICSPLIT.md#desktop-releases)
+before redistributing these builds.
+
+### mediasoup ISC License
+
+Accordance uses mediasoup on the server. Its [ISC License](licenses/mediasoup.txt) applies to mediasoup.
+
+Copyright © 2015, Iñaki Baz Castillo &lt;ibc@aliax.net&gt;, José Luis Millán &lt;jmillan@aliax.net&gt;
+
+### NVIDIA Video Codec SDK
+
+Optional Linux NvCodec builds contain source code provided by NVIDIA Corporation.
+The [NVIDIA notices](licenses/native/nvidia.txt) distinguish the three API
+headers, copyright (c) 2010-2022 NVIDIA Corporation, from the SDK sample files,
+copyright 2017-2022 NVIDIA Corporation. All rights reserved for the samples.
+See the [SDK distribution terms and open questions](LICSPLIT.md#nvidia).
+
+Public builds omit the LiveKit CUDA samples, even if CUDA is installed.
+Linux VA-API and FFmpeg NVENC work independently. For an authorized private
+Linux build, install the CUDA headers, set `CUDA_HOME` if the toolkit is
+outside `/usr/local/cuda`, and authenticate Git for read access to
+`Zazen9/Accordance-NvCodec`. Run from the Accordance root.
+
+```sh
+tools/with-nvcodec.sh cargo build --locked -p app --no-default-features --features native,vaapi
+```
+
+The wrapper fetches a pinned commit into the user cache. To use an authorized
+local mirror, set `ACCORDANCE_NVCODEC_REPO=../Accordance-NvCodec` before the
+first fetch. Keep private builds and their caches out of public artifacts.

@@ -35,7 +35,12 @@ jobs:
         shell: bash
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
+
+      - name: Check public build excludes private SDK sources
+        run: |
+          test ! -e vendor/webrtc-sys/src/nvidia/NvCodec
+          test -z "${ACCORDANCE_NVCODEC_DIR+x}"
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -48,6 +53,10 @@ jobs:
             libavcodec-dev libavfilter-dev libavutil-dev libswscale-dev \
             libxkbcommon-x11-0 libegl-mesa0 libgl1-mesa-dri libvulkan1 mesa-vulkan-drivers \
             x11-utils xauth xdotool xvfb
+          if [[ "$TARGET_ARCH" == x86_64 ]]; then
+            sudo apt-get install -y libva-dev
+            pkg-config --modversion libva libva-drm
+          fi
 
       # webrtc-sys ships a hermetic libc++ that needs clang 21 or later; Ubuntu 24.04 has 18
       - name: Install clang 21
@@ -143,7 +152,7 @@ jobs:
           sha256sum -- "$APPIMAGE" > SHA256SUMS
 
       - name: Upload AppImage
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: accordance-linux-${{ matrix.arch }}-appimage
           path: |
@@ -162,7 +171,7 @@ jobs:
     concurrency:
       group: linux-appimage-release-${{ github.ref }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: accordance-linux-*-appimage
           path: artifacts

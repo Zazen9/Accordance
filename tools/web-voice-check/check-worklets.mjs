@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
-const source = fs.readFileSync(new URL('../../crates/voice-engine/src/noise_gate.js', import.meta.url), 'utf8');
-const wasm = new WebAssembly.Module(fs.readFileSync(process.argv[2] ?? new URL('../../target/wasm32-unknown-unknown/release/rnnoise_worklet.wasm', import.meta.url)));
+
+const source = await readFile(new URL('../../crates/voice-engine/src/noise_gate.js', import.meta.url), 'utf8');
+const bytes = await readFile(process.argv[2] ?? new URL('../../target/wasm32-unknown-unknown/release/rnnoise_worklet.wasm', import.meta.url));
+const wasm = await WebAssembly.compile(bytes);
 assert.equal(WebAssembly.Module.imports(wasm).length, 0);
 const processors = {};
 const context = {
@@ -168,7 +170,6 @@ const prepare = vm.runInNewContext(
   { AudioWorkletNode: WorkletNode, Blob, URL, WebAssembly, setTimeout, clearTimeout },
 );
 const audioWorklet = { async addModule() {} };
-const bytes = fs.readFileSync(process.argv[2] ?? new URL('../../target/wasm32-unknown-unknown/release/rnnoise_worklet.wasm', import.meta.url));
 const [, active] = await prepare({ sampleRate: 48000, audioWorklet }, 0, true, false, false, false, bytes);
 assert.equal(active, true);
 

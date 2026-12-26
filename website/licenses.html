@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Licenses and credits | Accordance</title>
+    <link rel="icon" href="assets/accordance.png" type="image/png">
+    <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="landing.css">
+    <style>
+        main.shell { max-width: 860px; padding-block: 48px 80px; }
+        h1 { font-size: clamp(2rem, 5vw, 3.5rem); letter-spacing: -.045em; }
+        h2 { font-size: 1.25rem; margin-top: 24px; }
+        p { margin-top: 8px; color: var(--muted); overflow-wrap: anywhere; }
+        label { display: block; margin-top: 32px; }
+        input, details { background: var(--surface); border: 1px solid var(--stroke); border-radius: 10px; margin-top: 10px; }
+        input { width: 100%; padding: 12px 16px; font: inherit; color: inherit; }
+        summary { padding: 15px 18px; cursor: pointer; font-weight: 600; }
+        summary::marker { color: var(--highlight); }
+        pre { border-top: 1px solid var(--stroke); padding: 18px; font: .9rem/1.6 monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+    </style>
+</head>
+<body class="landing">
+    <header class="site-header">
+        <div class="shell header-content">
+            <a class="wordmark" href="index.html">
+                <img src="assets/accordance.png" width="34" height="34" alt="">
+                <span>Accordance</span>
+            </a>
+            <nav aria-label="Main navigation">
+                <a href="docs/docs.html">Docs</a>
+                <a href="index.html#download">Downloads</a>
+            </nav>
+        </div>
+    </header>
+    <main class="shell">
+        <h1>Licenses and credits</h1>
+        <p>Accordance © 2026 Zazen9. You may redistribute and modify this version under the GNU General Public License, version 3 only (GPL-3.0-only). Accordance comes without warranty. See the full license below. Earlier MIT releases and third-party components retain their original terms.</p>
+        <h2>mediasoup server · ISC License</h2>
+        <p>Copyright © 2015, Iñaki Baz Castillo &lt;ibc@aliax.net&gt;, José Luis Millán &lt;jmillan@aliax.net&gt;</p>
+        <h2>NVIDIA Video Codec SDK</h2>
+        <p>Optional Linux NvCodec builds contain source code provided by NVIDIA Corporation. The API headers are copyright (c) 2010-2022 NVIDIA Corporation. The SDK samples are copyright 2017-2022 NVIDIA Corporation. All rights reserved for the samples. The <a href="https://developer.nvidia.com/nvidia-video-codec-sdk-license-agreement">SDK agreement</a> limits redistribution.</p>
+        <h2>Desktop media and source availability</h2>
+        <p>WebRTC includes <a href="https://ffmpeg.org/">FFmpeg</a> © the FFmpeg developers under LGPL 2.1 or later. The separate v0.2.5 screen sharing libraries use GPL 2 or later on Linux and LGPL 3 or later on Windows. Linux also includes GPLv2-only ZVBI code. Redistribution compatibility and matching source and relinking materials remain under review.</p>
+        <p>See the <a href="https://github.com/Zazen9/Accordance/releases">release tags</a> for Accordance source, including the MPL 2.0 stylesheet in vendor/blitz-dom/assets. The Rust inventory links to the matching crate sources. See the <a href="https://github.com/Zazen9/Accordance/blob/cleanup/LICSPLIT.md">distribution review</a> for open issues. Blitz also includes Mozilla’s Bullet font by Mats Palmgren.</p>
+        <p>Steam and the Steam logo are trademarks of Valve Corporation.</p>
+        <h2>Notices and license texts</h2>
+        <p>Find a component, then expand its notice. Use your browser’s Find command to search inside long documents.</p>
+        <div id="filter" hidden>
+            <label for="search">Search names and notice text</label>
+            <input type="search" id="search" placeholder="For example, OpenMoji or OpenH264">
+            <p id="count" role="status"></p>
+        </div>
+        <div id="notices">
+            <!-- notices -->
+        </div>
+        <p id="preview">The packaged website includes the full notices. For a source checkout, see the <a href="https://github.com/Zazen9/Accordance">project repository</a>.</p>
+    </main>
+    <script>
+        const notices = [...document.querySelectorAll("#notices details")];
+        if (notices.length) {
+            document.getElementById("preview").hidden = true;
+            document.getElementById("filter").hidden = false;
+            const texts = notices.map(item => item.textContent.toLowerCase());
+            const search = document.getElementById("search");
+            function filterNotices() {
+                const query = search.value.trim().toLowerCase();
+                let matches = 0;
+                notices.forEach((item, index) => {
+                    item.hidden = !texts[index].includes(query);
+                    if (!item.hidden) matches++;
+                });
+                document.getElementById("count").textContent = matches + " of " + notices.length + " notices";
+            }
+            search.addEventListener("input", filterNotices);
+            filterNotices();
+        }
+    </script>
+</body>
+</html>

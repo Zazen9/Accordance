@@ -34,7 +34,7 @@ use std::{
 use tokio::io::AsyncWriteExt;
 use tower::ServiceExt;
 
-const TEMP_FILE_TTL: Duration = Duration::from_secs(60);
+pub(crate) const TEMP_FILE_TTL: Duration = Duration::from_secs(60);
 const MAX_FILE_NAME_BYTES: usize = 255;
 const MAX_EXTENSION_BYTES: usize = 32;
 
@@ -104,6 +104,46 @@ pub async fn remove_user_temporary_files(state: &AppState, user_id: i64) {
     for id in ids {
         remove_temporary_file(state, &id).await;
     }
+}
+
+/// The UUIDv7 in each temporary filename records when the upload completed.
+/// Recover the same deadline after a restart without a second metadata file.
+fn temporary_deadline(name: &str) -> Option<(&str, Duration)> {
+    let (id, extension) = name.split_at_checked(36)?;
+    let uuid = uuid::Uuid::try_parse(id).ok()?;
+    if uuid.get_version_num() != 7
+        || uuid.to_string() != id
+        || normalized_extension(name) != extension
+    {
+        return None;
+    }
+    let (seconds, nanos) = uuid.get_timestamp()?.to_unix();
+    Some((id, Duration::new(seconds, nanos) + TEMP_FILE_TTL))
+}
+
+/// Active uploads have precise in-process timers. Sweep only abandoned files
+/// and failed unlinks, without following links or touching other filenames.
+pub(crate) async fn cleanup_temporary_files(
+    directory: &FsPath,
+    active: &TempFiles,
+    now: Duration,
+) -> std::io::Result<()> {
+    let mut entries = tokio::fs::read_dir(directory).await?;
+    while let Some(entry) = entries.next_entry().await? {
+        let name = entry.file_name();
+        let Some((id, deadline)) = name.to_str().and_then(temporary_deadline) else {
+            continue;
+        };
+        if deadline > now || active.get(id).is_some() || !entry.file_type().await?.is_file() {
+            continue;
+        }
+        if let Err(error) = tokio::fs::remove_file(entry.path()).await
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!("temporary upload cleanup failed: {error}");
+        }
+    }
+    Ok(())
 }
 
 /// `getSafeFileName`
@@ -693,30 +733,29 @@ async fn claim_unique_name(state: &AppState, original_name: &str) -> Result<Stri
     }
 }
 
-/// `removeFile`: the row, then the file on disk
+/// Queue deletion in the same commit that retires the database row.
 pub async fn remove_file(state: &AppState, file_id: i64) -> Result<(), sqlx::Error> {
-    let name: Option<String> = sqlx::query_scalar("DELETE FROM files WHERE id = ? RETURNING name")
-        .bind(file_id)
-        .fetch_optional(&state.pool)
-        .await?;
-
-    if let Some(name) = name
-        && let Err(error) = tokio::fs::remove_file(state.paths.public.join(&name)).await
-    {
-        tracing::error!("deleting {name} from disk: {error}");
-    }
-
+    let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await?;
+    retire_file(&mut tx, file_id).await?;
+    tx.commit().await?;
+    state.account_file_cleanup.notify_one();
     Ok(())
 }
 
-/// Retire a detached attachment and reserve its disk name until cleanup succeeds.
-pub async fn retire_attachment(
+/// Recheck references inside the transaction, even for a periodic cleanup
+/// candidate. Keep its disk name reserved until the unlink succeeds.
+pub async fn retire_file(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     file_id: i64,
 ) -> Result<(), sqlx::Error> {
     let name: Option<String> = sqlx::query_scalar(
         "DELETE FROM files WHERE id = ?1
-         AND NOT EXISTS (SELECT 1 FROM message_files WHERE file_id = ?1) RETURNING name",
+         AND NOT EXISTS (SELECT 1 FROM message_files WHERE file_id = ?1)
+         AND NOT EXISTS (SELECT 1 FROM users WHERE avatar_id = ?1 OR banner_id = ?1)
+         AND NOT EXISTS (SELECT 1 FROM emojis WHERE file_id = ?1)
+         AND NOT EXISTS (SELECT 1 FROM message_reactions WHERE file_id = ?1)
+         AND NOT EXISTS (SELECT 1 FROM settings WHERE logo_id = ?1)
+         RETURNING name",
     )
     .bind(file_id)
     .fetch_optional(&mut **tx)
@@ -1029,6 +1068,99 @@ async fn serve_public(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn expired_uploads_are_recovered_after_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = format!("{}.png", uuid::Uuid::now_v7());
+        let path = dir.path().join(&name);
+        let other = dir.path().join("unrelated.txt");
+        std::fs::write(&path, b"temporary").unwrap();
+        std::fs::write(&other, b"keep").unwrap();
+        let (id, deadline) = temporary_deadline(&name).unwrap();
+        let active = TempFiles::default();
+        cleanup_temporary_files(dir.path(), &active, deadline - Duration::from_millis(1))
+            .await
+            .unwrap();
+        assert!(path.exists());
+        active.files.lock().unwrap().insert(
+            id.to_owned(),
+            TempFile {
+                id: id.into(),
+                original_name: "example.png".into(),
+                size: 9,
+                md5: String::new(),
+                path: path.display().to_string(),
+                extension: ".png".into(),
+                user_id: None,
+            },
+        );
+        cleanup_temporary_files(dir.path(), &active, deadline)
+            .await
+            .unwrap();
+        assert!(path.exists());
+        cleanup_temporary_files(dir.path(), &TempFiles::default(), deadline)
+            .await
+            .unwrap();
+        assert!(!path.exists());
+        assert!(other.exists());
+    }
+
+    #[tokio::test]
+    async fn asset_deletion_retries_failed_unlinks_and_protects_references() {
+        let state = crate::state::test_state().await;
+        let public = &state.paths.public;
+        let path = public.join("old.png");
+        std::fs::create_dir_all(&path).unwrap(); // a directory forces unlink to fail
+        sqlx::raw_sql(
+            "INSERT INTO users (id, identity, name, password, created_at, last_login_at)
+             VALUES (10, 'sender', 'Sender', 'unused', 0, 0);
+             INSERT INTO files (id, name, original_name, md5, user_id, size, mime_type, extension, created_at)
+             VALUES (90, 'old.png', 'old.png', 'old', 10, 5, 'image/png', '.png', 0);
+             UPDATE settings SET logo_id = 90;"
+        ).execute(&state.pool).await.unwrap();
+        remove_file(&state, 90).await.unwrap();
+        let count = |table| {
+            let pool = &state.pool;
+            async move {
+                sqlx::query_scalar::<_, i64>(&format!("SELECT count(*) FROM {table}"))
+                    .fetch_one(pool)
+                    .await
+                    .unwrap()
+            }
+        };
+        assert_eq!(count("files").await, 1);
+        sqlx::query("UPDATE settings SET logo_id = NULL")
+            .execute(&state.pool)
+            .await
+            .unwrap();
+        sqlx::query("CREATE TRIGGER refuse_queue BEFORE INSERT ON account_file_deletions BEGIN SELECT RAISE(ABORT, 'test refusal'); END")
+            .execute(&state.pool).await.unwrap();
+        assert!(remove_file(&state, 90).await.is_err());
+        assert_eq!(count("files").await, 1);
+        sqlx::query("DROP TRIGGER refuse_queue")
+            .execute(&state.pool)
+            .await
+            .unwrap();
+        remove_file(&state, 90).await.unwrap();
+        assert_eq!(count("files").await, 0);
+        crate::jobs::cleanup_account_files(&state.pool, public)
+            .await
+            .unwrap();
+        assert_eq!(count("account_file_deletions").await, 1);
+        std::fs::remove_dir(&path).unwrap();
+        let reserved = claim_unique_name(&state, "old.png").await.unwrap();
+        assert_ne!(reserved, "old.png");
+        std::fs::write(&path, b"retry").unwrap();
+        crate::jobs::cleanup_account_files(&state.pool, public)
+            .await
+            .unwrap();
+        assert!(!path.exists());
+        assert_eq!(count("account_file_deletions").await, 0);
+        std::fs::remove_file(public.join(reserved)).unwrap();
+        std::fs::remove_dir(public).unwrap();
+        std::fs::remove_dir(&state.paths.data).unwrap();
+    }
 
     #[tokio::test]
     async fn quota_eviction_protects_recent_attachments_and_rolls_back_if_insufficient() {

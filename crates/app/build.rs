@@ -3,13 +3,32 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use std::{env, fmt::Write, fs, path::PathBuf, process::Command};
 
+#[path = "../../tools/product-notices.rs"]
+mod product_notices;
+
 fn main() {
+    println!("cargo:rerun-if-changed=../../tools/product-notices.rs");
+    println!("cargo:rerun-if-changed=../../licenses/rust.txt");
+    println!("cargo:rustc-check-cfg=cfg(accordance_nvcodec)");
+    println!("cargo:rerun-if-env-changed=ACCORDANCE_NVCODEC_DIR");
+    let os = env::var("CARGO_CFG_TARGET_OS").unwrap();
+    if os == "linux" && env::var_os("ACCORDANCE_NVCODEC_DIR").is_some() {
+        println!("cargo:rustc-cfg=accordance_nvcodec");
+    }
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=assets/icons/accordance.ico");
     bundle_chat_fonts();
     println!("cargo:rerun-if-changed=assets/icons/steam.png");
     let icon = fs::read("assets/icons/steam.png").expect("read Steam icon");
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
+    let notices = match os.as_str() {
+        "linux" | "windows" => product_notices::select(&os),
+        _ if env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32") => {
+            product_notices::select("web")
+        }
+        _ => include_str!("../../licenses/rust.txt").to_owned(),
+    };
+    fs::write(out.join("rust.txt"), notices).expect("embed dependency notices");
     fs::write(
         out.join("steam-icon.txt"),
         format!("data:image/png;base64,{}", STANDARD.encode(icon)),

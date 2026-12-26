@@ -1,0 +1,2 @@
+# Preserve original whitespace and line endings for SHA-256 verification.
+*-LICENSE.md -text -whitespace

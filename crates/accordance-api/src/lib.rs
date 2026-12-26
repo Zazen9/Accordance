@@ -691,6 +691,38 @@ impl Session {
             .await
     }
 
+    /// Ask to start a screen paused on servers that support consumer-specific resume.
+    /// Older servers ignore the opt-in and forward immediately.
+    pub async fn consume_paused_screen(
+        &self,
+        remote_id: i64,
+        rtp_capabilities: Value,
+    ) -> Result<Consumed, Error> {
+        self.client
+            .mutation(
+                "voice.consume",
+                Some(json!({
+                    "kind": StreamKind::Screen,
+                    "remoteId": remote_id,
+                    "rtpCapabilities": rtp_capabilities,
+                    "resumeById": true,
+                })),
+            )
+            .await
+    }
+
+    /// Start forwarding a screen to this viewer. Safe to repeat after a lost reply.
+    pub async fn resume_screen(&self, remote_id: i64, consumer_id: &str) -> Result<(), Error> {
+        self.mutation_without_output(
+            "voice.setConsumerPaused",
+            Some(json!({
+                "remoteId": remote_id, "kind": StreamKind::Screen,
+                "consumerId": consumer_id, "paused": false,
+            })),
+        )
+        .await
+    }
+
     pub async fn update_voice_state(&self, update: VoiceStateUpdate) -> Result<(), Error> {
         self.mutation_without_output("voice.updateState", Some(update))
             .await

@@ -30,3 +30,12 @@ call with a second listener after any device module change.
 Keep the Linux `gio-2.0` pkg-config probe after static WebRTC. The portal
 capturer needs its link libraries even in headless test binaries. Verify
 with `cargo test --locked -p voice-engine --features vaapi` on Linux.
+
+## Optional Linux CUDA codecs
+
+Accordance removed the upstream NvCodec sample tree and changed `build.rs`
+to opt in through `ACCORDANCE_NVCODEC_DIR`. Keep these changes when updating
+LiveKit. Run the [private build wrapper](../../tools/with-nvcodec.sh) with
+CUDA installed to test the encoder and decoder. Then build normally on
+the same machine and verify that the WebRTC archive omits those objects.
+See [NVIDIA terms](../../LICSPLIT.md#nvidia) before sharing any build.

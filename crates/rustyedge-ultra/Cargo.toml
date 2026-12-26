@@ -3,7 +3,7 @@ name = "rustyedge-ultra"
 version = "0.1.0"
 edition.workspace = true
 description = "Streaming 48 kHz speech enhancement: a Rust engine for the GigaEdge Enhance models"
-license = "MIT"
+license.workspace = true
 publish = false
 
 [dependencies]

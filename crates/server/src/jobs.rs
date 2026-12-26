@@ -17,6 +17,24 @@ const CLEANUP_EVERY_MS: i64 = 15 * 60 * 1000;
 /// `loadCrons`: the cleanup runs at start, then on every quarter hour
 pub fn start(state: AppState) {
     let tasks = state.tasks.clone();
+    let uploads = state.clone();
+    tasks.spawn(async move {
+        // The first tick runs at startup. A later tick catches files whose
+        // deadline was still in the future when this process started.
+        let mut tick = tokio::time::interval(files::TEMP_FILE_TTL);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tokio::select! {
+                _ = uploads.shutdown.cancelled() => return,
+                _ = tick.tick() => {
+                    let now = std::time::UNIX_EPOCH.elapsed().unwrap_or_default();
+                    if let Err(error) = files::cleanup_temporary_files(&uploads.paths.tmp, &uploads.temp_files, now).await {
+                        tracing::warn!("temporary upload scan failed: {error}");
+                    }
+                }
+            }
+        }
+    });
     tasks.spawn(async move {
         while !state.shutdown.is_cancelled() {
             if let Err(error) = cleanup_files(&state).await {
