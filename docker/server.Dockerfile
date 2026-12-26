@@ -73,6 +73,8 @@ RUN apt-get update \
 
 COPY --from=build /accordance-server /usr/local/bin/accordance-server
 COPY --from=web /web /usr/local/share/accordance/web
+COPY LICENSE LICSPLIT.md licenses/mediasoup.txt licenses/worker.txt licenses/rust.txt /usr/local/share/accordance/licenses/
+COPY crates/mediasoup-signaling/NOTICE licenses/nnnoiseless.txt crates/speech-gate/SILERO-LICENSE /usr/local/share/accordance/licenses/
 COPY docker/entrypoint.sh /entrypoint.sh
 
 ENV ACCORDANCE_DATA_PATH=/home/bun/.config/accordance

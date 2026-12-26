@@ -2,6 +2,8 @@
 
 Ask your administrator for the server’s HTTPS address and version. For invite-only registration, open the full invite in your browser first. Sign in on desktop with the same account.
 
+See **Licenses** in the site navigation for copyright notices and source availability. Desktop clients use FFmpeg under LGPL 2.1 or later in WebRTC. The separate v0.2.5 screen sharing libraries use GPL 2 or later on Linux and LGPL 3 or later on Windows.
+
 ## Web
 
 Open the server address in a browser. The web client updates with the server. For calls and sharing, see [Browser features and permissions](docs.html?page=web%2Fbrowser-support.md).

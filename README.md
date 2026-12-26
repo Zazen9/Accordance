@@ -362,10 +362,31 @@ See the [release checklist](CHECKLIST.md) for live checks and the
 
 ## License
 
-Accordance is released under the [MIT License](https://opensource.org/license/mit).
+Accordance’s original source is [MIT licensed](LICENSE), copyright © 2026 Zazen9.
+Third-party code, media, fonts and models retain their own terms. See
+[LICSPLIT.md](LICSPLIT.md) for the license decisions, source locations and
+open redistribution issues. In the client, open **Settings → About → Licenses and credits**.
+
+- [Rust dependencies and source downloads](licenses/rust.txt) · [Server worker](licenses/worker.txt) · [Client signaling](crates/mediasoup-signaling/NOTICE)
+- [WebRTC, codecs and Blitz](licenses/native/README.md) · [Fonts](crates/app/assets/fonts/) · [OpenMoji](crates/app/assets/openmoji/README.md)
+- [Silero VAD](crates/speech-gate/SILERO-LICENSE) · [GigaEdge](crates/rustyedge-ultra/weights/LICENSE-GigaEdge.txt) · [nnnoiseless](licenses/nnnoiseless.txt)
+
+Desktop builds use FFmpeg © the FFmpeg developers. The reviewed WebRTC archives
+include LGPL 2.1 or later FFmpeg. The separate v0.2.5 Windows DLLs use LGPL 3 or
+later. Both v0.2.5 Linux AppImages include GPL-enabled FFmpeg and a dependency
+with GPLv2-only files. [Review the distribution issues](LICSPLIT.md#desktop-releases)
+before redistributing these builds.
 
 ### mediasoup ISC License
 
 Accordance uses mediasoup on the server. Its [ISC License](licenses/mediasoup.txt) applies to mediasoup.
 
 Copyright © 2015, Iñaki Baz Castillo &lt;ibc@aliax.net&gt;, José Luis Millán &lt;jmillan@aliax.net&gt;
+
+### NVIDIA Video Codec SDK
+
+This software contains source code provided by NVIDIA Corporation.
+The [NVIDIA notices](licenses/native/nvidia.txt) distinguish the three API
+headers, copyright (c) 2010-2022 NVIDIA Corporation, from the SDK sample files,
+copyright 2017-2022 NVIDIA Corporation. All rights reserved for the samples.
+See the [SDK distribution terms and open questions](LICSPLIT.md#nvidia).

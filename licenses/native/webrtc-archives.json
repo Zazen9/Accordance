@@ -1,0 +1,29 @@
+{
+  "tag": "webrtc-a545de4",
+  "archives": {
+    "linux-arm64-release": {
+      "asset_id": 667477383,
+      "url": "https://github.com/livekit/rust-sdks/releases/download/webrtc-a545de4/webrtc-linux-arm64-release.zip",
+      "sha256": "e87dff71422c5cb1470f6cf00ecc4ad6964e746c5039831b7206b946b5d13c5f",
+      "notice_path": "linux-arm64-release/LICENSE.md",
+      "notice_sha256": "52fee94f76b069d3e1baecd0a7e961bf3ffbfc561dad7404fa39f82e7c667d26",
+      "local_notice": "webrtc/linux-arm64-release-LICENSE.md"
+    },
+    "linux-x64-release": {
+      "asset_id": 667477390,
+      "url": "https://github.com/livekit/rust-sdks/releases/download/webrtc-a545de4/webrtc-linux-x64-release.zip",
+      "sha256": "2ece73b9a72a2cacd73d0c62ac3a414e202f37885c3c8f49dddb43c1443ac0bd",
+      "notice_path": "linux-x64-release/LICENSE.md",
+      "notice_sha256": "d9bec96179757b639f1db9bf8b607b66ab27756b3827e03eaec87c6dc5958723",
+      "local_notice": "webrtc/linux-x64-release-LICENSE.md"
+    },
+    "win-x64-release": {
+      "asset_id": 667477709,
+      "url": "https://github.com/livekit/rust-sdks/releases/download/webrtc-a545de4/webrtc-win-x64-release.zip",
+      "sha256": "862403fcb248c7d8803487e4c22b8821c6130e89100cb9c69be95ef45ff46146",
+      "notice_path": "win-x64-release/LICENSE.md",
+      "notice_sha256": "118329b312ed24efd1ae1a7b16c1ce51f7890d30ddc7e7075a04a9cd30c096c2",
+      "local_notice": "webrtc/win-x64-release-LICENSE.md"
+    }
+  }
+}

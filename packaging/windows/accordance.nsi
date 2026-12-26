@@ -149,14 +149,16 @@ Section
   SetOutPath "$INSTDIR"
   File "/oname=accordance.exe" "${EXE}"
 !ifdef FFMPEG
-  ; loaded at run time for NVENC screen sharing (LGPL; see FFmpeg-LICENSE.txt)
+  ; Loaded at run time for NVENC screen sharing.
   File "${FFMPEG}\bin\avutil-61.dll"
   File "${FFMPEG}\bin\avcodec-63.dll"
   File "${FFMPEG}\bin\avfilter-12.dll"
   File "${FFMPEG}\bin\avformat-63.dll"
   File "${FFMPEG}\bin\swresample-7.dll"
   File "${FFMPEG}\bin\swscale-10.dll"
+  ; LGPLv3 section 4(b) requires both the archive's LGPL and the GPL it incorporates.
   File "/oname=FFmpeg-LICENSE.txt" "${FFMPEG}\LICENSE.txt"
+  File "/oname=FFmpeg-GPL-3.0.txt" "..\..\licenses\GPL-3.0.txt"
 !endif
   IfErrors install_failed
   WriteUninstaller "$INSTDIR\uninstall.exe"
@@ -201,6 +203,7 @@ Section Uninstall
   Delete "$INSTDIR\swresample-7.dll"
   Delete "$INSTDIR\swscale-10.dll"
   Delete "$INSTDIR\FFmpeg-LICENSE.txt"
+  Delete "$INSTDIR\FFmpeg-GPL-3.0.txt"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\Accordance.lnk"

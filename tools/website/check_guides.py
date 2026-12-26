@@ -12,13 +12,27 @@ from tempfile import TemporaryDirectory
 from urllib.parse import parse_qs, quote, urljoin, urlsplit
 from zipfile import ZipFile
 
-from package import HtmlLinks, SITE
+from package import HtmlLinks, NOTICES, SITE
 
 
 def check_guides(root):
     chrome = shutil.which("google-chrome") or shutil.which("google-chrome-stable")
     if not chrome:
         raise SystemExit("Google Chrome is required for the offline guide test")
+    licenses = (root / "licenses.html").read_text(encoding="utf-8")
+    # The website covers every platform, including notices behind Rust cfg flags.
+    about = (SITE.parent / "crates/app/src/settings/licenses.rs").read_text(encoding="utf-8")
+    sources = re.findall(r'notice!\(\s*"[^"]+"\s*,\s*"([^"]+)"', about)
+    if not sources or len(sources) != about.count("notice!("):
+        raise SystemExit("Could not read all notice paths from Settings → About")
+    missing = set(sources).difference(NOTICES.values())
+    if missing:
+        raise SystemExit(f"About notices missing from the website: {sorted(missing)}")
+    for title, path in NOTICES.items():
+        body = (SITE.parent / path).read_text(encoding="utf-8")
+        if f"<summary>{escape(title)}</summary><pre>{escape(body)}</pre>" not in licenses:
+            raise SystemExit(f"Missing or changed license text for {title}")
+    print(f"Verified {len(NOTICES)} packaged notices against repository files.")
     docs = root / "docs"
     if (docs / "docs-data.js").read_bytes() != (SITE / "docs/docs-data.js").read_bytes():
         raise SystemExit("Stale docs-data.js. Run tools/website/package.py with --refresh-docs.")

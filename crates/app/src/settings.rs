@@ -1,5 +1,7 @@
 //! Full-workspace settings with shared personal and permission-filtered server navigation.
 
+mod licenses;
+
 use crate::{
     Connection,
     brand::{Branding, ServerEmblem},
@@ -301,9 +303,6 @@ fn AboutPage(connection: Connection, in_call: bool) -> Element {
         format!("{} {}", std::env::consts::OS, std::env::consts::ARCH)
     };
     let server = connection.session.server().as_str().to_owned();
-    // Show the terms under the product heading. Keep the distributed LICENSE intact.
-    const LICENSE: &str = include_str!("../../../LICENSE");
-    let license_terms = &LICENSE[LICENSE.find("Permission is hereby granted").unwrap_or(0)..];
 
     rsx! {
         section { class: "settings-section", aria_label: "About",
@@ -311,12 +310,6 @@ fn AboutPage(connection: Connection, in_call: bool) -> Element {
                 div {
                     h2 { "About" }
                     p { class: "secondary", "App version, platform and server information." }
-                }
-            }
-            details { class: "settings-card",
-                summary { class: "card-title", "Accordance MIT License" }
-                p { class: "secondary card-body", style: "white-space: pre-wrap;",
-                    "{license_terms}"
                 }
             }
             div { class: "settings-card",
@@ -355,23 +348,7 @@ fn AboutPage(connection: Connection, in_call: bool) -> Element {
             if !cfg!(target_arch = "wasm32") {
                 UpdateSettings { in_call }
             }
-            if cfg!(windows) {
-                p { class: "secondary",
-                    "Screen sharing uses FFmpeg (LGPL 2.1 or later), whose licence is in the app's folder."
-                }
-            }
-            details { class: "settings-card",
-                summary { class: "card-title", "mediasoup ISC License" }
-                p { class: "secondary card-body", style: "white-space: pre-wrap;",
-                    {include_str!("../../../licenses/mediasoup.txt")}
-                }
-            }
-            details { class: "settings-card",
-                summary { class: "card-title", "Silero VAD license" }
-                p { class: "secondary card-body", style: "white-space: pre-wrap;",
-                    {include_str!("../../speech-gate/SILERO-LICENSE")}
-                }
-            }
+            licenses::Notices {}
         }
     }
 }

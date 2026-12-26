@@ -2548,3 +2548,38 @@ passed. Live portrait checks are listed in CHECKLIST.md.
   ID and a child pw-play process was observed. No account or call was used.
 - Removed the temporary test entry point. `cargo +1.100.1 build --locked --release -p app --no-default-features --features native,vaapi --bin accordance`
   passed. Live call, panel restart, other compositors and Windows remain open.
+
+## License review and redistribution evidence (2026-12-26)
+
+- [LICSPLIT.md](../LICSPLIT.md) records the decision to keep MIT for original
+  source, the review roles, distribution issues and open permissions.
+  [Release findings](UPSTREAM-LICENSES.md) identify the inspected v0.2.5
+  artifacts. `sha256sum`, `unsquashfs`, `7z`, `readelf -d`, `nm -D` and
+  `strings` identified GPL-enabled FFmpeg and the ZVBI dependency in both
+  AppImages, and LGPLv3-or-later FFmpeg DLLs on Windows. The three LiveKit
+  WebRTC archives have separate LGPL FFmpeg code. Python `zipfile` and
+  `hashlib` verified all three archive hashes and the exact extracted
+  notices against `licenses/native/webrtc-archives.json`.
+- After `cargo +1.100.1 fetch --locked` for missing targets,
+  `RUSTUP_TOOLCHAIN=1.100.1 python3 tools/rust-notices.py` enumerated 620
+  registry versions across seven configurations. Regeneration produced
+  the same SHA-256. No lockfile change.
+- `cargo +1.100.1 fmt --all --check` passed. Both `check` and `clippy`
+  passed with `--locked --offline -p app --no-default-features` for
+  `--features native,vaapi` on Linux ARM64 and
+  `--target wasm32-unknown-unknown --features web`. CUDA headers were absent.
+  `cargo +1.100.1 test --locked --offline -p app --no-default-features --features native,vaapi`
+  passed 57 with 2 ignored, including notice pagination. The initial run
+  hit sandbox restrictions in saved sign-in tests. The passing run used
+  temporary XDG config and an isolated D-Bus address.
+- Linux cross-packaging with `makensis -WX` succeeded with and without
+  FFmpeg. `7z` extraction and `cmp` verified the installer payload and
+  both license texts. Checked Docker notice COPY inputs and documentation
+  links. Windows install and uninstall, Docker builds, live app UI, media
+  sessions, replacement and relinking remain unverified.
+- `python3 -B tools/website/package.py --refresh-docs` produced the website ZIP.
+  `python3 -B tools/website/check_guides.py target/accordance-website.zip`
+  verified the 26 About sources plus LICSPLIT.md and 13 offline guides.
+  Headless Chrome at 375 and 1280 pixels found mediasoup, NVIDIA and
+  OpenH264, handled empty results and clearing the search, and expanded
+  a notice without horizontal overflow. No production deployment.

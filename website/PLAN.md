@@ -21,6 +21,10 @@ To package locally, run
 preview. Extract the ZIP into the host's public directory with `index.html`
 at the root and `assets/` and `docs/` beside it.
 
+The packager fills `licenses.html` from the public files listed in
+`tools/website/package.py`. Preview the extracted ZIP to see and search the
+complete notices offline. The source template contains the summary credits.
+
 ## Checks before publishing
 
 - [ ] Run `python3 -B tools/website/check_guides.py /tmp/accordance-website.zip`
