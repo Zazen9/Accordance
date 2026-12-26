@@ -2625,3 +2625,18 @@ Linux ZVBI conflict and unresolved source and relinking work.
 - No GPU playback, live calls, Windows installation, macOS build, Docker
   image build, library relinking, website deployment or release was tested
   or performed in this step.
+
+### 2026-12-26 — Protected NvCodec build on GitHub Actions
+
+- The public workflow runs only on `cleanup` behind the `nvcodec`
+  environment. Reviewed the GitHub environment, branch policy and deploy
+  key metadata with `gh api`. Verified required review, disabled admin
+  bypass and read-only access to the private repository. The environment
+  secret is scoped to the SDK checkout. A strict host-key SSH check with
+  `git ls-remote` using only the deploy key returned the pinned revision.
+- The workflow excludes pull requests, caches and artifact uploads.
+  Compiler output may contain private source and stays on the runner.
+  Review the complete code and dependency changes before approval.
+  `actionlint` passed for the protected build, AppImage and Windows
+  workflows. Ruby YAML parsing and `bash -n` passed for the new job.
+  A successful remote compilation still requires an approved run.

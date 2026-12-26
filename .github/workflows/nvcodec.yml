@@ -1,0 +1,74 @@
+name: Protected NvCodec build
+
+on:
+  workflow_dispatch:
+  # Dispatch becomes available when the workflow is on the default branch.
+  push:
+    branches: [cleanup]
+    paths:
+      - .github/workflows/nvcodec.yml
+      - tools/with-nvcodec.sh
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    if: github.repository == 'Zazen9/Accordance' && github.ref == 'refs/heads/cleanup'
+    runs-on: ubuntu-24.04
+    environment: nvcodec
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+      CC: clang-21
+      CXX: clang++-21
+    steps:
+      - name: Check out the approved Accordance commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: accordance
+          persist-credentials: false
+
+      - name: Install Linux build dependencies and CUDA headers
+        run: |
+          set -euo pipefail
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc >/dev/null
+          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" | sudo tee /etc/apt/sources.list.d/llvm-21.list
+          sudo apt-get update
+          sudo apt-get install -y clang-21 lld-21 libclang-dev pkg-config libglib2.0-dev \
+            libasound2-dev libavcodec-dev libavfilter-dev libavutil-dev libswscale-dev libxkbcommon-x11-0
+          rustup default stable
+          echo 'nvidia-cuda-runtime-cu12==12.6.77 --hash=sha256:ba3b56a4f896141e25e19ab287cd71e52a6a0f4b29d0d31609f60e3b4d5219b7 --hash=sha256:a84d15d5e1da416dd4774cb42edf5e954a3e60cc945698dc1d5be02321c44dc8' > "$RUNNER_TEMP/cuda.txt"
+          python3 -m pip install --require-hashes --no-deps --only-binary=:all: \
+            --target "$RUNNER_TEMP/cuda" -r "$RUNNER_TEMP/cuda.txt"
+
+      # The deploy key is provided only to this checkout. Do not add caches,
+      # artifacts, release steps or pull request triggers to this job.
+      - name: Check out pinned private build inputs
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: Zazen9/Accordance-NvCodec
+          ref: 9b0147a89320236f9e7e4d11dd5a3c61e2ec1ce2
+          path: nvcodec
+          ssh-key: ${{ secrets.NVCODEC_DEPLOY_KEY }}
+          ssh-strict: true
+          persist-credentials: false
+
+      - name: Compile and verify the optional Linux codecs
+        working-directory: accordance
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ACCORDANCE_NVCODEC_DIR="$GITHUB_WORKSPACE/nvcodec"
+          export CUDA_HOME="$RUNNER_TEMP/cuda/nvidia/cuda_runtime"
+          # Diagnostics can include source excerpts. Keep them off public logs.
+          if ! cargo build --locked -p app --no-default-features --features native,vaapi \
+              > "$RUNNER_TEMP/build.log" 2>&1; then
+            echo "::error::Private build failed. Reproduce locally with tools/with-nvcodec.sh."
+            exit 1
+          fi
+          nm -C target/debug/accordance > "$RUNNER_TEMP/symbols.txt"
+          grep -q 'NvEncoder::' "$RUNNER_TEMP/symbols.txt"
+          grep -q 'NvDecoder::' "$RUNNER_TEMP/symbols.txt"
+          grep -aFq 'This software contains source code provided by NVIDIA Corporation' target/debug/accordance

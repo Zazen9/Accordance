@@ -102,6 +102,17 @@ through Git. Never put credentials in URLs, logs or release bundles.
 Restrict source, caches and build access to authorized users. Removing
 the directory leaves prior commits, tags, forks and downloads accessible.
 
+The [protected GitHub Actions build](.github/workflows/nvcodec.yml) checks
+the optional Linux x64 build on `cleanup`. Changes to the workflow or
+wrapper request a run. The `nvcodec` environment requires review before
+releasing a single-repository read-only deploy key. Check the entire
+proposed commit, build scripts and workflow before approving. Code running
+on the runner can read the private checkout. The workflow pins the SDK
+revision and checkout action, disables persisted credentials, and keeps
+compiler diagnostics on the temporary runner. It uploads no cache,
+private source or binary. Use the local wrapper to investigate failures.
+Keep the workflow and wrapper pins in sync when updating the SDK.
+
 - [Three API headers](licenses/native/nvidia.txt) carry “Copyright (c) 2010-2022 NVIDIA Corporation” and MIT-style permission expressly scoped to each header. Preserve each notice and disclaimer.
 - The six encoder and decoder files plus `include/Utils/Logger.h` and `include/Utils/NvCodecUtils.h` carry “Copyright 2017-2022 NVIDIA Corporation. All rights reserved.” They refer to the associated EULA. All original headers and notices remain intact.
 - All 12 files including the README match [LiveKit webrtc-sys 0.3.55](https://github.com/livekit/rust-sdks/tree/2811b4be194b091868ed83cca0603842179fed36/webrtc-sys/src/nvidia/NvCodec). The original directory has Git tree ID `49c95f21a06947e4dc693bbc473bab7ef692f96a` in v0.2.5 and the audited checkout. The encode API identifies version 12.0. The README points to an [older sample distribution](https://github.com/NVIDIA/video-sdk-samples/blob/aa3544dcea2fe63122e4feb83bf805ea40e58dbe/Samples/LicenseAgreement.pdf). This evidence does not establish which agreement was accepted.
