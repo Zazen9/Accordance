@@ -2705,3 +2705,17 @@ Linux ZVBI conflict and unresolved source and relinking work.
   caught a missing ARM64 wheel hash. Verified both Linux architectures
   and both wheel tags against PyPI 12.6.77 using Python `hashlib` and
   `zipfile`, including the CUDA header path. Kept pip hash checks enabled.
+- `gh workflow run linux-appimage.yml --ref dev` at `e41b436` produced
+  [two downloadable AppImages](https://github.com/Zazen9/Accordance/actions/runs/52024521200).
+  Both passed launch and icon checks. The release job skipped the branch
+  run. [CI](https://github.com/Zazen9/Accordance/actions/runs/52024521652)
+  and the [NvCodec check](https://github.com/Zazen9/Accordance/actions/runs/52024521789)
+  passed on the same commit.
+- `gh run download 52024521200`, `sha256sum -c SHA256SUMS`, `unsquashfs`
+  and `bash tools/ci/check-nvcodec.sh` verified both downloads. Python
+  matched the full NVIDIA notice in both executables and found no copies
+  of the 12 SDK inputs among 152 x64 and 280 ARM64 regular files or as
+  complete files embedded in either executable.
+- Exercised the tag release shell step with a temporary mock `gh` and
+  sample artifacts. Creation, upload to an existing release and rejection
+  of a corrupted image passed. No real release tag or GPU test was run.
