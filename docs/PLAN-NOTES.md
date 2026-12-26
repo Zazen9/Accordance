@@ -3,6 +3,33 @@
 Evidence cited by [PLAN.md](PLAN.md). Finished records are condensed; full
 text is in git history.
 
+## CI coverage on dev
+
+2026-12-26, Linux ARM64, Rust 1.100.1. Run CI on pushes to `dev` as
+well as `main` and pull requests. Keep the Ubuntu workspace build so
+the live tests can use its server executable. The Docker publishing
+workflow stays separate.
+
+- `cargo test --locked -p blitz-dom --lib` passed 13 tests including
+  the Settings scroll regression. The workspace excludes this dependency.
+- `cargo test --locked -p voice-engine --features vaapi --lib` failed
+  to link `g_object_unref` on both branches. Moving GIO and GObject linkage
+  to the Linux WebRTC build after the static archive fixed it. The
+  native Linux commands in the [README](../README.md) passed Clippy
+  with warnings denied, 55 app tests and 38 voice tests. GPU probes,
+  microphone preview and the public release check stay outside this job.
+- `python3 tools/ci/live-tests.py` passed 4 API, 7 voice and screen
+  sharing tests and 1 push-to-talk test against the debug server. In a
+  trial sharing one server per suite, failed-start cleanup and remote
+  recovery failed once and then passed on a fresh server. The cause
+  was inconclusive. Each test now gets a fresh server and accounts to
+  isolate sessions and rate limits. Verified that a missing test name
+  fails the run. Video uses test patterns and audio uses synthetic tones.
+- `cargo clippy --locked --target wasm32-unknown-unknown -p app
+  --no-default-features --features web -- -D warnings` passed.
+  `cargo tree` for that target and feature set excludes `webrtc-sys`.
+  Windows and real browser screen capture were not exercised locally.
+
 ## Reaction tests and CI
 
 2026-12-24. [CI on dev](https://github.com/Zazen9/Accordance/actions/runs/51694740254)

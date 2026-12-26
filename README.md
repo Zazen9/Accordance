@@ -345,6 +345,18 @@ cargo test --workspace --locked
 cargo clippy --locked --target wasm32-unknown-unknown -p app --no-default-features --features web
 ```
 
+On Linux, CI also tests the patched Blitz renderer and the native AppImage
+feature set. The live suites use a temporary loopback server per test,
+generated accounts, synthetic audio and video, and silent playback.
+
+```sh
+cargo test --locked -p blitz-dom --lib
+cargo clippy --locked -p app -p voice-engine --no-default-features --features app/native,app/vaapi --all-targets
+cargo test --locked -p app -p voice-engine --no-default-features --features app/native,app/vaapi
+cargo build --locked -p server
+python3 tools/ci/live-tests.py
+```
+
 See the [release checklist](CHECKLIST.md) for live checks and the
 [website guide](website/PLAN.md) to preview and package the static site.
 
