@@ -199,7 +199,10 @@ implemented work that still needs acceptance checks.
     server's soundboard. Roles with Manage soundboard can add, replace and
     remove short WAV clips in Settings. A room can play one clip at a time.
     Playback requires permission to speak. Deafen silences clips from other
-    members. Your own clip is previewed locally once, including while deafened.
+    members. **Members should hear their own soundboard clips** locally
+    exactly once, even while deafened. Verify in a live call on desktop
+    and web that both the member who plays the clip and a second listener
+    hear it.
 13. **Collapsible sidebar sections.** Let members collapse and expand the
     Direct Messages, Text Channels, and Voice Channels lists from their
     headers.
