@@ -2655,3 +2655,21 @@ Linux ZVBI conflict and unresolved source and relinking work.
 - `actionlint .github/workflows/nvcodec.yml`, shell syntax checks for the
   workflow steps, and `git diff --check` passed. The all-branch policy
   does not copy the workflow or the SDK integration to older branches.
+
+### 2026-12-26 — Linux WebRTC VA-API probe
+
+- `gh api` confirmed that [the previous NvCodec run](https://github.com/Zazen9/Accordance/actions/runs/52008072081)
+  completed without approvals or artifact uploads. Its NVIDIA checks passed.
+  The [public Linux job](https://github.com/Zazen9/Accordance/actions/runs/52008078466/job/160803809223)
+  repeatedly reported missing libva. The x86 WebRTC probe skipped its
+  VA-API H.264 factory. Accordance separately probes FFmpeg VA-API and
+  NVENC for screen sharing and retains libx264 fallback in automatic mode.
+- Added `libva-dev` and `pkg-config --modversion libva libva-drm` to x64
+  Linux CI, AppImage packaging and the protected build. The latter checks
+  the linked VA-API factory alongside both NVIDIA codec symbols. The
+  updated warning identifies the skipped encoder in local builds.
+- `actionlint` and shell syntax checks passed for the three workflows.
+  `python3 -B tools/website/package.py --refresh-docs target/accordance-website.zip`
+  validated 13 guides. `cargo +1.100.1 check --locked --offline -p app --no-default-features --features native,vaapi`
+  passed on Linux ARM64. That target skips the x86 WebRTC probe. Runtime
+  acceleration still needs a compatible GPU, driver and device access.

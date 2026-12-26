@@ -12,7 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Modified by Accordance (2026-12-26): use an external, opt-in NvCodec source directory.
+// Modified by Accordance (2026-12-26): opt in to external NvCodec sources and
+// identify the specific encoder skipped when the libva development files are absent.
 use std::path::Path;
 use std::path::PathBuf;
 use std::{env, path, process::Command};
@@ -216,7 +217,9 @@ fn main() {
                         ["va", "va-drm"].map(String::from).to_vec(),
                     );
                 } else {
-                    println!("cargo:warning=libva not found; building without hardware accelerated video codecs");
+                    println!(
+                        "cargo:warning=Could not locate libva via pkg-config. Skipping WebRTC's VA-API H.264 encoder. Install libva-dev on Debian or Ubuntu to enable it."
+                    );
                 }
             }
 
