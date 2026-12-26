@@ -2,9 +2,8 @@ name: Protected NvCodec build
 
 on:
   workflow_dispatch:
-  # Dispatch becomes available when the workflow is on the default branch.
   push:
-    branches: [cleanup]
+    branches: ['**']
     paths:
       - .github/workflows/nvcodec.yml
       - tools/with-nvcodec.sh
@@ -14,7 +13,14 @@ permissions:
 
 jobs:
   linux:
-    if: github.repository == 'Zazen9/Accordance' && github.ref == 'refs/heads/cleanup'
+    # Only owner-initiated branch builds in this repository, including reruns.
+    if: >-
+      github.repository_id == '1481207178' &&
+      github.repository == 'Zazen9/Accordance' &&
+      github.ref_type == 'branch' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.actor_id == '150198564' &&
+      github.triggering_actor == 'Zazen9'
     runs-on: ubuntu-24.04
     environment: nvcodec
     timeout-minutes: 60
@@ -24,7 +30,7 @@ jobs:
       CC: clang-21
       CXX: clang++-21
     steps:
-      - name: Check out the approved Accordance commit
+      - name: Check out the triggering Accordance commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           path: accordance
@@ -33,8 +39,8 @@ jobs:
       - name: Install Linux build dependencies and CUDA headers
         run: |
           set -euo pipefail
-          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc >/dev/null
-          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" | sudo tee /etc/apt/sources.list.d/llvm-21.list
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/keyrings/llvm.asc >/dev/null
+          echo "deb [signed-by=/etc/apt/keyrings/llvm.asc] https://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" | sudo tee /etc/apt/sources.list.d/llvm-21.list
           sudo apt-get update
           sudo apt-get install -y clang-21 lld-21 libclang-dev pkg-config libglib2.0-dev \
             libasound2-dev libavcodec-dev libavfilter-dev libavutil-dev libswscale-dev libxkbcommon-x11-0

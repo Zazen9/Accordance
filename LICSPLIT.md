@@ -103,11 +103,15 @@ Restrict source, caches and build access to authorized users. Removing
 the directory leaves prior commits, tags, forks and downloads accessible.
 
 The [protected GitHub Actions build](.github/workflows/nvcodec.yml) checks
-the optional Linux x64 build on `cleanup`. Changes to the workflow or
-wrapper request a run. The `nvcodec` environment requires review before
-releasing a single-repository read-only deploy key. Check the entire
-proposed commit, build scripts and workflow before approving. Code running
-on the runner can read the private checkout. The workflow pins the SDK
+the optional Linux x64 build on any Accordance branch containing the
+workflow. It runs automatically for owner pushes changing the workflow
+or wrapper and supports owner dispatch on a branch. Tags, forks and pull
+request events are excluded. The `nvcodec` environment allows all branches
+without a manual approval step. Its read-only key is scoped to the private
+repository. Any workflow on an allowed branch can request the environment,
+and build code can read the private checkout. Review changes before pushing
+and reassess this policy before granting additional write access.
+The workflow pins the SDK
 revision and checkout action, disables persisted credentials, and keeps
 compiler diagnostics on the temporary runner. It uploads no cache,
 private source or binary. Use the local wrapper to investigate failures.

@@ -2640,3 +2640,18 @@ Linux ZVBI conflict and unresolved source and relinking work.
   `actionlint` passed for the protected build, AppImage and Windows
   workflows. Ruby YAML parsing and `bash -n` passed for the new job.
   A successful remote compilation still requires an approved run.
+
+### 2026-12-26 — Automatic NvCodec builds on Accordance branches
+
+- The owner requested automatic approval on every branch. This supersedes
+  the manual review and cleanup-only settings above. GitHub ended the old
+  waiting job before runner startup when the manual requirement changed.
+- `gh api` verified the branch-only environment patterns `*` and `**/*`,
+  no required reviewers, admin bypass disabled, and a read-only deploy key.
+  Ruby `File.fnmatch` with `FNM_PATHNAME` matched all six current branches
+  and a nested branch. The workflow keeps the existing path triggers and
+  limits dispatch, pushes and reruns to the repository owner. Any workflow
+  on an allowed branch could request this environment. Restrict write access.
+- `actionlint .github/workflows/nvcodec.yml`, shell syntax checks for the
+  workflow steps, and `git diff --check` passed. The all-branch policy
+  does not copy the workflow or the SDK integration to older branches.
