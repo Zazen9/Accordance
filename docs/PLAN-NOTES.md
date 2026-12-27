@@ -2719,3 +2719,11 @@ Linux ZVBI conflict and unresolved source and relinking work.
 - Exercised the tag release shell step with a temporary mock `gh` and
   sample artifacts. Creation, upload to an existing release and rejection
   of a corrupted image passed. No real release tag or GPU test was run.
+
+## Android APK runner setup
+
+- Removed the standalone `sdkmanager` invocation after it exited 127.
+  The [Ubuntu 24.04 runner inventory](https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2404-Readme.md#android)
+  lists Android platform 35 and Build Tools 34.0.0 under the runner SDK.
+- Ruby YAML parsing, `bash -n` for both remaining shell steps and
+  `git diff --check` passed locally. Hosted APK packaging is unverified.
