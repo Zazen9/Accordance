@@ -25,6 +25,7 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.TreeSet;
 
 public class MainActivity extends Activity {
     private static final int MICROPHONE = 1;
@@ -40,7 +41,60 @@ public class MainActivity extends Activity {
     @Override
     public void onCreate(Bundle state) {
         super.onCreate(state);
-        chooseServer();
+        server = getPreferences(MODE_PRIVATE).getString("server", null);
+        if (server == null || (state != null && state.getBoolean("choosingServer"))) {
+            chooseServer();
+        } else {
+            openServer();
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putBoolean("choosingServer", web == null);
+    }
+
+    private TreeSet<String> savedServers() {
+        TreeSet<String> addresses = new TreeSet<>(getPreferences(MODE_PRIVATE)
+                .getStringSet("servers", java.util.Collections.emptySet()));
+        // Older installations stored just the last selected address.
+        if (server != null) addresses.add(server);
+        return addresses;
+    }
+
+    private void selectServer(String address) {
+        if (web != null && address.equals(server)) return;
+        TreeSet<String> addresses = savedServers();
+        addresses.add(address);
+        closeServer();
+        server = address;
+        getPreferences(MODE_PRIVATE).edit().putString("server", server)
+                .putStringSet("servers", addresses).apply();
+        openServer();
+    }
+
+    private void switchServer() {
+        String[] addresses = savedServers().toArray(new String[0]);
+        new AlertDialog.Builder(this)
+                .setTitle("Switch server")
+                .setSingleChoiceItems(addresses, Arrays.asList(addresses).indexOf(server),
+                        (dialog, index) -> {
+                            dialog.dismiss();
+                            selectServer(addresses[index]);
+                        })
+                .setNeutralButton("Add server", (dialog, which) -> {
+                    EditText address = addressField();
+                    AlertDialog add = new AlertDialog.Builder(this)
+                            .setTitle("Add server").setView(address)
+                            .setNegativeButton("Cancel", null)
+                            .setPositiveButton("Open", null).create();
+                    add.show();
+                    add.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+                        if (openAddress(address)) add.dismiss();
+                    });
+                })
+                .setNegativeButton("Cancel", null).show();
     }
 
     private LinearLayout layout() {
@@ -51,32 +105,49 @@ public class MainActivity extends Activity {
         return root;
     }
 
-    private void chooseServer() {
-        LinearLayout root = layout();
+    private EditText addressField() {
         EditText address = new EditText(this);
         address.setSingleLine();
         address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         address.setHint("https://your-server.example");
+        return address;
+    }
+
+    private void chooseServer() {
+        LinearLayout root = layout();
+        EditText address = addressField();
         address.setText(getPreferences(MODE_PRIVATE).getString("server", ""));
         root.addView(address);
         Button open = new Button(this);
         open.setText("Open Accordance server");
         root.addView(open);
-        open.setOnClickListener(v -> {
-            try {
-                URI url = new URI(address.getText().toString().trim());
-                String path = url.getRawPath();
-                if (origin(url) == null || !(path.isEmpty() || path.equals("/"))
-                        || url.getRawQuery() != null || url.getRawFragment() != null) {
-                    throw new IllegalArgumentException();
-                }
-                server = origin(url);
-                getPreferences(MODE_PRIVATE).edit().putString("server", server).apply();
-                openServer();
-            } catch (URISyntaxException | IllegalArgumentException invalid) {
-                address.setError("Enter the server’s HTTPS address, including its port if needed.");
+        open.setOnClickListener(v -> openAddress(address));
+        if (server != null) addSwitchButton(root);
+    }
+
+    private boolean openAddress(EditText address) {
+        try {
+            URI url = new URI(address.getText().toString().trim());
+            String target = origin(url);
+            String path = url.getRawPath();
+            if (target == null || !(path.isEmpty() || path.equals("/"))
+                    || url.getRawQuery() != null || url.getRawFragment() != null) {
+                throw new IllegalArgumentException();
             }
-        });
+            selectServer(target);
+            return true;
+        } catch (URISyntaxException | IllegalArgumentException invalid) {
+            address.setError("Enter the server’s HTTPS address, including its port if needed.");
+            return false;
+        }
+    }
+
+    private void addSwitchButton(LinearLayout root) {
+        Button button = new Button(this);
+        button.setAllCaps(false);
+        button.setText("Switch server · " + Uri.parse(server).getAuthority());
+        button.setOnClickListener(v -> switchServer());
+        root.addView(button);
     }
 
     private static String origin(URI uri) {
@@ -97,6 +168,7 @@ public class MainActivity extends Activity {
 
     private void openServer() {
         LinearLayout root = layout();
+        addSwitchButton(root);
         web = new WebView(this);
         root.addView(web, -1, -1);
         WebSettings settings = web.getSettings();

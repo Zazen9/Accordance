@@ -3,6 +3,9 @@
 This Android 8+ shell runs the client served by your Accordance server inside
 Android System WebView. The installed APK follows the web client version on
 that server. Use the same HTTPS server address you open on your phone.
+The APK reopens the last selected server on launch. Tap **Switch server** above
+the web client to select a saved address or add one. Selecting a different
+server closes the current view and ends any active call.
 Android Back returns through web history to the server picker.
 
 ## Packaging

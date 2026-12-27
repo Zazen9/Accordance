@@ -2727,3 +2727,12 @@ Linux ZVBI conflict and unresolved source and relinking work.
   lists Android platform 35 and Build Tools 34.0.0 under the runner SDK.
 - Ruby YAML parsing, `bash -n` for both remaining shell steps and
   `git diff --check` passed locally. Hosted APK packaging is unverified.
+
+## Android server switching
+
+- The APK keeps selected HTTPS origins in activity preferences and reopens the
+  last selection, including the single address saved by an older installation.
+  Switching closes the previous WebView through the existing cleanup path.
+- `gradle --project-dir apk --offline assembleDebug`, `apksigner verify` on
+  the debug APK and `git diff --check` passed. Relaunch, repeated switching,
+  per-server sign-in and switching during a call still need a device check.
