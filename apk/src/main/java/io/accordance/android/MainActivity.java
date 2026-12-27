@@ -9,6 +9,7 @@ import android.content.ActivityNotFoundException;
 import android.net.Uri;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.text.InputType;
 import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
@@ -30,6 +31,8 @@ import java.util.TreeSet;
 public class MainActivity extends Activity {
     private static final int MICROPHONE = 1;
     private static final int PICK_FILES = 2;
+    private static final long REFRESH_AFTER_BACKGROUND_MS = 60_000L;
+    private long stoppedAt = -1;
     private ValueCallback<Uri[]> fileResult;
     private boolean pickingFiles;
     private WebView web;
@@ -53,6 +56,26 @@ public class MainActivity extends Activity {
     protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putBoolean("choosingServer", web == null);
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        // A document picker or Android permission result belongs to the current page.
+        stoppedAt = web != null && !pickingFiles && !awaitingAndroidPermission
+                ? SystemClock.elapsedRealtime() : -1;
+    }
+
+    @Override
+    protected void onRestart() {
+        super.onRestart();
+        if (stoppedAt >= 0 && web != null
+                && SystemClock.elapsedRealtime() - stoppedAt >= REFRESH_AFTER_BACKGROUND_MS) {
+            // Start at the selected server's root so its normal saved-session flow runs.
+            closeServer();
+            openServer();
+        }
+        stoppedAt = -1;
     }
 
     private TreeSet<String> savedServers() {

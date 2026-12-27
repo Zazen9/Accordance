@@ -2736,3 +2736,12 @@ Linux ZVBI conflict and unresolved source and relinking work.
 - `gradle --project-dir apk --offline assembleDebug`, `apksigner verify` on
   the debug APK and `git diff --check` passed. Relaunch, repeated switching,
   per-server sign-in and switching during a call still need a device check.
+
+## Android foreground refresh
+
+- After 60 seconds stopped, the activity reopens the selected server using
+  the cold-launch path. A shorter absence keeps the page. Time spent in
+  an outstanding document picker or Android microphone prompt is exempt.
+- `gradle --project-dir apk --offline assembleDebug`, `apksigner verify`
+  and `git diff --check` passed. Screen-lock recovery, short and long app
+  switches, repeated returns and picker callbacks still need a device check.
